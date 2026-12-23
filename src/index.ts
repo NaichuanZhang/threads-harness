@@ -1,0 +1,439 @@
+import "dotenv/config";
+
+import { initDb } from "./db/index.js";
+import {
+  initMetrics,
+  stopMetrics,
+  declareCommandPaths,
+  declareSkillPaths,
+} from "./metrics/counters.js";
+import {
+  initSdk,
+  planSdkCronRoute,
+  stopAllSdkSessions,
+  submitToSdkSession,
+} from "./sdk/index.js";
+import { expireStalePendingQuestions } from "./agent/questions.js";
+import { setCronService } from "./agent/tools.js";
+import { initSoul, stopSoulWatcher } from "./soul/soul.js";
+import { initMemory, stopMemoryWatcher } from "./memory/memory.js";
+import { isMem9Enabled } from "./memory/mem9.js";
+import { CronService, type CronAgentTurnContext } from "./cron/service.js";
+import { SkillService } from "./skills/service.js";
+import { declareAgentToolPaths } from "./agent/tool-paths.js";
+import { createClient, startBot, stopBot } from "./bot/client.js";
+import { setCommandsSkillService, setCommandsCronService, slashCommands } from "./bot/commands.js";
+import { startControlServer } from "./control/server.js";
+import { startGateway } from "./gateway/server.js";
+import { stopAllBrowsers, sweepOrphanBrowserProcesses } from "./browser/manager.js";
+import { cleanExpiredSessions } from "./agent/sessions.js";
+import { setRestartHandler } from "./restart.js";
+import { syncDeployedEvolutions, setEvolutionSendToDiscord, setEvolutionCreateThread, checkGhCli } from "./evolution/engine.js";
+import { setHealthDiscordClient, setServicesReady } from "./evolution/health.js";
+import {
+  startReflectionDaemon,
+  stopReflectionDaemon,
+  setReflectionSendToDiscord,
+  setReflectionChannelId,
+} from "./reflection/daemon.js";
+import { registerBotThread } from "./bot/messages.js";
+import { ensureThread, sendChunked } from "./shared/discord-utils.js";
+import { warmModelCache } from "./shared/models.js";
+import { getAppConfig } from "./shared/config.js";
+
+// Set once the Discord client exists (step 5). The cron agent-turn router
+// needs it, and cron is started before the client connects.
+let discordClient: any = null;
+
+// ---------------------------------------------------------------------------
+// Cron agent turns
+// ---------------------------------------------------------------------------
+
+/**
+ * Run a cron `agentTurn` job on a Claude Agent SDK session.
+ *
+ * Every agent turn runs on the SDK, in a fresh thread per run (or in the thread
+ * itself when delivery already points at one, or in the DM when it points
+ * there), which also means every job gets a clean session.
+ *
+ * Submission is fire-and-forget: the session relays its own output to the
+ * channel and the run record just says where it went, so cron history holds
+ * neither the job's output nor its real pass/fail. It also means the cron
+ * per-job timeout does not bound the work — the turn watchdog
+ * (`SDK_TURN_TIMEOUT_MS`) does. A per-job `model` override is honoured, since a
+ * fresh thread means a session that has not started yet.
+ *
+ * There is no second runtime to fall back to, so a job that cannot be routed —
+ * no delivery channel to host a session, no Discord client, or a route that
+ * throws — fails loudly and is recorded as a failed run.
+ */
+async function runCronAgentTurn(
+  message: string,
+  model?: string,
+  context?: CronAgentTurnContext,
+): Promise<string> {
+  if (!discordClient) {
+    throw new Error("Discord client not ready; cannot host an SDK session");
+  }
+
+  // Read the delivery channel from the client cache (no API call) so a job
+  // pointed at a thread keeps its session in that thread, and a DM target is
+  // recognised as one (it can hold a session but not a thread). An uncached
+  // channel is treated as a plain channel, which is what a configured cron
+  // delivery target almost always is; `ensureThread` no-ops off-guild anyway.
+  const cached: any = context?.channelId
+    ? discordClient.channels?.cache?.get(context.channelId)
+    : null;
+  const cachedIsThread =
+    cached && typeof cached.isThread === "function" ? cached.isThread() : false;
+  const route = planSdkCronRoute({
+    channelId: context?.channelId,
+    isThread: cachedIsThread,
+    parentId: cachedIsThread ? cached.parentId : null,
+    isDM: cached ? cached.isDMBased?.() === true : false,
+  });
+
+  if (!route) {
+    throw new Error(
+      "no delivery channel configured; an agentTurn job needs one to host a session",
+    );
+  }
+
+  const channel: any =
+    cached ?? (await discordClient.channels.fetch(route.sessionChannelId));
+  if (!channel) throw new Error(`channel ${route.sessionChannelId} not found`);
+
+  // Cron output is thread-only by policy, and each thread is its own session —
+  // so a scheduled job gets a clean session per run.
+  const target = route.needsThread
+    ? await ensureThread(
+        channel,
+        context?.jobName ? `cron: ${context.jobName}` : "cron job",
+        "cron",
+      )
+    : channel;
+
+  submitToSdkSession(target, {
+    text: message,
+    userId: getAppConfig().discord.operatorUserId || "cron",
+    userName: "cron",
+    channelName: context?.jobName ? `cron:${context.jobName}` : "cron",
+    // A fresh thread means a fresh session, so a per-job model override is
+    // applied for real rather than logged and dropped.
+    modelOverride: model,
+  });
+  console.log(
+    `[cron] Routed agentTurn "${context?.jobName}" to SDK session ${target.id}`,
+  );
+  return `Routed to SDK session ${target.id}`;
+}
+
+// ---------------------------------------------------------------------------
+// Startup
+// ---------------------------------------------------------------------------
+
+async function main(): Promise<void> {
+  console.log("[discordclaw] Starting...");
+
+  // 1. Initialize database
+  console.log("[discordclaw] Initializing database...");
+  initDb();
+
+  // Invocation metrics — seeds one row per instrumented code path (count 0) and
+  // starts the batched flush. Declared-but-never-counted paths are the
+  // dead-code signal; see src/metrics/report.ts.
+  initMetrics();
+
+  // Any question left pending by the previous process can never be answered
+  // into a live agent turn — retire them so stale clicks report cleanly.
+  const expiredQuestions = expireStalePendingQuestions();
+  if (expiredQuestions > 0) {
+    console.log(
+      `[discordclaw] Expired ${expiredQuestions} pending ask_user question(s) from previous run`,
+    );
+  }
+
+  // Warm the model catalog in the background so the first /model autocomplete
+  // has real data. Never awaited — must not delay or fail boot.
+  console.log("[discordclaw] Warming model catalog...");
+  warmModelCache();
+
+  // 2. Load soul + start file watcher
+  console.log("[discordclaw] Loading soul...");
+  await initSoul();
+
+  // 3. Index memory files
+  console.log("[discordclaw] Indexing memory...");
+  await initMemory();
+
+  // 3.5 Initialize skills
+  console.log("[discordclaw] Loading skills...");
+  const skillService = new SkillService();
+  await skillService.init();
+
+  // Seed usage rows for commands, tools and skills so unused ones show as dead
+  declareCommandPaths(slashCommands);
+  declareSkillPaths(skillService.list());
+  declareAgentToolPaths();
+  setCommandsSkillService(skillService);
+
+  // 3.65 Initialize the Claude Agent SDK runtime (workspace dirs, orphan sweep)
+  try {
+    initSdk();
+  } catch (err) {
+    console.warn("[discordclaw] SDK runtime init failed (non-fatal):", err);
+  }
+  const orphanBrowsers = sweepOrphanBrowserProcesses();
+  if (orphanBrowsers > 0) console.log(`[discordclaw] Killed ${orphanBrowsers} orphaned browser process(es)`);
+
+  // 3.7 Check gh CLI availability
+  const ghAvailable = await checkGhCli();
+  if (!ghAvailable) {
+    console.warn("[discordclaw] WARNING: gh CLI not authenticated — evolution PRs will fail");
+  }
+
+  // 4. Start cron service
+  console.log("[discordclaw] Starting cron service...");
+  const cronService = new CronService();
+  cronService.setExecuteAgentTurn((message, model, context) =>
+    runCronAgentTurn(message, model, context),
+  );
+  cronService.start();
+  setCommandsCronService(cronService);
+  setCronService(cronService);
+
+  // 5. Start Discord bot
+  console.log("[discordclaw] Connecting to Discord...");
+  const client = createClient();
+  // Published for the cron agent-turn router, which is registered before the
+  // client exists but only ever called once jobs start firing.
+  discordClient = client;
+  await startBot(client);
+
+  // Wire cron → Discord delivery now that the client is ready
+  cronService.setSendToDiscord(async (channelId, text, mentionUser) => {
+    const channel: any = await client.channels.fetch(channelId);
+    if (!channel?.send) {
+      console.error(`[cron] Cannot send to channel ${channelId}`);
+      return;
+    }
+    const prefix = mentionUser ? `<@${mentionUser}> ` : "";
+    const fullText = prefix + text;
+    const target = await ensureThread(
+      channel,
+      fullText.split("\n")[0].slice(0, 100) || "Cron notification",
+      "cron",
+    );
+    await sendChunked(target, fullText);
+  });
+
+  // Wire cron → admin DM fallback
+  try {
+    const operatorId = getAppConfig().discord.operatorUserId;
+    if (!operatorId) throw new Error("no discord.operatorUserId in data/config.json");
+    const adminUser = await client.users.fetch(operatorId);
+    const dmChannel = await adminUser.createDM();
+    cronService.setAdminDmChannelId(dmChannel.id);
+    console.log(`[discordclaw] Admin DM fallback channel: ${dmChannel.id}`);
+  } catch (err) {
+    console.warn("[discordclaw] Could not set up admin DM fallback for cron:", err);
+  }
+
+  // Wire evolution → Discord delivery
+  setEvolutionSendToDiscord(async (channelId, text) => {
+    const channel: any = await client.channels.fetch(channelId);
+    if (!channel?.send) {
+      console.error(`[evolution] Cannot send to channel ${channelId}`);
+      return;
+    }
+    const target = await ensureThread(
+      channel,
+      text.split("\n")[0].slice(0, 100) || "Evolution update",
+      "evolution",
+    );
+    await sendChunked(target, text);
+  });
+
+  // Wire evolution → Discord thread creation (for deployment notifications)
+  setEvolutionCreateThread(async (channelId, name, message) => {
+    const channel: any = await client.channels.fetch(channelId);
+    if (!channel?.threads) {
+      console.error(`[evolution] Channel ${channelId} does not support threads`);
+      return;
+    }
+    const thread = await channel.threads.create({
+      name: name.slice(0, 100),
+      // ChannelType.PublicThread = 11
+      type: 11,
+    });
+    registerBotThread(thread.id);
+    if (message) {
+      await sendChunked(thread, message);
+    }
+  });
+
+  // Wire reflection daemon → Discord delivery
+  const reflectionChannelId = getAppConfig().discord.channels.reflection;
+  if (reflectionChannelId) {
+    setReflectionChannelId(reflectionChannelId);
+    setReflectionSendToDiscord(async (channelId, text) => {
+      const channel: any = await client.channels.fetch(channelId);
+      if (!channel?.send) {
+        console.error(`[reflection] Cannot send to channel ${channelId}`);
+        return;
+      }
+      const target = await ensureThread(
+        channel,
+        text.split("\n")[0].slice(0, 100) || "Reflection",
+        "reflection",
+      );
+      await sendChunked(target, text);
+    });
+  }
+
+  // Set health check references
+  setHealthDiscordClient(client);
+
+  // 6. Start gateway server
+  const port = parseInt(process.env.GATEWAY_PORT || "3000", 10);
+  // No default: with GATEWAY_TOKEN unset, only this machine can reach the API.
+  const token = process.env.GATEWAY_TOKEN || "";
+  const gateway = startGateway({
+    port,
+    token,
+    cronService,
+    skillService,
+    discordClient: client,
+  });
+
+  // Local socket for the daemon's health probe and the skills. Rejects (and so
+  // stops this boot) when another bot already answers on it.
+  const control = await startControlServer({ cronService, skillService });
+
+  // Mark services as ready for health check
+  setServicesReady(true);
+
+  // Sync deployed evolutions (check if any PRs were merged since last run)
+  try {
+    const deployed = await syncDeployedEvolutions();
+    if (deployed > 0) {
+      console.log(`[discordclaw] ${deployed} evolution(s) marked as deployed`);
+    }
+  } catch (err) {
+    console.error("[discordclaw] Failed to sync evolutions:", err);
+  }
+
+  // 7. Schedule periodic session cleanup (every hour)
+  const SESSION_CLEANUP_INTERVAL = 60 * 60 * 1000;
+  const cleanupInterval = setInterval(() => {
+    try {
+      cleanExpiredSessions();
+    } catch (err) {
+      console.error("[discordclaw] Session cleanup error:", err);
+    }
+  }, SESSION_CLEANUP_INTERVAL);
+
+  // 8. Start reflection daemon (self-evolution feedback loop)
+  console.log("[discordclaw] Starting reflection daemon...");
+  startReflectionDaemon();
+
+  // 9. Log startup summary
+  const guilds = client.guilds.cache;
+  const cronJobs = cronService.list();
+  const mem9Ready = isMem9Enabled();
+  console.log("[discordclaw] ========================================");
+  console.log(`[discordclaw] Bot online as ${client.user?.tag}`);
+  console.log(`[discordclaw] Guilds: ${guilds.size}`);
+  console.log(`[discordclaw] Cron jobs: ${cronJobs.length}`);
+  console.log(`[discordclaw] Skills: ${skillService.list().length}`);
+  console.log(`[discordclaw] gh CLI: ${ghAvailable ? "ready" : "NOT AVAILABLE"}`);
+  console.log(`[discordclaw] mem9: ${mem9Ready ? "enabled (cloud memory)" : "disabled (local only)"}`);
+  console.log(`[discordclaw] Reflection: ${reflectionChannelId ? `→ #${reflectionChannelId}` : "no channel (ideas only)"}`);
+  console.log(`[discordclaw] Gateway: http://localhost:${port}`);
+  console.log("[discordclaw] ========================================");
+
+  // ---------------------------------------------------------------------------
+  // Graceful shutdown
+  // ---------------------------------------------------------------------------
+
+  async function shutdown(signal: string): Promise<void> {
+    console.log(`\n[discordclaw] Received ${signal}, shutting down...`);
+
+    // Stop periodic cleanup
+    clearInterval(cleanupInterval);
+
+    // Persist buffered invocation counts before exiting
+    stopMetrics();
+
+    // Stop reflection daemon
+    stopReflectionDaemon();
+
+    // Stop cron first (prevents new jobs from firing)
+    cronService.stop();
+
+    // Stop file watchers
+    stopSoulWatcher();
+    stopMemoryWatcher();
+    skillService.stop();
+
+    // Kill headless browsers (and their profiles) before the gateway goes
+    await stopAllBrowsers().catch(() => 0);
+
+    // Close gateway and control socket
+    gateway.close();
+    control.close();
+
+    // Disconnect Discord
+    await stopBot(client);
+
+    console.log("[discordclaw] Shutdown complete");
+    process.exit(0);
+  }
+
+  process.on("SIGINT", () => shutdown("SIGINT"));
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+
+  // Wire restart: graceful shutdown → exit 100 (daemon handles deploy + restart)
+  setRestartHandler(() => {
+    console.log("[discordclaw] Restart requested — signaling daemon (exit 100)...");
+    (async () => {
+      clearInterval(cleanupInterval);
+      stopReflectionDaemon();
+      cronService.stop();
+      stopSoulWatcher();
+      stopMemoryWatcher();
+      skillService.stop();
+      await stopAllBrowsers().catch(() => 0);
+      gateway.close();
+      control.close();
+      // process.exit() runs neither SIGTERM nor beforeExit, so the session
+      // teardown hooks never fire — without this, every SDK child is orphaned
+      // until the next boot's sweep.
+      const stoppedSessions = await stopAllSdkSessions();
+      if (stoppedSessions > 0) {
+        console.log(`[discordclaw] Stopped ${stoppedSessions} SDK session(s)`);
+      }
+      await stopBot(client);
+
+      process.exit(100);
+    })();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Crash handlers — ensure unhandled errors produce a clean exit for the daemon
+// ---------------------------------------------------------------------------
+process.on("uncaughtException", (err) => {
+  console.error("[discordclaw] Uncaught exception:", err);
+  process.exit(1);
+});
+
+process.on("unhandledRejection", (reason) => {
+  console.error("[discordclaw] Unhandled rejection:", reason);
+  process.exit(1);
+});
+
+main().catch((err) => {
+  console.error("[discordclaw] Fatal error:", err);
+  process.exit(1);
+});

@@ -1,0 +1,135 @@
+// The control socket: what the daemon and the skills use to talk to the bot.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { request } from "node:http";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { CONTROL_SOCKET_PATH, startControlServer, type ControlServices } from "../../src/control/server.js";
+import { setHealthDiscordClient, setServicesReady } from "../../src/evolution/health.js";
+import { initDb } from "../../src/db/index.js";
+import { DATA_DIR } from "../../src/shared/paths.js";
+
+let dir: string;
+let sock: string;
+let server: { close: () => void } | null = null;
+
+const services = {
+  cronService: {
+    list: vi.fn(() => [{ id: "j1" }]),
+    add: vi.fn((job: object) => ({ id: "new", ...job })),
+    update: vi.fn((id: string, patch: object) => (id === "j1" ? { id, ...patch } : null)),
+    remove: vi.fn((id: string) => id === "j1"),
+  },
+  skillService: {
+    list: vi.fn(() => [{ id: "s1", name: "demo" }]),
+    installFromGitHub: vi.fn(async () => ({ id: "gh" })),
+    installFromUpload: vi.fn(async () => ({ id: "up" })),
+    update: vi.fn(async (id: string) => (id === "s1" ? { id } : null)),
+    remove: vi.fn((id: string) => id === "s1"),
+  },
+};
+
+function call(method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
+  return new Promise((resolve, reject) => {
+    const req = request({ socketPath: sock, method, path }, (res) => {
+      let raw = "";
+      res.on("data", (c) => (raw += c));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, body: JSON.parse(raw) }));
+    });
+    req.on("error", reject);
+    req.end(body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body));
+  });
+}
+
+const start = async () => (server = await startControlServer(services as unknown as ControlServices, sock));
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "ctl-"));
+  sock = join(dir, "control.sock");
+});
+
+afterEach(() => {
+  server?.close();
+  server = null;
+  setServicesReady(false);
+  setHealthDiscordClient(null);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe("control socket", () => {
+  it("is private to the bot's user, and is removed on close", async () => {
+    await start();
+    expect(statSync(sock).mode & 0o777).toBe(0o600);
+    server!.close();
+    await vi.waitFor(() => expect(existsSync(sock)).toBe(false));
+  });
+
+  it("reports health with the status code the daemon looks at", async () => {
+    initDb();
+    await start();
+    expect(await call("GET", "/health")).toMatchObject({ status: 503, body: { status: "unhealthy" } });
+    setHealthDiscordClient({ ws: { status: 0 } });
+    setServicesReady(true);
+    expect(await call("GET", "/health")).toEqual({ status: 200, body: { status: "ok" } });
+  });
+
+  it("lists, creates, changes and removes cron jobs", async () => {
+    await start();
+    expect((await call("GET", "/cron")).body).toEqual({ jobs: [{ id: "j1" }] });
+    expect(await call("POST", "/cron", { name: "x" })).toEqual({ status: 201, body: { id: "new", name: "x" } });
+    expect(await call("PUT", "/cron/j1", { enabled: false })).toEqual({ status: 200, body: { id: "j1", enabled: false } });
+    expect((await call("PUT", "/cron/nope", {})).status).toBe(404);
+    expect((await call("DELETE", "/cron/j1")).status).toBe(200);
+    expect((await call("DELETE", "/cron/nope")).status).toBe(404);
+  });
+
+  it("lists, installs, changes and removes skills", async () => {
+    await start();
+    expect((await call("GET", "/skills")).body.skills).toHaveLength(1);
+    expect((await call("POST", "/skills", { source: "upload", content: "# hi", name: "hi" })).body).toEqual({ id: "up" });
+    expect((await call("POST", "/skills", { source: "github", url: "https://github.com/a/b" })).body).toEqual({ id: "gh" });
+    expect((await call("POST", "/skills", { source: "upload" })).status).toBe(400);
+    expect((await call("POST", "/skills", { source: "ftp" })).status).toBe(400);
+    expect((await call("PUT", "/skills/s1", { enabled: false })).status).toBe(200);
+    expect((await call("DELETE", "/skills/nope")).status).toBe(404);
+  });
+
+  it("answers bad input and unknown routes without falling over", async () => {
+    await start();
+    expect((await call("POST", "/cron", "{nope")).status).toBe(400);
+    expect((await call("POST", "/cron", "[]")).status).toBe(400);
+    expect((await call("GET", "/")).status).toBe(404);
+    expect((await call("GET", "/cron/a/b")).status).toBe(404);
+    expect((await call("DELETE", "/cron/%zz")).status).toBe(500);
+    services.cronService.add.mockImplementationOnce(() => { throw new Error("bad schedule"); });
+    expect(await call("POST", "/cron", {})).toMatchObject({ status: 500, body: { error: expect.stringContaining("bad schedule") } });
+    expect((await call("GET", "/cron")).status).toBe(200);
+  });
+
+  it("replaces the file a killed bot left behind", async () => {
+    // A process that dies without closing leaves the socket file in place.
+    spawnSync(process.execPath, ["-e", `require("net").createServer().listen(${JSON.stringify(sock)}, () => process.kill(process.pid, "SIGKILL"))`]);
+    expect(existsSync(sock)).toBe(true);
+    await start();
+    expect((await call("GET", "/cron")).status).toBe(200);
+  });
+
+  it("refuses to take the socket from a bot that is still running", async () => {
+    const other = createServer();
+    await new Promise<void>((r) => other.listen(sock, r));
+    await expect(start()).rejects.toThrow(/already running/);
+    expect(existsSync(sock)).toBe(true);
+    await new Promise((r) => other.close(r));
+  });
+
+  it("is where the daemon probes", () => {
+    // The daemon imports nothing from the bot, so only a test can keep the two paths equal.
+    const daemon = readFileSync(new URL("../../src/daemon/index.ts", import.meta.url), "utf8");
+    const rel = daemon.match(/CONTROL_SOCKET = resolve\(ROOT, "data\/([^"]+)"\)/)?.[1];
+    expect(join(DATA_DIR, rel ?? "missing")).toBe(CONTROL_SOCKET_PATH);
+    expect(daemon).toMatch(/socketPath: CONTROL_SOCKET,\s+path: "\/health"/);
+  });
+});

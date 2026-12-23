@@ -1,0 +1,15 @@
+{
+  "discord": {
+    "operatorUserId": "100000000000000001",
+    "allowedUserIds": [],
+    "mentionOnlyGuildIds": [],
+    "channels": {
+      "deploy": "",
+      "reflection": ""
+    }
+  },
+  "localLlm": {
+    "baseUrl": "http://localhost:8080",
+    "model": "qwen4-35b-a3b"
+  }
+}

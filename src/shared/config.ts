@@ -1,0 +1,122 @@
+// ---------------------------------------------------------------------------
+// Deployment config — the one place that knows WHO runs this bot and WHERE.
+//
+// Code holds behaviour. Anything that identifies a person, server, channel
+// or host lives in `data/config.json` (gitignored; template:
+// `config.example.json`). Secrets and runtime tuning stay in `.env`.
+//
+// Environment variables override the file, so an existing `.env` keeps working.
+// The file is re-read when it changes. It never throws: with no usable config
+// the bot starts, says so loudly, and answers nobody (fail closed). A bad edit
+// while running keeps the last good config.
+//
+// No db, no Discord, no network. `parseAppConfig` is pure.
+// ---------------------------------------------------------------------------
+
+import { readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+import { DATA_DIR } from "./paths.js";
+
+type Env = Record<string, string | undefined>;
+
+const snowflake = z.string().regex(/^\d{15,22}$/, "must be a Discord id (15-22 digits, as a string)");
+const optionalSnowflake = z.union([snowflake, z.literal("")]).default("");
+
+const schema = z.strictObject({
+  discord: z
+    .strictObject({
+      /** Always allowed to drive the bot; receives cron DM fallbacks. */
+      operatorUserId: optionalSnowflake,
+      /** Everyone else who may drive the bot. Each gets full shell access. */
+      allowedUserIds: z.array(snowflake).default([]),
+      /** Servers where only a direct @mention gets an answer. */
+      mentionOnlyGuildIds: z.array(snowflake).default([]),
+      channels: z
+        .strictObject({
+          /** Deployment notices. Empty = no notices. */
+          deploy: optionalSnowflake,
+          /** Reflection proposals. Empty = recorded but not posted. */
+          reflection: optionalSnowflake,
+        })
+        .prefault({}),
+    })
+    .prefault({}),
+  localLlm: z
+    .strictObject({
+      baseUrl: z.string().default(""),
+      model: z.string().default(""),
+    })
+    .prefault({}),
+});
+
+export type AppConfig = z.infer<typeof schema>;
+
+/** Split a comma/space separated env list; anything that is not an id is dropped. */
+function idList(raw: string): string[] {
+  return raw.split(/[\s,]+/).filter((id) => snowflake.safeParse(id).success);
+}
+
+/** Validate a parsed config file and lay the env overrides on top. Throws on an invalid file. */
+export function parseAppConfig(raw: unknown, env: Env = {}): AppConfig {
+  const cfg = schema.parse(raw ?? {});
+  const id = (name: string, current: string) => idList(env[name] ?? "")[0] ?? current;
+  const ids = (name: string, current: string[]) => (env[name]?.trim() ? idList(env[name]!) : current);
+  const { discord } = cfg;
+  discord.operatorUserId = id("OPERATOR_USER_ID", discord.operatorUserId);
+  discord.allowedUserIds = ids("ALLOWED_USER_IDS", discord.allowedUserIds);
+  discord.mentionOnlyGuildIds = ids("MENTION_ONLY_GUILD_IDS", discord.mentionOnlyGuildIds);
+  discord.channels.deploy = id("DEPLOY_CHANNEL_ID", discord.channels.deploy);
+  discord.channels.reflection = id("REFLECTION_CHANNEL_ID", discord.channels.reflection);
+  return cfg;
+}
+
+/** `DISCORDCLAW_CONFIG` points somewhere else (tests, a second instance). */
+export function getConfigPath(env: Env = process.env): string {
+  return env.DISCORDCLAW_CONFIG?.trim() || join(DATA_DIR, "config.json");
+}
+
+let cached: { key: string; config: AppConfig } | null = null;
+
+function fileKey(path: string): string {
+  try {
+    const s = statSync(path);
+    return `${path}:${s.mtimeMs}:${s.size}`;
+  } catch {
+    return `${path}:missing`;
+  }
+}
+
+/** Current config. Costs one stat() when nothing changed. Never throws. */
+export function getAppConfig(): AppConfig {
+  const path = getConfigPath();
+  const key = fileKey(path);
+  if (cached?.key === key) return cached.config;
+
+  let config: AppConfig;
+  try {
+    const missing = key.endsWith(":missing");
+    if (missing && cached) throw new Error("file disappeared");
+    config = parseAppConfig(missing ? {} : JSON.parse(readFileSync(path, "utf8")), process.env);
+    if (!config.discord.operatorUserId) {
+      console.error(
+        `[config] No operator configured — only discord.allowedUserIds (possibly nobody) can use the bot. ` +
+          `Copy config.example.json to ${path} and set discord.operatorUserId.`,
+      );
+    }
+  } catch (err) {
+    const detail = err instanceof z.ZodError ? z.prettifyError(err) : String(err);
+    console.error(
+      `[config] Cannot use ${path}: ${detail}\n[config] ` +
+        (cached ? "Keeping the previous config." : "Starting with an empty config; only env overrides apply."),
+    );
+    config = cached?.config ?? parseAppConfig({}, process.env);
+  }
+  cached = { key, config };
+  return config;
+}
+
+/** Test hook: forget the cached file. */
+export function resetAppConfigCache(): void {
+  cached = null;
+}
