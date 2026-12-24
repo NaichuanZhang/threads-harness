@@ -1,8 +1,7 @@
 // ---------------------------------------------------------------------------
-// Browser — agent tools
+// Browser — agent tool handlers
 //
-// Same shape as the other tool arrays (name / description / input_schema) so
-// tool-paths.ts can declare them; bridged into SDK sessions by sdk/bridge.ts.
+// The model-facing definitions are in sdk/bridge.ts.
 // The snapshot (numbered refs) is the agent's primary observation; a
 // screenshot is there for when layout or images matter.
 // ---------------------------------------------------------------------------
@@ -14,91 +13,6 @@ import { DEFAULT_HUMAN_TIMEOUT_MS, takeoverIdleMs, type HumanWaitOutcome } from 
 import { describeHandBackForAgent } from "./handback.js";
 import { normalizeBrowserUrl } from "./page-scripts.js";
 import { assertBrowserUrlAllowed } from "./url-gate.js";
-import { count, countTool } from "../metrics/counters.js";
-import { P } from "../metrics/registry.js";
-
-export const browserTools = [
-  {
-    name: "browser_open",
-    description:
-      "Open a headless Chromium (1280x800, throwaway profile) for this conversation and load a URL. Posts a live board in the channel the user can watch and take over from. Reuses this conversation's browser if one is already open.",
-    input_schema: {
-      type: "object" as const,
-      properties: { url: { type: "string", description: "URL to load (https:// assumed)" } },
-      required: ["url"],
-    },
-  },
-  {
-    name: "browser_navigate",
-    description: "Load a URL in this conversation's browser and wait for the page to finish loading.",
-    input_schema: {
-      type: "object" as const,
-      properties: { url: { type: "string", description: "URL to load" } },
-      required: ["url"],
-    },
-  },
-  {
-    name: "browser_snapshot",
-    description:
-      "Text outline of the current page: title, URL, visible text and every interactive element with a numbered ref for browser_click / browser_type. Take a fresh one after anything changes the page.",
-    input_schema: { type: "object" as const, properties: {} },
-  },
-  {
-    name: "browser_click",
-    description: "Click an element by snapshot ref, or at viewport coordinates (x,y in CSS px of the 1280x800 viewport).",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        ref: { type: "number", description: "Element ref from browser_snapshot" },
-        x: { type: "number", description: "Viewport x (when no ref)" },
-        y: { type: "number", description: "Viewport y (when no ref)" },
-      },
-    },
-  },
-  {
-    name: "browser_type",
-    description:
-      "Type text. With a ref, clicks that field and replaces its content first; without one, types into whatever has focus. submit=true presses Enter afterwards.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        text: { type: "string", description: "Text to type" },
-        ref: { type: "number", description: "Field ref from browser_snapshot" },
-        submit: { type: "boolean", description: "Press Enter after typing" },
-        clear: { type: "boolean", description: "Replace existing content when a ref is given (default true)" },
-      },
-      required: ["text"],
-    },
-  },
-  {
-    name: "browser_screenshot",
-    description:
-      "JPEG screenshot of the viewport, saved into this session's folder (browser/). Use when the snapshot is not enough (layout, images, canvas).",
-    input_schema: { type: "object" as const, properties: {} },
-  },
-  {
-    name: "browser_request_human",
-    description:
-      "Hand the browser to a human (login, CAPTCHA, payment, anything you must not do yourself) and wait until they hand it back from the live viewer or the board, optionally with a choice and a note. Blocks up to 10 minutes.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        reason: { type: "string", description: "What the human needs to do, in one line" },
-        handback_options: {
-          type: "array",
-          items: { type: "string" },
-          description: "Up to 4 short choices (max 40 chars each) the user can pick when handing back",
-        },
-      },
-      required: ["reason"],
-    },
-  },
-  {
-    name: "browser_close",
-    description: "Close this conversation's browser and delete its profile.",
-    input_schema: { type: "object" as const, properties: {} },
-  },
-];
 
 export interface BrowserToolContext {
   /** SDK session key (the channel/thread id). */
@@ -144,16 +58,10 @@ export async function handleBrowserTool(
   input: Record<string, unknown>,
   ctx: BrowserToolContext,
 ): Promise<BrowserToolResult> {
-  countTool(name);
   switch (name) {
     case "browser_open": {
       // Before launching, so a refused URL never costs a Chromium.
-      try {
-        assertBrowserUrlAllowed(normalizeBrowserUrl(str(input.url)));
-      } catch (err) {
-        count(P.browserUrlRefused);
-        throw err;
-      }
+      assertBrowserUrlAllowed(normalizeBrowserUrl(str(input.url)));
       const { session, created } = await openBrowser(ctx.ownerKey);
       if (ctx.deliverChat) session.onHandBackChat = ctx.deliverChat;
       if (created && ctx.openEditable) attachBrowserBoard(session, ctx.openEditable);

@@ -14,19 +14,12 @@
 // instead of spreading it.
 // ---------------------------------------------------------------------------
 
-/**
- * Read `SDK_<name>`, falling back to the pre-rename `PILOT_<name>`. Returns
- * undefined when neither is set to a non-empty string.
- */
+/** Read `SDK_<name>`; undefined when it is unset or empty. */
 export function pickSdkEnv(
   source: NodeJS.ProcessEnv,
   name: string,
 ): string | undefined {
-  for (const key of [`SDK_${name}`, `PILOT_${name}`]) {
-    const value = source[key];
-    if (typeof value === "string" && value.length > 0) return value;
-  }
-  return undefined;
+  return source[`SDK_${name}`] || undefined;
 }
 
 const pick = pickSdkEnv;
@@ -58,8 +51,7 @@ export function buildSdkEnv(
   env.DISCORDCLAW_SDK = "1";
 
   // Session-only overrides, so an operator can point sessions at a separate
-  // key/endpoint (or a cheaper model) than the rest of the bot uses. The
-  // pre-rename PILOT_* names are still read, so an existing .env keeps working.
+  // key/endpoint (or a cheaper model) than the rest of the bot uses.
   const sessionKey = pick(source, "ANTHROPIC_API_KEY");
   if (sessionKey) {
     env.ANTHROPIC_API_KEY = sessionKey;

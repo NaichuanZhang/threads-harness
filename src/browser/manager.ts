@@ -12,15 +12,12 @@ import { randomBytes } from "node:crypto";
 import { BrowserSession } from "./browser-session.js";
 import { launchChromium, sweepOrphanBrowsers, type BrowserLauncher } from "./launch.js";
 import { revokeViewerTokens } from "./tokens.js";
-import { count } from "../metrics/counters.js";
-import { P } from "../metrics/registry.js";
 
 const REAP_INTERVAL_MS = 60_000;
 
 const browsers = new Map<string, BrowserSession>();
 const byOwner = new Map<string, string>();
 const opening = new Map<string, Promise<BrowserSession>>();
-const openListeners = new Set<(session: BrowserSession) => void>();
 
 let launcher: BrowserLauncher = launchChromium;
 let reaper: ReturnType<typeof setInterval> | null = null;
@@ -39,14 +36,6 @@ export function browserIdleMs(): number {
 /** Swap the launcher (tests). Pass nothing to restore Chromium. */
 export function setBrowserLauncher(next?: BrowserLauncher): void {
   launcher = next ?? launchChromium;
-}
-
-/** Hook called for every newly opened browser (the Discord board attaches here). */
-export function onBrowserOpened(fn: (session: BrowserSession) => void): () => void {
-  openListeners.add(fn);
-  return () => {
-    openListeners.delete(fn);
-  };
 }
 
 export function getBrowser(id: string): BrowserSession | null {
@@ -124,15 +113,7 @@ export async function openBrowser(
   try {
     const session = await promise;
     ensureBackground();
-    count(P.browserOpen);
     console.log(`[browser] opened ${session.id} for ${ownerKey}`);
-    for (const fn of [...openListeners]) {
-      try {
-        fn(session);
-      } catch (err) {
-        console.error("[browser] open listener threw:", err);
-      }
-    }
     return { session, created: true };
   } finally {
     opening.delete(ownerKey);

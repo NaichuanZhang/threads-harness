@@ -9,8 +9,6 @@
  * while still showing users a friendly message.
  */
 
-import { count } from "../metrics/counters.js";
-import { P } from "../metrics/registry.js";
 import {
   transcribeAudioWhisperCpp,
   getWhisperCppStatus,
@@ -40,7 +38,6 @@ export async function transcribeAudio(
   filename?: string,
   _onStatus?: (msg: string) => void,
 ): Promise<string | null> {
-  count(P.audioTranscribeDispatch);
 
   let reason: string;
   try {

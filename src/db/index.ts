@@ -151,22 +151,6 @@ export function initDb(): void {
 
     CREATE INDEX IF NOT EXISTS idx_agent_questions_status ON agent_questions(status);
     CREATE INDEX IF NOT EXISTS idx_agent_questions_channel ON agent_questions(channel_id);
-
-    -- Invocation metrics: one row per instrumented code path. Rows are seeded
-    -- with count 0 when a path is declared, so "declared but never counted"
-    -- identifies dead code (see src/metrics/).
-    CREATE TABLE IF NOT EXISTS invocation_metrics (
-      path TEXT PRIMARY KEY,
-      kind TEXT NOT NULL,
-      description TEXT,
-      rare INTEGER NOT NULL DEFAULT 0,
-      count INTEGER NOT NULL DEFAULT 0,
-      first_seen INTEGER,
-      last_seen INTEGER
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_invocation_metrics_kind ON invocation_metrics(kind);
-    CREATE INDEX IF NOT EXISTS idx_invocation_metrics_count ON invocation_metrics(count);
   `);
 
   // ---------------------------------------------------------------------------
@@ -378,40 +362,6 @@ export function getSessionMessages(sessionId: string, limit?: number): Message[]
     : (getDb().prepare(sql).all(sessionId) as Record<string, unknown>[]);
 
   return rows.map(rowToMessage);
-}
-
-/**
- * Get messages for a Discord conversation key (e.g. `thread:123`), across
- * both live sessions and the archived `message_history` table.
- *
- * This is the durable fallback for thread context: even if the live session
- * was expired/deleted or the process restarted, the messages that were logged
- * for that thread are still recoverable.
- *
- * Returns messages in chronological order (oldest first), newest `limit` kept.
- */
-export function getMessagesByDiscordKey(discordKey: string, limit = 50): Message[] {
-  const sql = `
-    SELECT * FROM (
-      SELECT m.id, m.session_id, m.role, m.content, m.discord_message_id, m.created_at,
-             m.model, m.input_tokens, m.output_tokens, m.cache_creation_tokens, m.cache_read_tokens
-      FROM messages m
-      JOIN sessions s ON m.session_id = s.id
-      WHERE s.discord_key = @key
-
-      UNION ALL
-
-      SELECT id, session_id, role, content, discord_message_id, created_at,
-             model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens
-      FROM message_history
-      WHERE discord_key = @key
-    )
-    ORDER BY created_at DESC
-    LIMIT @limit
-  `;
-
-  const rows = getDb().prepare(sql).all({ key: discordKey, limit }) as Record<string, unknown>[];
-  return rows.map(rowToMessage).reverse();
 }
 
 export function addMessage(opts: {

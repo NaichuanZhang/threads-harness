@@ -16,8 +16,6 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { getChannelConfig, setChannelConfig } from "../db/index.js";
 import { createLogger } from "../logging/logger.js";
-import { count } from "../metrics/counters.js";
-import { P } from "../metrics/registry.js";
 import { isMentionOnlyGuild } from "./access.js";
 import { anthropicClient } from "./anthropic.js";
 import { resolveLocalModelFlag } from "./local-model.js";
@@ -221,11 +219,9 @@ export async function maybeTitleThread(
     if (renamedByHuman()) return "skipped";
 
     await target.setName(title, "Automatic thread title");
-    count(P.threadTitleRenamed);
     log.info("Renamed thread", { threadId: target.id, title });
     return "renamed";
   } catch (err) {
-    count(P.threadTitleFailed);
     log.error("Automatic thread title failed", err, { threadId: target.id });
     return "failed";
   }

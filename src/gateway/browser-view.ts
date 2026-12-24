@@ -24,8 +24,6 @@ import { VIEWPORT } from "../browser/launch.js";
 import { parseHumanInput } from "../browser/page-scripts.js";
 import { verifyViewerToken } from "../browser/tokens.js";
 import { renderViewerError, renderViewerPage } from "./browser-view-page.js";
-import { count } from "../metrics/counters.js";
-import { P } from "../metrics/registry.js";
 
 const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 const WS_PATH_RE = /^\/ws\/browser\/([A-Za-z0-9_-]{1,40})$/;
@@ -102,7 +100,6 @@ export function handleBrowserUpgrade(request: IncomingMessage, socket: Duplex, h
 }
 
 function attachViewer(ws: WebSocket, session: BrowserSession, userId: string): void {
-  count(P.browserViewerConnect);
   viewers.add(ws);
   let tookControl = false;
 
@@ -184,7 +181,6 @@ function attachViewer(ws: WebSocket, session: BrowserSession, userId: string): v
         return;
       }
       case "close":
-        count(P.browserClose);
         void closeBrowser(session.id, `closed from the live view by ${userId}`);
         return;
       case "take":

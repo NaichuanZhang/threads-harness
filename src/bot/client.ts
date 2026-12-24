@@ -3,8 +3,6 @@ import { setDiscordClient } from "../agent/tools.js";
 import { handleMessage, setMessageClient } from "./messages.js";
 import { handleInteraction, slashCommands } from "./commands.js";
 import { isUserAllowed } from "../shared/access.js";
-import { count } from "../metrics/counters.js";
-import { P } from "../metrics/registry.js";
 
 // ---------------------------------------------------------------------------
 // DM deduplication — raw fallback may fire alongside messageCreate
@@ -83,7 +81,6 @@ export async function startBot(client: Client): Promise<void> {
     // silently — no reply, no reaction — so a stranger (or another server's
     // member) learns nothing and the bot never posts where it was not asked.
     if (!message.author.bot && !isUserAllowed(message.author.id)) {
-      count(P.accessDenied);
       console.log(`[bot] Ignored message from non-allowlisted user ${message.author.id} (channel ${message.channelId})`);
       return;
     }

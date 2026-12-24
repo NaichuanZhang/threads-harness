@@ -15,8 +15,33 @@ Two files, both gitignored:
 | `discord.allowedUserIds` | Other people who may use the bot. Each one gets full shell access: see [SECURITY.md](../SECURITY.md) |
 | `discord.mentionOnlyGuildIds` | Servers where the bot only answers a direct @mention |
 | `localLlm.baseUrl`, `localLlm.model` | Local llama.cpp server used by `/local` |
+| `mcpServers` | Extra tools for every session, see below |
 
 Ids are strings, in quotes. Edits apply without a restart. An invalid edit is logged and the previous config stays in use.
+
+### Extra tools (`mcpServers`)
+
+Each entry is an [MCP](https://modelcontextprotocol.io) server that every session
+can use: a command to run, or a URL. Keep keys in `.env` and refer to them as
+`${NAME}`. A server that refers to an unset variable is skipped, with a warning.
+
+```json
+"mcpServers": {
+  "notion": {
+    "command": "npx",
+    "args": ["-y", "@notionhq/notion-mcp-server"],
+    "env": { "NOTION_TOKEN": "${NOTION_API_KEY}" }
+  },
+  "docs": {
+    "type": "http",
+    "url": "https://example.com/mcp",
+    "headers": { "Authorization": "Bearer ${DOCS_API_KEY}" }
+  }
+}
+```
+
+A change applies to sessions started after it. Lean local-model sessions do not
+get these servers.
 
 ## Environment variables
 
@@ -44,7 +69,5 @@ Ids are strings, in quotes. Edits apply without a restart. An invalid edit is lo
 | `SDK_ANTHROPIC_API_KEY` | No | Opt into API-key auth for sessions (overrides inherited model auth) |
 | `SDK_ANTHROPIC_MODEL` | No | Override the model used by sessions |
 | `SDK_ANTHROPIC_BASE_URL` | No | Alternate Anthropic-compatible endpoint for sessions (e.g. a local gateway) |
-
-The `SDK_*` names above are also read under their pre-rename `PILOT_*` spellings, so an existing `.env` keeps working.
 
 *Either `ANTHROPIC_API_KEY` or `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN` required.

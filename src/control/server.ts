@@ -24,8 +24,6 @@ import { join } from "node:path";
 import type { CronService } from "../cron/service.js";
 import type { CronJobCreate, CronJobPatch } from "../cron/types.js";
 import { getHealth } from "./health.js";
-import { count } from "../metrics/counters.js";
-import { P } from "../metrics/registry.js";
 import { DATA_DIR } from "../shared/paths.js";
 import type { SkillService } from "../skills/service.js";
 
@@ -84,7 +82,6 @@ async function handle(req: IncomingMessage, services: ControlServices): Promise<
     return ok(health, health.status === "ok" ? 200 : 503);
   }
 
-  count(P.controlRequest);
 
   switch (route) {
     case "GET cron":

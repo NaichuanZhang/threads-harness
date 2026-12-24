@@ -2,54 +2,7 @@
 // Shared conversation history tools — bridged into every SDK session
 // ---------------------------------------------------------------------------
 
-import type Anthropic from "@anthropic-ai/sdk";
 import { getRecentMessages, getConversationStats } from "../db/index.js";
-
-// ---------------------------------------------------------------------------
-// Tool definitions
-// ---------------------------------------------------------------------------
-
-export const conversationHistoryTools: Anthropic.Messages.Tool[] = [
-  {
-    name: "get_conversation_history",
-    description:
-      "Get recent conversation messages from the database, spanning across all sessions (including archived ones). " +
-      "Use this to review what conversations happened recently. Returns messages newest-first.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        hours: {
-          type: "number",
-          description: "How many hours back to look (default: 24)",
-        },
-        limit: {
-          type: "number",
-          description: "Max messages to return (default: 100, max: 500)",
-        },
-        role: {
-          type: "string",
-          description: "Filter by role: 'user' or 'assistant' (default: both)",
-        },
-      },
-      required: [],
-    },
-  },
-  {
-    name: "get_conversation_stats",
-    description:
-      "Get statistics about recent conversations: total sessions, messages, unique users, etc.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        hours: {
-          type: "number",
-          description: "How many hours back to look (default: 24)",
-        },
-      },
-      required: [],
-    },
-  },
-];
 
 // ---------------------------------------------------------------------------
 // Tool handler

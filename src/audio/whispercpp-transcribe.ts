@@ -49,8 +49,6 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { randomBytes } from "crypto";
 import { DATA_DIR } from "../shared/paths.js";
-import { count } from "../metrics/counters.js";
-import { P } from "../metrics/registry.js";
 import {
   buildWhisperArgs,
   collapseRepeats,
@@ -366,78 +364,6 @@ async function runWhisperCli(
   return text;
 }
 
-/**
- * Minimal RIFF/WAVE header for 16-bit mono PCM.
- */
-function wavHeader(sampleCount: number, sampleRate: number): Buffer {
-  const dataBytes = sampleCount * 2;
-  const header = Buffer.alloc(44);
-  header.write("RIFF", 0);
-  header.writeUInt32LE(36 + dataBytes, 4);
-  header.write("WAVE", 8);
-  header.write("fmt ", 12);
-  header.writeUInt32LE(16, 16); // fmt chunk size
-  header.writeUInt16LE(1, 20); // PCM
-  header.writeUInt16LE(1, 22); // mono
-  header.writeUInt32LE(sampleRate, 24);
-  header.writeUInt32LE(sampleRate * 2, 28); // byte rate
-  header.writeUInt16LE(2, 32); // block align
-  header.writeUInt16LE(16, 34); // bits per sample
-  header.write("data", 36);
-  header.writeUInt32LE(dataBytes, 40);
-  return header;
-}
-
-/**
- * Transcribe raw 16kHz mono PCM16 samples via whisper.cpp.
- *
- * Raw-PCM entry point (kept for a future realtime voice pipeline), which
- * produce exactly the format whisper.cpp wants — so unlike the URL path there
- * is no download and no ffmpeg conversion, just a WAV header and the binary.
- *
- * Returns the transcript, or null when the backend is unavailable or the audio
- * held no usable speech.
- *
- * @param pcm16kMono - Int16Array of 16kHz mono samples
- * @param sampleRate - sample rate of the input (default 16000)
- */
-export async function transcribePcm16kWhisperCpp(
-  pcm16kMono: Int16Array,
-  sampleRate = 16_000,
-): Promise<string | null> {
-  const ready = await ensureWhisperCppReady();
-  if (!ready) {
-    console.log(
-      `[whispercpp] backend unavailable — skipping. Reason: ${setupFailureReason || "unknown"}`,
-    );
-    return null;
-  }
-
-  const wavPath = join(
-    tmpdir(),
-    `discordclaw-utterance-${randomBytes(8).toString("hex")}.16k.wav`,
-  );
-  const durationSec = pcm16kMono.length / sampleRate;
-
-  try {
-    writeFileSync(
-      wavPath,
-      Buffer.concat([
-        wavHeader(pcm16kMono.length, sampleRate),
-        Buffer.from(pcm16kMono.buffer, pcm16kMono.byteOffset, pcm16kMono.byteLength),
-      ]),
-    );
-
-    return await runWhisperCli(wavPath, `${durationSec.toFixed(1)}s utterance`);
-  } finally {
-    try {
-      if (existsSync(wavPath)) unlinkSync(wavPath);
-    } catch {
-      // ignore cleanup errors
-    }
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Transcribe
 // ---------------------------------------------------------------------------
@@ -454,7 +380,6 @@ export async function transcribeAudioWhisperCpp(
   url: string,
   filename?: string,
 ): Promise<string | null> {
-  count(P.audioTranscribeWhisperCpp);
   const ready = await ensureWhisperCppReady();
   if (!ready) {
     console.log(

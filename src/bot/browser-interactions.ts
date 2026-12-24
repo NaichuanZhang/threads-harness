@@ -17,8 +17,6 @@ import type { ButtonInteraction, ModalSubmitInteraction } from "discord.js";
 import { parseBrowserCustomId, renderHandBackModal } from "../browser/board.js";
 import { closeBrowser, getBrowser } from "../browser/manager.js";
 import { mintViewerToken, VIEWER_TOKEN_TTL_MS } from "../browser/tokens.js";
-import { count } from "../metrics/counters.js";
-import { P } from "../metrics/registry.js";
 
 export { isBrowserCustomId } from "../browser/board.js";
 
@@ -88,7 +86,6 @@ async function route(interaction: BrowserInteraction): Promise<void> {
     await replyEphemeral(interaction, NOT_TRACKED);
     return;
   }
-  count(P.browserBoardControl);
   const userId = interaction.user.id;
 
   switch (parsed.action) {
@@ -156,7 +153,6 @@ async function route(interaction: BrowserInteraction): Promise<void> {
       return;
     }
     case "stop":
-      count(P.browserClose);
       await closeBrowser(session.id, `closed from Discord by ${interaction.user.username}`);
       await replyEphemeral(interaction, "⏹️ Browser closed.");
       return;
