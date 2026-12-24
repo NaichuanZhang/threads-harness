@@ -2,7 +2,7 @@
 // Shared path constants — single source of truth for all directory paths
 // ---------------------------------------------------------------------------
 
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -10,11 +10,13 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 /** Absolute path to the project root directory. */
 export const PROJECT_ROOT = join(__dirname, "..", "..");
 
-/** Absolute path to the data/ directory. */
-export const DATA_DIR = join(PROJECT_ROOT, "data");
+/** All runtime state. DISCORDCLAW_DATA_DIR moves it, e.g. to a mounted volume. */
+export const DATA_DIR = process.env.DISCORDCLAW_DATA_DIR
+  ? resolve(PROJECT_ROOT, process.env.DISCORDCLAW_DATA_DIR)
+  : join(PROJECT_ROOT, "data");
 
 /** Absolute path to the data/skills/ directory. */
-export const SKILLS_DIR = join(PROJECT_ROOT, "data", "skills");
+export const SKILLS_DIR = join(DATA_DIR, "skills");
 
 /**
  * @deprecated Use getWorktreeDir(evolutionId) instead.

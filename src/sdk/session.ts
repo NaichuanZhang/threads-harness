@@ -106,6 +106,9 @@ export const SDK_DIR = path.join(DATA_DIR, "sdk");
 /** Sandboxed working directory handed to SDK sessions. */
 export const SDK_WORKSPACE_DIR = path.join(SDK_DIR, "workspace");
 
+/** The bot's own developer docs, which sessions read only when they need them. */
+const REPO_AGENT_DOCS = ["CLAUDE.md", "AGENTS.md"].map((name) => path.join(PROJECT_ROOT, name));
+
 // Per-session folders live in their own module (pure path helpers, no db
 // import); re-exported here so existing callers keep one import site.
 export { SDK_SESSIONS_DIR, ensureSdkSessionDir, sdkSessionDir };
@@ -969,6 +972,10 @@ export class SdkSession {
       // reads them. 'user' is still omitted, so the operator's own ~/.claude
       // settings stay un-inherited.
       settingSources: ["project"],
+      // Session folders sit inside the bot's checkout, so the CLI would also walk
+      // up to these. They are notes for people changing the bot, and at ~80 KB
+      // they cost every conversation far more than they tell it.
+      settings: { claudeMdExcludes: REPO_AGENT_DOCS },
       mcpServers: {
         discordclaw: createBridgeMcpServer({
           channelId: this.channelId,
@@ -1012,8 +1019,9 @@ export class SdkSession {
           "",
           `Above you sit the shared workspace root (${SDK_WORKSPACE_DIR}, with every`,
           `other session's folder under ${SDK_SESSIONS_DIR}) and the bot's own source`,
-          `checkout (${PROJECT_ROOT}). Tool calls are not gated, so treat anything`,
-          "outside your own folder with care, and don't write into another session's.",
+          `checkout (${PROJECT_ROOT}; read its CLAUDE.md before you work on it). Tool`,
+          "calls are not gated, so treat anything outside your own folder with care,",
+          "and don't write into another session's.",
           "Use the mcp__discordclaw__ tools for Discord actions (send_message,",
           "send_file, ask_user) and memory.",
           "",

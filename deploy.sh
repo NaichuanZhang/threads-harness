@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ---------------------------------------------------------------------------
-# Thread Harness deployment pipeline — pull, deps, migrate, build
+# Thread Harness deployment pipeline — pull, deps, build
 # Called by start.sh (initial deploy) and daemon (redeploys).
 # No process management — just deployment steps.
 # ---------------------------------------------------------------------------
@@ -17,7 +17,6 @@ if [ -f .env ]; then
   set +a
 fi
 
-PREVIOUS_HEAD=$(git rev-parse HEAD)
 DISCORD_WEBHOOK_URL="${DISCORD_WEBHOOK_URL:-}"
 
 # ---------------------------------------------------------------------------
@@ -42,10 +41,13 @@ if ! git pull origin main; then
 fi
 
 # ---------------------------------------------------------------------------
-# 2. Install deps if lockfile changed
+# 2. Install deps if they are missing or older than the lockfile
+#
+# Compares files, not commits: after a manual `git merge` the pull above is a
+# no-op, and a failed install must be retried on the next run.
 # ---------------------------------------------------------------------------
-if git diff --name-only "$PREVIOUS_HEAD" HEAD 2>/dev/null | grep -q "package-lock.json"; then
-  echo "[deploy] package-lock.json changed, running npm ci..."
+if [ package-lock.json -nt node_modules/.package-lock.json ]; then
+  echo "[deploy] Dependencies are missing or out of date, running npm ci..."
   # --include=dev: the systemd unit sets NODE_ENV=production, which makes a
   # plain `npm ci` drop devDependencies — and tsc/vite (needed by step 4) are
   # devDependencies. Without them the build fails
@@ -54,45 +56,19 @@ if git diff --name-only "$PREVIOUS_HEAD" HEAD 2>/dev/null | grep -q "package-loc
 fi
 
 # ---------------------------------------------------------------------------
-# 3. Run migrations (idempotent — each tracks its own completion)
+# 3. Seed cron jobs if not present
 # ---------------------------------------------------------------------------
-MIGRATION_DIR="$SCRIPT_DIR/migrations"
-MARKER_DIR="$SCRIPT_DIR/data/.migrations"
-mkdir -p "$MARKER_DIR"
-
-if [ -d "$MIGRATION_DIR" ]; then
-  for f in "$MIGRATION_DIR"/*.sh; do
-    [ -f "$f" ] || continue
-    MIGRATION_NAME=$(basename "$f" .sh)
-    MARKER="$MARKER_DIR/$MIGRATION_NAME.done"
-
-    if [ ! -f "$MARKER" ]; then
-      echo "[deploy] Running migration: $MIGRATION_NAME..."
-      if bash "$f"; then
-        date -Iseconds > "$MARKER"
-        echo "[deploy] Migration $MIGRATION_NAME completed"
-      else
-        notify "❌ thread-harness: migration $MIGRATION_NAME failed. Bot NOT started."
-        echo "[deploy] ERROR: migration $MIGRATION_NAME failed"
-        exit 1
-      fi
-    fi
-  done
-fi
-
-# ---------------------------------------------------------------------------
-# 3.5. Seed cron jobs if not present
-# ---------------------------------------------------------------------------
-mkdir -p "$SCRIPT_DIR/data/cron"
-if [ ! -f "$SCRIPT_DIR/data/cron/jobs.json" ]; then
-  if [ -f "$SCRIPT_DIR/data/cron/jobs.seed.json" ]; then
+CRON_DIR="${DISCORDCLAW_DATA_DIR:-data}/cron"
+mkdir -p "$CRON_DIR"
+if [ ! -f "$CRON_DIR/jobs.json" ]; then
+  if [ -f "$CRON_DIR/jobs.seed.json" ]; then
     echo "[deploy] Seeding cron jobs from jobs.seed.json..."
-    cp "$SCRIPT_DIR/data/cron/jobs.seed.json" "$SCRIPT_DIR/data/cron/jobs.json"
+    cp "$CRON_DIR/jobs.seed.json" "$CRON_DIR/jobs.json"
   fi
 fi
 
 # ---------------------------------------------------------------------------
-# 3.6. Warn if the installed systemd unit has drifted from the repo copy
+# 3.5. Warn if the installed systemd unit has drifted from the repo copy
 #
 # The unit is only read at boot, so drift stays invisible until a reboot needs
 # it. This is a warning, not a failure: deploy.sh runs unprivileged and cannot

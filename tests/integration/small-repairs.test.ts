@@ -139,6 +139,13 @@ it("the dashboard editor gets a long note whole, so Save keeps it whole", async 
   } finally { server.close(); rmSync(file, { force: true }); }
 });
 
+it("a conversation does not load the bot's own developer docs", async () => {
+  await thread("t-docs").say("hello");
+  const { claudeMdExcludes } = last().options.settings as { claudeMdExcludes: string[] };
+  const root = path.resolve(import.meta.dirname, "../..");
+  expect(claudeMdExcludes).toEqual([path.join(root, "CLAUDE.md"), path.join(root, "AGENTS.md")]);
+});
+
 it.each([
   ["an interrupt", "ask-then-listen", () => sdk.interruptSdkSession("t-question")],
   ["a crash", "ask-then-crash", () => crash()],

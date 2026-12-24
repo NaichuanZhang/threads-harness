@@ -29,14 +29,15 @@ channel. An invalid edit is logged and the previous config stays in use.
 | `ANTHROPIC_API_KEY` | Yes* | Anthropic API key |
 | `ANTHROPIC_BASE_URL` | No | Proxy URL (overrides default API endpoint) |
 | `ANTHROPIC_AUTH_TOKEN` | No | Auth token for proxy (used instead of API key) |
-| `ANTHROPIC_MODEL` | No | Fallback model name (default: `anthropic.claude-opus-5-5`). A `/model` selection is stored in the DB and takes precedence. |
+| `ANTHROPIC_MODEL` | No | Fallback model name (default: `claude-opus-5-5`, or `anthropic.claude-opus-5-5` behind a proxy). A `/model` selection is stored in the DB and takes precedence. |
 | `GATEWAY_PORT` | No | Dashboard port (default: `3000`) |
 | `GATEWAY_TOKEN` | No | Token for dashboard/API access from another machine. Unset = only this machine can use it. Make it long and random: `openssl rand -hex 32` |
 | `EVOLUTION_AUTO_MERGE` | No | `true` = self-evolution PRs merge and deploy on their own once checks pass. Default `false`: they wait for you |
 | `GATEWAY_PUBLIC_URL` | No | Public URL for the gateway (used for browser live-view links) |
 | `SESSION_TTL_HOURS` | No | Session expiry (default: `24`) |
-| `DISCORD_WEBHOOK_URL` | No | Webhook for `start.sh` notifications (deploy, rollback alerts) |
-| `DISCORDCLAW_CONFIG` | No | Path to the deployment config (default: `data/config.json`) |
+| `DISCORD_WEBHOOK_URL` | No | Webhook for `start.sh` notifications (deploys, crashes) |
+| `DISCORDCLAW_DATA_DIR` | No | Where all runtime state lives (default: `data/` in the checkout) |
+| `DISCORDCLAW_CONFIG` | No | Path to the deployment config (default: `config.json` in the data directory) |
 | `OPERATOR_USER_ID`, `ALLOWED_USER_IDS`, `MENTION_ONLY_GUILD_IDS`, `DEPLOY_CHANNEL_ID`, `REFLECTION_CHANNEL_ID` | No | Override the matching fields in `data/config.json` |
 | `REFLECTION_INTERVAL_HOURS` | No | How often the reflection daemon runs (default: `6`) |
 | `REFLECTION_LOOKBACK_HOURS` | No | Signal lookback window (default: `24`) |

@@ -58,7 +58,7 @@ if [ -n "$PIDS" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 1. Deploy (git pull, deps, migrations, build)
+# 1. Deploy (git pull, deps, build)
 # ---------------------------------------------------------------------------
 echo "[start] Running deployment pipeline..."
 if ! bash "$SCRIPT_DIR/deploy.sh"; then

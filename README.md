@@ -57,8 +57,8 @@ Forking matters because self-evolution opens PRs against the repo you cloned.
 ### 2. Create a Discord bot
 
 1. Open the [Discord developer portal](https://discord.com/developers/applications) and create an application.
-2. **Bot** tab: copy the token, and enable **Message Content Intent** and **Server Members Intent**.
-3. **OAuth2 → URL Generator**: pick the scopes `bot` and `applications.commands`, and the permissions Send Messages, Send Messages in Threads, Create Public Threads, Manage Threads, Read Message History, Add Reactions and Attach Files.
+2. **Bot** tab: copy the token, and enable **Message Content Intent**.
+3. **OAuth2 → URL Generator**: pick the scopes `bot` and `applications.commands`, and the permissions View Channels, Send Messages, Embed Links, Send Messages in Threads, Create Public Threads, Manage Threads, Read Message History, Add Reactions and Attach Files.
 4. Open the generated URL and add the bot to your server.
 
 ### 3. Configure it
@@ -115,7 +115,7 @@ operator id), and check that Message Content Intent is on.
 ./start.sh
 ```
 
-This pulls the latest code, runs migrations, builds, and starts a watchdog that
+This pulls the latest code, installs dependencies if needed, builds, and starts a watchdog that
 restarts the bot if it crashes or stops responding. To start it at boot with
 systemd, run this from the repo as the user the bot should run as:
 

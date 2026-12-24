@@ -3,6 +3,7 @@ import { readFile, readdir, mkdir } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { DATA_DIR } from "../shared/paths.js";
 import { getDb } from "../db/index.js";
+import { chunkText } from "./chunk.js";
 import { count as countInvocation } from "../metrics/counters.js";
 import { P } from "../metrics/registry.js";
 
@@ -59,61 +60,6 @@ async function discoverMemoryFiles(): Promise<string[]> {
 }
 
 // ---------------------------------------------------------------------------
-// Chunking
-// ---------------------------------------------------------------------------
-
-const CHUNK_SIZE = 1600; // ~400 tokens
-const OVERLAP = 320;     // ~80 tokens
-
-interface Chunk {
-  text: string;
-  startLine: number;
-  endLine: number;
-}
-
-function chunkFile(content: string): Chunk[] {
-  const chunks: Chunk[] = [];
-
-  let pos = 0;        // current char offset into `content`
-  let lineIdx = 0;    // current line index
-
-  while (pos < content.length) {
-    const end = Math.min(pos + CHUNK_SIZE, content.length);
-    let sliceEnd = end;
-
-    // Try to break on a paragraph boundary (double newline) near the end
-    if (end < content.length) {
-      const paraBreak = content.lastIndexOf("\n\n", end);
-      if (paraBreak > pos + CHUNK_SIZE / 2) {
-        sliceEnd = paraBreak + 2; // include the double newline
-      }
-    }
-
-    const chunkText = content.slice(pos, sliceEnd);
-
-    // Compute start/end line numbers (1-based)
-    const startLine = lineIdx + 1;
-    const linesInChunk = chunkText.split("\n").length;
-    const endLine = startLine + linesInChunk - 1;
-
-    chunks.push({ text: chunkText, startLine, endLine });
-
-    // Advance with overlap
-    const advance = sliceEnd - pos - OVERLAP;
-    const step = Math.max(advance, 1);
-
-    // Count lines we're advancing past
-    const advancedText = content.slice(pos, pos + step);
-    const advancedLines = advancedText.split("\n").length - 1;
-    lineIdx += advancedLines;
-
-    pos += step;
-  }
-
-  return chunks;
-}
-
-// ---------------------------------------------------------------------------
 // Indexing
 // ---------------------------------------------------------------------------
 
@@ -124,7 +70,7 @@ function indexFile(absPath: string, content: string): void {
   // Remove old chunks for this file
   db.prepare("DELETE FROM memory_fts WHERE path = ?").run(relPath);
 
-  const chunks = chunkFile(content);
+  const chunks = chunkText(content);
   const insert = db.prepare(
     "INSERT INTO memory_fts (path, chunk_text, start_line, end_line) VALUES (?, ?, ?, ?)"
   );
@@ -156,15 +102,15 @@ async function indexAllFiles(): Promise<void> {
     mtimeCache.set(absPath, mtime);
   }
 
-  // Clean up entries for files that no longer exist
+  // Drop rows for files that are gone, including ones deleted while the bot was
+  // down (those were never in mtimeCache, so the table is the list to check).
   const currentPaths = new Set(files.map((f) => relative(DATA_DIR, f)));
-  for (const [absPath] of mtimeCache) {
-    const relPath = relative(DATA_DIR, absPath);
-    if (!currentPaths.has(relPath)) {
-      getDb().prepare("DELETE FROM memory_fts WHERE path = ?").run(relPath);
-      mtimeCache.delete(absPath);
-      console.log(`[memory] Removed index for deleted file: ${relPath}`);
-    }
+  const indexed = getDb().prepare("SELECT DISTINCT path FROM memory_fts").all() as { path: string }[];
+  for (const { path: relPath } of indexed) {
+    if (currentPaths.has(relPath)) continue;
+    getDb().prepare("DELETE FROM memory_fts WHERE path = ?").run(relPath);
+    mtimeCache.delete(resolve(DATA_DIR, relPath));
+    console.log(`[memory] Removed index for deleted file: ${relPath}`);
   }
 }
 

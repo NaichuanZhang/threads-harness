@@ -49,10 +49,6 @@ const MAX_RAPID_CRASHES = 5; // Enter cooldown after this many
 const COOLDOWN_MS = 5 * 60_000; // 5 min cooldown
 const STABLE_RESET_MS = 5 * 60_000; // Reset crash counter after 5 min stable
 
-const PID_FILE = resolve(ROOT, "data/daemon.pid");
-/** Where the bot answers health probes. Same path as src/control/server.ts. */
-const CONTROL_SOCKET = resolve(ROOT, "data/control.sock");
-
 // ---------------------------------------------------------------------------
 // Environment
 // ---------------------------------------------------------------------------
@@ -82,6 +78,12 @@ function loadEnv(): void {
 }
 
 loadEnv();
+
+/** Same rule as src/shared/paths.ts, which this process must not import. */
+const DATA_DIR = resolve(ROOT, process.env.DISCORDCLAW_DATA_DIR || "data");
+const PID_FILE = resolve(DATA_DIR, "daemon.pid");
+/** Where the bot answers health probes. Same path as src/control/server.ts. */
+const CONTROL_SOCKET = resolve(DATA_DIR, "control.sock");
 
 const WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL || "";
 
