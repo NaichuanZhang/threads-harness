@@ -108,6 +108,18 @@ describe("gateway access", () => {
     expect(isGatewayRequestAllowed({ ...base, headers: { authorization: "Bearer secret" } })).toBe(true);
   });
 
+  it("does not trust a web page that calls localhost from this machine", () => {
+    const local = { remoteAddress: "127.0.0.1", expectedToken: "secret" };
+    const allowed = (headers: Record<string, string>) => isGatewayRequestAllowed({ ...local, headers });
+    expect(allowed({ host: "localhost:3000" })).toBe(true);
+    expect(allowed({ host: "127.0.0.1:3000", origin: "http://localhost:5173" })).toBe(true);
+    expect(allowed({ host: "[::1]:3000", origin: "http://[::1]:3000" })).toBe(true);
+    expect(allowed({ host: "localhost:3000", origin: "https://example.com" })).toBe(false);
+    expect(allowed({ host: "localhost:3000", origin: "null" })).toBe(false);
+    expect(allowed({ host: "rebound.example.com:3000" })).toBe(false);
+    expect(allowed({ host: "rebound.example.com", authorization: "Bearer secret" })).toBe(true);
+  });
+
   it("with no GATEWAY_TOKEN set, remote callers are always refused", () => {
     expect(isGatewayRequestAllowed({ remoteAddress: "100.64.1.2", headers: { authorization: "Bearer " }, expectedToken: "" })).toBe(false);
     expect(isGatewayRequestAllowed({ remoteAddress: "127.0.0.1", headers: {}, expectedToken: "" })).toBe(true);

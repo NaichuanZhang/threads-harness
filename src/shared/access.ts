@@ -62,18 +62,33 @@ const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 /** Headers a reverse proxy adds; their presence means the socket peer is not the real client. */
 const PROXY_HEADERS = ["x-forwarded-for", "forwarded", "cf-connecting-ip", "x-real-ip"];
 
+const LOCAL_NAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+function isLocalUrl(url: string): boolean {
+  try {
+    return LOCAL_NAMES.has(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
 /**
- * True when a request comes straight from this machine. Local skills, the
- * daemon health probe and long-job reach the API this way. A request relayed
- * by a local reverse proxy/tunnel looks loopback at the socket, so any proxy
- * header disqualifies it.
+ * True when a request comes straight from this machine, on purpose. Local
+ * scripts and the dashboard in a local browser reach the API this way. A
+ * request relayed by a local reverse proxy/tunnel looks loopback at the socket,
+ * so any proxy header disqualifies it. So does a foreign `Origin` or `Host`:
+ * any web page open on this machine can send requests to localhost, directly
+ * or through a DNS name that resolves to it.
  */
 export function isLocalRequest(
   remoteAddress: string | undefined,
   headers: Record<string, string | string[] | undefined>,
 ): boolean {
   if (!remoteAddress || !LOOPBACK.has(remoteAddress)) return false;
-  return !PROXY_HEADERS.some((h) => headers[h] !== undefined);
+  if (PROXY_HEADERS.some((h) => headers[h] !== undefined)) return false;
+  const { host, origin } = headers;
+  if (host !== undefined && !isLocalUrl(`http://${host}`)) return false;
+  return origin === undefined || isLocalUrl(String(origin));
 }
 
 /** Constant-time token comparison. An empty expected token never matches. */

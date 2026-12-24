@@ -31,6 +31,7 @@ channel. An invalid edit is logged and the previous config stays in use.
 | `ANTHROPIC_AUTH_TOKEN` | No | Auth token for proxy (used instead of API key) |
 | `ANTHROPIC_MODEL` | No | Fallback model name (default: `claude-opus-5-5`, or `anthropic.claude-opus-5-5` behind a proxy). A `/model` selection is stored in the DB and takes precedence. |
 | `GATEWAY_PORT` | No | Dashboard port (default: `3000`) |
+| `GATEWAY_HOST` | No | Address the dashboard and browser live view listen on (default: `127.0.0.1`, this machine only) |
 | `GATEWAY_TOKEN` | No | Token for dashboard/API access from another machine. Unset = only this machine can use it. Make it long and random: `openssl rand -hex 32` |
 | `EVOLUTION_AUTO_MERGE` | No | `true` = self-evolution PRs merge and deploy on their own once checks pass. Default `false`: they wait for you |
 | `GATEWAY_PUBLIC_URL` | No | Public URL for the gateway (used for browser live-view links) |

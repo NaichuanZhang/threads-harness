@@ -300,6 +300,7 @@ async function main(): Promise<void> {
   const token = process.env.GATEWAY_TOKEN || "";
   const gateway = startGateway({
     port,
+    host: process.env.GATEWAY_HOST || undefined,
     token,
     cronService,
     skillService,
