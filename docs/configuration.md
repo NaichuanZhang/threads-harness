@@ -14,10 +14,62 @@ Two files, both gitignored:
 | `discord.operatorUserId` | You. Always allowed; also receives cron DM fallbacks, and is the only one who can have the bot search every server and DM (`scope: "all"`, from their own DM). **The bot answers nobody until this or `allowedUserIds` is set** |
 | `discord.allowedUserIds` | Other people who may use the bot. Each one gets full shell access: see [SECURITY.md](../SECURITY.md) |
 | `discord.mentionOnlyGuildIds` | Servers where the bot only answers a direct @mention |
+| `discord.guestThreads` | Threads where people who are *not* on the allowlist get a limited assistant, see below. Empty = off |
 | `localLlm.baseUrl`, `localLlm.model` | Local llama.cpp server used by `/local` |
 | `mcpServers` | Extra tools for every session, see below |
 
 Ids are strings, in quotes. Edits apply without a restart. An invalid edit is logged and the previous config stays in use.
+
+### Guest threads (`discord.guestThreads`)
+
+Lets someone you would not give a shell to @mention the bot in one thread: to
+report a bug, ask about your project, or hand in a request. They get a small
+assistant that sees the last 20 messages of that thread, follows a prompt you
+write, and can use only the tools you list. It has no shell, files, web, memory
+or access to other conversations. Slash commands and other channels stay closed.
+
+```json
+"guestThreads": [
+  {
+    "threadId": "111111111111111111",
+    "userIds": ["100000000000000002"],
+    "promptFile": "guests/feedback.md",
+    "dailyLimit": 30,
+    "tools": [
+      {
+        "name": "save_feedback",
+        "description": "Save one piece of feedback once it is clear.",
+        "command": ["/home/bot/scripts/save-feedback"],
+        "input": {
+          "kind": { "type": "string", "enum": ["bug", "idea"] },
+          "summary": { "type": "string", "maxLength": 300 }
+        }
+      }
+    ]
+  }
+]
+```
+
+| Field | Description |
+|---|---|
+| `threadId` | The one thread or channel this applies to |
+| `userIds` | Who may use it there, besides people already on the allowlist |
+| `promptFile` | Your instructions, a path relative to `data/`. Read for every message; without it the bot does not answer |
+| `model` | Default: the bot's normal model |
+| `dailyLimit` | Messages answered per day in that thread (default: `30`) |
+| `notices` | Fixed replies in your guests' language: `limit`, `error`, `noAnswer` (default: English) |
+| `tools` | Programs the assistant may run (default: none) |
+
+- **A tool is a program with fixed arguments.** The model's values are checked
+  against `input` (`string` with `enum`/`maxLength`, or `integer` with
+  `min`/`max`; add `"optional": true`) and arrive as one JSON object on stdin.
+  Stdout goes back to the model; a non-zero exit is reported as an error. It has
+  30 seconds, and gets `GUEST_THREAD_ID`, `GUEST_USER_ID` and `GUEST_MESSAGE_ID`
+  but none of the bot's other environment variables.
+- **Everyone is a guest in that thread, you included.** Guests can read what is
+  said there, so your own @mention gets the limited assistant too.
+- It calls the Anthropic API directly, with `ANTHROPIC_API_KEY` or
+  `ANTHROPIC_AUTH_TOKEN` from `.env`.
 
 ### Extra tools (`mcpServers`)
 

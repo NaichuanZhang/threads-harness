@@ -2,7 +2,8 @@ import { Client, GatewayIntentBits, Partials } from "discord.js";
 import { setDiscordClient } from "../agent/tools.js";
 import { handleMessage, setMessageClient } from "./messages.js";
 import { handleInteraction, slashCommands } from "./commands.js";
-import { isUserAllowed } from "../shared/access.js";
+import { guestThreadFor, isUserAllowed } from "../shared/access.js";
+import { handleGuestMessage } from "../guest/handler.js";
 
 // ---------------------------------------------------------------------------
 // DM deduplication — raw fallback may fire alongside messageCreate
@@ -75,6 +76,14 @@ export async function startBot(client: Client): Promise<void> {
         console.error("[bot] Failed to fetch partial channel:", err);
         return;
       }
+    }
+
+    // Guest threads come first and never fall through: nobody, not even the
+    // operator, gets a normal session in a thread that guests can read.
+    const guestThread = guestThreadFor(message.channelId);
+    if (guestThread) {
+      await handleGuestMessage(message, guestThread);
+      return;
     }
 
     // Access control: only allowlisted users may drive the bot. Dropped
