@@ -30,7 +30,13 @@ import {
   interruptSdkSession,
   activeSdkSessionCount,
   activeSdkSessions,
+  forkSettings,
+  forkTranscript,
   interruptSdkSessionsUnder,
+  isSdkSessionBusy,
+  loadSdkSessionId,
+  seedForkNotes,
+  type ForkOrigin,
   resetSdkSessionScope,
   stopAllSdkSessions,
   sdkSessionChannelIdsUnder,
@@ -236,6 +242,19 @@ export const slashCommands: ApplicationCommandData[] = [
         description: "Optional attachment for the first message",
         type: ApplicationCommandOptionType.Attachment,
         required: false,
+      },
+    ],
+  },
+  {
+    name: "fork",
+    description: "Copy this thread's conversation into a new thread and carry on there",
+    options: [
+      {
+        name: "prompt",
+        description: "First message in the new thread (optional)",
+        type: ApplicationCommandOptionType.String,
+        required: false,
+        max_length: 4000,
       },
     ],
   },
@@ -596,6 +615,9 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
         break;
       case "thread":
         await handleThread(interaction);
+        break;
+      case "fork":
+        await handleFork(interaction);
         break;
       case "progress":
         await handleProgress(interaction);
@@ -2060,6 +2082,113 @@ async function handleThread(
     console.error("[bot] /thread failed:", err);
     await interaction
       .editReply(`Couldn't start the thread: ${err instanceof Error ? err.message : String(err)}`)
+      .catch(() => {});
+  }
+}
+
+// ---------------------------------------------------------------------------
+// /fork
+// ---------------------------------------------------------------------------
+
+/**
+ * Open a sibling thread that starts with a copy of this thread's conversation.
+ * The original session is only read, so it can be idle or in the middle of a turn.
+ */
+async function handleFork(
+  interaction: import("discord.js").ChatInputCommandInteraction,
+): Promise<void> {
+  const prompt = interaction.options.getString("prompt")?.trim() ?? "";
+  const source = interaction.channel;
+  const parent = source?.isThread() ? source.parent : null;
+
+  if (!interaction.inGuild() || !source?.isThread() || parent?.type !== ChannelType.GuildText) {
+    await interaction.reply({ content: "Use `/fork` inside a thread of a server text channel.", ephemeral: true });
+    return;
+  }
+  const sourceSessionId = loadSdkSessionId(source.id);
+  if (!sourceSessionId) {
+    await interaction.reply({ content: "There is no conversation here to fork yet.", ephemeral: true });
+    return;
+  }
+
+  await interaction.deferReply({ ephemeral: true });
+  const user = interaction.user;
+  const displayName = interaction.member && "displayName" in interaction.member
+    ? (interaction.member.displayName as string)
+    : user.displayName ?? user.username;
+
+  try {
+    const origin: ForkOrigin = {
+      channelId: source.id,
+      parentId: parent.id,
+      midTurn: isSdkSessionBusy(source.id),
+    };
+    // First, so that a conversation that cannot be copied leaves no empty thread.
+    const sdkSessionId = await forkTranscript(sourceSessionId, origin);
+
+    // No starter message in the parent: a fork of a private thread is private
+    // too, and its prompt must not show up in the channel.
+    const thread = await parent.threads.create({
+      name: generateThreadName(prompt || `Fork of ${source.name}`, displayName),
+      autoArchiveDuration: 1440,
+      type: source.type === ChannelType.PrivateThread ? ChannelType.PrivateThread : ChannelType.PublicThread,
+    });
+    registerBotThread(thread.id);
+    const sourceConfig = getChannelConfig(source.id);
+    setChannelConfig(thread.id, {
+      guildId: interaction.guildId,
+      // So a /clear in the channel reaches it before its first turn.
+      parentId: parent.id,
+      systemPrompt: sourceConfig?.systemPrompt,
+      settings: forkSettings(sourceConfig?.settings, sdkSessionId, origin),
+    });
+    seedForkNotes(origin, { channelId: thread.id, parentId: parent.id, name: thread.name });
+    await thread.members.add(user.id).catch((err) => {
+      console.error(`[bot] /fork could not add ${user.id} to ${thread.id}:`, err);
+    });
+
+    const shown = prompt.length > 1700 ? `${prompt.slice(0, 1700)}…` : prompt;
+    const opener = await thread.send({
+      content:
+        `🍴 Forked from <#${source.id}> with its conversation so far. The two are separate from here.` +
+        (prompt ? `\n**${displayName}**: ${shown}` : ""),
+      allowedMentions: { parse: [] },
+    });
+
+    if (prompt) {
+      markThreadForTitle({
+        threadId: thread.id,
+        parentId: parent.id,
+        guildId: interaction.guildId,
+        name: thread.name,
+        ask: prompt,
+      });
+      await dispatchToSdkSession({
+        target: thread as unknown as SdkChannelTarget,
+        replyTarget: thread,
+        text: prompt,
+        userId: user.id,
+        userName: displayName,
+        userTag: user.username,
+        sessionThreadId: thread.id,
+        channelId: parent.id,
+        guildId: interaction.guildId,
+        isDM: false,
+        channelName: parent.name,
+        discordMessageId: opener.id,
+        attachmentNames: [],
+      });
+    }
+
+    await interaction.editReply(
+      `Forked into <#${thread.id}>.` +
+        (origin.midTurn ? " I was still working here, so the copy stops partway through this turn." : ""),
+    );
+    console.log(`[bot] /fork ${source.id} -> ${thread.id} by ${user.tag}`);
+  } catch (err) {
+    console.error("[bot] /fork failed:", err);
+    await interaction
+      .editReply(`Couldn't fork this thread: ${err instanceof Error ? err.message : String(err)}`)
       .catch(() => {});
   }
 }
