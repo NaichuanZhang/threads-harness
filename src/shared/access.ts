@@ -11,7 +11,7 @@
 // ---------------------------------------------------------------------------
 
 import { timingSafeEqual } from "node:crypto";
-import { getAppConfig, type AppConfig } from "./config.js";
+import { getAppConfig, type AppConfig, type GuestThread } from "./config.js";
 
 /**
  * Is this Discord user allowed to trigger the bot? The operator always is, so a
@@ -25,6 +25,33 @@ export function isUserAllowed(
   if (!userId) return false;
   const { operatorUserId, allowedUserIds } = config.discord;
   return userId === operatorUserId || allowedUserIds.includes(userId);
+}
+
+// ---------------------------------------------------------------------------
+// Guest threads
+// ---------------------------------------------------------------------------
+
+/**
+ * The guest-thread entry for this exact channel id, if there is one. A thread
+ * listed here never reaches a normal session, whoever writes in it: guests can
+ * read everything said there, so the bot must not have anything to leak.
+ */
+export function guestThreadFor(
+  channelId: string | null | undefined,
+  config: AppConfig = getAppConfig(),
+): GuestThread | undefined {
+  if (!channelId) return undefined;
+  return config.discord.guestThreads.find((t) => t.threadId === channelId);
+}
+
+/** May this user talk to the limited assistant in that thread? */
+export function isGuestAllowed(
+  thread: GuestThread,
+  userId: string | null | undefined,
+  config: AppConfig = getAppConfig(),
+): boolean {
+  if (!userId) return false;
+  return thread.userIds.includes(userId) || isUserAllowed(userId, config);
 }
 
 // ---------------------------------------------------------------------------

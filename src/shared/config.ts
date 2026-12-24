@@ -24,6 +24,59 @@ type Env = Record<string, string | undefined>;
 const snowflake = z.string().regex(/^\d{15,22}$/, "must be a Discord id (15-22 digits, as a string)");
 const optionalSnowflake = z.union([snowflake, z.literal("")]).default("");
 
+/** One input of a guest tool. Deliberately small: enough to validate what the model sends. */
+const guestToolInput = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("string"),
+    description: z.string().default(""),
+    enum: z.array(z.string().min(1)).min(1).optional(),
+    maxLength: z.number().int().positive().max(4000).default(500),
+    optional: z.boolean().default(false),
+  }),
+  z.strictObject({
+    type: z.literal("integer"),
+    description: z.string().default(""),
+    min: z.number().int().default(0),
+    max: z.number().int().default(1_000_000),
+    optional: z.boolean().default(false),
+  }),
+]);
+
+const guestTool = z.strictObject({
+  name: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/, "lowercase letters, digits and _"),
+  description: z.string().min(1),
+  /** Program and fixed arguments. Never a shell line; the model's input arrives as JSON on stdin. */
+  command: z.array(z.string().min(1)).min(1),
+  input: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/), guestToolInput).default({}),
+});
+
+const guestThread = z.strictObject({
+  /** The one thread (or channel) this applies to. */
+  threadId: snowflake,
+  /** People who may talk to the bot there, and nowhere else. */
+  userIds: z.array(snowflake).default([]),
+  /** Instructions for the model. A path relative to data/. */
+  promptFile: z.string().min(1),
+  /** Empty = the bot's normal model. */
+  model: z.string().default(""),
+  dailyLimit: z.number().int().positive().default(30),
+  /** Fixed replies, so they can be in the guests' language. */
+  notices: z
+    .strictObject({
+      limit: z.string().min(1).default("I've reached today's message limit here. Please try again tomorrow."),
+      error: z.string().min(1).default("Sorry, something went wrong. Please try again later."),
+      noAnswer: z.string().min(1).default("Sorry, I can't help with that here."),
+      notYours: z.string().min(1).default("These buttons are for someone else."),
+    })
+    .prefault({}),
+  tools: z.array(guestTool).default([]),
+  /** Program to run when a guest clicks a button with customId `guest:<value>`. */
+  buttonCommand: z.array(z.string().min(1)).min(1).optional(),
+});
+
+export type GuestThread = z.infer<typeof guestThread>;
+export type GuestTool = z.infer<typeof guestTool>;
+
 const schema = z.strictObject({
   discord: z
     .strictObject({
@@ -33,6 +86,8 @@ const schema = z.strictObject({
       allowedUserIds: z.array(snowflake).default([]),
       /** Servers where only a direct @mention gets an answer. */
       mentionOnlyGuildIds: z.array(snowflake).default([]),
+      /** Threads where people who are not on the allowlist get a limited assistant. Off when empty. */
+      guestThreads: z.array(guestThread).default([]),
     })
     .prefault({}),
   localLlm: z
