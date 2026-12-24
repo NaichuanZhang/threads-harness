@@ -1,18 +1,4 @@
-// ---------------------------------------------------------------------------
-// SDK sessions — child process environment
-//
-// The Claude Agent SDK forks its own CLI as a child process, and that child
-// inherits our entire environment. This is a deliberate operator choice: the
-// session is unrestricted, so it sees every secret this process holds
-// (Discord token, GitHub token, provider API keys) and anything it runs
-// through Bash sees them too.
-//
-// There used to be an allowlist here that stripped secrets. It was removed on
-// request, along with the (already unenforced) tool-call policy that lived
-// beside it.
-// To restore the boundary, filter `source` through an explicit allowlist again
-// instead of spreading it.
-// ---------------------------------------------------------------------------
+// Settings for sessions that come from the environment.
 
 /** Read `SDK_<name>`; undefined when it is unset or empty. */
 export function pickSdkEnv(
@@ -22,65 +8,13 @@ export function pickSdkEnv(
   return source[`SDK_${name}`] || undefined;
 }
 
-const pick = pickSdkEnv;
+const DEFAULT_COMPACT_PCT = 80;
 
 /**
- * How full the context may get before the CLI summarises the conversation, as a
- * percentage of the window left after the space it reserves for a reply. The
- * CLI's own default waits until about 97%. Its getContextUsage() does not
- * reflect this variable, so do not check it with that.
+ * How full the context window may get before a conversation is summarised. The
+ * variable is Claude's own, so it is not named after this bot.
  */
-const DEFAULT_AUTOCOMPACT_PCT = "80";
-
-export interface BuildSdkEnvOptions {
-  /** Source environment. Defaults to process.env. */
-  source?: NodeJS.ProcessEnv;
-  /** Extra values to set explicitly, applied last so they win. */
-  overrides?: Record<string, string | undefined>;
-}
-
-/**
- * Build the environment for an SDK child process.
- *
- * The full source environment is forwarded, then the marker and the compaction
- * default are set, then the SDK_* model overrides are applied, then explicit
- * `overrides` win. No variable is withheld — including DISCORD_BOT_TOKEN,
- * GH_TOKEN and every provider key.
- */
-export function buildSdkEnv(
-  options: BuildSdkEnvOptions = {},
-): Record<string, string | undefined> {
-  const source = options.source ?? process.env;
-
-  // Full inheritance — nothing is filtered out.
-  const env: Record<string, string | undefined> = { ...source };
-
-  // Marker so a session child is identifiable from inside the workspace.
-  env.DISCORDCLAW_SDK = "1";
-
-  env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE ||= DEFAULT_AUTOCOMPACT_PCT;
-
-  // Session-only overrides, so an operator can point sessions at a separate
-  // key/endpoint (or a cheaper model) than the rest of the bot uses.
-  const sessionKey = pick(source, "ANTHROPIC_API_KEY");
-  if (sessionKey) {
-    env.ANTHROPIC_API_KEY = sessionKey;
-    delete env.ANTHROPIC_AUTH_TOKEN;
-  }
-
-  const baseUrl = pick(source, "ANTHROPIC_BASE_URL");
-  if (baseUrl) {
-    env.ANTHROPIC_BASE_URL = baseUrl;
-  }
-
-  const sessionModel = pick(source, "ANTHROPIC_MODEL");
-  if (sessionModel) {
-    env.ANTHROPIC_MODEL = sessionModel;
-  }
-
-  for (const [key, value] of Object.entries(options.overrides ?? {})) {
-    env[key] = value;
-  }
-
-  return env;
+export function compactAtPercent(env: NodeJS.ProcessEnv = process.env): number {
+  const set = Number(env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE);
+  return set > 0 && set <= 100 ? set : DEFAULT_COMPACT_PCT;
 }

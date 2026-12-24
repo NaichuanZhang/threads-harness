@@ -1,0 +1,154 @@
+import path from "node:path";
+import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from "vitest";
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { claudeEvents } from "../../src/providers/claude/events.js";
+import { claudeOptions, startClaude } from "../../src/providers/claude/session.js";
+import { claude } from "../../src/providers/claude/index.js";
+import { ConversationGoneError, type StartOptions } from "../../src/providers/types.js";
+import { initDb } from "../../src/db/index.js";
+import { clearSelectedModel, resolveSessionModel, setSelectedModel } from "../../src/shared/models.js";
+import { PROJECT_ROOT } from "../../src/shared/paths.js";
+import { buildSessionPrompt } from "../../src/sdk/session-prompt.js";
+import { SdkSession } from "../../src/sdk/session.js";
+import { relayTo } from "../helpers/relay.js";
+
+const start = (more: Partial<StartOptions> = {}): StartOptions => ({
+  messages: (async function* () {})(),
+  cwd: "/tmp/session",
+  abort: new AbortController(),
+  model: "claude-opus-5-5",
+  instructions: "You are a Discord agent",
+  tools: {},
+  compactAtPercent: 80,
+  ...more,
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+describe("what Claude's CLI is started with", () => {
+  it("runs in the session's folder, on the session's model, with the workspace's settings but not the operator's", () => {
+    const options = claudeOptions(start({ fallbackModel: "claude-sonnet-5-5", resume: "abc" }));
+    expect(options).toMatchObject({
+      cwd: "/tmp/session",
+      settingSources: ["project"],
+      settings: { claudeMdExcludes: [path.join(PROJECT_ROOT, "CLAUDE.md"), path.join(PROJECT_ROOT, "AGENTS.md")] },
+      systemPrompt: { type: "preset", preset: "claude_code", append: "You are a Discord agent" },
+      fallbackModel: "claude-sonnet-5-5",
+      resume: "abc",
+    });
+    expect(options.env).toMatchObject({ ANTHROPIC_MODEL: "claude-opus-5-5", CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "80" });
+  });
+
+  it("keeps a lean local model small, and never falls back to the cloud", () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "cloud-key");
+    const options = claudeOptions(start({ local: { lean: true }, fallbackModel: "claude-sonnet-5-5" }));
+    expect(options).toMatchObject({ settingSources: [], systemPrompt: "You are a Discord agent" });
+    expect(options.tools).toContain("Bash");
+    expect(options.fallbackModel).toBeUndefined();
+    expect(options.env?.ANTHROPIC_API_KEY).toBe("sk-local");
+
+    const full = claudeOptions(start({ local: { lean: false } }));
+    expect(full.settingSources).toEqual(["project"]);
+    expect(full.tools).toBeUndefined();
+  });
+});
+
+describe("interrupting Claude", () => {
+  const session = (capabilities: string[]) => {
+    const messages = (async function* () {
+      yield { type: "system", subtype: "init", session_id: "s", model: "m", capabilities };
+    })();
+    const query = Object.assign(messages, { interrupt: async () => ({ still_queued: ["a", "b"] }), stopTask: async () => {} });
+    return startClaude(start(), (() => query) as never);
+  };
+
+  it("reports messages that still run, only when the CLI says it knows", async () => {
+    for (const [capabilities, expected] of [[[], []], [["interrupt_receipt_v1"], ["a", "b"]]] as const) {
+      const conversation = session([...capabilities]);
+      await conversation[Symbol.asyncIterator]().next();
+      expect(await conversation.interrupt()).toEqual({ stillQueued: expected });
+    }
+  });
+});
+
+describe("Claude failing to start", () => {
+  it("does not call the conversation gone unless the CLI refused it", async () => {
+    const failing = (async function* (): AsyncGenerator<never> {
+      throw new Error("spawn ENOENT");
+    })();
+    const conversation = startClaude(start({ resume: "abc" }), (() => failing) as never);
+    const error = await conversation[Symbol.asyncIterator]().next().catch((err: unknown) => err);
+    expect(error).toMatchObject({ message: "spawn ENOENT" });
+    expect(error).not.toBeInstanceOf(ConversationGoneError);
+  });
+});
+
+describe("a session whose own side breaks", () => {
+  it("lets go of the agent", async () => {
+    const session = new SdkSession({ id: "100000000000000022", send: async () => {} });
+    let signal: AbortSignal | undefined;
+    vi.spyOn(claude, "start").mockImplementation((options) => {
+      signal = options.abort.signal;
+      const events = (async function* () {
+        yield { type: "text", text: "hi" } as const;
+      })();
+      return Object.assign(events, { interrupt: async () => ({ stillQueued: [] }), stopSubagent: async () => {} });
+    });
+    Object.assign(session, { handle: () => { throw new Error("database is locked"); } });
+    session.submit({ text: "hello", userId: "100000000000000001", userName: "op" });
+    await vi.waitFor(() => expect(signal?.aborted).toBe(true));
+  });
+});
+
+describe("Claude's messages as events", () => {
+  const events = (message: object) => claudeEvents(message as SDKMessage);
+
+  it("shows a subagent waiting for an answer", () => {
+    const ask = { type: "assistant", parent_tool_use_id: "p", message: { model: "m", content: [{ type: "tool_use", id: "q", name: "mcp__discordclaw__ask_user", input: {} }] } };
+    expect(events(ask)).toMatchObject([{ type: "subagent", event: { kind: "ask_started", parentToolUseId: "p", askToolUseId: "q" } }, { type: "tool" }]);
+    expect(events({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "q" }] } })).toEqual([
+      { type: "subagent", event: { kind: "ask_answered", askToolUseId: "q" } },
+    ]);
+  });
+
+  it("turns anything else into a sign of life, so a quiet session is not taken for idle", () => {
+    expect(events({ type: "tool_progress" })).toEqual([{ type: "activity" }]);
+  });
+});
+
+describe("the session's side", () => {
+  beforeAll(() => initDb());
+  beforeEach(() => clearSelectedModel());
+
+  it("puts /model and a thread's own model before the operator's default for sessions", () => {
+    vi.stubEnv("SDK_ANTHROPIC_MODEL", "pinned");
+    expect(resolveSessionModel()).toBe("pinned");
+    expect(resolveSessionModel("own")).toBe("own");
+    setSelectedModel("selected");
+    expect(resolveSessionModel()).toBe("selected");
+    clearSelectedModel();
+  });
+
+  it("tells the agent where it is, what the channel wants and how to remember", () => {
+    const context = { agent: "Claude Agent SDK", channelId: "42", dir: "/tmp/session", channelPrompt: " Answer in French. " };
+    const full = buildSessionPrompt(context);
+    expect(full).toContain("running as a Claude Agent SDK session");
+    for (const part of ["channel 42", "/tmp/session", "## Channel Instructions\n\nAnswer in French.", "memory_search"]) expect(full).toContain(part);
+    const lean = buildSessionPrompt({ ...context, local: { lean: true } });
+    expect(lean.length).toBeLessThan(full.length);
+    expect(lean).toContain("Answer in French.");
+  });
+
+  it("says in the footer when another model had to answer", async () => {
+    const sent: string[] = [];
+    const session = new SdkSession({ id: "100000000000000021", send: async (text) => void sent.push(text) });
+    const relay = relayTo(session);
+    await relay({ type: "system", subtype: "init", model: "claude-opus-5-5" });
+    await relay({ type: "assistant", parent_tool_use_id: null, message: { model: "claude-sonnet-5-5", content: [{ type: "text", text: "hi" }] } });
+    await relay({ type: "result", usage: { input_tokens: 5, output_tokens: 5 }, total_cost_usd: 0.01 });
+    await vi.waitFor(() => expect(sent.join("\n")).toContain("claude-sonnet-5-5 (failover from opus-5-5)"));
+  });
+});

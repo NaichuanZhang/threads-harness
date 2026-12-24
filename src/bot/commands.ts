@@ -18,7 +18,8 @@ import {
 import { dispatchToSdkSession, generateThreadName, registerBotThread } from "./messages.js";
 import { markThreadForTitle } from "../shared/thread-title.js";
 import { formatAttachmentBlock, saveSdkAttachments } from "../sdk/attachments.js";
-import { sdkSessionInboxDir } from "../sdk/session-dirs.js";
+import { claude } from "../providers/claude/index.js";
+import { sdkSessionDir, sdkSessionInboxDir } from "../sdk/session-dirs.js";
 import type { SdkChannelTarget } from "../sdk/session.js";
 import { LOCAL_MODEL_SETTING, getLocalModelConfig, resolveLocalModelFlag } from "../shared/local-model.js";
 import { clearSession, resolveSession } from "../agent/sessions.js";
@@ -36,7 +37,6 @@ import {
   activeSdkSessionCount,
   activeSdkSessions,
   forkSettings,
-  forkTranscript,
   interruptSdkSessionsUnder,
   isSdkSessionBusy,
   loadSdkSessionId,
@@ -56,12 +56,12 @@ import {
 } from "../agent/questions.js";
 import {
   AUTOCOMPLETE_LIMIT,
-  builtinModelIds,
   isModelOffered,
   cleanModelName,
   clearSelectedModel,
   describeModelResolution,
   getCachedSelectableModelIds,
+  knownModelIds,
   invalidateModelCache,
   getSelectedModel,
   listModels,
@@ -772,7 +772,7 @@ async function respondWithThreadModelChoices(
     const name = isModelRouterEnabled() ? "auto — the router picks one" : "auto — the bot's current model";
     choices.push({ name, value: "auto" });
   }
-  for (const id of rankModelIds(cached ?? builtinModelIds(), query)) {
+  for (const id of rankModelIds(cached ?? knownModelIds(), query)) {
     if (choices.length >= AUTOCOMPLETE_LIMIT) break;
     choices.push({ name: id, value: id });
   }
@@ -810,7 +810,7 @@ async function respondWithModelChoices(
     });
   }
 
-  for (const id of rankModelIds(cached ?? builtinModelIds(), query)) {
+  for (const id of rankModelIds(cached ?? knownModelIds(), query)) {
     if (choices.length >= AUTOCOMPLETE_LIMIT) break;
     choices.push({ name: id === pinned ? `● ${id}` : id, value: id });
   }
@@ -1424,52 +1424,45 @@ async function handleInterrupt(
   interaction: import("discord.js").ChatInputCommandInteraction,
 ): Promise<void> {
   const channelId = interaction.channelId;
+  // Sessions are keyed to threads, so in the parent channel this means the ones
+  // under it.
+  if (sdkSessionChannelIdsUnder(channelId).length === 0) {
+    await interaction.reply({ content: "No active session here.", ephemeral: true });
+    return;
+  }
+  // A turn can take longer to end than Discord waits for an answer.
+  await interaction.deferReply();
   let result = await interruptSdkSession(channelId);
-
   if (!result) {
-    // Sessions are keyed to threads. Used in the parent channel this command
-    // used to answer "no active session" while a turn was streaming one level
-    // down, so fall back to the sessions this channel owns.
     const under = await interruptSdkSessionsUnder(channelId);
     if (under.length > 1) {
       const ok = under.filter((entry) => entry.result.ok).length;
       const dropped = under.reduce((sum, e) => sum + e.result.dropped, 0);
-      await interaction.reply({
-        content: `⏹️ Interrupted **${ok}/${under.length}** session(s) in this channel's threads. Dropped **${dropped}** queued message(s).`,
-      });
-      console.log(
-        `[bot] ${under.length} turn(s) under ${channelId} interrupted by ${interaction.user.tag}`,
+      await interaction.editReply(
+        `⏹️ Interrupted **${ok}/${under.length}** session(s) in this channel's threads. Dropped **${dropped}** queued message(s).`,
       );
+      console.log(`[bot] ${under.length} turn(s) under ${channelId} interrupted by ${interaction.user.tag}`);
       return;
     }
     result = under[0]?.result ?? null;
   }
-
   if (!result) {
-    await interaction.reply({
-      content: "No active session here.",
-      ephemeral: true,
-    });
+    await interaction.editReply("No active session here.");
     return;
   }
 
   const was = result.lastTool ? ` (was **${result.lastTool}**)` : "";
 
   if (!result.ok) {
-    await interaction.reply({
-      content: `⚠️ Interrupt failed${was}. Dropped **${result.dropped}** queued message(s).`,
-      ephemeral: true,
-    });
+    await interaction.editReply(`⚠️ Interrupt failed${was}. Dropped **${result.dropped}** queued message(s).`);
     return;
   }
 
   const extra =
     result.stillQueued.length > 0
-      ? ` **${result.stillQueued.length}** message(s) already handed to the CLI will still run.`
+      ? ` **${result.stillQueued.length}** message(s) already handed over will still run.`
       : "";
-  await interaction.reply({
-    content: `⏹️ Interrupted mid-run${was}. Dropped **${result.dropped}** queued message(s).${extra}`,
-  });
+  await interaction.editReply(`⏹️ Interrupted mid-run${was}. Dropped **${result.dropped}** queued message(s).${extra}`);
   console.log(
     `[bot] turn in ${channelId} interrupted by ${interaction.user.tag}`,
   );
@@ -2154,7 +2147,7 @@ async function handleThread(
     return;
   }
 
-  const ids = getCachedSelectableModelIds() ?? builtinModelIds();
+  const ids = knownModelIds();
   if (!getCachedSelectableModelIds()) warmModelCache();
   const choice = resolveThreadModelChoice(modelToken, ids);
   if (!choice) {
@@ -2270,7 +2263,7 @@ async function handleFork(
       midTurn: isSdkSessionBusy(source.id),
     };
     // First, so that a conversation that cannot be copied leaves no empty thread.
-    const sdkSessionId = await forkTranscript(sourceSessionId, origin);
+    const sdkSessionId = await claude.fork(sourceSessionId, sdkSessionDir(source.id, parent.id));
 
     // No starter message in the parent: a fork of a private thread is private
     // too, and its prompt must not show up in the channel.

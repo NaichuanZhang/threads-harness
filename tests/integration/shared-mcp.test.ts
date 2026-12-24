@@ -1,3 +1,4 @@
+import type { ToolServer } from "../../src/providers/types.js";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -111,7 +112,7 @@ describe("connectMcpServers", () => {
     });
     expect(servers.docs).toEqual(docs);
     expect(servers.own).toEqual(config());
-    expect(servers.notes).toMatchObject({ type: "sdk", name: "notes" });
+    expect(servers.notes).toMatchObject({ type: "in-process" });
     expect(starts()).toHaveLength(0);
   });
 
@@ -119,7 +120,7 @@ describe("connectMcpServers", () => {
     for (const text of ["a", "b"]) {
       const { notes } = connectMcpServers({ notes: { ...config(), shared: true } });
       const [ours, theirs] = InMemoryTransport.createLinkedPair();
-      await (notes as ReturnType<typeof createSharedMcpServer>).instance.connect(theirs);
+      await (notes as Extract<ToolServer, { type: "in-process" }>).create().instance.connect(theirs);
       const client = new Client({ name: "session", version: "1.0.0" });
       await client.connect(ours);
       await echo(client, text);

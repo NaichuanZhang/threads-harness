@@ -15,7 +15,6 @@ import { initDb, getConfig, setConfig, deleteConfig } from "../../src/db/index.j
 import {
   AUTOCOMPLETE_LIMIT,
   defaultModel,
-  builtinModelIds,
   parseModelFamily,
   pickByFamily,
   pickClosestModel,
@@ -28,12 +27,12 @@ import {
   getSelectedModel,
   invalidateModelCache,
   listModels,
-  parseModelsResponse,
   rankModelIds,
   resolveModel,
   selectableModelIds,
   setSelectedModel,
 } from "../../src/shared/models.js";
+import { builtinModelIds, parseModelsResponse } from "../../src/providers/claude/models.js";
 
 // ---------------------------------------------------------------------------
 // Environment isolation

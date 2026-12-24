@@ -1,0 +1,173 @@
+// What every provider has to do, whichever agent is behind it. A new provider
+// adds a Rig: a stand-in for its agent that follows the script below.
+
+import { mkdtempSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { startClaude } from "../../src/providers/claude/session.js";
+import { PROVIDERS } from "../../src/providers/registry.js";
+import {
+  ConversationGoneError,
+  type AgentEvent,
+  type AgentSession,
+  type StartOptions,
+} from "../../src/providers/types.js";
+
+/**
+ * The script the stand-in follows:
+ *   "work"  a failing command, then the text "done", then the turn ends
+ *   "fail"  the turn ends with the error "No more plan"
+ *   "wait"  the text "waiting", then nothing until the turn is interrupted
+ * Resuming "gone" fails, because there is no such conversation.
+ */
+interface Rig {
+  start(options: StartOptions): AgentSession;
+}
+
+const usage = { input_tokens: 100, output_tokens: 10, cache_read_input_tokens: 20, cache_creation_input_tokens: 0 };
+
+const claudeRig: Rig = {
+  start: (options) =>
+    startClaude(options, (({ prompt }: { prompt: AsyncIterable<SDKUserMessage> }) => {
+      let interrupted = () => {};
+      const stopped = new Promise<void>((resolve) => (interrupted = resolve));
+      const say = (content: object) => ({ type: "assistant", parent_tool_use_id: null, message: { model: "m-1", content: [content] } });
+      const end = (more: object = {}) => ({ type: "result", subtype: "success", is_error: false, usage, duration_ms: 5, total_cost_usd: 0.5, ...more });
+      const messages = (async function* () {
+        if (options.resume === "gone") {
+          yield end({ subtype: "error_during_execution", is_error: true });
+          throw new Error("No conversation found with session ID: gone");
+        }
+        yield { type: "system", subtype: "init", session_id: options.resume ?? "new-id", model: "m-1" };
+        for await (const { message } of prompt) {
+          if (message.content === "wait") {
+            yield say({ type: "text", text: "waiting" });
+            await stopped;
+            yield end({ subtype: "error_during_execution", is_error: true });
+          } else if (message.content === "fail") {
+            yield end({ is_error: true, result: "No more plan" });
+          } else {
+            yield say({ type: "tool_use", id: "t1", name: "Bash", input: { command: "false" } });
+            yield { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", is_error: true, content: "exit code 1" }] } };
+            yield say({ type: "text", text: "done" });
+            yield end();
+          }
+        }
+      })() as AsyncGenerator<SDKMessage>;
+      return Object.assign(messages, { interrupt: async () => interrupted(), stopTask: async () => {} });
+    }) as never),
+};
+
+const RIGS: Record<string, Rig> = { claude: claudeRig };
+
+/** A conversation driven from the test: say something, read what is reported. */
+function open(rig: Rig, resume?: string) {
+  const waiting: string[] = [];
+  let wake = () => {};
+  const abort = new AbortController();
+  abort.signal.addEventListener("abort", () => wake());
+  async function* messages() {
+    while (!abort.signal.aborted) {
+      while (waiting.length > 0) yield waiting.shift()!;
+      await new Promise<void>((resolve) => (wake = resolve));
+    }
+  }
+  const session = rig.start({
+    messages: messages(),
+    cwd: realpathSync(mkdtempSync(path.join(tmpdir(), "harness-provider-"))),
+    abort,
+    model: "m-1",
+    resume,
+    instructions: "be kind",
+    tools: {},
+    compactAtPercent: 80,
+  });
+  const events = session[Symbol.asyncIterator]();
+  return {
+    session,
+    say(text: string) {
+      waiting.push(text);
+      wake();
+    },
+    /** Everything reported up to and including the next event of this type. */
+    async until(type: AgentEvent["type"]): Promise<AgentEvent[]> {
+      const seen: AgentEvent[] = [];
+      for (;;) {
+        const { value, done } = await events.next();
+        if (done) throw new Error(`ended before "${type}"`);
+        seen.push(value);
+        if (value.type === type) return seen;
+      }
+    },
+    next: async () => (await events.next()).value as AgentEvent,
+    stop: () => abort.abort(),
+  };
+}
+
+it("has a rig for every provider", () => {
+  expect(PROVIDERS.map(({ id }) => id).sort()).toEqual(Object.keys(RIGS).sort());
+});
+
+const SHOWN = new Set<AgentEvent["type"]>(["tool", "tool-failed", "text", "turn-end"]);
+
+describe.each(PROVIDERS.map((provider) => [provider.id, provider] as const))("%s", (id, provider) => {
+  const rig = RIGS[id];
+
+  it("can name a default model without asking anyone", () => {
+    expect(provider.label).not.toBe("");
+    expect(provider.builtinModels().length).toBeGreaterThan(0);
+  });
+
+  it("is ready first, with the conversation's id and the model that runs", async () => {
+    const chat = open(rig);
+    chat.say("work");
+    const [ready] = await chat.until("turn-end");
+    expect(ready).toMatchObject({ type: "ready", sessionId: expect.any(String), model: expect.any(String) });
+    chat.stop();
+  });
+
+  it("reports a turn: the tool, its failure, the text, and what it used", async () => {
+    const chat = open(rig);
+    chat.say("work");
+    const events = (await chat.until("turn-end")).filter(({ type }) => SHOWN.has(type));
+    expect(events).toMatchObject([
+      { type: "tool", name: "Bash", input: { command: "false" } },
+      { type: "tool-failed", detail: "exit code 1" },
+      { type: "text", text: "done" },
+      { type: "turn-end", usage: { inputTokens: 100, outputTokens: 10, cacheReadTokens: 20, durationMs: 5 } },
+    ]);
+    const [tool, failure, , end] = events as [{ id: string }, { id: string }, unknown, { error?: string }];
+    expect(failure.id).toBe(tool.id);
+    expect(end.error).toBeUndefined();
+    chat.stop();
+  });
+
+  it("goes on after a failed turn and after an interrupted one", async () => {
+    const chat = open(rig);
+    chat.say("fail");
+    expect((await chat.until("turn-end")).at(-1)).toMatchObject({ error: "No more plan" });
+
+    chat.say("wait");
+    await chat.until("text");
+    const [ended, result] = await Promise.all([chat.until("turn-end"), chat.session.interrupt()]);
+    expect(result).toEqual({ stillQueued: [] });
+    expect((ended.at(-1) as { error?: string }).error).toBeUndefined();
+
+    chat.say("work");
+    expect((await chat.until("turn-end")).some((event) => event.type === "text" && event.text === "done")).toBe(true);
+    chat.stop();
+  });
+
+  it("resumes, and says when the conversation is gone", async () => {
+    const chat = open(rig, "earlier");
+    chat.say("work");
+    expect(await chat.until("ready")).toContainEqual(expect.objectContaining({ type: "ready", sessionId: "earlier" }));
+    chat.stop();
+
+    const lost = open(rig, "gone");
+    lost.say("work");
+    await expect(lost.next()).rejects.toBeInstanceOf(ConversationGoneError);
+  });
+});

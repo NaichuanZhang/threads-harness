@@ -1,0 +1,91 @@
+// Claude's model ids, and the list its API or proxy offers.
+
+import type Anthropic from "@anthropic-ai/sdk";
+import type { ProviderModel } from "../types.js";
+import { anthropicClient } from "./client.js";
+
+const REQUEST_TIMEOUT_MS = 5000; // 5s — matches mem9; never awaited on the autocomplete path
+
+/** Used when the catalog cannot be read. The first entry is the default model. */
+const BUILTIN_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"] as const;
+
+/** Bedrock-style proxies list Claude models under this prefix. */
+const PROXY_MODEL_PREFIX = "anthropic.";
+
+/** True when requests go to Anthropic's own API rather than a proxy. */
+export function isAnthropicApi(): boolean {
+  const baseUrl = process.env.ANTHROPIC_BASE_URL;
+  if (!baseUrl) return true;
+  try {
+    return new URL(baseUrl).hostname === "api.anthropic.com";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Model ids to fall back on, in the form the configured endpoint accepts.
+ * Read at call time, like every other endpoint setting here.
+ */
+export function builtinModelIds(): string[] {
+  return isAnthropicApi()
+    ? [...BUILTIN_MODELS]
+    : BUILTIN_MODELS.map((id) => `${PROXY_MODEL_PREFIX}${id}`);
+}
+
+/**
+ * Parse a LiteLLM / Anthropic `/v1/models` response into ProviderModel entries.
+ * Pure and defensive — malformed entries are dropped rather than throwing.
+ */
+export function parseModelsResponse(json: unknown): ProviderModel[] {
+  const data = (json as { data?: unknown })?.data;
+  if (!Array.isArray(data)) return [];
+
+  const models: ProviderModel[] = [];
+  for (const entry of data) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const raw = entry as Record<string, unknown>;
+    if (typeof raw.id !== "string" || raw.id.length === 0) continue;
+
+    models.push({
+      id: raw.id,
+      mode: typeof raw.mode === "string" ? raw.mode : undefined,
+      maxInputTokens:
+        typeof raw.max_input_tokens === "number" ? raw.max_input_tokens : undefined,
+      // Anthropic calls the output limit max_tokens; LiteLLM max_output_tokens.
+      maxOutputTokens: [raw.max_output_tokens, raw.max_tokens].find((n) => typeof n === "number"),
+    });
+  }
+  return models;
+}
+
+/** Read the catalog from Anthropic's own API. Exported for tests. */
+export async function fetchAnthropicModels(client: Pick<Anthropic, "models">): Promise<ProviderModel[]> {
+  const page = await client.models.list(
+    { limit: 1000 },
+    { timeout: REQUEST_TIMEOUT_MS, maxRetries: 0 },
+  );
+  return parseModelsResponse(page);
+}
+
+/** Read the catalog from a LiteLLM-style proxy. */
+async function fetchProxyModels(baseUrl: string): Promise<ProviderModel[]> {
+  const token = process.env.ANTHROPIC_AUTH_TOKEN || process.env.ANTHROPIC_API_KEY;
+  const response = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/models`, {
+    headers: {
+      Accept: "application/json",
+      ...(token ? { Authorization: `Bearer ${token}`, "x-api-key": token } : {}),
+    },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+  return parseModelsResponse(await response.json());
+}
+
+/** Reads the environment on every call, so that changes and tests take effect. */
+export async function listClaudeModels(): Promise<ProviderModel[] | undefined> {
+  const baseUrl = process.env.ANTHROPIC_BASE_URL;
+  if (baseUrl && !isAnthropicApi()) return fetchProxyModels(baseUrl);
+  if (!process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_AUTH_TOKEN) return undefined;
+  return fetchAnthropicModels(anthropicClient);
+}

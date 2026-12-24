@@ -1,16 +1,13 @@
 // ---------------------------------------------------------------------------
-// Claude Agent SDK sessions — public surface
+// Agent sessions — public surface
 //
-// This is the bot's agent runtime. Every Discord channel, thread and DM is
-// served by a long-lived Claude Agent SDK child process, as is every cron
-// `agentTurn` job (see cron-route.ts for where a cron session is keyed).
+// Every Discord channel, thread and DM is served by one long-lived session, and
+// so is every cron `agentTurn` (see cron-route.ts for where it is keyed). A
+// session is the Discord side: queue, relay, footer, subagent board, watchdog.
+// The agent behind it comes from src/providers.
 //
-// Sessions are unrestricted: tool calls are unguarded
-// (permissionMode: 'bypassPermissions') and the child inherits the full
-// process environment, secrets included.
-//
-// See src/sdk/session.ts for the session lifecycle, bridge.ts for the
-// in-process MCP tools and env.ts for the child-process environment.
+// Sessions are unrestricted: tool calls are unguarded and the agent inherits
+// the full process environment, secrets included.
 // ---------------------------------------------------------------------------
 
 export {
@@ -41,8 +38,8 @@ export {
   type SdkInterruptResult,
 } from "./session.js";
 
-export { forkSettings, forkTranscript, seedForkNotes, type ForkOrigin } from "./fork.js";
-export { buildSdkEnv, pickSdkEnv } from "./env.js";
+export { forkSettings, seedForkNotes, type ForkOrigin } from "./fork.js";
+export { pickSdkEnv } from "./env.js";
 
 export { createBridgeMcpServer, BRIDGE_MCP_SERVER_NAME } from "./bridge.js";
 export {
@@ -52,16 +49,9 @@ export {
 } from "./cron-route.js";
 
 export {
-  CLAUDE_PROJECTS_DIR,
   SDK_SESSIONS_DIR,
-  claudeProjectDir,
-  claudeProjectKey,
   ensureSdkSessionDir,
   isInsideDir,
-  migrateTranscript,
   sdkSessionDir,
   sdkSessionInboxDir,
-  type MigrateTranscriptOptions,
-  type TranscriptMigrationResult,
-  type TranscriptMigrationStatus,
 } from "./session-dirs.js";

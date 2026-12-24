@@ -1,10 +1,9 @@
 // ---------------------------------------------------------------------------
 // SDK sessions — forking a conversation into a new thread
 //
-// `/fork` copies a session's transcript under a new id and hands it to a new
-// thread, so both conversations share everything said so far and then go their
-// own way. The SDK does the copying (`forkSession`); this module holds what is
-// ours: which settings travel with the conversation, the notes file in the new
+// `/fork` copies a conversation under a new id and hands it to a new thread, so
+// both share everything said so far and then go their own way. The provider does
+// the copying (AgentProvider.fork); this module holds what is ours: which settings travel with the conversation, the notes file in the new
 // folder, and the note that tells the model it is the copy.
 //
 // Only the conversation is copied, not the files. A session folder can hold
@@ -16,9 +15,8 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { forkSession } from "@anthropic-ai/claude-agent-sdk";
 import { AUTO_TITLE_SETTING } from "../shared/thread-title.js";
-import { migrateTranscript, sdkSessionDir } from "./session-dirs.js";
+import { sdkSessionDir } from "./session-dirs.js";
 
 export const FORKED_FROM_SETTING = "forkedFrom";
 
@@ -28,21 +26,6 @@ export interface ForkOrigin {
   parentId: string | null;
   /** The original was in the middle of a turn, so the copy ends mid-work. */
   midTurn: boolean;
-}
-
-/**
- * Copy a session's transcript under a new id and return that id. Throws when
- * there is no transcript to copy. The original is only read.
- */
-export async function forkTranscript(
-  sessionId: string,
-  source: { channelId: string; parentId: string | null },
-): Promise<string> {
-  const dir = sdkSessionDir(source.channelId, source.parentId);
-  // The SDK would otherwise search every project folder, where an older copy of
-  // the same transcript can be left over (migrateTranscript copies, never moves).
-  migrateTranscript({ sessionId, toCwd: dir });
-  return (await forkSession(sessionId, { dir })).sessionId;
 }
 
 /**

@@ -3,13 +3,12 @@ import {
   DEFAULT_LOCAL_LLM_BASE_URL,
   DEFAULT_LOCAL_LLM_MODEL,
   LOCAL_BRIDGE_TOOLS,
-  LOCAL_BUILTIN_TOOLS,
-  buildLocalModelEnv,
   getLocalModelConfig,
   resolveLocalModelFlag,
   isLeanLocal,
 } from "../../src/shared/local-model.js";
-import { buildSdkEnv } from "../../src/sdk/env.js";
+import { buildLocalModelEnv, LOCAL_BUILTIN_TOOLS } from "../../src/providers/claude/local.js";
+import { buildClaudeEnv } from "../../src/providers/claude/env.js";
 
 describe("local model sessions", () => {
   it("is off by default", () => {
@@ -40,7 +39,7 @@ describe("local model sessions", () => {
 
   it("points the child at the local server and never forwards cloud credentials", () => {
     const local = buildLocalModelEnv(getLocalModelConfig({ LOCAL_LLM_MODEL: "m" }));
-    const env = buildSdkEnv({
+    const env = buildClaudeEnv({
       source: {
         ANTHROPIC_BASE_URL: "http://cloud",
         ANTHROPIC_AUTH_TOKEN: "secret",

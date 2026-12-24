@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { SdkSession, interruptSdkSession } from "../../src/sdk/session.js";
-import { buildSdkEnv } from "../../src/sdk/env.js";
+import { buildClaudeEnv } from "../../src/providers/claude/env.js";
+import { compactAtPercent } from "../../src/sdk/env.js";
 
 // ---------------------------------------------------------------------------
 // child process env — the child is unrestricted: it inherits everything,
@@ -9,9 +10,9 @@ import { buildSdkEnv } from "../../src/sdk/env.js";
 // policy.ts) were removed on purpose.
 // ---------------------------------------------------------------------------
 
-describe("buildSdkEnv", () => {
+describe("buildClaudeEnv", () => {
   it("forwards the whole source env, secrets included", () => {
-    const env = buildSdkEnv({
+    const env = buildClaudeEnv({
       source: {
         PATH: "/usr/bin",
         HOME: "/home/bot",
@@ -31,21 +32,17 @@ describe("buildSdkEnv", () => {
   });
 
   it("marks the child process as an SDK child", () => {
-    const env = buildSdkEnv({ source: { PATH: "/usr/bin" } });
+    const env = buildClaudeEnv({ source: { PATH: "/usr/bin" } });
     expect(env.DISCORDCLAW_SDK).toBe("1");
   });
 
   it("compacts at 80% of the context unless the operator chose a percentage", () => {
-    const pct = (value?: string) =>
-      buildSdkEnv({ source: { PATH: "/usr/bin", CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: value } })
-        .CLAUDE_AUTOCOMPACT_PCT_OVERRIDE;
-    expect(pct()).toBe("80");
-    expect(pct("")).toBe("80");
-    expect(pct("60")).toBe("60");
+    const pct = (value?: string) => compactAtPercent({ CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: value });
+    expect([pct(), pct(""), pct("nonsense"), pct("60")]).toEqual([80, 80, 80, 60]);
   });
 
   it("forwards model auth so the session can reach a model", () => {
-    const env = buildSdkEnv({
+    const env = buildClaudeEnv({
       source: {
         PATH: "/usr/bin",
         ANTHROPIC_BASE_URL: "https://proxy.example",
@@ -59,7 +56,7 @@ describe("buildSdkEnv", () => {
   });
 
   it("lets an SDK-only API key replace the inherited proxy token", () => {
-    const env = buildSdkEnv({
+    const env = buildClaudeEnv({
       source: {
         PATH: "/usr/bin",
         ANTHROPIC_AUTH_TOKEN: "proxy-token",
@@ -71,7 +68,7 @@ describe("buildSdkEnv", () => {
   });
 
   it("lets explicit overrides win over the inherited value", () => {
-    const env = buildSdkEnv({
+    const env = buildClaudeEnv({
       source: { PATH: "/usr/bin", ANTHROPIC_MODEL: "inherited" },
       overrides: { ANTHROPIC_MODEL: "override" },
     });
@@ -111,35 +108,12 @@ describe("session interrupt", () => {
     expect(internals.queue.length).toBe(0);
   });
 
-  it("reports stillQueued from the receipt only when the CLI advertises it", async () => {
-    const session = new SdkSession(makeTarget("chan-int-3"));
-    const internals = session as unknown as {
-      stream: { interrupt: () => Promise<{ still_queued: string[] }> } | null;
-      capabilities: string[];
-    };
-    internals.stream = {
-      interrupt: async () => ({ still_queued: ["uuid-a", "uuid-b"] }),
-    };
-
-    // Unknown capability set -> we ignore the receipt contents.
-    internals.capabilities = [];
-    let result = await session.interrupt();
-    expect(result.ok).toBe(true);
-    expect(result.stillQueued).toEqual([]);
-
-    // Capability advertised -> pass the uuids through.
-    internals.capabilities = ["interrupt_receipt_v1"];
-    result = await session.interrupt();
-    expect(result.ok).toBe(true);
-    expect(result.stillQueued).toEqual(["uuid-a", "uuid-b"]);
-  });
-
   it("surfaces ok:false when the SDK interrupt rejects", async () => {
     const session = new SdkSession(makeTarget("chan-int-4"));
     const internals = session as unknown as {
-      stream: { interrupt: () => Promise<never> } | null;
+      agent: { interrupt: () => Promise<never> } | null;
     };
-    internals.stream = {
+    internals.agent = {
       interrupt: async () => {
         throw new Error("control channel closed");
       },

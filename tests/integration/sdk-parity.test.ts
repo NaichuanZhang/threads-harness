@@ -16,6 +16,7 @@ const sessionSrc = readFileSync(
   new URL("../../src/sdk/session.ts", import.meta.url),
   "utf8",
 );
+const promptSrc = readFileSync(new URL("../../src/sdk/session-prompt.ts", import.meta.url), "utf8");
 const bridgeSrc = readFileSync(
   new URL("../../src/sdk/bridge.ts", import.meta.url),
   "utf8",
@@ -32,8 +33,8 @@ describe("shared prompt fragments", () => {
   });
 
   it("is the single definition — the session imports rather than copies", () => {
-    expect(sessionSrc).toContain('from "../shared/prompt-fragments.js"');
-    expect(sessionSrc).not.toContain("const MEMORY_RECALL_INSTRUCTIONS = ");
+    expect(promptSrc).toContain('from "../shared/prompt-fragments.js"');
+    expect(promptSrc).not.toContain("const MEMORY_RECALL_INSTRUCTIONS = ");
   });
 });
 
@@ -42,12 +43,6 @@ describe("shared prompt fragments", () => {
 // ---------------------------------------------------------------------------
 
 describe("session system prompt", () => {
-  it("injects soul and the shared memory instructions", () => {
-    expect(sessionSrc).toContain("this.buildIdentityPrompt()");
-    expect(sessionSrc).toContain("getSoul()");
-    expect(sessionSrc).toContain("MEMORY_RECALL_INSTRUCTIONS");
-  });
-
   it("records session failures in the error log, not only on the console", () => {
     expect(sessionSrc).toContain('log.error("SDK session error"');
   });

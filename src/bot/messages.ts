@@ -38,7 +38,7 @@ import {
   resolveThreadModelChoice,
 } from "../shared/thread-model.js";
 import { markThreadForTitle } from "../shared/thread-title.js";
-import { builtinModelIds, getCachedSelectableModelIds } from "../shared/models.js";
+import { knownModelIds } from "../shared/models.js";
 import type Anthropic from "@anthropic-ai/sdk";
 import {
   forwardChannelLabel,
@@ -603,7 +603,7 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
   if (shouldCreateThread) {
     const prefix = parseModelPrefix(cleanContent);
     if (prefix) {
-      const ids = getCachedSelectableModelIds() ?? builtinModelIds();
+      const ids = knownModelIds();
       // A bare "[local]" with nothing after it has nothing to send — leave it.
       if (prefix.rest.trim() || allAttachments.length > 0 || forwardBlock) {
         threadChoice = resolveThreadModelChoice(prefix.token, ids);

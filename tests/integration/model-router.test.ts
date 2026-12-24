@@ -6,6 +6,8 @@
  * whether the router is even consulted for a session.
  */
 
+import { askClaude } from "../../src/providers/claude/ask.js";
+import type { Question } from "../../src/providers/types.js";
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 
 import { initDb, deleteConfig } from "../../src/db/index.js";
@@ -443,27 +445,27 @@ describe("structured decider", () => {
         },
       },
     } as never;
-    return { client, calls };
+    return { ask: (question: Question) => askClaude(question, client), calls };
   };
 
   it("forces a route tool call on the judge model and returns tier + reason", async () => {
-    const { client, calls } = clientReturning([
+    const { ask, calls } = clientReturning([
       { type: "tool_use", id: "t", name: "route", input: { tier: "coding", reason: "debugging" } },
     ]);
-    const verdict = await createDecider(client, () => "judge-model")("why does my build fail");
+    const verdict = await createDecider(ask, () => "judge-model")("why does my build fail");
     expect(verdict).toEqual({ tier: "coding", reason: "debugging" });
     expect(calls[0].model).toBe("judge-model");
     expect(calls[0].tool_choice).toEqual({ type: "tool", name: "route" });
   });
 
   it("rejects an out-of-schema tier instead of guessing", async () => {
-    const { client } = clientReturning([{ type: "tool_use", id: "t", name: "route", input: { tier: "banana" } }]);
-    await expect(createDecider(client, () => "m")("x")).rejects.toThrow(/invalid/);
+    const { ask } = clientReturning([{ type: "tool_use", id: "t", name: "route", input: { tier: "banana" } }]);
+    await expect(createDecider(ask, () => "m")("x")).rejects.toThrow(/invalid/);
   });
 
   it("rejects a reply with no tool call", async () => {
-    const { client } = clientReturning([{ type: "text", text: "coding" }]);
-    await expect(createDecider(client, () => "m")("x")).rejects.toThrow(/no tool call/);
+    const { ask } = clientReturning([{ type: "text", text: "coding" }]);
+    await expect(createDecider(ask, () => "m")("x")).rejects.toThrow(/no tool call/);
   });
 
   it("feeds routeModel and surfaces the reason; a failure takes the bias fallback", async () => {
@@ -474,8 +476,8 @@ describe("structured decider", () => {
     expect(ok.tier).toBe("coding");
     expect(ok.judgeReason).toBe("devops");
 
-    const { client } = clientReturning([]);
-    const bad = await routeModel("how do I set up a cron for this", { judge: createDecider(client, () => "m") });
+    const { ask } = clientReturning([]);
+    const bad = await routeModel("how do I set up a cron for this", { judge: createDecider(ask, () => "m") });
     expect(bad.source).toBe("judge_fallback");
     expect(bad.tier).toBe("common");
   });

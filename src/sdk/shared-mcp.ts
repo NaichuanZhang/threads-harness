@@ -14,8 +14,9 @@ import {
   SUPPORTED_PROTOCOL_VERSIONS,
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
-import { createSdkMcpServer, type McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
+import { createSdkMcpServer } from "@anthropic-ai/claude-agent-sdk";
 import { createLogger } from "../logging/logger.js";
+import type { ToolServer } from "../providers/types.js";
 import type { McpServers, StdioMcpServer } from "../shared/mcp-servers.js";
 import { DATA_DIR } from "../shared/paths.js";
 
@@ -154,16 +155,16 @@ export function createSharedMcpServer(name: string, process: SharedMcpProcess) {
 const processes = new Map<string, SharedMcpProcess>();
 
 /** The configured servers in the form a session takes them, shared ones connected up. */
-export function connectMcpServers(servers: McpServers): Record<string, McpServerConfig> {
+export function connectMcpServers(servers: McpServers): Record<string, ToolServer> {
   return Object.fromEntries(
-    Object.entries(servers).map(([name, config]): [string, McpServerConfig] => {
+    Object.entries(servers).map(([name, config]): [string, ToolServer] => {
       if (!("command" in config)) return [name, config];
       const { shared, ...own } = config;
       if (!shared) return [name, own];
       const key = JSON.stringify([name, own]);
       const process = processes.get(key) ?? new SharedMcpProcess(name, own);
       processes.set(key, process);
-      return [name, createSharedMcpServer(name, process)];
+      return [name, { type: "in-process", create: () => createSharedMcpServer(name, process) }];
     }),
   );
 }

@@ -1,0 +1,143 @@
+// ---------------------------------------------------------------------------
+// What the bot needs from the agent behind a conversation
+//
+// A provider runs an agent that has its own tools, its own loop and its own
+// record of the conversation: Claude's CLI, for example. The bot keeps what is
+// Discord's: channels, prompts, tools of its own, footers. Everything a session
+// does with its agent goes through these types, so nothing outside a provider's
+// folder needs to know which agent it is.
+//
+// A model that Claude's CLI can use through another address (a proxy, a local
+// server) is not a provider. It is Claude with a different setting.
+//
+// To add one: implement AgentProvider in its own folder, list it in registry.ts,
+// and add it to tests/integration/providers.test.ts, which every provider passes.
+// ---------------------------------------------------------------------------
+
+import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
+import type { TaskEvent } from "../sdk/subagent-board.js";
+
+export type ProviderId = "claude";
+
+export interface AgentProvider {
+  readonly id: ProviderId;
+  /** For people: "Claude". */
+  readonly label: string;
+
+  /** Models that can be named without asking anyone, the default first. */
+  builtinModels(): string[];
+  /** What the account offers. Undefined when there is no way to ask. Throws when asking fails. */
+  listModels(): Promise<ProviderModel[] | undefined>;
+
+  /** Start or resume a conversation. */
+  start(options: StartOptions): AgentSession;
+  /** Copy a conversation and return the copy's id. The original is only read, even while it runs. */
+  fork(sessionId: string, cwd: string): Promise<string>;
+  /** One small question outside any conversation, answered in a fixed shape. Throws without an answer. */
+  ask(question: Question): Promise<unknown>;
+}
+
+export interface ProviderModel {
+  id: string;
+  /** "chat", "image_generation", "embedding". Often not reported. */
+  mode?: string;
+  maxInputTokens?: number;
+  maxOutputTokens?: number;
+}
+
+// ---------------------------------------------------------------------------
+// Conversations
+// ---------------------------------------------------------------------------
+
+export interface StartOptions {
+  /**
+   * What the user says. Stays open for the whole session: a message that comes
+   * while the agent works joins the running turn.
+   */
+  messages: AsyncIterable<string>;
+  cwd: string;
+  abort: AbortController;
+  model: string;
+  /** Used while `model` is overloaded, where the provider supports that. */
+  fallbackModel?: string;
+  /**
+   * Continue this conversation. A ConversationGoneError means it no longer exists,
+   * and is never thrown for a failure that could pass.
+   */
+  resume?: string;
+  /** Who the agent is here and how to behave, on top of the provider's own instructions. */
+  instructions: string;
+  tools: Record<string, ToolServer>;
+  /** Shrink the conversation once it fills this share of the context window. */
+  compactAtPercent: number;
+  /** Run on the local model server. `lean`: only the basics, for a small context window. */
+  local?: { lean: boolean };
+}
+
+export interface AgentSession extends AsyncIterable<AgentEvent> {
+  /**
+   * Stop the running turn and keep the conversation. Settles when that turn has
+   * ended, so what comes next belongs to the next one. Ending this way is not an
+   * error. Returns messages that will run anyway.
+   */
+  interrupt(): Promise<{ stillQueued: string[] }>;
+  stopSubagent(id: string): Promise<void>;
+}
+
+/** An MCP server for the agent. */
+export type ToolServer =
+  /** One that lives in this process. A function, because an agent may connect more than once. */
+  | { type: "in-process"; create: () => McpSdkServerConfigWithInstance }
+  | { type?: "stdio"; command: string; args: string[]; env: Record<string, string> }
+  | { type: "http" | "sse"; url: string; headers: Record<string, string> };
+
+export class ConversationGoneError extends Error {}
+
+// ---------------------------------------------------------------------------
+// What an agent reports
+// ---------------------------------------------------------------------------
+
+export type AgentEvent =
+  /** The agent is up. Nothing else comes before this. May repeat. */
+  | { type: "ready"; sessionId?: string; model: string | null }
+  /** The main agent's next words and tool calls are from this model. */
+  | { type: "model"; model: string }
+  | { type: "text"; text: string }
+  /** Tools go by Claude's names (`Bash`, `Read`, `Edit`, `mcp__server__tool`). */
+  | { type: "tool"; id?: string; name: string; input?: Record<string, unknown> }
+  | { type: "tool-failed"; id?: string; detail: string }
+  | { type: "subagent"; event: TaskEvent }
+  /** `error` is for the channel, in words. */
+  | { type: "turn-end"; error?: string; usage?: TurnUsage }
+  /** Still working, with nothing to show. */
+  | { type: "activity" };
+
+/** One turn of the main agent. */
+export interface TurnUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  durationMs: number;
+  /** For the whole conversation so far. Absent when the provider does not price its work. */
+  totalCostUsd?: number;
+  /** The model that wrote most, when known. */
+  model?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Small questions
+// ---------------------------------------------------------------------------
+
+export interface Question {
+  /** A small model is enough. A provider without a choice uses its own. */
+  model?: string;
+  system: string;
+  prompt: string;
+  /** What the answer is and its JSON Schema, an object. The caller still validates it. */
+  answer: { name: string; description: string; schema: { type: "object"; [key: string]: unknown } };
+  timeoutMs: number;
+  /** For a provider that calls its API itself. */
+  maxTokens: number;
+  maxRetries: number;
+}

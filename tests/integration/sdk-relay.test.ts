@@ -12,6 +12,7 @@
 import { describe, it, expect } from "vitest";
 import { SdkRelayQueue } from "../../src/sdk/relay-queue.js";
 import { SdkSession } from "../../src/sdk/session.js";
+import { relayTo } from "../helpers/relay.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -58,7 +59,7 @@ function makeSession(id: string) {
   return {
     session,
     sent: recorder.sent,
-    internals: session as unknown as SessionInternals,
+    internals: Object.assign(session as unknown as SessionInternals, { relay: relayTo(session) }),
   };
 }
 

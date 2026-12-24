@@ -1,6 +1,8 @@
-import type Anthropic from "@anthropic-ai/sdk";
 import { getConfig, setConfig, deleteConfig } from "../db/index.js";
 import { createLogger } from "../logging/logger.js";
+import { claude } from "../providers/claude/index.js";
+import type { ProviderModel } from "../providers/types.js";
+import { pickSdkEnv } from "../sdk/env.js";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -21,40 +23,12 @@ export const AUTO_CONFIG_KEY = "model_auto";
 /** Discord allows at most 25 autocomplete choices per response. */
 export const AUTOCOMPLETE_LIMIT = 25;
 
-const REQUEST_TIMEOUT_MS = 5000; // 5s — matches mem9; never awaited on the autocomplete path
 const CACHE_TTL_MS = 5 * 60_000; // 5min — model catalogs change rarely
 const FAILURE_BACKOFF_MS = 30_000; // don't hammer a proxy that is down
 
-/** Used when the catalog cannot be read. The first entry is the default model. */
-const BUILTIN_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"] as const;
-
-/** Bedrock-style proxies list Claude models under this prefix. */
-const PROXY_MODEL_PREFIX = "anthropic.";
-
-/** True when requests go to Anthropic's own API rather than a proxy. */
-export function isAnthropicApi(): boolean {
-  const baseUrl = process.env.ANTHROPIC_BASE_URL;
-  if (!baseUrl) return true;
-  try {
-    return new URL(baseUrl).hostname === "api.anthropic.com";
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Model ids to fall back on, in the form the configured endpoint accepts.
- * Read at call time, like every other endpoint setting here.
- */
-export function builtinModelIds(): string[] {
-  return isAnthropicApi()
-    ? [...BUILTIN_MODELS]
-    : BUILTIN_MODELS.map((id) => `${PROXY_MODEL_PREFIX}${id}`);
-}
-
 /** Built-in default when nothing else is configured. */
 export function defaultModel(): string {
-  return builtinModelIds()[0];
+  return claude.builtinModels()[0];
 }
 
 /** Order tried when a model (or its whole family) is gone from the catalog. */
@@ -149,18 +123,10 @@ const NON_CHAT_PREFIXES = ["cohere-embed", "stability"];
 // Types
 // ---------------------------------------------------------------------------
 
-export interface ProxyModel {
-  id: string;
-  /** "chat" | "image_generation" | "embedding" | undefined — LiteLLM omits it for many entries */
-  mode?: string;
-  maxInputTokens?: number;
-  maxOutputTokens?: number;
-}
-
 export type ModelListSource = "proxy" | "cache" | "fallback";
 
 export interface ModelList {
-  models: ProxyModel[];
+  models: ProviderModel[];
   source: ModelListSource;
   /** Epoch ms of the underlying proxy fetch. Absent for "fallback". */
   fetchedAt?: number;
@@ -194,11 +160,6 @@ const warnedIds = new Set<string>();
 // Helpers
 // ---------------------------------------------------------------------------
 
-function makeAbortable(): { controller: AbortController; clear: () => void } {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-  return { controller, clear: () => clearTimeout(timer) };
-}
 
 /** Strip ANSI escape artifacts from env values (e.g. trailing [1m] from shell). */
 export function cleanModelName(s: string): string {
@@ -214,12 +175,12 @@ function candidate(raw: string | undefined): string | undefined {
 
 function fallbackList(): ModelList {
   return {
-    models: builtinModelIds().map((id) => ({ id, mode: "chat" })),
+    models: claude.builtinModels().map((id) => ({ id, mode: "chat" })),
     source: "fallback",
   };
 }
 
-function isChatCapable(model: ProxyModel): boolean {
+function isChatCapable(model: ProviderModel): boolean {
   if (model.mode && NON_CHAT_MODES.has(model.mode)) return false;
   return !NON_CHAT_PREFIXES.some((p) => model.id.startsWith(p));
 }
@@ -228,106 +189,17 @@ function isChatCapable(model: ProxyModel): boolean {
 // Catalog
 // ---------------------------------------------------------------------------
 
-/**
- * Parse a LiteLLM / Anthropic `/v1/models` response into ProxyModel entries.
- * Pure and defensive — malformed entries are dropped rather than throwing.
- */
-export function parseModelsResponse(json: unknown): ProxyModel[] {
-  const data = (json as { data?: unknown })?.data;
-  if (!Array.isArray(data)) return [];
-
-  const models: ProxyModel[] = [];
-  for (const entry of data) {
-    if (typeof entry !== "object" || entry === null) continue;
-    const raw = entry as Record<string, unknown>;
-    if (typeof raw.id !== "string" || raw.id.length === 0) continue;
-
-    models.push({
-      id: raw.id,
-      mode: typeof raw.mode === "string" ? raw.mode : undefined,
-      maxInputTokens:
-        typeof raw.max_input_tokens === "number" ? raw.max_input_tokens : undefined,
-      // Anthropic calls the output limit max_tokens; LiteLLM max_output_tokens.
-      maxOutputTokens: [raw.max_output_tokens, raw.max_tokens].find((n) => typeof n === "number"),
-    });
-  }
-  return models;
-}
-
-/** Read the catalog from Anthropic's own API. Exported for tests. */
-export async function fetchAnthropicModels(client: Pick<Anthropic, "models">): Promise<ProxyModel[]> {
-  const page = await client.models.list(
-    { limit: 1000 },
-    { timeout: REQUEST_TIMEOUT_MS, maxRetries: 0 },
-  );
-  return parseModelsResponse(page);
-}
-
-async function fetchDirectModels(): Promise<ModelList> {
-  if (!process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_AUTH_TOKEN) return fallbackList();
-  try {
-    const { anthropicClient } = await import("./anthropic.js");
-    const models = await fetchAnthropicModels(anthropicClient);
-    if (models.length > 0) {
-      lastFailureAt = 0;
-      log.info(`Fetched ${models.length} models from the Anthropic API`);
-      return { models, source: "proxy", fetchedAt: Date.now() };
-    }
-    log.warn("The Anthropic API returned an empty model list");
-  } catch (err: unknown) {
-    log.warn(`Model list fetch failed: ${err instanceof Error ? err.message : String(err)}`);
-  }
-  lastFailureAt = Date.now();
-  return fallbackList();
-}
-
 async function fetchModels(): Promise<ModelList> {
-  // Read env at call time so runtime changes and tests take effect.
-  const baseUrl = process.env.ANTHROPIC_BASE_URL;
-  if (!baseUrl || isAnthropicApi()) return fetchDirectModels();
-
-  const token = process.env.ANTHROPIC_AUTH_TOKEN || process.env.ANTHROPIC_API_KEY;
-  const { controller, clear } = makeAbortable();
-
   try {
-    const response = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/models`, {
-      method: "GET",
-      headers: {
-        Accept: "application/json",
-        ...(token ? { Authorization: `Bearer ${token}`, "x-api-key": token } : {}),
-      },
-      signal: controller.signal,
-    });
-    clear();
-
-    if (!response.ok) {
-      log.warn("Model list fetch failed", {
-        status: response.status,
-        statusText: response.statusText,
-      });
-      lastFailureAt = Date.now();
-      return fallbackList();
-    }
-
-    const models = parseModelsResponse(await response.json());
-    if (models.length === 0) {
-      log.warn("Model list fetch returned no usable entries");
-      lastFailureAt = Date.now();
-      return fallbackList();
-    }
-
+    const models = await claude.listModels();
+    // Nobody to ask is not a failure, so there is nothing to wait for either.
+    if (!models) return fallbackList();
+    if (models.length === 0) throw new Error("the list came back empty");
     lastFailureAt = 0;
-    const chatCount = models.filter((m) => m.mode === "chat").length;
-    log.info(`Fetched ${models.length} models from proxy (${chatCount} chat)`);
+    log.info(`Fetched ${models.length} models`);
     return { models, source: "proxy", fetchedAt: Date.now() };
   } catch (err: unknown) {
-    clear();
-    const timedOut = err instanceof Error && err.name === "AbortError";
-    log.warn(
-      timedOut
-        ? `Model list fetch timed out after ${REQUEST_TIMEOUT_MS}ms`
-        : `Model list fetch errored: ${String(err)}`,
-    );
+    log.warn(`Model list fetch failed: ${err instanceof Error ? err.message : String(err)}`);
     lastFailureAt = Date.now();
     return fallbackList();
   }
@@ -336,7 +208,7 @@ async function fetchModels(): Promise<ModelList> {
 /**
  * Fetch the model catalog, or return the TTL-cached copy.
  *
- * Never throws. Falls back to builtinModelIds() when the endpoint is
+ * Never throws. Falls back to claude.builtinModels() when the endpoint is
  * unreachable. Failures are not cached, but are rate-limited by
  * FAILURE_BACKOFF_MS so a down proxy is not hammered.
  */
@@ -397,6 +269,11 @@ export function selectableModelIds(list: ModelList): string[] {
 export function getCachedSelectableModelIds(): string[] | undefined {
   const list = getCachedModelList();
   return list ? selectableModelIds(list) : undefined;
+}
+
+/** Ids to choose from right now: the cached list, or the built-in one. Sync. */
+export function knownModelIds(): string[] {
+  return getCachedSelectableModelIds() ?? claude.builtinModels();
 }
 
 /**
@@ -520,6 +397,16 @@ export function resolveModel(override?: string): string {
   }
 }
 
+/**
+ * The model for a session. `SDK_ANTHROPIC_MODEL` is the operator's default for
+ * sessions: a `/model` selection and an explicit override (a thread's or a cron
+ * job's own model) both outrank it.
+ */
+export function resolveSessionModel(override?: string): string {
+  const pin = pickSdkEnv(process.env, "ANTHROPIC_MODEL");
+  return pin && !override && !getSelectedModel() ? pin : resolveModel(override);
+}
+
 /** Strongest to weakest; a fallback only ever steps down this list. */
 const DOWNGRADE_ORDER: readonly string[] = ["mythos", "fable", "opus", "sonnet", "haiku"];
 
@@ -548,7 +435,7 @@ export function resolveFallbackModel(
     }
     const fromEnv = candidate(envModel);
     if (fromEnv && fromEnv !== primary) return fromEnv;
-    const catalog = (ids ?? getCachedSelectableModelIds() ?? builtinModelIds()).filter(
+    const catalog = (ids ?? getCachedSelectableModelIds() ?? claude.builtinModels()).filter(
       (id) => id !== primary,
     );
     const own = parseModelFamily(primary)?.family;

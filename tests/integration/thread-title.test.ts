@@ -19,6 +19,7 @@ import {
   markThreadForTitle,
   maybeTitleThread,
 } from "../../src/shared/thread-title.js";
+import { askClaude } from "../../src/providers/claude/ask.js";
 
 const NAME = "can you look at why the cron thing keeps dying";
 let seq = 0;
@@ -159,13 +160,14 @@ describe("title text", () => {
 
   it("forces the title tool and rejects a reply without it", async () => {
     const create = vi.fn(async () => ({ content: [{ type: "tool_use", input: { title: "Cron fix" } }] }));
-    const titler = createTitler({ messages: { create } } as never, () => "judge");
+    const titler = createTitler((question) => askClaude(question, { messages: { create } } as never), () => "judge");
     expect(await titler("ask", "reply")).toBe("Cron fix");
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({ model: "judge", tool_choice: { type: "tool", name: "title" } }),
       expect.objectContaining({ maxRetries: TITLE_MAX_RETRIES }),
     );
-    const bad = createTitler({ messages: { create: async () => ({ content: [] }) } } as never, () => "judge");
+    const empty = { messages: { create: async () => ({ content: [] }) } } as never;
+    const bad = createTitler((question) => askClaude(question, empty), () => "judge");
     await expect(bad("a", "b")).rejects.toThrow("no tool call");
   });
 });
