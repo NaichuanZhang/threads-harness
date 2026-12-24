@@ -87,6 +87,7 @@ operator id), and check that Message Content Intent is on.
 | Command | What it does |
 |---|---|
 | `/thread` | Start a thread on a model you choose |
+| `/fork` | Copy this thread's conversation into a new thread and carry on there |
 | `/model` | Show or change the model |
 | `/local` | Run this thread or channel on your local model |
 | `/interrupt` | Stop the current turn, keep the context |

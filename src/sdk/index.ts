@@ -23,6 +23,8 @@ export {
   type SdkLiveSession,
   ensureSdkDirs,
   hasLiveSdkSession,
+  isSdkSessionBusy,
+  loadSdkSessionId,
   initSdk,
   interruptSdkSession,
   resetSdkSession,
@@ -39,6 +41,7 @@ export {
   type SdkInterruptResult,
 } from "./session.js";
 
+export { forkSettings, forkTranscript, seedForkNotes, type ForkOrigin } from "./fork.js";
 export { buildSdkEnv, pickSdkEnv } from "./env.js";
 
 export { createBridgeMcpServer, BRIDGE_MCP_SERVER_NAME } from "./bridge.js";

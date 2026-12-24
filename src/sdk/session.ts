@@ -50,6 +50,7 @@ import {
   migrateTranscript,
   sdkSessionDir,
 } from "./session-dirs.js";
+import { FORKED_FROM_SETTING, buildForkPrompt } from "./fork.js";
 import { findOrphans, linuxProcSource } from "./orphan-sweep.js";
 import { createBridgeMcpServer } from "./bridge.js";
 import { closeBrowserFor } from "../browser/manager.js";
@@ -181,6 +182,8 @@ function clearSdkSessionId(channelId: string): void {
   delete settings.sdkSessionId;
   // The cost baseline belongs to that session; a fresh one counts from 0.
   delete settings.sdkCostUsd;
+  // A fork that lost its copied conversation is an ordinary thread.
+  delete settings[FORKED_FROM_SETTING];
   setChannelConfig(channelId, { settings });
 }
 
@@ -202,7 +205,7 @@ function loadSdkCostBaseline(channelId: string): number {
 }
 
 /** Read a previously stored SDK session id for this channel. */
-function loadSdkSessionId(channelId: string): string | undefined {
+export function loadSdkSessionId(channelId: string): string | undefined {
   const value = getChannelConfig(channelId)?.settings?.sdkSessionId;
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
@@ -496,6 +499,11 @@ export class SdkSession {
   /** Wall-clock ms since the last message in either direction. */
   get idleMs(): number {
     return Date.now() - this.lastActivityAt;
+  }
+
+  /** True while a turn is running. */
+  get isBusy(): boolean {
+    return this.turnActive;
   }
 
   get isClosed(): boolean {
@@ -820,7 +828,7 @@ export class SdkSession {
       "mcp__discordclaw__memory_search. Use a tool only when it is needed.",
       `Your working directory is ${this.sessionDir()}; write files there.`,
       "Do not edit the bot's source code.",
-    ].join("\n") + this.buildIdentityPrompt() + this.buildChannelPrompt();
+    ].join("\n") + this.buildIdentityPrompt() + this.buildChannelPrompt() + this.buildForkPrompt();
   }
 
   private modelEnvOverrides(): Record<string, string> {
@@ -865,6 +873,11 @@ export class SdkSession {
     const prompt = this.channelSettings((config) => config?.systemPrompt);
     if (!prompt || !prompt.trim()) return "";
     return `\n\n## Channel Instructions\n\n${prompt.trim()}`;
+  }
+
+  /** Tells a thread opened by `/fork` that it is the copy. */
+  private buildForkPrompt(): string {
+    return buildForkPrompt(getChannelConfig(this.channelId)?.settings);
   }
 
   /**
@@ -991,6 +1004,7 @@ export class SdkSession {
         ].join("\n") +
           this.buildIdentityPrompt() +
           this.buildChannelPrompt() +
+          this.buildForkPrompt() +
           this.buildSkillsPrompt() +
           (local ? LOCAL_MODEL_NOTE : ""),
       },
@@ -1600,6 +1614,12 @@ export function submitToSdkSession(
 export function hasLiveSdkSession(channelId: string): boolean {
   const session = sessions.get(channelId);
   return session !== undefined && !session.isClosed;
+}
+
+/** True when this exact channel's session is in the middle of a turn. */
+export function isSdkSessionBusy(channelId: string): boolean {
+  const session = sessions.get(channelId);
+  return session !== undefined && !session.isClosed && session.isBusy;
 }
 
 /** Number of live SDK sessions. */
