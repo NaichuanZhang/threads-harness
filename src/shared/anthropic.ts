@@ -6,7 +6,7 @@ import Anthropic from "@anthropic-ai/sdk";
 
 /**
  * Shared Anthropic client configured from environment variables.
- * Reuses a single instance across the model router, reflection daemon and other callers.
+ * Reuses a single instance across the model router and other callers.
  */
 export const anthropicClient = new Anthropic({
   baseURL: process.env.ANTHROPIC_BASE_URL || undefined,

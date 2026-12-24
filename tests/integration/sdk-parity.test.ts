@@ -86,8 +86,8 @@ describe("session system prompt", () => {
     expect(sessionSrc).toMatch(/channelSettings\(\(config\) => getCavemanLevel\(config\)\)/);
   });
 
-  it("records turn failures as reflection signals", () => {
-    expect(sessionSrc).toContain("recordSignal({");
+  it("records session failures in the error log, not only on the console", () => {
+    expect(sessionSrc).toContain('log.error("SDK session error"');
   });
 });
 

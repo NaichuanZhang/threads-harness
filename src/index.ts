@@ -28,15 +28,8 @@ import { startGateway } from "./gateway/server.js";
 import { stopAllBrowsers, sweepOrphanBrowserProcesses } from "./browser/manager.js";
 import { cleanExpiredSessions } from "./agent/sessions.js";
 import { setRestartHandler } from "./restart.js";
-import { syncDeployedEvolutions, setEvolutionSendToDiscord, setEvolutionCreateThread, checkGhCli } from "./evolution/engine.js";
-import { setHealthDiscordClient, setServicesReady } from "./evolution/health.js";
-import {
-  startReflectionDaemon,
-  stopReflectionDaemon,
-  setReflectionSendToDiscord,
-  setReflectionChannelId,
-} from "./reflection/daemon.js";
-import { registerBotThread } from "./bot/messages.js";
+import { setHealthDiscordClient, setServicesReady } from "./control/health.js";
+import { pruneLogs } from "./logging/queries.js";
 import { ensureThread, sendChunked } from "./shared/discord-utils.js";
 import { warmModelCache } from "./shared/models.js";
 import { getAppConfig } from "./shared/config.js";
@@ -186,12 +179,6 @@ async function main(): Promise<void> {
   const orphanBrowsers = sweepOrphanBrowserProcesses();
   if (orphanBrowsers > 0) console.log(`[discordclaw] Killed ${orphanBrowsers} orphaned browser process(es)`);
 
-  // 3.7 Check gh CLI availability
-  const ghAvailable = await checkGhCli();
-  if (!ghAvailable) {
-    console.warn("[discordclaw] WARNING: gh CLI not authenticated — evolution PRs will fail");
-  }
-
   // 4. Start cron service
   console.log("[discordclaw] Starting cron service...");
   const cronService = new CronService();
@@ -239,58 +226,6 @@ async function main(): Promise<void> {
     console.warn("[discordclaw] Could not set up admin DM fallback for cron:", err);
   }
 
-  // Wire evolution → Discord delivery
-  setEvolutionSendToDiscord(async (channelId, text) => {
-    const channel: any = await client.channels.fetch(channelId);
-    if (!channel?.send) {
-      console.error(`[evolution] Cannot send to channel ${channelId}`);
-      return;
-    }
-    const target = await ensureThread(
-      channel,
-      text.split("\n")[0].slice(0, 100) || "Evolution update",
-      "evolution",
-    );
-    await sendChunked(target, text);
-  });
-
-  // Wire evolution → Discord thread creation (for deployment notifications)
-  setEvolutionCreateThread(async (channelId, name, message) => {
-    const channel: any = await client.channels.fetch(channelId);
-    if (!channel?.threads) {
-      console.error(`[evolution] Channel ${channelId} does not support threads`);
-      return;
-    }
-    const thread = await channel.threads.create({
-      name: name.slice(0, 100),
-      // ChannelType.PublicThread = 11
-      type: 11,
-    });
-    registerBotThread(thread.id);
-    if (message) {
-      await sendChunked(thread, message);
-    }
-  });
-
-  // Wire reflection daemon → Discord delivery
-  const reflectionChannelId = getAppConfig().discord.channels.reflection;
-  if (reflectionChannelId) {
-    setReflectionChannelId(reflectionChannelId);
-    setReflectionSendToDiscord(async (channelId, text) => {
-      const channel: any = await client.channels.fetch(channelId);
-      if (!channel?.send) {
-        console.error(`[reflection] Cannot send to channel ${channelId}`);
-        return;
-      }
-      const target = await ensureThread(
-        channel,
-        text.split("\n")[0].slice(0, 100) || "Reflection",
-        "reflection",
-      );
-      await sendChunked(target, text);
-    });
-  }
-
   // Set health check references
   setHealthDiscordClient(client);
 
@@ -314,17 +249,7 @@ async function main(): Promise<void> {
   // Mark services as ready for health check
   setServicesReady(true);
 
-  // Sync deployed evolutions (check if any PRs were merged since last run)
-  try {
-    const deployed = await syncDeployedEvolutions();
-    if (deployed > 0) {
-      console.log(`[discordclaw] ${deployed} evolution(s) marked as deployed`);
-    }
-  } catch (err) {
-    console.error("[discordclaw] Failed to sync evolutions:", err);
-  }
-
-  // 7. Schedule periodic session cleanup (every hour)
+  // 7. Hourly housekeeping: expired sessions and old log rows
   const SESSION_CLEANUP_INTERVAL = 60 * 60 * 1000;
   const cleanupInterval = setInterval(() => {
     try {
@@ -332,13 +257,14 @@ async function main(): Promise<void> {
     } catch (err) {
       console.error("[discordclaw] Session cleanup error:", err);
     }
+    try {
+      pruneLogs();
+    } catch (err) {
+      console.error("[discordclaw] Log cleanup error:", err);
+    }
   }, SESSION_CLEANUP_INTERVAL);
 
-  // 8. Start reflection daemon (self-evolution feedback loop)
-  console.log("[discordclaw] Starting reflection daemon...");
-  startReflectionDaemon();
-
-  // 9. Log startup summary
+  // 8. Log startup summary
   const guilds = client.guilds.cache;
   const cronJobs = cronService.list();
   const mem9Ready = isMem9Enabled();
@@ -347,9 +273,7 @@ async function main(): Promise<void> {
   console.log(`[discordclaw] Guilds: ${guilds.size}`);
   console.log(`[discordclaw] Cron jobs: ${cronJobs.length}`);
   console.log(`[discordclaw] Skills: ${skillService.list().length}`);
-  console.log(`[discordclaw] gh CLI: ${ghAvailable ? "ready" : "NOT AVAILABLE"}`);
   console.log(`[discordclaw] mem9: ${mem9Ready ? "enabled (cloud memory)" : "disabled (local only)"}`);
-  console.log(`[discordclaw] Reflection: ${reflectionChannelId ? `→ #${reflectionChannelId}` : "no channel (ideas only)"}`);
   console.log(`[discordclaw] Gateway: http://localhost:${port}`);
   console.log("[discordclaw] ========================================");
 
@@ -365,9 +289,6 @@ async function main(): Promise<void> {
 
     // Persist buffered invocation counts before exiting
     stopMetrics();
-
-    // Stop reflection daemon
-    stopReflectionDaemon();
 
     // Stop cron first (prevents new jobs from firing)
     cronService.stop();
@@ -399,7 +320,6 @@ async function main(): Promise<void> {
     console.log("[discordclaw] Restart requested — signaling daemon (exit 100)...");
     (async () => {
       clearInterval(cleanupInterval);
-      stopReflectionDaemon();
       cronService.stop();
       stopSoulWatcher();
       stopMemoryWatcher();

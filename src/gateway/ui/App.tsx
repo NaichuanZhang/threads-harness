@@ -6,7 +6,6 @@ import Config from "./pages/Config";
 import Cron from "./pages/Cron";
 import Skills from "./pages/Skills";
 import Logs from "./pages/Logs";
-import Evolution from "./pages/Evolution";
 
 // Re-export shared utilities so existing imports from "../App" still work
 export { apiFetch, relativeTime, formatDuration, C, S } from "./shared";
@@ -21,7 +20,6 @@ const pages: Record<string, { label: string; component: React.FC }> = {
   config: { label: "Config", component: Config },
   cron: { label: "Cron", component: Cron },
   skills: { label: "Skills", component: Skills },
-  evolution: { label: "Evolution", component: Evolution },
   logs: { label: "Logs", component: Logs },
 };
 

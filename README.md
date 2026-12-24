@@ -6,7 +6,7 @@
 
 A self-hosted Discord agent powered by Claude. Talk to it in a channel or DM, and
 it works on your machine: runs commands, edits files, browses the web, remembers
-things, runs scheduled tasks, and can even open pull requests against its own code.
+things and runs scheduled tasks.
 
 > [!WARNING]
 > **Everyone you allow to use this bot gets full shell access to the machine it
@@ -24,18 +24,7 @@ things, runs scheduled tasks, and can even open pull requests against its own co
 - 🌐 **Browser.** Drives a headless Chromium you can watch live and take over.
 - 🎤 **Voice messages.** Transcribed on your machine with whisper.cpp.
 - 🧭 **Model choice.** Picks a model per thread, or pin one. Can use a local llama.cpp server.
-- 🧬 **Self-evolution.** Ask for a feature: it posts a plan, you approve, it opens a tested PR.
 - 📊 **Dashboard.** Sessions, memory, cron, skills and logs in the browser.
-
-```
-You: I want a /ping command that shows latency
-Bot: Build plan:
-     1. src/bot/commands.ts: register /ping, reply with gateway latency
-     2. README.md: document it
-     Risk: needs a restart. OK to start?
-You: yes
-Bot: PR #8 is open and all checks pass. Want to see the diff, or shall I merge it?
-```
 
 ## Quick start
 
@@ -44,15 +33,11 @@ proxy), and Linux. Other systems are untested.
 
 ### 1. Get the code
 
-**Fork** [the repo](https://github.com/NaichuanZhang/discord-harness), then clone your fork:
-
 ```bash
-git clone https://github.com/YOUR_USERNAME/discord-harness.git
+git clone https://github.com/NaichuanZhang/discord-harness.git
 cd discord-harness
 npm install
 ```
-
-Forking matters because self-evolution opens PRs against the repo you cloned.
 
 ### 2. Create a Discord bot
 
@@ -92,7 +77,7 @@ operator id), and check that Message Content Intent is on.
 - **Personality:** edit `data/SOUL.md`. It reloads on save.
 - **Skills:** add folders to `data/skills/`, or use `/skills add-github`.
 - **Voice messages:** run `./scripts/setup-whispercpp.sh` once.
-- **Self-evolution:** install the [GitHub CLI](https://cli.github.com) and run `gh auth login`. PRs wait for your OK unless you set `EVOLUTION_AUTO_MERGE=true`.
+- **Code:** fork the repo and clone your fork instead, so `start.sh` pulls your version.
 
 ## Commands
 

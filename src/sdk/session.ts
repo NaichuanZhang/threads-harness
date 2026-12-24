@@ -74,22 +74,19 @@ import type { BoardState, SubagentTask, TaskEvent } from "./subagent-board.js";
 import { getSkillService } from "../skills/service.js";
 import { getSoul } from "../soul/soul.js";
 import { cancelQuestionsFor } from "../agent/questions.js";
-import { recordSignal } from "../reflection/signals.js";
+import { createLogger } from "../logging/logger.js";
 import {
   MEMORY_RECALL_INSTRUCTIONS,
   buildCavemanInstructions,
   getCavemanLevel,
 } from "../shared/prompt-fragments.js";
-import { buildEvolutionInstructions } from "../evolution/instructions.js";
-import { isAutoMergeEnabled } from "../evolution/engine.js";
 import { count } from "../metrics/counters.js";
 import { P } from "../metrics/registry.js";
 import { computeTurnCost } from "./turn-cost.js";
 import {
   LOCAL_BRIDGE_TOOLS,
   LOCAL_BUILTIN_TOOLS,
-  LOCAL_DENIED_BRIDGE_TOOLS,
-  LOCAL_NO_EVOLVE_NOTE,
+  LOCAL_MODEL_NOTE,
   isLeanLocal,
   buildLocalModelEnv,
   getLocalModelConfig,
@@ -99,6 +96,8 @@ import {
 // ---------------------------------------------------------------------------
 // Paths & constants
 // ---------------------------------------------------------------------------
+
+const log = createLogger("sdk");
 
 /** Root for SDK session state. */
 export const SDK_DIR = path.join(DATA_DIR, "sdk");
@@ -464,7 +463,7 @@ export class SdkSession {
 
   /**
    * Who the session is talking to right now. Handed to the MCP bridge as a
-   * function so `ask_user` mentions and `evolve_*` attribution track the
+   * function so `ask_user` mentions track the
    * current speaker instead of freezing on whoever opened the session.
    */
   private currentUserId = (): string | undefined => this.lastUserId;
@@ -595,7 +594,7 @@ export class SdkSession {
     if (!before || before !== this.activeModel) {
       this.say(
         this.local
-          ? `-# 🏠 running locally on ${label} (${getLocalModelConfig().baseUrl}) — ${this.lean ? "lean mode, no skills/evolve" : "full tools, no evolve"}`
+          ? `-# 🏠 running locally on ${label} (${getLocalModelConfig().baseUrl}) — ${this.lean ? "lean mode, no skills" : "full tools"}`
           : `-# ${modelFamilyEmoji(this.activeModel)} running on ${label}`,
       );
       console.log(`[sdk] ${this.channelId} running on ${this.activeModel ?? "unknown"}`);
@@ -813,7 +812,7 @@ export class SdkSession {
 
   /**
    * Short system prompt for local sessions. The claude_code preset, the skill
-   * listing, the evolution rules and the repo CLAUDE.md together exceed a 32K
+   * listing and the bridged tool schemas together exceed a 32K
    * window, so a local child gets identity + channel prompt + the essentials.
    */
   private buildLocalSystemPrompt(): string {
@@ -907,32 +906,6 @@ export class SdkSession {
   }
 
   /**
-   * Self-evolution rules, plus the bridged tool-name mapping. The
-   * plan-approval gate applies exactly as written.
-   */
-  private buildEvolutionPrompt(): string {
-    return [
-      "",
-      "",
-      buildEvolutionInstructions(isAutoMergeEnabled()),
-      "",
-      "Here these tools are named `mcp__discordclaw__evolve_start`,",
-      "`mcp__discordclaw__evolve_read`, `mcp__discordclaw__evolve_write`,",
-      "`mcp__discordclaw__evolve_bash`, `mcp__discordclaw__evolve_propose`,",
-      "`mcp__discordclaw__evolve_suggest`, `mcp__discordclaw__evolve_cancel`,",
-      "`mcp__discordclaw__evolve_review` and `mcp__discordclaw__evolve_merge`.",
-      "The plan-approval gate applies exactly the same way: post the build plan to",
-      "the channel, end your turn, and wait for the user to explicitly approve",
-      "before calling evolve_start.",
-      "",
-      "Your native Bash/Read/Write tools can reach the bot's source checkout, but",
-      "you must NOT edit `src/`, TypeScript files, `start.sh` or `migrations/`",
-      "with them. All source changes go through the evolve_* worktree tools so",
-      "they are validated and shipped as a PR.",
-    ].join("\n");
-  }
-
-  /**
    * Model the SDK should fail over to when the primary is overloaded or
    * unavailable. The SDK retries the primary at the start of each user turn,
    * so an outage does not permanently demote the session.
@@ -980,13 +953,12 @@ export class SdkSession {
         discordclaw: createBridgeMcpServer({
           channelId: this.channelId,
           // A getter, not a value: the server is built once but the person
-          // talking changes, and ask_user / evolve_* must follow them.
+          // talking changes, and ask_user must follow them.
           getUserId: this.currentUserId,
           sessionDir: this.sessionDir(),
           openEditable: (payload) => this.outbound.pushEditable(payload),
           submitChat: (text, userId, userName) => this.submit({ text, userId, userName }),
           ...(lean ? { onlyTools: LOCAL_BRIDGE_TOOLS } : {}),
-          ...(local ? { exceptTools: LOCAL_DENIED_BRIDGE_TOOLS } : {}),
         }),
         ...(process.env.NOTION_API_KEY && !lean
           ? {
@@ -1022,6 +994,10 @@ export class SdkSession {
           `checkout (${PROJECT_ROOT}; read its CLAUDE.md before you work on it). Tool`,
           "calls are not gated, so treat anything outside your own folder with care,",
           "and don't write into another session's.",
+          "",
+          "That checkout is the bot that is running right now: never edit it in place.",
+          "To change the bot, make a git worktree or a clone inside your own folder, work",
+          "on a branch there, and open a pull request for the user to review.",
           "Use the mcp__discordclaw__ tools for Discord actions (send_message,",
           "send_file, ask_user) and memory.",
           "",
@@ -1031,7 +1007,7 @@ export class SdkSession {
           this.buildIdentityPrompt() +
           this.buildChannelPrompt() +
           this.buildSkillsPrompt() +
-          (local ? LOCAL_NO_EVOLVE_NOTE : this.buildEvolutionPrompt()) +
+          (local ? LOCAL_MODEL_NOTE : "") +
           this.buildCavemanPrompt(),
       },
       ...(resume ? { resume } : {}),
@@ -1053,7 +1029,7 @@ export class SdkSession {
       ...options,
       env: buildSdkEnv({ overrides: buildLocalModelEnv() }),
       // Full mode (enough context) keeps the normal tools and project
-      // settings; evolve_* is already withheld from the bridge either way.
+      // settings.
       ...(this.lean ? { tools: [...LOCAL_BUILTIN_TOOLS], settingSources: [] } : {}),
     };
   }
@@ -1101,16 +1077,11 @@ export class SdkSession {
         } catch (err) {
           if (this.closed) return;
           const detail = err instanceof Error ? err.message : String(err);
-          console.error(`[sdk] session error for ${this.channelId}: ${detail}`);
-          // Feed the reflection daemon, so session failures are visible to
-          // self-improvement instead of console-only.
-          recordSignal({
-            type: "error",
-            source: "sdk",
-            detail: `SDK session error: ${detail.slice(0, 300)}`,
-            metadata: { channelId: this.channelId, resumed, attempt },
-            sessionId: this.sdkSessionId,
-            userId: this.lastUserId,
+          log.error("SDK session error", err, {
+            channelId: this.channelId,
+            sdkSessionId: this.sdkSessionId,
+            resumed,
+            attempt,
           });
 
           if (resumed && !this.sawInit && attempt === 0) {

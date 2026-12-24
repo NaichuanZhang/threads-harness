@@ -12,7 +12,7 @@ User=@USER@
 Group=@GROUP@
 WorkingDirectory=@REPO@
 
-# The bot shells out to npm (rebuild) and gh (evolution PRs), so the PATH must
+# The bot shells out to npm (rebuild) and gh (when sessions use GitHub), so the PATH must
 # include the folder node is installed in; systemd's default PATH may not.
 Environment=PATH=@NODE_DIR@:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 Environment=NODE_ENV=production

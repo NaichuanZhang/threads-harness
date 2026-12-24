@@ -5,7 +5,7 @@
 // Manages the bot process lifecycle: spawning, health monitoring, crash
 // recovery (with backoff), and Discord crash notifications.
 //
-// ZERO imports from the main bot codebase — a broken evolution can't break
+// ZERO imports from the main bot codebase — a broken change can't break
 // the daemon. (The helpers beside this file are the daemon's own.)
 //
 // The bot is spawned as `npx tsx src/index.ts`: a chain of processes, not one.

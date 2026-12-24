@@ -55,7 +55,6 @@ describe("describeActivity", () => {
     expect(describeActivity("mcp__discordclaw__read_skill", { skill_name: "gmail" }).phrase).toBe(
       "Reading the `gmail` skill",
     );
-    expect(describeActivity("mcp__discordclaw__evolve_write", {}).category).toBe("evolve");
     expect(describeActivity("mcp__notion__API-post-search", {}).phrase).toBe(
       "Using `notion · API-post-search`",
     );

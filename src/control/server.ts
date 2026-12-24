@@ -23,7 +23,7 @@ import { connect } from "node:net";
 import { join } from "node:path";
 import type { CronService } from "../cron/service.js";
 import type { CronJobCreate, CronJobPatch } from "../cron/types.js";
-import { getHealth } from "../evolution/health.js";
+import { getHealth } from "./health.js";
 import { count } from "../metrics/counters.js";
 import { P } from "../metrics/registry.js";
 import { DATA_DIR } from "../shared/paths.js";

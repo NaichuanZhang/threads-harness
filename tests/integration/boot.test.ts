@@ -65,9 +65,6 @@ describe("Database", () => {
       "messages",
       "channel_configs",
       "config",
-      "evolutions",
-      "signals",
-      "reflection_runs",
       "message_history",
     ];
 
@@ -188,12 +185,6 @@ describe("Tool Registration", () => {
     expect(skillTools.length).toBeGreaterThan(0);
   });
 
-  it("evolution tools export correctly", async () => {
-    const { evolutionTools } = await import("../../src/evolution/tools.js");
-    expect(Array.isArray(evolutionTools)).toBe(true);
-    expect(evolutionTools.length).toBeGreaterThan(0);
-  });
-
   it("browser tools export correctly", async () => {
     const { browserTools } = await import("../../src/browser/tools.js");
     expect(browserTools.map((t) => t.name)).toEqual([
@@ -213,7 +204,6 @@ describe("Tool Registration", () => {
     const { memoryTools } = await import("../../src/memory/tools.js");
     const { discordTools } = await import("../../src/agent/tools.js");
     const { skillTools } = await import("../../src/skills/tools.js");
-    const { evolutionTools } = await import("../../src/evolution/tools.js");
     const { browserTools } = await import("../../src/browser/tools.js");
 
     const allNames = [
@@ -221,7 +211,6 @@ describe("Tool Registration", () => {
       ...memoryTools.map((t) => t.name),
       ...discordTools.map((t) => t.name),
       ...skillTools.map((t) => t.name),
-      ...evolutionTools.map((t) => t.name),
     ];
 
     const uniqueNames = new Set(allNames);

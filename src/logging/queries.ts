@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Log queries — used by reflection daemon, debug tools, and gateway API
+// Log queries — used by the gateway API
 // ---------------------------------------------------------------------------
 
 import { getDb } from "../db/index.js";

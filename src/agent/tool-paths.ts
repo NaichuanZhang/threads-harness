@@ -11,7 +11,6 @@ import { conversationHistoryTools } from "../shared/conversation-history.js";
 import { getMemoryTools } from "../memory/tools.js";
 import { discordTools } from "./tools.js";
 import { skillTools } from "../skills/tools.js";
-import { evolutionTools } from "../evolution/tools.js";
 import { browserTools } from "../browser/tools.js";
 import { declareToolPaths } from "../metrics/counters.js";
 
@@ -22,7 +21,6 @@ export function declareAgentToolPaths(): void {
     ...getMemoryTools(),
     ...discordTools,
     ...skillTools,
-    ...evolutionTools,
     ...browserTools,
   ] as ReadonlyArray<{ name: string; description?: string }>);
 }

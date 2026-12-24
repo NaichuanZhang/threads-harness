@@ -32,14 +32,6 @@ const schema = z.strictObject({
       allowedUserIds: z.array(snowflake).default([]),
       /** Servers where only a direct @mention gets an answer. */
       mentionOnlyGuildIds: z.array(snowflake).default([]),
-      channels: z
-        .strictObject({
-          /** Deployment notices. Empty = no notices. */
-          deploy: optionalSnowflake,
-          /** Reflection proposals. Empty = recorded but not posted. */
-          reflection: optionalSnowflake,
-        })
-        .prefault({}),
     })
     .prefault({}),
   localLlm: z
@@ -57,17 +49,29 @@ function idList(raw: string): string[] {
   return raw.split(/[\s,]+/).filter((id) => snowflake.safeParse(id).success);
 }
 
+/**
+ * Drop the settings of removed features. Unknown keys are an error (they are
+ * usually typos), and a config that fails to load locks everybody out, so a
+ * file written for an older version must still pass.
+ */
+function withoutRetiredSettings(raw: unknown): unknown {
+  if (typeof raw !== "object" || raw === null) return raw;
+  const { github: _github, discord, ...rest } = raw as Record<string, unknown>;
+  if (discord === undefined) return rest;
+  if (typeof discord !== "object" || discord === null) return { ...rest, discord };
+  const { channels: _channels, ...currentDiscord } = discord as Record<string, unknown>;
+  return { ...rest, discord: currentDiscord };
+}
+
 /** Validate a parsed config file and lay the env overrides on top. Throws on an invalid file. */
 export function parseAppConfig(raw: unknown, env: Env = {}): AppConfig {
-  const cfg = schema.parse(raw ?? {});
+  const cfg = schema.parse(withoutRetiredSettings(raw ?? {}));
   const id = (name: string, current: string) => idList(env[name] ?? "")[0] ?? current;
   const ids = (name: string, current: string[]) => (env[name]?.trim() ? idList(env[name]!) : current);
   const { discord } = cfg;
   discord.operatorUserId = id("OPERATOR_USER_ID", discord.operatorUserId);
   discord.allowedUserIds = ids("ALLOWED_USER_IDS", discord.allowedUserIds);
   discord.mentionOnlyGuildIds = ids("MENTION_ONLY_GUILD_IDS", discord.mentionOnlyGuildIds);
-  discord.channels.deploy = id("DEPLOY_CHANNEL_ID", discord.channels.deploy);
-  discord.channels.reflection = id("REFLECTION_CHANNEL_ID", discord.channels.reflection);
   return cfg;
 }
 

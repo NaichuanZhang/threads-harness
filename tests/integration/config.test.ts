@@ -13,7 +13,6 @@ describe("parseAppConfig", () => {
       operatorUserId: "",
       allowedUserIds: [],
       mentionOnlyGuildIds: [],
-      channels: { deploy: "", reflection: "" },
     });
     const example = readFileSync(new URL("../../config.example.json", import.meta.url), "utf8");
     expect(parseAppConfig(JSON.parse(example)).discord.operatorUserId).toBe(A);
@@ -24,11 +23,19 @@ describe("parseAppConfig", () => {
     expect(() => parseAppConfig({ discord: { operatorId: A } })).toThrow();
   });
 
+  it("still loads a file that has settings of removed features", () => {
+    const old = {
+      discord: { operatorUserId: A, channels: { deploy: A, reflection: "" } },
+      github: { repoUrl: "https://github.com/your-name/your-fork.git" },
+    };
+    expect(parseAppConfig(old).discord.operatorUserId).toBe(A);
+    expect(old.discord.channels.deploy).toBe(A);
+  });
+
   it("lets env override the file, dropping entries that are not ids", () => {
-    const file = { discord: { operatorUserId: A, allowedUserIds: [A], channels: { deploy: A } } };
-    const c = parseAppConfig(file, { ALLOWED_USER_IDS: `abc, 123, *, ${B}`, DEPLOY_CHANNEL_ID: B, OPERATOR_USER_ID: "junk" });
+    const file = { discord: { operatorUserId: A, allowedUserIds: [A] } };
+    const c = parseAppConfig(file, { ALLOWED_USER_IDS: `abc, 123, *, ${B}`, OPERATOR_USER_ID: "junk" });
     expect(c.discord.allowedUserIds).toEqual([B]);
-    expect(c.discord.channels.deploy).toBe(B);
     expect(c.discord.operatorUserId).toBe(A);
   });
 });

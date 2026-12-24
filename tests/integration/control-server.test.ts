@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { CONTROL_SOCKET_PATH, startControlServer, type ControlServices } from "../../src/control/server.js";
-import { setHealthDiscordClient, setServicesReady } from "../../src/evolution/health.js";
+import { setHealthDiscordClient, setServicesReady } from "../../src/control/health.js";
 import { initDb } from "../../src/db/index.js";
 import { DATA_DIR } from "../../src/shared/paths.js";
 

@@ -44,7 +44,6 @@ export type ActivityCategory =
   | "memory"
   | "discord"
   | "skill"
-  | "evolve"
   | "other";
 
 const CATEGORY_ORDER: readonly ActivityCategory[] = [
@@ -58,7 +57,6 @@ const CATEGORY_ORDER: readonly ActivityCategory[] = [
   "memory",
   "discord",
   "skill",
-  "evolve",
   "other",
 ];
 
@@ -74,7 +72,6 @@ const NOUNS: Record<ActivityCategory, [string, string]> = {
   memory: ["memory lookup", "memory lookups"],
   discord: ["message", "messages"],
   skill: ["skill read", "skill reads"],
-  evolve: ["code-change step", "code-change steps"],
   other: ["other step", "other steps"],
 };
 
@@ -137,9 +134,6 @@ function describeBridgeTool(
   if (name === "read_skill" || name === "list_skill_files") {
     const skill = str(input, "skill_name");
     return { category: "skill", phrase: skill ? `Reading the ${code(skill)} skill` : "Reading a skill" };
-  }
-  if (name.startsWith("evolve_")) {
-    return { category: "evolve", phrase: "Working on the code change" };
   }
   if (name.startsWith("browser_")) {
     const url = str(input, "url");

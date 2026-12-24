@@ -2,11 +2,7 @@
   "discord": {
     "operatorUserId": "100000000000000001",
     "allowedUserIds": [],
-    "mentionOnlyGuildIds": [],
-    "channels": {
-      "deploy": "",
-      "reflection": ""
-    }
+    "mentionOnlyGuildIds": []
   },
   "localLlm": {
     "baseUrl": "http://localhost:8080",

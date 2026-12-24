@@ -5,11 +5,6 @@
 // session via `createSdkMcpServer`, so they run in our process (no stdio
 // subprocess, no extra auth).
 //
-// Includes the full `evolve_*` tool set, so sessions self-modify through
-// the same worktree -> PR -> CI -> auto-merge path as the main agent. The
-// plan-approval gate still applies and is enforced in code: evolve_start
-// refuses to run without an approved plan of at least 80 characters.
-//
 // Deliberately NOT exposed: bash/read_file/write_file — the SDK session already
 // has its own native Bash/Read/Write (ungated — sessions run with
 // bypassPermissions).
@@ -21,7 +16,6 @@ import { handleDiscordTool } from "../agent/tools.js";
 import { handleMemoryTool } from "../memory/tools.js";
 import { handleSkillTool } from "../skills/tools.js";
 import { handleConversationHistoryTool } from "../shared/conversation-history.js";
-import { handleEvolutionTool, setEvolutionContext } from "../evolution/tools.js";
 import { handleBrowserTool } from "../browser/tools.js";
 import { browserFeatureEnabled } from "../browser/launch.js";
 import type { EditableHandle } from "./relay-queue.js";
@@ -32,8 +26,8 @@ export interface SdkBridgeOptions {
   /**
    * Who the session is talking to *right now*, as a getter rather than a value.
    * The MCP server is built once per session, so a captured string would freeze
-   * the first speaker forever — `ask_user` would mention them and every
-   * `evolve_*` call would be attributed to them no matter who is talking.
+   * the first speaker forever — `ask_user` would mention them no matter who
+   * is talking.
    */
   getUserId?: () => string | undefined;
   /** The session's own folder (browser screenshots are saved under it). */
@@ -47,8 +41,6 @@ export interface SdkBridgeOptions {
    * a small context window cannot hold every schema).
    */
   onlyTools?: readonly string[];
-  /** Bridged tools to withhold (local sessions never get evolve_*). */
-  exceptTools?: readonly string[];
 }
 
 /** MCP server name; tools appear to the model as `mcp__discordclaw__<name>`. */
@@ -110,28 +102,6 @@ function runHistoryTool(
   input: Record<string, unknown>,
 ): { content: Array<{ type: "text"; text: string }> } {
   return textResult(handleConversationHistoryTool(name, input));
-}
-
-/**
- * Evolution tools mutate module-global context (triggering channel/user) before
- * dispatching, so set it immediately before every call.
- */
-async function runEvolutionTool(
-  name: string,
-  input: Record<string, unknown>,
-  ctx: SdkBridgeOptions,
-): Promise<{ content: Array<{ type: "text"; text: string }> }> {
-  try {
-    setEvolutionContext(ctx.channelId, ctx.getUserId?.());
-    const result = await handleEvolutionTool(name, input);
-    return textResult(result);
-  } catch (err) {
-    return textResult(
-      JSON.stringify({
-        error: err instanceof Error ? err.message : String(err),
-      }),
-    );
-  }
 }
 
 type ToolContent =
@@ -275,9 +245,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
       "get_conversation_history / get_conversation_stats read Discord scrollback and " +
       "cross-session history. schedule_followup schedules a real future agent turn — " +
       "use it instead of telling the user 'I'll let you know when it's done', since a " +
-      "background job cannot post to Discord once your turn ends. The evolve_* tools " +
-      "modify this bot's own source code through an isolated worktree and an " +
-      "auto-merged PR — they require an explicitly approved build plan first. " +
+      "background job cannot post to Discord once your turn ends. " +
       "The browser_* tools (when present) drive a headless Chromium: browser_snapshot " +
       "is the main observation, and browser_request_human hands control to the user " +
       "for logins, CAPTCHAs or anything you must not do yourself.",
@@ -597,195 +565,16 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
         async (args) => runHistoryTool("get_conversation_stats", { hours: args.hours }),
       ),
 
-      // ---------------------------------------------------------------------
-      // Self-evolution — same worktree -> PR -> auto-merge path as the main
-      // agent. evolve_start enforces the plan-approval gate in code.
-      // ---------------------------------------------------------------------
-
-      tool(
-        "evolve_start",
-        "Start a new evolution session. Creates an isolated git worktree for making source code changes. Changes are submitted as a GitHub PR and, once all quality gates pass, merged and deployed AUTOMATICALLY — there is no human diff review afterwards. Therefore you MUST post the build plan in the channel and get the user's explicit approval FIRST, then pass that plan here with plan_approved=true.",
-        {
-          reason: z
-            .string()
-            .describe("Why this evolution is needed — what capability to add or change"),
-          plan: z
-            .string()
-            .describe(
-              "The build plan you posted to the user and they approved: which files change, what each change does, and any risks/tradeoffs. Minimum 80 characters.",
-            ),
-          plan_approved: z
-            .boolean()
-            .describe(
-              "Must be true. Set this ONLY after the user has explicitly approved the plan in the conversation. Never assume approval.",
-            ),
-        },
-        async (args) =>
-          runEvolutionTool(
-            "evolve_start",
-            {
-              reason: args.reason,
-              plan: args.plan,
-              plan_approved: args.plan_approved,
-            },
-            options,
-          ),
-      ),
-
-      tool(
-        "evolve_read",
-        "Read a file from the worktree during an active evolution. Use this to understand existing code before modifying it.",
-        {
-          path: z
-            .string()
-            .describe("File path relative to repo root (e.g. 'src/agent/agent.ts')"),
-          id: z
-            .string()
-            .optional()
-            .describe(
-              "Evolution id to target. If omitted, uses the most recent active evolution for the current user.",
-            ),
-        },
-        async (args) =>
-          runEvolutionTool("evolve_read", { path: args.path, id: args.id }, options),
-      ),
-
-      tool(
-        "evolve_write",
-        "Write a file in the worktree during an active evolution. Creates parent directories as needed. For source code changes to src/, TypeScript files, start.sh, or migrations.",
-        {
-          path: z
-            .string()
-            .describe("File path relative to repo root (e.g. 'src/evolution/new-feature.ts')"),
-          content: z.string().describe("Content to write to the file"),
-          id: z
-            .string()
-            .optional()
-            .describe(
-              "Evolution id to target. If omitted, uses the most recent active evolution for the current user.",
-            ),
-        },
-        async (args) =>
-          runEvolutionTool(
-            "evolve_write",
-            { path: args.path, content: args.content, id: args.id },
-            options,
-          ),
-      ),
-
-      tool(
-        "evolve_bash",
-        "Execute a shell command in the worktree context during an active evolution. Use for running typecheck, inspecting state, etc.",
-        {
-          command: z
-            .string()
-            .describe("The shell command to execute (cwd is the evolution worktree)"),
-          timeout: z
-            .number()
-            .optional()
-            .describe("Timeout in milliseconds (default 30000, max 60000)"),
-          id: z
-            .string()
-            .optional()
-            .describe(
-              "Evolution id to target. If omitted, uses the most recent active evolution for the current user.",
-            ),
-        },
-        async (args) =>
-          runEvolutionTool(
-            "evolve_bash",
-            { command: args.command, timeout: args.timeout, id: args.id },
-            options,
-          ),
-      ),
-
-      tool(
-        "evolve_propose",
-        "Finalize the current evolution: runs typecheck, commits all changes, pushes the branch, runs full validation, creates a GitHub PR, then automatically merges it and restarts to deploy. Fails without merging if typecheck, the boot test, or the test suite don't pass.",
-        {
-          summary: z
-            .string()
-            .describe("Short description for the PR title and commit message"),
-          id: z
-            .string()
-            .optional()
-            .describe(
-              "Evolution id to propose. If omitted, uses the most recent active evolution for the current user.",
-            ),
-        },
-        async (args) =>
-          runEvolutionTool(
-            "evolve_propose",
-            { summary: args.summary, id: args.id },
-            options,
-          ),
-      ),
-
-      tool(
-        "evolve_suggest",
-        "Record an idea for a potential improvement. Does NOT start an evolution — just records the idea for later review.",
-        {
-          what: z
-            .string()
-            .describe("What capability is missing or what could be improved"),
-          why: z.string().describe("Context for why this improvement would be useful"),
-        },
-        async (args) =>
-          runEvolutionTool(
-            "evolve_suggest",
-            { what: args.what, why: args.why },
-            options,
-          ),
-      ),
-
-      tool(
-        "evolve_cancel",
-        "Cancel an active evolution session. Cleans up the worktree and deletes the branch.",
-        {
-          id: z
-            .string()
-            .optional()
-            .describe(
-              "Evolution id to cancel. If omitted, cancels the most recent active evolution for the current user.",
-            ),
-        },
-        async (args) => runEvolutionTool("evolve_cancel", { id: args.id }, options),
-      ),
-
-      tool(
-        "evolve_review",
-        "Review a proposed evolution PR. Shows summary, changed files, and diff. If no id is provided, shows the most recent proposed evolution.",
-        {
-          id: z
-            .string()
-            .optional()
-            .describe(
-              "Evolution id to review. If omitted, reviews the most recent proposed evolution.",
-            ),
-        },
-        async (args) => runEvolutionTool("evolve_review", { id: args.id }, options),
-      ),
-
-      tool(
-        "evolve_merge",
-        "Manually merge a proposed evolution PR and restart the bot to deploy. Normally unnecessary — evolve_propose auto-merges. Fallback when auto-merge failed.",
-        {
-          id: z.string().describe("Evolution id to merge"),
-        },
-        async (args) => runEvolutionTool("evolve_merge", { id: args.id }, options),
-      ),
-
       ...browserBridgeTools(options),
-    ], options.onlyTools, options.exceptTools),
+    ], options.onlyTools),
   });
 }
 
 function filterBridgeTools<T extends { name: string }>(
   tools: T[],
   only: readonly string[] | undefined,
-  except?: readonly string[],
 ): T[] {
-  const keep = only ? new Set(only) : undefined;
-  const drop = new Set(except ?? []);
-  return tools.filter((t) => (!keep || keep.has(t.name)) && !drop.has(t.name));
+  if (!only) return tools;
+  const keep = new Set(only);
+  return tools.filter((t) => keep.has(t.name));
 }
