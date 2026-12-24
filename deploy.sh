@@ -49,9 +49,7 @@ fi
 if [ package-lock.json -nt node_modules/.package-lock.json ]; then
   echo "[deploy] Dependencies are missing or out of date, running npm ci..."
   # --include=dev: the systemd unit sets NODE_ENV=production, which makes a
-  # plain `npm ci` drop devDependencies — and tsc/vite (needed by step 4) are
-  # devDependencies. Without them the build fails
-  # with `tsc: not found` and the dashboard keeps serving a stale dist/ui.
+  # plain `npm ci` drop devDependencies, and step 4 needs tsc.
   npm ci --include=dev
 fi
 

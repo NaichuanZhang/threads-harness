@@ -16,5 +16,5 @@
     "sourceMap": true
   },
   "include": ["src/**/*"],
-  "exclude": ["node_modules", "dist", "src/gateway/ui", "reference"]
+  "exclude": ["node_modules", "dist", "reference"]
 }

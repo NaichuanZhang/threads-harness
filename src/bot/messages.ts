@@ -14,7 +14,6 @@ import {
   findLiveQuestionForMessage,
   resolveQuestion,
 } from "../agent/questions.js";
-import { broadcastLog } from "../gateway/server.js";
 import {
   saveSdkAttachments,
   formatAttachmentBlock,
@@ -687,7 +686,6 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
     text,
     userId: message.author.id,
     userName: message.author.displayName ?? message.author.username,
-    userTag: message.author.username,
     sessionThreadId,
     channelId: message.channelId,
     guildId: message.guildId || undefined,
@@ -713,8 +711,6 @@ export interface DispatchInput {
   text: string;
   userId: string;
   userName: string;
-  /** Username for the log viewer. */
-  userTag: string;
   sessionThreadId?: string;
   channelId: string;
   guildId?: string;
@@ -745,15 +741,6 @@ export async function dispatchToSdkSession(input: DispatchInput): Promise<void> 
       role: "user",
       content: text,
       ...(input.discordMessageId ? { discordMessageId: input.discordMessageId } : {}),
-    });
-    broadcastLog({
-      type: "message",
-      sessionId: sessionRow.id,
-      role: "user",
-      content: text,
-      channel: input.channelName,
-      user: input.userTag,
-      timestamp: Date.now(),
     });
   } catch (err) {
     console.error(

@@ -1,12 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  extractToken,
   isDirectMention,
-  isGatewayRequestAllowed,
-  isLocalRequest,
   isMentionOnlyGuild,
   isUserAllowed,
-  tokenMatches,
 } from "../../src/shared/access.js";
 import { parseAppConfig } from "../../src/shared/config.js";
 
@@ -67,65 +63,6 @@ describe("mention-only servers", () => {
   });
 });
 
-describe("gateway access", () => {
-  it("trusts direct loopback callers", () => {
-    expect(isLocalRequest("127.0.0.1", {})).toBe(true);
-    expect(isLocalRequest("::1", {})).toBe(true);
-    expect(isLocalRequest("::ffff:127.0.0.1", {})).toBe(true);
-  });
-
-  it("does not trust tailnet, LAN or missing addresses", () => {
-    expect(isLocalRequest("100.64.1.2", {})).toBe(false);
-    expect(isLocalRequest("192.168.1.5", {})).toBe(false);
-    expect(isLocalRequest(undefined, {})).toBe(false);
-  });
-
-  it("does not trust a loopback peer that is a proxy for someone else", () => {
-    expect(isLocalRequest("127.0.0.1", { "x-forwarded-for": "8.8.8.8" })).toBe(false);
-    expect(isLocalRequest("127.0.0.1", { "cf-connecting-ip": "8.8.8.8" })).toBe(false);
-  });
-
-  it("compares tokens in constant time and refuses an empty token", () => {
-    expect(tokenMatches("secret", "secret")).toBe(true);
-    expect(tokenMatches("secreT", "secret")).toBe(false);
-    expect(tokenMatches("secret1", "secret")).toBe(false);
-    expect(tokenMatches(undefined, "secret")).toBe(false);
-    expect(tokenMatches("", "")).toBe(false);
-  });
-
-  it("reads the token from Bearer, x-gateway-token or the query", () => {
-    expect(extractToken({ authorization: "Bearer abc" })).toBe("abc");
-    expect(extractToken({ "x-gateway-token": "abc" })).toBe("abc");
-    expect(extractToken({}, "abc")).toBe("abc");
-    expect(extractToken({})).toBeUndefined();
-  });
-
-  it("allows remote callers only with the right token", () => {
-    const base = { remoteAddress: "100.64.1.2", headers: {}, expectedToken: "secret" };
-    expect(isGatewayRequestAllowed(base)).toBe(false);
-    expect(isGatewayRequestAllowed({ ...base, queryToken: "nope" })).toBe(false);
-    expect(isGatewayRequestAllowed({ ...base, queryToken: "secret" })).toBe(true);
-    expect(isGatewayRequestAllowed({ ...base, headers: { authorization: "Bearer secret" } })).toBe(true);
-  });
-
-  it("does not trust a web page that calls localhost from this machine", () => {
-    const local = { remoteAddress: "127.0.0.1", expectedToken: "secret" };
-    const allowed = (headers: Record<string, string>) => isGatewayRequestAllowed({ ...local, headers });
-    expect(allowed({ host: "localhost:3000" })).toBe(true);
-    expect(allowed({ host: "127.0.0.1:3000", origin: "http://localhost:5173" })).toBe(true);
-    expect(allowed({ host: "[::1]:3000", origin: "http://[::1]:3000" })).toBe(true);
-    expect(allowed({ host: "localhost:3000", origin: "https://example.com" })).toBe(false);
-    expect(allowed({ host: "localhost:3000", origin: "null" })).toBe(false);
-    expect(allowed({ host: "rebound.example.com:3000" })).toBe(false);
-    expect(allowed({ host: "rebound.example.com", authorization: "Bearer secret" })).toBe(true);
-  });
-
-  it("with no GATEWAY_TOKEN set, remote callers are always refused", () => {
-    expect(isGatewayRequestAllowed({ remoteAddress: "100.64.1.2", headers: { authorization: "Bearer " }, expectedToken: "" })).toBe(false);
-    expect(isGatewayRequestAllowed({ remoteAddress: "127.0.0.1", headers: {}, expectedToken: "" })).toBe(true);
-  });
-});
-
 // Behaviour of the Discord handlers needs a live client, so pin the wiring at
 // source level: if someone removes a check, this fails.
 import { readFileSync } from "node:fs";
@@ -149,11 +86,5 @@ describe("access wiring", () => {
     expect(gate).toBeGreaterThan(-1);
     expect(gate).toBeLessThan(handler.indexOf("!inBotThread &&"));
     expect(read("src/sdk/session.ts")).toContain("isMentionOnlyGuild(session.guildId)");
-  });
-
-  it("gates the dashboard API and log websocket, but not /health", () => {
-    const server = read("src/gateway/server.ts");
-    expect(server).toContain('req.path === "/health"');
-    expect(server.match(/isGatewayRequestAllowed\(/g)?.length).toBe(2);
   });
 });

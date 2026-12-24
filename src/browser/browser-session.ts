@@ -660,7 +660,7 @@ export class BrowserSession {
   }
 
   // -------------------------------------------------------------------------
-  // Human input + screencast (gateway viewer)
+  // Human input + screencast (live view)
   // -------------------------------------------------------------------------
 
   /** Forward one validated viewer input. False unless a human has control. */

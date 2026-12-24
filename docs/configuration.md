@@ -122,11 +122,10 @@ get these servers.
 | `ANTHROPIC_BASE_URL` | No | Proxy URL (overrides default API endpoint) |
 | `ANTHROPIC_AUTH_TOKEN` | No | Auth token for proxy (used instead of API key) |
 | `ANTHROPIC_MODEL` | No | Fallback model name (default: `claude-opus-5-5`, or `anthropic.claude-opus-5-5` behind a proxy). A `/model` selection is stored in the DB and takes precedence. |
-| `GATEWAY_PORT` | No | Dashboard port (default: `3000`) |
-| `GATEWAY_HOST` | No | Address the dashboard and browser live view listen on (default: `127.0.0.1`, this machine only) |
-| `GATEWAY_TOKEN` | No | Token for dashboard/API access from another machine. Unset = only this machine can use it. Make it long and random: `openssl rand -hex 32` |
-| `GATEWAY_PUBLIC_URL` | No | Public URL for the gateway (used for browser live-view links) |
 | `BROWSER_ENABLED` | No | `1` gives sessions the `browser_*` tools (default: off). Needs Chromium; `BROWSER_BIN` sets its path |
+| `BROWSER_VIEW_HOST` | No | Address the browser's live view listens on (default: `127.0.0.1`, this machine only) |
+| `BROWSER_VIEW_PORT` | No | Its port (default: `3000`) |
+| `BROWSER_VIEW_URL` | No | Address to put in live-view links, when they are opened from another machine |
 | `SESSION_TTL_HOURS` | No | Session expiry (default: `24`) |
 | `DISCORD_WEBHOOK_URL` | No | Webhook for `start.sh` notifications (deploys, crashes) |
 | `DISCORDCLAW_DATA_DIR` | No | Where all runtime state lives (default: `data/` in the checkout) |

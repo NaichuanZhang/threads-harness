@@ -6,6 +6,7 @@ import {
   type ApplicationCommandData,
   type AutocompleteInteraction,
   ApplicationCommandOptionType,
+  AttachmentBuilder,
   EmbedBuilder,
   ChannelType,
 } from "discord.js";
@@ -23,9 +24,11 @@ import { LOCAL_MODEL_SETTING, getLocalModelConfig, resolveLocalModelFlag } from 
 import { clearSession, resolveSession } from "../agent/sessions.js";
 import { buildSkillListPages } from "./skills-list.js";
 import { getChannelConfig, setChannelConfig, getDb } from "../db/index.js";
-import { getSoul } from "../soul/soul.js";
+import { getSoul, setSoul } from "../soul/soul.js";
+import { getRecentLogs } from "../logging/queries.js";
+import { formatLogs } from "./logs-list.js";
 import { triggerRestart } from "../restart.js";
-import { isUserAllowed } from "../shared/access.js";
+import { isMentionOnlyGuild, isUserAllowed } from "../shared/access.js";
 import { guestButtonThread, handleGuestButton } from "../guest/buttons.js";
 import {
   activeSdkChannelIds,
@@ -142,9 +145,27 @@ export const slashCommands: ApplicationCommandData[] = [
         ],
       },
       {
+        name: "clear-prompt",
+        description: "Remove this channel's system prompt",
+        type: ApplicationCommandOptionType.Subcommand,
+      },
+      {
         name: "toggle",
         description: "Enable or disable the bot in this channel",
         type: ApplicationCommandOptionType.Subcommand,
+      },
+      {
+        name: "answer-all",
+        description: "Answer every message in this channel, not only mentions",
+        type: ApplicationCommandOptionType.Subcommand,
+        options: [
+          {
+            name: "enabled",
+            description: "True: no mention needed. False: only when mentioned",
+            type: ApplicationCommandOptionType.Boolean,
+            required: true,
+          },
+        ],
       },
     ],
   },
@@ -166,7 +187,35 @@ export const slashCommands: ApplicationCommandData[] = [
   },
   {
     name: "soul",
-    description: "Show the current soul (personality) content",
+    description: "Show the bot's personality, or replace it with a file",
+    options: [
+      {
+        name: "file",
+        description: "A Markdown or text file to use as the new personality",
+        type: ApplicationCommandOptionType.Attachment,
+        required: false,
+      },
+    ],
+  },
+  {
+    name: "logs",
+    description: "Show recent errors",
+    options: [
+      {
+        name: "hours",
+        description: "How far back to look (default: 24)",
+        type: ApplicationCommandOptionType.Integer,
+        required: false,
+        min_value: 1,
+        max_value: 720,
+      },
+      {
+        name: "all",
+        description: "Include warnings and routine events",
+        type: ApplicationCommandOptionType.Boolean,
+        required: false,
+      },
+    ],
   },
   {
     name: "model",
@@ -335,6 +384,22 @@ export const slashCommands: ApplicationCommandData[] = [
             type: ApplicationCommandOptionType.String,
             required: true,
           },
+        ],
+      },
+      {
+        name: "enable",
+        description: "Use a disabled skill again",
+        type: ApplicationCommandOptionType.Subcommand,
+        options: [
+          { name: "name", description: "Name of the skill", type: ApplicationCommandOptionType.String, required: true },
+        ],
+      },
+      {
+        name: "disable",
+        description: "Keep a skill installed but stop using it",
+        type: ApplicationCommandOptionType.Subcommand,
+        options: [
+          { name: "name", description: "Name of the skill", type: ApplicationCommandOptionType.String, required: true },
         ],
       },
     ],
@@ -598,6 +663,9 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
         break;
       case "soul":
         await handleSoul(interaction);
+        break;
+      case "logs":
+        await handleLogs(interaction);
         break;
       case "model":
         await handleModel(interaction);
@@ -1116,6 +1184,20 @@ async function handlePing(
 // /config
 // ---------------------------------------------------------------------------
 
+/** The channel whose settings decide who gets an answer: a thread follows its parent. */
+function settingsChannelId(interaction: import("discord.js").ChatInputCommandInteraction): string {
+  const { channel } = interaction;
+  const parentId = channel && "isThread" in channel && channel.isThread() ? channel.parentId : null;
+  return parentId ?? interaction.channelId;
+}
+
+/** Which messages get an answer here, by the same rules as messages.ts. */
+function describeAnswers(interaction: import("discord.js").ChatInputCommandInteraction): string {
+  if (!interaction.guildId) return "Every message";
+  if (isMentionOnlyGuild(interaction.guildId)) return "Mentions (set for the whole server)";
+  return getChannelConfig(settingsChannelId(interaction))?.settings?.monitor === true ? "Every message" : "Mentions";
+}
+
 async function handleConfig(
   interaction: import("discord.js").ChatInputCommandInteraction,
 ): Promise<void> {
@@ -1137,6 +1219,11 @@ async function handleConfig(
           {
             name: "Enabled",
             value: config ? (config.enabled ? "Yes" : "No") : "Yes (default)",
+            inline: true,
+          },
+          {
+            name: "Answers",
+            value: describeAnswers(interaction),
             inline: true,
           },
           {
@@ -1166,6 +1253,12 @@ async function handleConfig(
       break;
     }
 
+    case "clear-prompt": {
+      if (getChannelConfig(channelId)?.systemPrompt) setChannelConfig(channelId, { systemPrompt: "" });
+      await interaction.reply({ content: "This channel has no system prompt now." + sessionPromptNote(), ephemeral: true });
+      break;
+    }
+
     case "toggle": {
       const existing = getChannelConfig(channelId);
       const newEnabled = existing ? !existing.enabled : false;
@@ -1180,6 +1273,32 @@ async function handleConfig(
         ephemeral: true,
       });
       console.log(`[bot] Channel ${channelId} toggled to enabled=${newEnabled}`);
+      break;
+    }
+
+    case "answer-all": {
+      if (!interaction.guildId) {
+        await interaction.reply({ content: "I already answer every direct message.", ephemeral: true });
+        return;
+      }
+      if (isMentionOnlyGuild(interaction.guildId)) {
+        await interaction.reply({
+          content: "In this server I only answer mentions. That is set by `discord.mentionOnlyGuildIds` in `data/config.json`.",
+          ephemeral: true,
+        });
+        return;
+      }
+      const monitor = interaction.options.getBoolean("enabled", true);
+      const target = settingsChannelId(interaction);
+      setChannelConfig(target, {
+        guildId: interaction.guildId,
+        settings: { ...(getChannelConfig(target)?.settings ?? {}), monitor },
+      });
+      await interaction.reply({
+        content: `In <#${target}> I now answer ${monitor ? "every message" : "only when mentioned"}.`,
+        ephemeral: true,
+      });
+      console.log(`[bot] Channel ${target} answers ${monitor ? "every message" : "mentions only"}`);
       break;
     }
 
@@ -1530,6 +1649,19 @@ async function handleSkills(
         ephemeral: true,
       });
       console.log(`[bot] Skill removed via /skills remove: ${name}`);
+      break;
+    }
+
+    case "enable":
+    case "disable": {
+      const enabled = subcommand === "enable";
+      const name = interaction.options.getString("name", true);
+      const skill = skillService.getByName(name);
+      const updated = skill && (await skillService.update(skill.id, { enabled }));
+      await interaction.reply({
+        content: updated ? `Skill **${name}** ${subcommand}d.${sessionSkillsNote()}` : `Skill **${name}** not found.`,
+        ephemeral: true,
+      });
       break;
     }
 
@@ -2081,7 +2213,6 @@ async function handleThread(
       text,
       userId: user.id,
       userName: displayName,
-      userTag: user.username,
       sessionThreadId: thread.id,
       channelId: channel.id,
       guildId: interaction.guildId ?? undefined,
@@ -2184,7 +2315,6 @@ async function handleFork(
         text: prompt,
         userId: user.id,
         userName: displayName,
-        userTag: user.username,
         sessionThreadId: thread.id,
         channelId: parent.id,
         guildId: interaction.guildId,
@@ -2325,29 +2455,68 @@ async function handleProgress(
 // /soul
 // ---------------------------------------------------------------------------
 
+/** Larger than any sensible personality, small enough for every prompt. */
+const MAX_SOUL_BYTES = 64 * 1024;
+
+async function downloadSoul(file: { url: string; size: number }): Promise<string> {
+  if (file.size > MAX_SOUL_BYTES) throw new Error(`the file is larger than ${MAX_SOUL_BYTES / 1024} KB`);
+  const response = await fetch(file.url);
+  if (!response.ok) throw new Error(`the download failed (${response.status})`);
+  const bytes = await response.arrayBuffer();
+  let content: string;
+  try {
+    content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error("the file is not plain text");
+  }
+  if (!content.trim()) throw new Error("the file is empty");
+  return content;
+}
+
 async function handleSoul(
   interaction: import("discord.js").ChatInputCommandInteraction,
 ): Promise<void> {
-  const soul = getSoul();
+  const upload = interaction.options.getAttachment("file");
+  const current = getSoul();
+  // The whole text comes along as a file, so it can be edited and sent back.
+  const copy = (name: string) => (current ? [new AttachmentBuilder(Buffer.from(current), { name })] : []);
 
-  if (!soul) {
-    await interaction.reply({
-      content: "No soul content is currently loaded.",
-      ephemeral: true,
-    });
+  if (!upload) {
+    const shown = current.length > 4000 ? `${current.slice(0, 4000)}\n\n_...truncated_` : current;
+    const embed = new EmbedBuilder()
+      .setTitle("Soul")
+      .setDescription(shown || "_Empty._")
+      .setFooter({ text: "To change it, edit the attached file and run /soul file:<your file>" })
+      .setColor(0x5865f2);
+    await interaction.reply({ embeds: [embed], files: copy("SOUL.md"), ephemeral: true });
     return;
   }
 
-  // Truncate if necessary (embed description limit is 4096)
-  const display = soul.length > 4000
-    ? soul.slice(0, 4000) + "\n\n_...truncated_"
-    : soul;
+  await interaction.deferReply({ ephemeral: true });
+  try {
+    await setSoul(await downloadSoul(upload));
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    await interaction.editReply({ content: `Personality not changed: ${reason}.` });
+    return;
+  }
+  console.log(`[bot] Personality replaced via /soul by ${interaction.user.tag}`);
+  await interaction.editReply({
+    content: `Personality replaced.${current ? " The previous one is attached." : ""}${sessionPromptNote()}`,
+    files: copy("SOUL.previous.md"),
+  });
+}
 
+async function handleLogs(
+  interaction: import("discord.js").ChatInputCommandInteraction,
+): Promise<void> {
+  const hours = interaction.options.getInteger("hours") ?? 24;
+  const all = interaction.options.getBoolean("all") ?? false;
+  const rows = getRecentLogs({ sinceMs: hours * 60 * 60 * 1000, limit: 50, all });
   const embed = new EmbedBuilder()
-    .setTitle("Soul")
-    .setDescription(display)
-    .setColor(0x5865f2);
-
+    .setTitle(all ? "Recent events" : "Recent errors")
+    .setDescription(formatLogs(rows) || `Nothing in the last ${hours} hour${hours === 1 ? "" : "s"}.`)
+    .setColor(rows.some((row) => row.level === "error") ? 0xed4245 : 0x57f287);
   await interaction.reply({ embeds: [embed], ephemeral: true });
 }
 

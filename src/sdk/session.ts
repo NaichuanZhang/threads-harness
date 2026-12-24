@@ -40,7 +40,6 @@ import { getSelectedModel, resolveFallbackModel, resolveModel } from "../shared/
 import { modelFamilyEmoji, shortModelName } from "../shared/model-router.js";
 import { maybeTitleThread } from "../shared/thread-title.js";
 import { decideTurnModel } from "./turn-model.js";
-import { broadcastLog } from "../gateway/server.js";
 import { sendChunked } from "../shared/discord-utils.js";
 import { fmtDuration, fmtTokens } from "../shared/format.js";
 import { buildSdkEnv, pickSdkEnv } from "./env.js";
@@ -1391,14 +1390,6 @@ export class SdkSession {
         sessionId: this.logSessionId,
         role: "assistant",
         content: text,
-      });
-      broadcastLog({
-        type: "message",
-        sessionId: this.logSessionId,
-        role: "assistant",
-        content: text,
-        channel: this.logChannelName ?? this.channelId,
-        timestamp: Date.now(),
       });
     } catch (err) {
       console.error(

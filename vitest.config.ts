@@ -1,17 +1,18 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineConfig } from "vitest/config";
 
 // Settings exported in a shell must not decide a test: it would pass here and fail in CI.
 for (const name of Object.keys(process.env)) {
-  if (/^(ANTHROPIC|SDK|ROUTER|BROWSER|WHISPER_CPP|LOCAL_LLM|GATEWAY|DISCORD|THREAD)_/.test(name)) delete process.env[name];
+  if (/^(ANTHROPIC|SDK|ROUTER|BROWSER|WHISPER_CPP|LOCAL_LLM|DISCORD|THREAD)_/.test(name)) delete process.env[name];
 }
 
 // Tests write to the database, so they never use the checkout's data/: it may
 // belong to a running bot. Set here as well for tests/setup-database.ts, which
 // runs in this process.
-const dataDir = mkdtempSync(join(tmpdir(), "harness-tests-"));
+// The real path, because the SDK files transcripts by it and macOS links /tmp and /var elsewhere.
+const dataDir = realpathSync(mkdtempSync(join(tmpdir(), "harness-tests-")));
 process.env.DISCORDCLAW_DATA_DIR = dataDir;
 
 export default defineConfig({

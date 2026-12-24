@@ -1,4 +1,4 @@
-// Checks a job, or a change to one, that arrives over HTTP (dashboard or control
+// Checks a job, or a change to one, that arrives over HTTP (on the control
 // socket) before it is stored.
 
 import { Cron } from "croner";

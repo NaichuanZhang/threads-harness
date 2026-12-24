@@ -24,7 +24,6 @@ things and runs scheduled tasks.
 - 🌐 **Browser (optional).** Drives a headless Chromium you can watch live and take over.
 - 🎤 **Voice messages (optional).** Transcribed on your machine with whisper.cpp.
 - 🧭 **Model choice.** One model, one per thread, or automatic. Can use a local llama.cpp server.
-- 📊 **Dashboard.** Sessions, memory, cron, skills and logs in the browser.
 
 ## Quick start
 
@@ -53,7 +52,7 @@ cp .env.example .env
 mkdir -p data && cp config.example.json data/config.json
 ```
 
-- In **`.env`**, set `DISCORD_BOT_TOKEN` and `ANTHROPIC_API_KEY`, and set `GATEWAY_TOKEN` to the output of `openssl rand -hex 32`.
+- In **`.env`**, set `DISCORD_BOT_TOKEN` and `ANTHROPIC_API_KEY`.
 - In **`data/config.json`**, set `discord.operatorUserId` to your own Discord user id, in quotes. To find it, turn on Developer Mode in Discord, right-click your name and choose **Copy User ID**. The bot ignores everyone until you do.
 
 Secrets go in `.env`; who and where go in `data/config.json`. Neither is tracked
@@ -62,19 +61,18 @@ by git. All settings: [docs/configuration.md](docs/configuration.md).
 ### 4. Run it
 
 ```bash
-npm run build:ui
 npm run dev
 ```
 
-@mention the bot in a channel, or DM it. The dashboard is at `http://localhost:3000`,
-on this machine only unless you set `GATEWAY_HOST`.
+@mention the bot in a channel, or DM it.
 
 **If it stays silent:** look for `[config]` lines in the output (a missing or wrong
 operator id), and check that Message Content Intent is on.
 
 ## Make it yours
 
-- **Personality:** edit `data/SOUL.md`. It reloads on save.
+- **Personality:** edit `data/SOUL.md`, or send a new one with `/soul file:`.
+- **No mention needed:** `/config answer-all` makes the bot answer everything in a channel.
 - **Skills:** add folders to `data/skills/`, or use `/skills add-github`.
 - **More tools:** add MCP servers under `mcpServers` in `data/config.json`.
 - **Browser:** install Chromium and set `BROWSER_ENABLED=1` in `.env`. It is a plain headless browser and does not hide that from websites.
@@ -96,7 +94,8 @@ operator id), and check that Message Content Intent is on.
 | `/progress` | How much tool activity to show |
 | `/skills`, `/cron` | Manage skills and scheduled tasks |
 | `/config`, `/soul` | Channel settings and personality |
-| `/ping`, `/restart` | Status, and restart the bot |
+| `/ping`, `/logs` | Status and recent errors |
+| `/restart` | Update and restart the bot |
 
 ## Run it permanently
 

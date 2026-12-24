@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Gateway — self-contained live browser viewer page
+// Browser — self-contained live view page
 //
 // Canvas + JPEG frames over /ws/browser/:id, with Take control and Close
 // (two-click confirm) in the header. While a human holds control a hand-back
@@ -9,8 +9,8 @@
 // page. Input is mapped from canvas CSS pixels onto the fixed 1280x800 viewport.
 // ---------------------------------------------------------------------------
 
-import { VIEWPORT } from "../browser/launch.js";
-import { DEFAULT_HANDBACK_OPTIONS, HANDBACK_NOTE_MAX } from "../browser/handback.js";
+import { VIEWPORT } from "./launch.js";
+import { DEFAULT_HANDBACK_OPTIONS, HANDBACK_NOTE_MAX } from "./handback.js";
 
 function jsString(value: string): string {
   return JSON.stringify(value).replace(/</g, "\\u003c");

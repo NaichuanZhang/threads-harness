@@ -7,7 +7,7 @@
 //
 // The daemon used to signal only the pid it spawned (the npx wrapper). On a
 // health-check SIGKILL that took out npx and left the real bot alive and
-// unsupervised: still holding the gateway port and the Discord session, so
+// unsupervised: still holding the control socket and the Discord session, so
 // every replacement the daemon spawned died on EADDRINUSE (and, via the boot
 // sweep, took the live bot's SDK sessions with it).
 //

@@ -5,11 +5,11 @@
 // port and no token: only the user that runs the bot can open the file (0600).
 //
 //   GET    /health        the watchdog daemon's probe
-//   GET    /cron          list jobs            (long-job, watchdog skills)
+//   GET    /cron          list jobs            (for local scripts and skills)
 //   POST   /cron          create a job
 //   PUT    /cron/:id      change a job
 //   DELETE /cron/:id      remove a job
-//   GET    /skills        list skills          (skill-manager skill)
+//   GET    /skills        list skills        
 //   POST   /skills        install from { source: "upload" | "github", ... }
 //   PUT    /skills/:id    { enabled?, content? }
 //   DELETE /skills/:id    remove a skill

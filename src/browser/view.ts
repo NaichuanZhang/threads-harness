@@ -1,35 +1,36 @@
 // ---------------------------------------------------------------------------
-// Gateway — live browser viewer
+// Browser — live view server
 //
 // GET /browser/:id?t=<token>        the viewer page
 // WS  /ws/browser/:id?t=<token>     JPEG frames out, control + input in
 //
-// The gateway has no auth, so the viewer token (browser/tokens.ts) is checked
-// on both. Frames are acked to Chrome only after the socket write completes
-// (see BrowserSession.onFrame), so a slow viewer slows the screencast instead
-// of buffering it. Input reaches the page only in `human-control`. A viewer
-// that took control releases it when it disconnects. `handback` carries the
-// user's optional choice + note (validated in BrowserSession.handBack, acked
-// or refused back over the socket); `close` closes the browser from any state;
-// any message, including the 30 s `ping` heartbeat, counts as takeover activity.
+// The only network port this bot opens, and only when the browser is on. The
+// viewer token (tokens.ts) is the whole access check, on both paths. Frames are
+// acked to Chrome only after the socket write completes (see
+// BrowserSession.onFrame), so a slow viewer slows the screencast instead of
+// buffering it. Input reaches the page only in `human-control`. A viewer that
+// took control releases it when it disconnects. `handback` carries the user's
+// optional choice + note (validated in BrowserSession.handBack, acked or refused
+// back over the socket); `close` closes the browser from any state; any message,
+// including the 30 s `ping` heartbeat, counts as takeover activity.
 // ---------------------------------------------------------------------------
 
-import type { IncomingMessage } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
-import { Router } from "express";
 import { WebSocketServer, WebSocket } from "ws";
-import { closeBrowser, getBrowser } from "../browser/manager.js";
-import type { BrowserSession } from "../browser/browser-session.js";
-import { VIEWPORT } from "../browser/launch.js";
-import { parseHumanInput } from "../browser/page-scripts.js";
-import { verifyViewerToken } from "../browser/tokens.js";
-import { renderViewerError, renderViewerPage } from "./browser-view-page.js";
+import { closeBrowser, getBrowser } from "./manager.js";
+import type { BrowserSession } from "./browser-session.js";
+import { VIEWPORT } from "./launch.js";
+import { parseHumanInput } from "./page-scripts.js";
+import { verifyViewerToken } from "./tokens.js";
+import { renderViewerError, renderViewerPage } from "./view-page.js";
 
-const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
+const PAGE_PATH_RE = /^\/browser\/([A-Za-z0-9_-]{1,40})$/;
 const WS_PATH_RE = /^\/ws\/browser\/([A-Za-z0-9_-]{1,40})$/;
 const MAX_CLIENT_MESSAGE_BYTES = 64 * 1024;
 
 const PAGE_HEADERS: Record<string, string> = {
+  "Content-Type": "text/html; charset=utf-8",
   "Cache-Control": "no-store",
   "Referrer-Policy": "no-referrer",
   "X-Frame-Options": "DENY",
@@ -38,27 +39,66 @@ const PAGE_HEADERS: Record<string, string> = {
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' ws: wss:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 };
 
-export function createBrowserViewRouter(): Router {
-  const router = Router();
-  router.get("/browser/:id", (req, res) => {
-    res.set(PAGE_HEADERS);
-    const id = String(req.params.id ?? "");
-    const token = typeof req.query.t === "string" ? req.query.t : "";
-    if (!ID_RE.test(id) || !verifyViewerToken(token, id)) {
-      res.status(403).type("html").send(renderViewerError("This viewer link is invalid or has expired. Press Live view on the browser board in Discord for a new one."));
-      return;
-    }
-    if (!getBrowser(id)) {
-      res.status(404).type("html").send(renderViewerError("That browser is closed."));
-      return;
-    }
-    res.type("html").send(renderViewerPage(id));
-  });
-  return router;
+export interface BrowserViewServer {
+  server: Server;
+  close: () => void;
 }
 
-const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_CLIENT_MESSAGE_BYTES });
-const viewers = new Set<WebSocket>();
+let running: Server | null = null;
+
+/** False when the live view could not take its port: a link would reach whatever did. */
+export function isBrowserViewRunning(): boolean {
+  return running?.listening === true;
+}
+
+/** Start the live view. A port that is taken costs the live view, not the bot. */
+export function startBrowserView(opts: { port: number; host: string }): BrowserViewServer {
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_CLIENT_MESSAGE_BYTES });
+  const server = createServer(servePage);
+  running = server;
+  server.on("upgrade", (request, socket, head) => handleUpgrade(wss, request, socket, head));
+  server.on("error", (err) => {
+    console.error(`[browser] Live view cannot listen on ${opts.host}:${opts.port}: ${err.message}`);
+  });
+  server.listen(opts.port, opts.host, () => {
+    console.log(`[browser] Live view listening on ${opts.host}:${opts.port}`);
+  });
+  return {
+    server,
+    close: () => {
+      for (const ws of wss.clients) ws.close(1001, "Server shutting down");
+      wss.close();
+      server.close();
+    },
+  };
+}
+
+function parseUrl(request: IncomingMessage): URL | null {
+  try {
+    return new URL(request.url ?? "/", "http://localhost");
+  } catch {
+    return null;
+  }
+}
+
+function servePage(request: IncomingMessage, response: ServerResponse): void {
+  const send = (status: number, html: string) => response.writeHead(status, PAGE_HEADERS).end(html);
+  const url = parseUrl(request);
+  const id = PAGE_PATH_RE.exec(url?.pathname ?? "")?.[1];
+  if (request.method !== "GET" || !url || !id) {
+    send(404, renderViewerError("There is nothing here."));
+    return;
+  }
+  if (!verifyViewerToken(url.searchParams.get("t") ?? "", id)) {
+    send(403, renderViewerError("This viewer link is invalid or has expired. Press Live view on the browser board in Discord for a new one."));
+    return;
+  }
+  if (!getBrowser(id)) {
+    send(404, renderViewerError("That browser is closed."));
+    return;
+  }
+  send(200, renderViewerPage(id));
+}
 
 function reject(socket: Duplex, status: string): void {
   try {
@@ -69,38 +109,35 @@ function reject(socket: Duplex, status: string): void {
   socket.destroy();
 }
 
-/** Handle `/ws/browser/:id` upgrades. Returns false when the path is not ours. */
-export function handleBrowserUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer): boolean {
-  let url: URL;
-  try {
-    url = new URL(request.url ?? "/", "http://gateway.local");
-  } catch {
-    return false;
+function handleUpgrade(wss: WebSocketServer, request: IncomingMessage, socket: Duplex, head: Buffer): void {
+  // A client that hangs up mid-handshake must not surface as an uncaught error.
+  socket.on("error", () => socket.destroy());
+  const url = parseUrl(request);
+  const match = WS_PATH_RE.exec(url?.pathname ?? "");
+  if (!url || !match) {
+    reject(socket, "404 Not Found");
+    return;
   }
-  const match = WS_PATH_RE.exec(url.pathname);
-  if (!match) return false;
   const browserId = match[1];
   const grant = verifyViewerToken(url.searchParams.get("t") ?? "", browserId);
   if (!grant) {
     reject(socket, "403 Forbidden");
-    return true;
+    return;
   }
   const session = getBrowser(browserId);
   if (!session) {
     reject(socket, "404 Not Found");
-    return true;
+    return;
   }
   try {
     wss.handleUpgrade(request, socket, head, (ws) => attachViewer(ws, session, grant.userId));
   } catch (err) {
-    console.error("[gateway] browser viewer upgrade failed:", err);
+    console.error("[browser] live view upgrade failed:", err);
     socket.destroy();
   }
-  return true;
 }
 
 function attachViewer(ws: WebSocket, session: BrowserSession, userId: string): void {
-  viewers.add(ws);
   let tookControl = false;
 
   const sendJson = (payload: Record<string, unknown>) => {
@@ -203,7 +240,6 @@ function attachViewer(ws: WebSocket, session: BrowserSession, userId: string): v
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
-    viewers.delete(ws);
     for (const off of offs.splice(0)) {
       try {
         off();
@@ -217,17 +253,4 @@ function attachViewer(ws: WebSocket, session: BrowserSession, userId: string): v
   };
   ws.on("close", cleanup);
   ws.on("error", cleanup);
-}
-
-/** Close every viewer socket (gateway shutdown). */
-export function closeBrowserViewers(): void {
-  for (const ws of viewers) {
-    try {
-      ws.close(1001, "Server shutting down");
-    } catch {
-      // ignore
-    }
-  }
-  viewers.clear();
-  wss.close();
 }

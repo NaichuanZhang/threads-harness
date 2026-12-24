@@ -17,10 +17,11 @@ import { SkillService } from "./skills/service.js";
 import { createClient, startBot, stopBot } from "./bot/client.js";
 import { setCommandsSkillService, setCommandsCronService } from "./bot/commands.js";
 import { startControlServer } from "./control/server.js";
-import { startGateway } from "./gateway/server.js";
 import { browserFeatureEnabled, browserRequested } from "./browser/launch.js";
 import { stopSharedMcpServers } from "./sdk/shared-mcp.js";
 import { stopAllBrowsers, sweepOrphanBrowserProcesses } from "./browser/manager.js";
+import { viewHost, viewPort } from "./browser/view-config.js";
+import { startBrowserView } from "./browser/view.js";
 import { cleanExpiredSessions } from "./agent/sessions.js";
 import { setRestartHandler } from "./restart.js";
 import { setHealthDiscordClient, setServicesReady } from "./control/health.js";
@@ -218,18 +219,10 @@ async function main(): Promise<void> {
   // Set health check references
   setHealthDiscordClient(client);
 
-  // 6. Start gateway server
-  const port = parseInt(process.env.GATEWAY_PORT || "3000", 10);
-  // No default: with GATEWAY_TOKEN unset, only this machine can reach the API.
-  const token = process.env.GATEWAY_TOKEN || "";
-  const gateway = startGateway({
-    port,
-    host: process.env.GATEWAY_HOST || undefined,
-    token,
-    cronService,
-    skillService,
-    discordClient: client,
-  });
+  // 6. The browser's live view, the only network port this bot opens
+  const browserView = browserFeatureEnabled()
+    ? startBrowserView({ port: viewPort(), host: viewHost() })
+    : null;
 
   // Local socket for the daemon's health probe and the skills. Rejects (and so
   // stops this boot) when another bot already answers on it.
@@ -263,7 +256,7 @@ async function main(): Promise<void> {
   console.log(`[discordclaw] Cron jobs: ${cronJobs.length}`);
   console.log(`[discordclaw] Skills: ${skillService.list().length}`);
   console.log(`[discordclaw] mem9: ${mem9Ready ? "enabled (cloud memory)" : "disabled (local only)"}`);
-  console.log(`[discordclaw] Gateway: http://localhost:${port}`);
+  console.log(`[discordclaw] Browser: ${browserView ? "on" : "off"}`);
   console.log("[discordclaw] ========================================");
 
   // ---------------------------------------------------------------------------
@@ -284,12 +277,12 @@ async function main(): Promise<void> {
     stopMemoryWatcher();
     skillService.stop();
 
-    // Kill headless browsers (and their profiles) before the gateway goes
+    // Kill headless browsers (and their profiles) before their live view goes
     await stopAllBrowsers().catch(() => 0);
     await stopSharedMcpServers();
 
-    // Close gateway and control socket
-    gateway.close();
+    // Close live view and control socket
+    browserView?.close();
     control.close();
 
     // Disconnect Discord
@@ -313,7 +306,7 @@ async function main(): Promise<void> {
       skillService.stop();
       await stopAllBrowsers().catch(() => 0);
       await stopSharedMcpServers();
-      gateway.close();
+      browserView?.close();
       control.close();
       // process.exit() runs neither SIGTERM nor beforeExit, so the session
       // teardown hooks never fire — without this, every SDK child is orphaned

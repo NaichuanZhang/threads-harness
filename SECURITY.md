@@ -16,9 +16,10 @@ Thread Harness is an agent with a shell, not a sandboxed chatbot.
   other people's posts the bot reads may try to steer it (prompt injection).
 - **It can change its own code.** The checkout is on the same disk, and the
   prompt asks it to use a branch and a pull request, but nothing enforces that.
-- **The dashboard is as powerful as the bot.** It listens on `127.0.0.1` unless
-  you set `GATEWAY_HOST`. Other machines then need `GATEWAY_TOKEN`; programs on
-  the same machine never do. It is plain HTTP.
+- **A live-view link controls the browser.** With the browser switched on, anyone
+  who has a link can watch it and take over for 15 minutes. The live view is
+  plain HTTP and listens on `127.0.0.1` unless you set `BROWSER_VIEW_HOST`. The
+  bot opens no other network port.
 
 ## Recommended setup
 
@@ -27,9 +28,9 @@ Thread Harness is an agent with a shell, not a sandboxed chatbot.
 2. Keep `allowedUserIds` empty until you need it.
 3. Give it its own API keys with spending limits, and, if it needs GitHub, a token
    limited to the repositories it works on.
-4. To reach the dashboard from another machine, use an SSH tunnel
-   (`ssh -L 3000:127.0.0.1:3000 your-host`), or a VPN or HTTPS proxy with a long
-   random `GATEWAY_TOKEN` (`openssl rand -hex 32`). Never the open internet.
+4. To open the live view from another machine, use an SSH tunnel
+   (`ssh -L 3000:127.0.0.1:3000 your-host`), a VPN or an HTTPS proxy. Never put it
+   on the open internet.
 5. Turn on branch protection for any repository it can push to.
 
 ## Reporting a vulnerability
@@ -39,4 +40,4 @@ Please report privately, not in a public issue: open the repository's
 reproduce it and what an attacker gains. Only the latest `main` is supported.
 
 An allowed user running commands is by design. Someone who is *not* allowed
-reaching the bot, the dashboard API or a browser live view is a vulnerability.
+reaching the bot or a browser live view is a vulnerability.

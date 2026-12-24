@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Access control — who may drive the bot, and who may reach the dashboard API.
+// Access control — who may drive the bot.
 //
 // Every session child runs with the whole bot environment and no tool policy,
 // so "can talk to the bot" means "has a shell on this machine and every key on
@@ -10,7 +10,6 @@
 // Discord, no network. `config` is injectable for tests.
 // ---------------------------------------------------------------------------
 
-import { timingSafeEqual } from "node:crypto";
 import { getAppConfig, type AppConfig, type GuestThread } from "./config.js";
 
 /**
@@ -78,79 +77,4 @@ export function isMentionOnlyGuild(
  */
 export function isDirectMention(content: string, userId: string): boolean {
   return content.includes(`<@${userId}>`) || content.includes(`<@!${userId}>`);
-}
-
-// ---------------------------------------------------------------------------
-// Gateway (dashboard API + log websocket)
-// ---------------------------------------------------------------------------
-
-const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
-
-/** Headers a reverse proxy adds; their presence means the socket peer is not the real client. */
-const PROXY_HEADERS = ["x-forwarded-for", "forwarded", "cf-connecting-ip", "x-real-ip"];
-
-const LOCAL_NAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
-function isLocalUrl(url: string): boolean {
-  try {
-    return LOCAL_NAMES.has(new URL(url).hostname);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * True when a request comes straight from this machine, on purpose. Local
- * scripts and the dashboard in a local browser reach the API this way. A
- * request relayed by a local reverse proxy/tunnel looks loopback at the socket,
- * so any proxy header disqualifies it. So does a foreign `Origin` or `Host`:
- * any web page open on this machine can send requests to localhost, directly
- * or through a DNS name that resolves to it.
- */
-export function isLocalRequest(
-  remoteAddress: string | undefined,
-  headers: Record<string, string | string[] | undefined>,
-): boolean {
-  if (!remoteAddress || !LOOPBACK.has(remoteAddress)) return false;
-  if (PROXY_HEADERS.some((h) => headers[h] !== undefined)) return false;
-  const { host, origin } = headers;
-  if (host !== undefined && !isLocalUrl(`http://${host}`)) return false;
-  return origin === undefined || isLocalUrl(String(origin));
-}
-
-/** Constant-time token comparison. An empty expected token never matches. */
-export function tokenMatches(provided: string | undefined, expected: string): boolean {
-  if (!provided || !expected) return false;
-  const a = Buffer.from(provided);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
-
-/** Pull a token from `Authorization: Bearer`, `x-gateway-token`, or `?token=`. */
-export function extractToken(
-  headers: Record<string, string | string[] | undefined>,
-  queryToken?: string | null,
-): string | undefined {
-  const auth = headers["authorization"];
-  const authValue = Array.isArray(auth) ? auth[0] : auth;
-  const bearer = authValue?.match(/^Bearer\s+(.+)$/i)?.[1];
-  if (bearer) return bearer.trim();
-  const custom = headers["x-gateway-token"];
-  const customValue = Array.isArray(custom) ? custom[0] : custom;
-  if (customValue) return customValue.trim();
-  return queryToken || undefined;
-}
-
-/**
- * May this request use the dashboard API / log stream?
- * Local callers are trusted; everyone else needs the gateway token.
- */
-export function isGatewayRequestAllowed(opts: {
-  remoteAddress: string | undefined;
-  headers: Record<string, string | string[] | undefined>;
-  queryToken?: string | null;
-  expectedToken: string;
-}): boolean {
-  if (isLocalRequest(opts.remoteAddress, opts.headers)) return true;
-  return tokenMatches(extractToken(opts.headers, opts.queryToken), opts.expectedToken);
 }

@@ -2,7 +2,7 @@
 // Browser board interactions (`br:<browserId>:<action>` custom ids)
 //
 // live      -> mint a 15-minute viewer token bound to the clicking user and
-//              reply ephemerally with the gateway URL
+//              reply ephemerally with the live-view link
 // pause / resume / takeover / done -> drive the browser's state machine
 // handback  -> modal (choice + note); its submit calls BrowserSession.handBack
 // stop      -> close the browser (labelled "Close" on the board)
@@ -10,26 +10,22 @@
 // Authorization mirrors the subagent board: anyone who can see the thread can
 // already steer the session, so the board grants nothing a reply wouldn't.
 // The viewer link is the exception that matters — it is ephemeral and bound
-// to the user who asked for it, because the gateway has no auth of its own.
+// to the user who asked for it, because the link is all it takes to drive the page.
 // ---------------------------------------------------------------------------
 
 import type { ButtonInteraction, ModalSubmitInteraction } from "discord.js";
 import { parseBrowserCustomId, renderHandBackModal } from "../browser/board.js";
 import { closeBrowser, getBrowser } from "../browser/manager.js";
 import { mintViewerToken, VIEWER_TOKEN_TTL_MS } from "../browser/tokens.js";
+import { viewBaseUrl, viewHost, viewPort } from "../browser/view-config.js";
+import { isBrowserViewRunning } from "../browser/view.js";
 
 export { isBrowserCustomId } from "../browser/board.js";
 
 const NOT_TRACKED =
   "That browser is no longer tracked — it was closed, its session ended or the bot restarted, so this board is read-only now.";
 
-/** Public base URL for viewer links. */
-export function gatewayBaseUrl(): string {
-  const base = process.env.GATEWAY_PUBLIC_URL || `http://localhost:${process.env.GATEWAY_PORT || "3000"}`;
-  return base.replace(/\/+$/, "");
-}
-
-export function viewerUrl(browserId: string, token: string, base = gatewayBaseUrl()): string {
+export function viewerUrl(browserId: string, token: string, base = viewBaseUrl()): string {
   return `${base}/browser/${encodeURIComponent(browserId)}?t=${encodeURIComponent(token)}`;
 }
 
@@ -47,12 +43,12 @@ function isLocalBase(base: string): boolean {
  * A public address with the default listening address is fine behind a proxy or
  * tunnel on this machine and dead without one, so that note is a hint.
  */
-export function viewerLinkNote(base: string, listenHost = process.env.GATEWAY_HOST): string {
+export function viewerLinkNote(base: string, listenHost = viewHost()): string {
   if (isLocalBase(base)) {
-    return "\n-# ⚠️ This is a localhost URL, so it only opens on the bot's own machine. Set `GATEWAY_PUBLIC_URL` to a reachable address (e.g. a Tailscale name) to use it from elsewhere.";
+    return "\n-# ⚠️ This is a localhost URL, so it only opens on the bot's own machine. Set `BROWSER_VIEW_URL` to a reachable address (e.g. a Tailscale name) to use it from elsewhere.";
   }
-  if (!listenHost || isLocalBase(`http://${listenHost}`)) {
-    return "\n-# ⚠️ The bot only accepts connections from its own machine. If this link does not open and no proxy or tunnel runs there, set `GATEWAY_HOST` and restart.";
+  if (isLocalBase(`http://${listenHost}`)) {
+    return "\n-# ⚠️ The bot only accepts connections from its own machine. If this link does not open and no proxy or tunnel runs there, set `BROWSER_VIEW_HOST` and restart.";
   }
   return "";
 }
@@ -90,8 +86,15 @@ async function route(interaction: BrowserInteraction): Promise<void> {
 
   switch (parsed.action) {
     case "live": {
+      if (!isBrowserViewRunning()) {
+        await replyEphemeral(
+          interaction,
+          `The live view is not running, most likely because port ${viewPort()} is in use. Set \`BROWSER_VIEW_PORT\` to a free one and restart. The other buttons still work.`,
+        );
+        return;
+      }
       const { token } = mintViewerToken(session.id, userId);
-      const base = gatewayBaseUrl();
+      const base = viewBaseUrl();
       const minutes = Math.round(VIEWER_TOKEN_TTL_MS / 60000);
       await replyEphemeral(
         interaction,

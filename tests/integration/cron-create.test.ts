@@ -1,56 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { parseCronJobCreate, parseCronJobPatch } from "../../src/cron/validate.js";
-import { buildCronJob } from "../../src/gateway/ui/cron-job.js";
 
-const form = {
+const job = {
   name: "daily summary",
-  scheduleType: "cron",
-  schedule: "0 9 * * *",
-  message: "Summarise yesterday",
-  channelId: "100000000000000001",
+  enabled: true,
+  schedule: { type: "cron", expression: "0 9 * * *" },
+  payload: { kind: "agentTurn", message: "Summarise yesterday" },
+  delivery: { channelId: "100000000000000001" },
 };
 
-describe("dashboard New Job form", () => {
-  it.each([
-    ["cron", "0 9 * * *", { type: "cron", expression: "0 9 * * *" }],
-    ["every", "30m", { type: "every", intervalMs: 1_800_000 }],
-    ["every", "2 H", { type: "every", intervalMs: 7_200_000 }],
-  ])("builds a job the server accepts (%s %s)", (scheduleType, schedule, expected) => {
-    const job = parseCronJobCreate(buildCronJob({ ...form, scheduleType, schedule }));
-    expect(job).toMatchObject({
-      enabled: true,
-      schedule: expected,
-      payload: { kind: "agentTurn", message: form.message },
-      delivery: { channelId: form.channelId },
-    });
-  });
-
-  it("reads a one-off time in the browser's time zone", () => {
-    const soon = new Date(Date.now() + 3_600_000);
-    soon.setSeconds(0, 0);
-    const pad = (n: number) => String(n).padStart(2, "0");
-    const local = `${soon.getFullYear()}-${pad(soon.getMonth() + 1)}-${pad(soon.getDate())}T${pad(soon.getHours())}:${pad(soon.getMinutes())}`;
-    const job = buildCronJob({ ...form, scheduleType: "at", schedule: local });
-    expect(job.schedule).toEqual({ type: "at", timestamp: soon.getTime() });
-  });
-
-  it.each([
-    [{ name: " " }, /name/],
-    [{ message: "" }, /message/],
-    [{ channelId: "general" }, /channel/],
-    [{ scheduleType: "every", schedule: "soon" }, /interval/],
-    [{ scheduleType: "every", schedule: "0m" }, /interval/],
-    [{ scheduleType: "at", schedule: "2020-01-01T09:00" }, /future/],
-    [{ schedule: "" }, /cron expression/],
-  ])("explains what is wrong with %o", (change, message) => {
-    expect(() => buildCronJob({ ...form, ...change })).toThrow(message);
-  });
-});
-
 describe("parseCronJobCreate", () => {
-  const job = buildCronJob(form);
-
-  it("refuses the shape the form used to send, and unusable schedules", () => {
+  it("accepts a usable job, and refuses a wrong shape or an unusable schedule", () => {
+    expect(parseCronJobCreate(job)).toEqual(job);
     expect(() => parseCronJobCreate({ name: "x", scheduleType: "cron", schedule: "0 9 * * *", message: "hi" })).toThrow(/Invalid cron job/);
     expect(() => parseCronJobCreate({ ...job, schedule: { type: "cron", expression: "not cron" } })).toThrow(/cron expression/);
     expect(() => parseCronJobCreate({ ...job, schedule: { type: "cron", expression: "0 9 * * *", tz: "Mars/Base" } })).toThrow(/time zone/);

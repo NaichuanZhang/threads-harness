@@ -11,14 +11,16 @@
 // private address is not caught here.
 //
 // BROWSER_LOCAL_ORIGINS (comma-separated exact `host:port`) lets an operator
-// allow specific local services — but never the gateway's own port on
-// loopback, which would hand the agent the unauthenticated dashboard API.
+// allow specific local services — but never the live view's own port on
+// loopback, where the agent could watch and steer itself.
 // ---------------------------------------------------------------------------
+
+import { viewPort } from "./view-config.js";
 
 export interface UrlGateOptions {
   /** Exact `host:port` keys (canonical, see `originKey`). */
   localOrigins: Set<string>;
-  gatewayPort: number;
+  viewPort: number;
 }
 
 export type UrlGateVerdict = { ok: true } | { ok: false; reason: string };
@@ -141,8 +143,7 @@ export function urlGateOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): Url
     const key = originKey(entry);
     if (key) localOrigins.add(key);
   }
-  const port = Number(env.GATEWAY_PORT);
-  return { localOrigins, gatewayPort: Number.isInteger(port) && port > 0 ? port : 3000 };
+  return { localOrigins, viewPort: viewPort(env) };
 }
 
 /** Gate for a URL the agent asked to open (http(s) or about:blank). */
@@ -162,8 +163,8 @@ export function checkBrowserUrl(raw: string, opts: UrlGateOptions = urlGateOptio
   if (!category) return { ok: true };
   const port = url.port || defaultPort(url.protocol);
   const loopbackish = category === "loopback" || category === "unspecified" || isMappedLoopback(url.hostname);
-  if (loopbackish && Number(port) === opts.gatewayPort) {
-    return { ok: false, reason: `${CATEGORY_TEXT[category]} on the bot's own gateway port (${port}), which is never allowed` };
+  if (loopbackish && Number(port) === opts.viewPort) {
+    return { ok: false, reason: `${CATEGORY_TEXT[category]} on the bot's own live-view port (${port}), which is never allowed` };
   }
   if (opts.localOrigins.has(`${url.hostname.replace(/\.+$/, "")}:${port}`)) return { ok: true };
   return { ok: false, reason: CATEGORY_TEXT[category] };
