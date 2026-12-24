@@ -1,15 +1,19 @@
 // One small question to Claude: a Messages API call with one forced tool, so a
-// chatty or off-format reply cannot be mistaken for the answer.
+// chatty or off-format reply cannot be mistaken for the answer. A plan's token
+// only works inside the CLI, which then asks in its own way.
 
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Question } from "../types.js";
+import { hasDirectApi } from "./auth.js";
+import { askClaudeCli } from "./cli.js";
 import { anthropicClient } from "./client.js";
 
 export type MessagesClient = Pick<Anthropic, "messages">;
 
-export async function askClaude(question: Question, client: MessagesClient = anthropicClient): Promise<unknown> {
+export async function askClaude(question: Question, client?: MessagesClient): Promise<unknown> {
+  if (!client && !hasDirectApi()) return askClaudeCli(question);
   const { name, description, schema } = question.answer;
-  const res = await client.messages.create(
+  const res = await (client ?? anthropicClient).messages.create(
     {
       model: question.model ?? "",
       max_tokens: question.maxTokens,

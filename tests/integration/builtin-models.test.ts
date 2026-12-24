@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { builtinModelIds, fetchAnthropicModels, isAnthropicApi, parseModelsResponse } from "../../src/providers/claude/models.js";
+import { isAnthropicApi } from "../../src/providers/claude/auth.js";
+import { builtinModelIds, fetchAnthropicModels, parseModelsResponse } from "../../src/providers/claude/models.js";
 import { defaultModel, isModelOffered } from "../../src/shared/models.js";
 
 const saved = process.env.ANTHROPIC_BASE_URL;

@@ -15,6 +15,7 @@
 // ---------------------------------------------------------------------------
 
 import { pickSdkEnv } from "../../sdk/env.js";
+import { isAnthropicApi, PLAN_TOKEN } from "./auth.js";
 
 export interface ClaudeEnvOptions {
   /** Source environment. Defaults to process.env. */
@@ -27,7 +28,7 @@ export interface ClaudeEnvOptions {
  * Build the environment for an SDK child process.
  *
  * The full source environment is forwarded, then the marker is set, then the
- * SDK_* model overrides are applied, then explicit `overrides` win. No variable is withheld — including DISCORD_BOT_TOKEN,
+ * SDK_* model overrides are applied, then explicit `overrides` win. No other variable is withheld — including DISCORD_BOT_TOKEN,
  * GH_TOKEN and every provider key.
  */
 export function buildClaudeEnv(
@@ -62,6 +63,9 @@ export function buildClaudeEnv(
   for (const [key, value] of Object.entries(options.overrides ?? {})) {
     env[key] = value;
   }
+
+  // A plan token is for Anthropic alone, not for a proxy or a local server.
+  if (!isAnthropicApi(env.ANTHROPIC_BASE_URL ?? "")) delete env[PLAN_TOKEN];
 
   return env;
 }

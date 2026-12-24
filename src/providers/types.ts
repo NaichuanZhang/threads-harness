@@ -24,6 +24,11 @@ export interface AgentProvider {
   /** For people: "Claude". */
   readonly label: string;
 
+  /** How it is signed in. Asked for every message, so it must be cheap. */
+  auth(): ProviderAuth;
+  /** For the boot log. */
+  status(): ProviderStatus;
+
   /** Models that can be named without asking anyone, the default first. */
   builtinModels(): string[];
   /** What the account offers. Undefined when there is no way to ask. Throws when asking fails. */
@@ -35,6 +40,29 @@ export interface AgentProvider {
   fork(sessionId: string, cwd: string): Promise<string>;
   /** One small question outside any conversation, answered in a fixed shape. Throws without an answer. */
   ask(question: Question): Promise<unknown>;
+}
+
+/**
+ * "api"   a key, or a proxy with its own token
+ * "cloud" an account at a cloud provider
+ * "plan"  one person's subscription
+ * "none"  nothing was set up for the bot
+ */
+export type ProviderAuth = "api" | "cloud" | "plan" | "none";
+
+/**
+ * Is this one person's own sign-in? Neither Anthropic nor OpenAI lets a plan
+ * serve other people. With nothing set up, all that can work is a login someone
+ * left on the machine, which is personal too.
+ */
+export function isPersonal(auth: ProviderAuth): boolean {
+  return auth === "plan" || auth === "none";
+}
+
+/** In words, never with a credential. */
+export interface ProviderStatus {
+  summary: string;
+  warnings: string[];
 }
 
 export interface ProviderModel {
@@ -107,10 +135,18 @@ export type AgentEvent =
   | { type: "tool"; id?: string; name: string; input?: Record<string, unknown> }
   | { type: "tool-failed"; id?: string; detail: string }
   | { type: "subagent"; event: TaskEvent }
+  | { type: "plan-usage"; usage: PlanUsage }
   /** `error` is for the channel, in words. */
   | { type: "turn-end"; error?: string; usage?: TurnUsage }
   /** Still working, with nothing to show. */
   | { type: "activity" };
+
+export interface PlanUsage {
+  /** Used share per limit, in percent: `{ label: "5h", percent: 42 }`. */
+  windows: { label: string; percent: number }[];
+  /** Past the plan's limits, spending paid credits. */
+  extra: boolean;
+}
 
 /** One turn of the main agent. */
 export interface TurnUsage {

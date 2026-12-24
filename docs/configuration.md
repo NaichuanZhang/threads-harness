@@ -113,12 +113,51 @@ environment (`PATH`, `HOME` and the like) plus its own `env`.
 A change applies to sessions started after it. Lean local-model sessions do not
 get these servers.
 
+## Signing in to Claude
+
+Set one of these in `.env`. If several are set, the first one listed wins.
+
+1. **An API key or a proxy:** `ANTHROPIC_API_KEY`, or `ANTHROPIC_BASE_URL` with
+   `ANTHROPIC_AUTH_TOKEN`. Billed per token. Needed if anyone besides you uses the bot.
+2. **Your own Claude subscription:** run Anthropic's own sign-in and put the token
+   it prints in `.env`:
+
+   ```bash
+   npx @anthropic-ai/claude-code setup-token
+   ```
+
+   ```bash
+   CLAUDE_CODE_OAUTH_TOKEN=<the token>
+   ```
+
+   Leave `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` empty, or they are used and
+   billed instead. The token lasts a year. Treat it like a password.
+
+**Before you use a subscription:** Anthropic
+[recommends API keys](https://code.claude.com/docs/en/legal-and-compliance) for tools
+built on its Agent SDK, and a plan is for one person's ordinary use. Whether a
+self-hosted bot counts is between you and Anthropic.
+
+On a subscription:
+
+- **Only the operator can use the bot.** Everyone else in `allowedUserIds` is ignored.
+  The same goes when neither a key nor a token is set.
+- **Guest threads do not work.** They need an API key.
+- The usage footer shows how much of your plan is used instead of a price, and
+  `SDK_TURN_MAX_COST_USD` has no effect.
+- `/model` lists the models your plan offers.
+- When the plan runs out, the bot says when it resets. Scheduled jobs use the plan
+  too, including ones other people added earlier.
+
+The log says which sign-in is in use when the bot starts (`Claude: …`).
+
 ## Environment variables
 
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `DISCORD_BOT_TOKEN` | Yes | Discord bot token |
 | `ANTHROPIC_API_KEY` | Yes* | Anthropic API key |
+| `CLAUDE_CODE_OAUTH_TOKEN` | Yes* | Token for your own Claude subscription, from `claude setup-token` |
 | `ANTHROPIC_BASE_URL` | No | Proxy URL (overrides default API endpoint) |
 | `ANTHROPIC_AUTH_TOKEN` | No | Auth token for proxy (used instead of API key) |
 | `ANTHROPIC_MODEL` | No | Fallback model name (default: `claude-opus-5-5`, or `anthropic.claude-opus-5-5` behind a proxy). A `/model` selection is stored in the DB and takes precedence. |
@@ -141,4 +180,4 @@ get these servers.
 | `SDK_ANTHROPIC_MODEL` | No | Override the model used by sessions |
 | `SDK_ANTHROPIC_BASE_URL` | No | Alternate Anthropic-compatible endpoint for sessions (e.g. a local gateway) |
 
-*Either `ANTHROPIC_API_KEY` or `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN` required.
+*One of `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`, or `CLAUDE_CODE_OAUTH_TOKEN` is required.

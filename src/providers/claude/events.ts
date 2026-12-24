@@ -2,7 +2,7 @@
 
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { TaskEvent } from "../../sdk/subagent-board.js";
-import type { AgentEvent, TurnUsage } from "../types.js";
+import type { AgentEvent, PlanUsage, TurnUsage } from "../types.js";
 
 type Fields = Record<string, unknown>;
 
@@ -182,6 +182,25 @@ function usageOf(result: Fields): TurnUsage | undefined {
   };
 }
 
+const PLAN_WINDOWS: Record<string, string> = { five_hour: "5h", seven_day: "week" };
+
+/**
+ * `unifiedWindows` has both limits, but is not in the SDK's types, so nothing is
+ * assumed about it. The documented fields name only the limit that matters most.
+ */
+function planUsage(info: unknown): PlanUsage | undefined {
+  if (typeof info !== "object" || info === null) return undefined;
+  const { unifiedWindows, rateLimitType, utilization, isUsingOverage, overageInUse } = info as Fields;
+  const reported =
+    typeof unifiedWindows === "object" && unifiedWindows !== null
+      ? Object.entries(unifiedWindows as Record<string, Fields | null>).map(([type, w]) => [type, w?.utilization] as const)
+      : [[String(rateLimitType), utilization] as const];
+  const windows = reported.flatMap(([type, used]) =>
+    PLAN_WINDOWS[type] && typeof used === "number" ? [{ label: PLAN_WINDOWS[type], percent: Math.round(used * 100) }] : [],
+  );
+  return { windows, extra: isUsingOverage === true || overageInUse === true };
+}
+
 function translate(message: SDKMessage): AgentEvent[] {
   switch (message.type) {
     case "system": {
@@ -200,6 +219,10 @@ function translate(message: SDKMessage): AgentEvent[] {
       const result = message as Fields;
       const error = result.is_error ? (str(result.result) ?? str(result.subtype) ?? "unknown error") : undefined;
       return [{ type: "turn-end", error, usage: usageOf(result) }];
+    }
+    case "rate_limit_event": {
+      const usage = planUsage((message as { rate_limit_info?: unknown }).rate_limit_info);
+      return usage ? [{ type: "plan-usage", usage }] : [];
     }
     default:
       return [];

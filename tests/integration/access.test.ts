@@ -29,8 +29,9 @@ describe("Discord allowlist", () => {
 
   it("adds ids from the config file", () => {
     const c = cfg({ allowedUserIds: [GUEST] });
-    expect(isUserAllowed(GUEST, c)).toBe(true);
-    expect(isUserAllowed(OPERATOR, c)).toBe(true);
+    const onKey = [{ auth: () => "api" as const }];
+    expect(isUserAllowed(GUEST, c, onKey)).toBe(true);
+    expect(isUserAllowed(OPERATOR, c, onKey)).toBe(true);
     expect(isUserAllowed("222222222222222222", c)).toBe(false);
   });
 

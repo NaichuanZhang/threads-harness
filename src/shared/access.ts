@@ -10,20 +10,41 @@
 // Discord, no network. `config` is injectable for tests.
 // ---------------------------------------------------------------------------
 
+import { PROVIDERS } from "../providers/registry.js";
+import { isPersonal, type AgentProvider } from "../providers/types.js";
 import { getAppConfig, type AppConfig, type GuestThread } from "./config.js";
 
 /**
  * Is this Discord user allowed to trigger the bot? The operator always is, so a
  * bad allowlist can never lock them out. Unknown/empty ids never are, and with
  * no operator configured nobody is let in by default.
+ *
+ * A subscription is personal, so while there is nothing else to run on, the
+ * operator is the only one let in.
  */
 export function isUserAllowed(
   userId: string | null | undefined,
   config: AppConfig = getAppConfig(),
+  providers: readonly SignedIn[] = PROVIDERS,
 ): boolean {
   if (!userId) return false;
   const { operatorUserId, allowedUserIds } = config.discord;
-  return userId === operatorUserId || allowedUserIds.includes(userId);
+  return userId === operatorUserId || (allowedUserIds.includes(userId) && servesOthers(providers));
+}
+
+type SignedIn = Pick<AgentProvider, "auth">;
+
+const servesOthers = (providers: readonly SignedIn[]) => providers.some((provider) => !isPersonal(provider.auth()));
+
+/** What the sign-in means for who can use the bot, for the boot log. */
+export function accessWarnings(config: AppConfig, providers: readonly SignedIn[] = PROVIDERS): string[] {
+  if (servesOthers(providers)) return [];
+  const { operatorUserId, allowedUserIds } = config.discord;
+  const others = allowedUserIds.filter((id) => id !== operatorUserId).length;
+  return [
+    ...(operatorUserId ? [] : ["On a subscription only the operator can use the bot, and discord.operatorUserId is not set."]),
+    ...(others ? [`On a subscription only the operator can use the bot: ${others} other allowed user(s) are ignored. Use an API key to serve them.`] : []),
+  ];
 }
 
 // ---------------------------------------------------------------------------

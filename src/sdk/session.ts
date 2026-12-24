@@ -18,6 +18,7 @@ import path from "node:path";
 import { claude } from "../providers/claude/index.js";
 import {
   ConversationGoneError,
+  isPersonal,
   type AgentEvent,
   type AgentSession,
   type ToolServer,
@@ -67,6 +68,7 @@ import {
 import type { BoardState, SubagentTask, TaskEvent } from "./subagent-board.js";
 import { cancelQuestionsFor } from "../agent/questions.js";
 import { createLogger } from "../logging/logger.js";
+import { formatPlanUsage, latestPlanUsage, rememberPlanUsage } from "./plan-usage.js";
 import { computeTurnCost } from "./turn-cost.js";
 import {
   LOCAL_BRIDGE_TOOLS,
@@ -363,6 +365,8 @@ export class SdkSession {
   private toolNames = new Map<string, string>();
   /** Cost the last result reported — the SDK's total is cumulative. */
   private lastCostUsd = 0;
+  /** Paid for by a subscription, so dollar figures are not a bill. */
+  private onPlan = false;
 
   /** Order-preserving, rate-limited outbound relay to the channel. */
   private outbound: SdkRelayQueue;
@@ -749,6 +753,7 @@ export class SdkSession {
     const local = this.isLocalModel() ? { lean: isLeanLocal() } : undefined;
     this.local = local !== undefined;
     this.lean = local?.lean === true;
+    this.onPlan = !local && isPersonal(claude.auth());
     const model = resolveSessionModel(this.modelOverride);
     return claude.start({
       messages: this.messages(),
@@ -899,6 +904,9 @@ export class SdkSession {
       case "subagent":
         this.onTaskEvent(event.event);
         return;
+      case "plan-usage":
+        rememberPlanUsage(claude.id, event.usage);
+        return;
       case "turn-end":
         this.finishTurn(event);
         return;
@@ -926,10 +934,12 @@ export class SdkSession {
   private finishTurn(event: { error?: string; usage?: TurnUsage }): void {
     const subagents = this.subagentReport();
     const models = this.turnModels;
+    const lastText = this.turnText.at(-1);
     this.endTurn();
     // Answered, so nothing is left to replay.
     this.pendingReplay = [];
-    if (event.error) this.say(`⚠️ Turn ended with an error: ${event.error.slice(0, 500)}`);
+    // "You've hit your limit" can arrive as a reply as well. Once is enough.
+    if (event.error && event.error.trim() !== lastText) this.say(`⚠️ Turn ended with an error: ${event.error.slice(0, 500)}`);
     const footer = foldSubagentReport(event.usage ? this.formatUsage(event.usage, models) : null, subagents);
     if (footer) this.say(footer);
     void this.outbound.flush();
@@ -1096,14 +1106,20 @@ export class SdkSession {
     const parts = [
       `${model}${failover}`,
       `${fmtTokens(read)} in${cached} / ${fmtTokens(usage.outputTokens)} out`,
-      this.local ? "local, $0" : `$${turnCost.toFixed(4)}`,
+      this.spent(turnCost),
       ...(usage.durationMs > 0 ? [fmtDuration(usage.durationMs)] : []),
     ];
     const footer = `-# 📊 ${parts.join(" · ")}`;
-    if (!this.local && SDK_TURN_MAX_COST_USD > 0 && turnCost > SDK_TURN_MAX_COST_USD) {
+    if (!this.local && !this.onPlan && SDK_TURN_MAX_COST_USD > 0 && turnCost > SDK_TURN_MAX_COST_USD) {
       return `${footer}\n-# 💸 that turn cost $${turnCost.toFixed(4)}, over the $${SDK_TURN_MAX_COST_USD.toFixed(2)} soft cap`;
     }
     return footer;
+  }
+
+  /** What the turn used up: money, or a share of a subscription. */
+  private spent(turnCost: number): string {
+    if (this.local) return "local, $0";
+    return this.onPlan ? formatPlanUsage(latestPlanUsage(claude.id)) : `$${turnCost.toFixed(4)}`;
   }
 
   private formatToolUse({ name, input }: ToolUse): string {

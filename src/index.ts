@@ -28,6 +28,9 @@ import { setHealthDiscordClient, setServicesReady } from "./control/health.js";
 import { pruneLogs } from "./logging/queries.js";
 import { ensureThread, sendChunked } from "./shared/discord-utils.js";
 import { warmModelCache } from "./shared/models.js";
+import { hasDirectApi } from "./providers/claude/auth.js";
+import { PROVIDERS } from "./providers/registry.js";
+import { accessWarnings } from "./shared/access.js";
 import { getAppConfig } from "./shared/config.js";
 
 // Set once the Discord client exists (step 5). The cron agent-turn router
@@ -250,8 +253,16 @@ async function main(): Promise<void> {
   const guilds = client.guilds.cache;
   const cronJobs = cronService.list();
   const mem9Ready = isMem9Enabled();
+  const config = getAppConfig();
+  const warnings = [
+    ...PROVIDERS.flatMap((provider) => provider.status().warnings),
+    ...accessWarnings(config),
+    ...(config.discord.guestThreads.length && !hasDirectApi() ? ["Guest threads need a Claude API key. They answer with their error notice."] : []),
+  ];
+  for (const warning of warnings) console.warn(`[discordclaw] ${warning}`);
   console.log("[discordclaw] ========================================");
   console.log(`[discordclaw] Bot online as ${client.user?.tag}`);
+  for (const provider of PROVIDERS) console.log(`[discordclaw] ${provider.label}: ${provider.status().summary}`);
   console.log(`[discordclaw] Guilds: ${guilds.size}`);
   console.log(`[discordclaw] Cron jobs: ${cronJobs.length}`);
   console.log(`[discordclaw] Skills: ${skillService.list().length}`);
