@@ -18,6 +18,7 @@ import { createClient, startBot, stopBot } from "./bot/client.js";
 import { setCommandsSkillService, setCommandsCronService } from "./bot/commands.js";
 import { startControlServer } from "./control/server.js";
 import { startGateway } from "./gateway/server.js";
+import { browserFeatureEnabled, browserRequested } from "./browser/launch.js";
 import { stopAllBrowsers, sweepOrphanBrowserProcesses } from "./browser/manager.js";
 import { cleanExpiredSessions } from "./agent/sessions.js";
 import { setRestartHandler } from "./restart.js";
@@ -162,6 +163,9 @@ async function main(): Promise<void> {
   }
   const orphanBrowsers = sweepOrphanBrowserProcesses();
   if (orphanBrowsers > 0) console.log(`[discordclaw] Killed ${orphanBrowsers} orphaned browser process(es)`);
+  if (browserRequested() && !browserFeatureEnabled()) {
+    console.warn("[discordclaw] BROWSER_ENABLED is set but no Chromium was found; set BROWSER_BIN or install one");
+  }
 
   // 4. Start cron service
   console.log("[discordclaw] Starting cron service...");

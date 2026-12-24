@@ -6,6 +6,6 @@
   },
   "localLlm": {
     "baseUrl": "http://localhost:8080",
-    "model": "qwen4-35b-a3b"
+    "model": "local-model"
   }
 }

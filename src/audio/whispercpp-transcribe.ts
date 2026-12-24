@@ -1,12 +1,7 @@
 /**
  * Fully local/offline audio transcription via whisper.cpp.
  *
- * This is the primary local backend because it has essentially no runtime
- * dependencies: a single self-contained native binary plus a GGML model
- * file. It needs *no* Python, no pip, and no virtualenv — which matters a
- * lot on hosts where the Python packaging stack is unusable (e.g.
- * no `pip3`, no `ensurepip`, no passwordless sudo, so the
- * NeMo/Parakeet `pip install` path can never succeed).
+ * One self-contained native binary plus a GGML model file: no Python, no pip.
  *
  * Audio never leaves the machine.
  *
@@ -21,16 +16,15 @@
  *                         multilingual ggml-small.bin when present, else
  *                         falls back to the English-only ggml-base.en.bin.
  *   WHISPER_CPP_LANG   — language code passed to whisper-cli's `-l` flag
- *                         (default: "auto" — per-utterance detection, so
- *                         Chinese/English/French can be mixed across turns).
+ *                         (default: "auto" — detected per message).
  *                         Only meaningful with a multilingual model; the
  *                         `.en` models ignore it.
  *   WHISPER_CPP_THREADS — thread count (default: 4)
- *   WHISPER_CPP_PROMPT — initial prompt (default steers Mandarin to Simplified
- *                         Chinese with punctuation); "" disables it.
+ *   WHISPER_CPP_PROMPT — initial prompt, e.g. to steer spelling or
+ *                         punctuation (default: none).
  *   WHISPER_CPP_ALLOWED_LANGS — with lang=auto, a detected language outside
- *                         this list (default "zh,en"; "" = no check) triggers
- *                         one re-run forced to the first entry.
+ *                         this list triggers one re-run forced to the first
+ *                         entry (default: none, any language is accepted).
  *   WHISPER_CPP_VAD    — "0" disables Silero VAD segmentation (default: on
  *                         whenever the VAD model file exists).
  *   WHISPER_CPP_VAD_MODEL — path to the Silero GGML VAD model (default:
@@ -52,7 +46,6 @@ import { DATA_DIR } from "../shared/paths.js";
 import {
   buildWhisperArgs,
   collapseRepeats,
-  DEFAULT_WHISPER_PROMPT,
   fallbackLanguage,
   parseAllowedLangs,
   parseDetectedLanguage,
@@ -79,10 +72,8 @@ function binPath(): string {
 }
 
 /**
- * Prefer the multilingual model when it's present on disk, so a fresh
- * install with only the English-only model still works without an env
- * override, while a host that has downloaded ggml-small.bin gets
- * Chinese/French support for free.
+ * The multilingual model when it is on disk, else the English-only one, so
+ * either download works without an env override.
  */
 function defaultModelPath(): string {
   return existsSync(MULTILINGUAL_MODEL) ? MULTILINGUAL_MODEL : ENGLISH_ONLY_MODEL;
@@ -96,15 +87,13 @@ function langCode(): string {
   return process.env.WHISPER_CPP_LANG || DEFAULT_LANG;
 }
 
-/** WHISPER_CPP_PROMPT unset → default prompt; set to "" → no prompt. */
+/** Optional initial prompt, e.g. to steer spelling or punctuation. */
 function promptText(): string {
-  const v = process.env.WHISPER_CPP_PROMPT;
-  return v === undefined ? DEFAULT_WHISPER_PROMPT : v;
+  return process.env.WHISPER_CPP_PROMPT ?? "";
 }
 
 function allowedLangs(): string[] {
-  const v = process.env.WHISPER_CPP_ALLOWED_LANGS;
-  return parseAllowedLangs(v === undefined ? "zh,en" : v);
+  return parseAllowedLangs(process.env.WHISPER_CPP_ALLOWED_LANGS);
 }
 
 function threadCount(): string {

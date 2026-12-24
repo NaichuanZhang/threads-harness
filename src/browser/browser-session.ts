@@ -25,7 +25,6 @@ import {
   type HumanInput,
   type SnapshotData,
 } from "./page-scripts.js";
-import { buildUserAgentOverride, stealthEnabled, type BrowserVersionInfo } from "./stealth.js";
 import {
   agentBlockedReason,
   nextBrowserState,
@@ -158,7 +157,6 @@ export class BrowserSession {
       deviceScaleFactor: 1,
       mobile: false,
     });
-    await this.applyUserAgentOverride();
     this.unsubscribers.push(
       this.page.on("Page.screencastFrame", (p) => this.handleFrame(p)),
       this.page.on("Page.frameNavigated", (p) => {
@@ -173,18 +171,6 @@ export class BrowserSession {
       this.page.onClose((reason) => void this.close(`browser connection lost (${reason})`)),
     );
     this.launched.onExit((detail) => void this.close(`browser process exited (${detail})`));
-  }
-
-  /** Present as a normal Chrome of the same version (stealth.ts). Never throws. */
-  private async applyUserAgentOverride(): Promise<void> {
-    if (!stealthEnabled()) return;
-    try {
-      const info = await this.page.send<BrowserVersionInfo>("Browser.getVersion");
-      const override = buildUserAgentOverride(info ?? {});
-      if (override) await this.page.send("Emulation.setUserAgentOverride", { ...override });
-    } catch {
-      // keep Chromium's own identity rather than fail the open
-    }
   }
 
   // -------------------------------------------------------------------------

@@ -53,7 +53,7 @@ beforeAll(() => {
 beforeEach(() => {
   for (const k of ENV_KEYS) delete process.env[k];
   clearSelectedModel();
-  deleteConfig(ROUTER_CONFIG_KEY);
+  setModelRouterEnabled(true);
 });
 
 afterAll(() => {
@@ -189,9 +189,8 @@ describe("configuration", () => {
     expect(getRouterModels().coding).toBe("claude-haiku-5-5");
   });
 
-  it("is on by default and toggles through config", () => {
-    expect(isModelRouterEnabled()).toBe(true);
-    setModelRouterEnabled(false);
+  it("is off by default and toggles through config", () => {
+    deleteConfig(ROUTER_CONFIG_KEY);
     expect(isModelRouterEnabled()).toBe(false);
     setModelRouterEnabled(true);
     expect(isModelRouterEnabled()).toBe(true);

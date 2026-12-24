@@ -1,10 +1,17 @@
 // The tools a session is given, read from the MCP server the SDK gets.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { browserFeatureEnabled, browserRequested } from "../../src/browser/launch.js";
 import { createBridgeMcpServer } from "../../src/sdk/bridge.js";
+
+const mem9 = vi.hoisted(() => ({ enabled: false }));
+vi.mock("../../src/memory/mem9.js", async (original) => ({
+  ...((await original()) as object),
+  isMem9Enabled: () => mem9.enabled,
+}));
 
 type Registered = { _registeredTools: Record<string, { description?: string }> };
 
-export function bridgeTools(options: { onlyTools?: readonly string[] } = {}) {
+function bridgeTools(options: { onlyTools?: readonly string[] } = {}) {
   const server = createBridgeMcpServer({ channelId: "100000000000000001", ...options });
   return (server.instance as unknown as Registered)._registeredTools;
 }
@@ -16,14 +23,31 @@ const CORE = [
 ];
 
 describe("bridged tools", () => {
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    mem9.enabled = false;
+  });
 
-  it("always include the core set, each with a description", () => {
-    vi.stubEnv("BROWSER_ENABLED", "0");
+  it("are the core set and nothing else on a default install", () => {
+    vi.stubEnv("BROWSER_ENABLED", undefined);
     const tools = bridgeTools();
-    expect(Object.keys(tools)).toEqual(expect.arrayContaining(CORE));
+    expect(Object.keys(tools).sort()).toEqual([...CORE].sort());
     for (const [name, tool] of Object.entries(tools)) expect(tool.description, name).toBeTruthy();
-    expect(Object.keys(tools).filter((name) => name.startsWith("browser_"))).toEqual([]);
+  });
+
+  it("include mem9 only when it is configured", () => {
+    mem9.enabled = true;
+    expect(Object.keys(bridgeTools())).toEqual(expect.arrayContaining(["mem9_store", "mem9_update", "mem9_delete"]));
+  });
+
+  it("include the browser only when it is switched on", () => {
+    for (const value of [undefined, "", "0", "false"]) {
+      vi.stubEnv("BROWSER_ENABLED", value);
+      expect(browserRequested(), String(value)).toBe(false);
+      expect(browserFeatureEnabled()).toBe(false);
+    }
+    vi.stubEnv("BROWSER_ENABLED", "1");
+    expect(browserRequested()).toBe(true);
   });
 
   it("can be narrowed for a small context window", () => {

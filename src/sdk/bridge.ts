@@ -13,6 +13,7 @@
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { handleDiscordTool } from "../agent/tools.js";
+import { isMem9Enabled } from "../memory/mem9.js";
 import { handleMemoryTool } from "../memory/tools.js";
 import { handleSkillTool } from "../skills/tools.js";
 import { handleConversationHistoryTool } from "../shared/conversation-history.js";
@@ -102,6 +103,51 @@ function runHistoryTool(
   input: Record<string, unknown>,
 ): { content: Array<{ type: "text"; text: string }> } {
   return textResult(handleConversationHistoryTool(name, input));
+}
+
+/** mem9 cloud memory, only when data/skills/mem9/auth.json configures it. */
+function mem9BridgeTools() {
+  return [
+    tool(
+      "mem9_store",
+      "Store a durable fact in mem9 cloud memory.",
+      {
+        content: z.string().describe("The fact or information to remember"),
+        metadata: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe("Optional metadata, e.g. { topic: 'project-x' }"),
+      },
+      async (args) =>
+        runMemoryTool("mem9_store", {
+          content: args.content,
+          metadata: args.metadata,
+        }),
+    ),
+
+    tool(
+      "mem9_update",
+      "Update an existing mem9 cloud memory by ID.",
+      {
+        memory_id: z.string().describe("ID of the memory to update"),
+        content: z.string().describe("New content for the memory"),
+      },
+      async (args) =>
+        runMemoryTool("mem9_update", {
+          memory_id: args.memory_id,
+          content: args.content,
+        }),
+    ),
+
+    tool(
+      "mem9_delete",
+      "Delete a mem9 cloud memory by ID.",
+      {
+        memory_id: z.string().describe("ID of the memory to delete"),
+      },
+      async (args) => runMemoryTool("mem9_delete", { memory_id: args.memory_id }),
+    ),
+  ];
 }
 
 type ToolContent =
@@ -411,37 +457,6 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
       ),
 
       tool(
-        "mem9_store",
-        "Store a durable fact in mem9 cloud memory.",
-        {
-          content: z.string().describe("The fact or information to remember"),
-          metadata: z
-            .record(z.string(), z.unknown())
-            .optional()
-            .describe("Optional metadata, e.g. { topic: 'project-x' }"),
-        },
-        async (args) =>
-          runMemoryTool("mem9_store", {
-            content: args.content,
-            metadata: args.metadata,
-          }),
-      ),
-
-      tool(
-        "mem9_update",
-        "Update an existing mem9 cloud memory by ID.",
-        {
-          memory_id: z.string().describe("ID of the memory to update"),
-          content: z.string().describe("New content for the memory"),
-        },
-        async (args) =>
-          runMemoryTool("mem9_update", {
-            memory_id: args.memory_id,
-            content: args.content,
-          }),
-      ),
-
-      tool(
         "read_skill",
         "Read the full content of an installed skill's SKILL.md or any companion file within the skill directory. Use this when a task matches a skill's description from the available skills list.",
         {
@@ -472,14 +487,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
           runSkillTool("list_skill_files", { skill_name: args.skill_name }),
       ),
 
-      tool(
-        "mem9_delete",
-        "Delete a mem9 cloud memory by ID.",
-        {
-          memory_id: z.string().describe("ID of the memory to delete"),
-        },
-        async (args) => runMemoryTool("mem9_delete", { memory_id: args.memory_id }),
-      ),
+      ...(isMem9Enabled() ? mem9BridgeTools() : []),
 
       // ---------------------------------------------------------------------
       // Read-only context tools — so a session can look past its own SDK transcript (older scrollback, other

@@ -38,7 +38,7 @@ const log = createLogger("router");
 // Configuration
 // ---------------------------------------------------------------------------
 
-/** Config-table key for the on/off switch. Absent means on. */
+/** Config-table key for the on/off switch. Absent means off. */
 export const ROUTER_CONFIG_KEY = "model_router";
 
 export type RouteTier = "coding" | "common";
@@ -76,7 +76,7 @@ export const ROUTE_DESCRIPTIONS: Record<RouteTier, string> = {
     "Also multi-step research or analysis that needs careful reasoning.",
   common:
     "Everyday requests: chat, quick questions, reminders, summaries, translations, " +
-    "recipes, scheduling, light writing, looking something up, logging a meal or a workout.",
+    "recipes, scheduling, light writing, looking something up.",
 };
 
 function envValue(name: string): string | undefined {
@@ -145,9 +145,9 @@ export function getRouterBias(): RouterBias {
 /** Never throws — the DB may not be initialised in a unit test. */
 export function isModelRouterEnabled(): boolean {
   try {
-    return getConfig(ROUTER_CONFIG_KEY) !== "off";
+    return getConfig(ROUTER_CONFIG_KEY) === "on";
   } catch {
-    return true;
+    return false;
   }
 }
 

@@ -45,7 +45,7 @@ export function resolveThreadModelChoice(
 ): ThreadModelChoice | undefined {
   const t = token.trim().toLowerCase();
   if (!t) return undefined;
-  if (t === "local" || t === "qwen") return { kind: "local" };
+  if (t === "local") return { kind: "local" };
   if (t === "auto" || t === "router") return { kind: "auto" };
 
   const exact = ids.find((id) => id.toLowerCase() === t);

@@ -56,6 +56,7 @@ get these servers.
 | `GATEWAY_HOST` | No | Address the dashboard and browser live view listen on (default: `127.0.0.1`, this machine only) |
 | `GATEWAY_TOKEN` | No | Token for dashboard/API access from another machine. Unset = only this machine can use it. Make it long and random: `openssl rand -hex 32` |
 | `GATEWAY_PUBLIC_URL` | No | Public URL for the gateway (used for browser live-view links) |
+| `BROWSER_ENABLED` | No | `1` gives sessions the `browser_*` tools (default: off). Needs Chromium; `BROWSER_BIN` sets its path |
 | `SESSION_TTL_HOURS` | No | Session expiry (default: `24`) |
 | `DISCORD_WEBHOOK_URL` | No | Webhook for `start.sh` notifications (deploys, crashes) |
 | `DISCORDCLAW_DATA_DIR` | No | Where all runtime state lives (default: `data/` in the checkout) |
