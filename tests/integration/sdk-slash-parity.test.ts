@@ -20,9 +20,8 @@ function fnBody(src: string, marker: string, length = 1600): string {
 // ---------------------------------------------------------------------------
 // Channel settings: thread session, parent channel
 //
-// Sessions are keyed to the thread, but /config set-prompt and /caveman
-// write to the parent channel's config. A thread session therefore used to
-// ignore both. The session now falls back to its parent for channel settings.
+// Sessions are keyed to the thread, but /config set-prompt writes to
+// the parent channel's config. A thread session therefore used to ignore it. The session now falls back to its parent for channel settings.
 // ---------------------------------------------------------------------------
 
 describe("channel settings fall back to the parent channel", () => {
@@ -41,10 +40,7 @@ describe("channel settings fall back to the parent channel", () => {
     );
   });
 
-  it("routes the caveman level and the channel prompt through it", () => {
-    expect(fnBody(sessionSrc, "private buildCavemanPrompt()")).toContain(
-      "this.channelSettings(",
-    );
+  it("routes the channel prompt through it", () => {
     expect(fnBody(sessionSrc, "private buildChannelPrompt()")).toContain(
       "this.channelSettings(",
     );
@@ -82,7 +78,6 @@ describe("a session honours a model override", () => {
 
   it("lets an SDK_ANTHROPIC_MODEL in the environment win only without a /model selection or explicit override", () => {
     const overrides = fnBody(sessionSrc, "private modelEnvOverrides()");
-    // pickSdkEnv reads SDK_ANTHROPIC_MODEL, then the pre-rename PILOT_ name.
     expect(overrides).toContain('pickSdkEnv(process.env, "ANTHROPIC_MODEL")');
     expect(overrides).toContain("!this.modelOverride");
     expect(overrides).toContain("!getSelectedModel()");
@@ -173,8 +168,8 @@ describe("settings that only apply on the next session say so", () => {
   it("has one shared note helper, used by the prompt-bearing commands", () => {
     expect(commandsSrc).toContain("function sessionPromptNote(");
     const calls = commandsSrc.match(/sessionPromptNote\(/g) ?? [];
-    // definition + /config set-prompt + both /caveman replies
-    expect(calls.length).toBeGreaterThanOrEqual(4);
+    // definition + /config set-prompt
+    expect(calls.length).toBeGreaterThanOrEqual(2);
   });
 
   it("keys the skills note on live sessions, since skills are global", () => {

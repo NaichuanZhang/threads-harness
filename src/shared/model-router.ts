@@ -158,7 +158,7 @@ export function setModelRouterEnabled(enabled: boolean): void {
 
 /** The operator's default model for SDK sessions; a `/model` selection outranks it. */
 export function getSdkModelPin(): string | undefined {
-  return envValue("SDK_ANTHROPIC_MODEL") ?? envValue("PILOT_ANTHROPIC_MODEL");
+  return envValue("SDK_ANTHROPIC_MODEL");
 }
 
 /** True after an explicit `/model name:auto`: the router outranks the env pin. Never throws. */

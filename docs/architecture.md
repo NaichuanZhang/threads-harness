@@ -38,7 +38,7 @@ The transcribed text is passed to the agent as the message content. If whisper.c
 
 **No sandbox, by operator choice** — `permissionMode: 'bypassPermissions'` with `allowDangerouslySkipPermissions: true`: no permission prompts, no `canUseTool` gate. cwd is the session's own folder under `data/sdk/workspace/sessions/` but nothing confines a session to it — paths and shell commands are unrestricted (a session can edit `src/**`, read `.env`, run `git push`) — and the child inherits the **full** environment (`src/sdk/env.ts`), so `DISCORD_BOT_TOKEN`, `GH_TOKEN` and every provider key are readable with one `Bash` call. Only convention holds: the system prompt says to change the bot's code on a branch, never in the running checkout — and since `settingSources: ['project']`, the workspace's own `CLAUDE.md` is loaded too, which is where the artifact-placement conventions live (`'user'` is still omitted, so the operator's `~/.claude` settings stay un-inherited). To restore a boundary, filter the child env in `env.ts` and set `permissionMode: 'default'` with a `canUseTool` gate or a `PreToolUse` hook.
 
-**Identity and configuration** — `SOUL.md`, the memory-recall instructions and `/caveman` are injected into the system prompt from `src/shared/prompt-fragments.ts`, and a channel prompt (`/config set-prompt`) goes in under a `## Channel Instructions` heading. Both are read at session start, so a change mid-session applies from the next one (the replies say so with a `-# 🧪` note) and both fall back to the parent channel, since the session lives on a thread while those commands write to the channel above it. `/model` (or a per-job cron model) sets the model a *new* session starts on; `SDK_ANTHROPIC_MODEL` still wins and a running child keeps the model it started with. Model auth arrives with the inherited environment — set `SDK_ANTHROPIC_API_KEY` / `SDK_ANTHROPIC_BASE_URL` to point sessions at a separate key or endpoint.
+**Identity and configuration** — `SOUL.md` and the memory-recall instructions are injected into the system prompt from `src/shared/prompt-fragments.ts`, and a channel prompt (`/config set-prompt`) goes in under a `## Channel Instructions` heading. Both are read at session start, so a change mid-session applies from the next one (the replies say so with a `-# 🧪` note) and both fall back to the parent channel, since the session lives on a thread while those commands write to the channel above it. `/model` (or a per-job cron model) sets the model a *new* session starts on; `SDK_ANTHROPIC_MODEL` still wins and a running child keeps the model it started with. Model auth arrives with the inherited environment — set `SDK_ANTHROPIC_API_KEY` / `SDK_ANTHROPIC_BASE_URL` to point sessions at a separate key or endpoint.
 
 **Per-session folders.** Each session owns `data/sdk/workspace/sessions/<channel-id>/`, or `sessions/<parent-id>/threads/<thread-id>/` when the session keys to a thread — nested rather than concatenated, because a thread's snowflake is already globally unique so the parent id buys hierarchy rather than uniqueness. Created on session start with a seeded `CLAUDE.md` (session id, parent, status, notes) that is never overwritten, since it outlives the CLI transcript.
 
@@ -275,7 +275,7 @@ discord-harness/
 │   ├── bot/                   # Discord bot (discord.js v14)
 │   │   ├── client.ts          # Client setup, intents, event routing, DM raw fallback
 │   │   ├── messages.ts        # Message pipeline: filter → voice-message transcribe → thread create → session dispatch
-│   │   └── commands.ts        # Slash commands: /ping /config /clear /soul /skills /cron /caveman /restart /stop /interrupt
+│   │   └── commands.ts        # Slash commands: /ping /config /clear /soul /skills /cron /restart /stop /interrupt
 │   ├── agent/                 # Tool definitions + session bookkeeping (bridged into SDK sessions)
 │   │   ├── tools.ts           # Discord tools (send_message, send_file, add_reaction, get_channel_history, create_thread, ask_user)
 │   │   ├── questions.ts       # Pending ask_user questions (embed + buttons, answer routing)
@@ -311,8 +311,9 @@ discord-harness/
 │   │   ├── paths.ts           # Project root resolution
 │   │   ├── config.ts          # Loads data/config.json: the only source of ids, hosts and repo URL
 │   │   ├── access.ts          # Who may use the bot and the dashboard
+│   │   ├── mcp-servers.ts     # Extra MCP servers from data/config.json
 │   │   ├── format.ts          # Token/duration formatting for the -# usage footer
-│   │   ├── prompt-fragments.ts # Memory-recall + caveman prompt text (system prompt + slash commands)
+│   │   ├── prompt-fragments.ts # Memory-recall prompt text
 │   │   ├── anthropic.ts       # Anthropic SDK client factory
 │   │   ├── discord-utils.ts   # Channel/guild helpers
 │   │   └── conversation-history.ts # Cross-session message loading + conversation history tools

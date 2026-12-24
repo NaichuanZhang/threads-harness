@@ -21,7 +21,7 @@
 // ---------------------------------------------------------------------------
 
 import { isMentionOnlyGuild } from "../shared/access.js";
-import { existsSync, mkdirSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type {
@@ -30,6 +30,8 @@ import type {
   SDKMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
+import { getAppConfig } from "../shared/config.js";
+import { resolveMcpServers, type McpServers } from "../shared/mcp-servers.js";
 import { DATA_DIR, PROJECT_ROOT } from "../shared/paths.js";
 import { getChannelConfig, setChannelConfig, addMessage } from "../db/index.js";
 import type { ChannelConfig } from "../db/index.js";
@@ -77,8 +79,6 @@ import { cancelQuestionsFor } from "../agent/questions.js";
 import { createLogger } from "../logging/logger.js";
 import {
   MEMORY_RECALL_INSTRUCTIONS,
-  buildCavemanInstructions,
-  getCavemanLevel,
 } from "../shared/prompt-fragments.js";
 import { computeTurnCost } from "./turn-cost.js";
 import {
@@ -163,8 +163,6 @@ function saveSdkSessionId(channelId: string, sdkSessionId: string): void {
     ...(config?.settings ?? {}),
     sdkSessionId,
   };
-  // The pre-rename key would otherwise shadow this one on the next read.
-  delete settings.pilotSessionId;
   setChannelConfig(channelId, { settings });
 }
 
@@ -179,8 +177,6 @@ function clearSdkSessionId(channelId: string): void {
   delete settings.sdkSessionId;
   // The cost baseline belongs to that session; a fresh one counts from 0.
   delete settings.sdkCostUsd;
-  // Drop the pre-rename key too, or it resurrects the dead id on the next read.
-  delete settings.pilotSessionId;
   setChannelConfig(channelId, { settings });
 }
 
@@ -201,13 +197,9 @@ function loadSdkCostBaseline(channelId: string): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
 }
 
-/**
- * Read a previously stored SDK session id for this channel. Falls back to the
- * pre-rename `pilotSessionId` key so sessions live at deploy time still resume.
- */
+/** Read a previously stored SDK session id for this channel. */
 function loadSdkSessionId(channelId: string): string | undefined {
-  const settings = getChannelConfig(channelId)?.settings;
-  const value = settings?.sdkSessionId ?? settings?.pilotSessionId;
+  const value = getChannelConfig(channelId)?.settings?.sdkSessionId;
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
@@ -822,7 +814,7 @@ export class SdkSession {
       "mcp__discordclaw__memory_search. Use a tool only when it is needed.",
       `Your working directory is ${this.sessionDir()}; write files there.`,
       "Do not edit the bot's source code.",
-    ].join("\n") + this.buildIdentityPrompt() + this.buildChannelPrompt() + this.buildCavemanPrompt();
+    ].join("\n") + this.buildIdentityPrompt() + this.buildChannelPrompt();
   }
 
   private modelEnvOverrides(): Record<string, string> {
@@ -847,8 +839,8 @@ export class SdkSession {
   /**
    * Channel settings for this session, thread row first and then the parent.
    *
-   * A session is keyed to a thread, but `/caveman` and `/config set-prompt` are
-   * usually typed in the parent channel — and that is also the row the main
+   * A session is keyed to a thread, but `/config set-prompt` is usually typed in
+   * the parent channel — and that is also the row the main
    * agent reads. Checking the thread first keeps a per-thread override working
    * while making the channel-level setting actually land.
    */
@@ -857,17 +849,6 @@ export class SdkSession {
     if (own !== undefined && own !== null && own !== "") return own;
     if (!this.parentId) return own;
     return read(getChannelConfig(this.parentId));
-  }
-
-  /**
-   * Caveman mode, if /caveman is on for this channel. Read when the session
-   * starts: the system prompt is fixed for the life of the SDK child, so a
-   * level changed mid-session applies from the next session (idle reap, /stop).
-   */
-  private buildCavemanPrompt(): string {
-    const level = this.channelSettings((config) => getCavemanLevel(config));
-    if (!level) return "";
-    return `\n\n${buildCavemanInstructions(level)}`;
   }
 
   /**
@@ -917,6 +898,15 @@ export class SdkSession {
     );
   }
 
+  /** The operator's own MCP servers, from `mcpServers` in data/config.json. */
+  private configuredMcpServers(): McpServers {
+    const { servers, skipped } = resolveMcpServers(getAppConfig().mcpServers, process.env);
+    for (const { server, variable } of skipped) {
+      log.warn(`MCP server "${server}" skipped: ${variable} is not set`);
+    }
+    return servers;
+  }
+
   private buildOptions(): Options {
     const resume = loadSdkSessionId(this.channelId);
     // A resumed child's cumulative cost includes the transcript it resumes.
@@ -956,16 +946,7 @@ export class SdkSession {
           submitChat: (text, userId, userName) => this.submit({ text, userId, userName }),
           ...(lean ? { onlyTools: LOCAL_BRIDGE_TOOLS } : {}),
         }),
-        ...(process.env.NOTION_API_KEY && !lean
-          ? {
-              notion: {
-                type: "stdio",
-                command: "npx",
-                args: ["-y", "@notionhq/notion-mcp-server"],
-                env: { NOTION_TOKEN: process.env.NOTION_API_KEY },
-              },
-            }
-          : {}),
+        ...(lean ? {} : this.configuredMcpServers()),
       },
       systemPrompt: lean ? this.buildLocalSystemPrompt() : {
         type: "preset",
@@ -1003,8 +984,7 @@ export class SdkSession {
           this.buildIdentityPrompt() +
           this.buildChannelPrompt() +
           this.buildSkillsPrompt() +
-          (local ? LOCAL_MODEL_NOTE : "") +
-          this.buildCavemanPrompt(),
+          (local ? LOCAL_MODEL_NOTE : ""),
       },
       ...(resume ? { resume } : {}),
       stderr: (data: string) => {
@@ -1577,31 +1557,8 @@ function removeSession(channelId: string, session: SdkSession): void {
   }
 }
 
-/**
- * Move the pre-rename `data/pilot/` state to `data/sdk/`, once.
- *
- * The workspace holds real work — checkouts, notes, downloaded attachments — so
- * it is moved rather than abandoned. Only runs when the new directory does not
- * exist yet, and a failure is non-fatal: ensureSdkDirs() then just creates an
- * empty one.
- */
-function migrateLegacyDataDir(): void {
-  const legacy = path.join(DATA_DIR, "pilot");
-  if (existsSync(SDK_DIR) || !existsSync(legacy)) return;
-  try {
-    renameSync(legacy, SDK_DIR);
-    console.log(`[sdk] migrated ${legacy} -> ${SDK_DIR}`);
-  } catch (err) {
-    console.error(
-      `[sdk] could not migrate ${legacy} to ${SDK_DIR}:`,
-      err instanceof Error ? err.message : err,
-    );
-  }
-}
-
 /** Ensure the SDK data directories exist. */
 export function ensureSdkDirs(): void {
-  migrateLegacyDataDir();
   for (const dir of [SDK_DIR, SDK_WORKSPACE_DIR]) {
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   }
@@ -1886,7 +1843,7 @@ export function sweepOrphanSdkProcesses(): number {
 let shutdownHooksInstalled = false;
 
 /**
- * Initialise the SDK runtime: migrate the legacy data dir, create directories,
+ * Initialise the SDK runtime: create directories,
  * sweep orphaned children from a previous run, start the idle reaper and
  * install shutdown hooks.
  * Safe to call more than once.

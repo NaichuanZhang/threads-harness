@@ -76,6 +76,7 @@ operator id), and check that Message Content Intent is on.
 
 - **Personality:** edit `data/SOUL.md`. It reloads on save.
 - **Skills:** add folders to `data/skills/`, or use `/skills add-github`.
+- **More tools:** add MCP servers under `mcpServers` in `data/config.json`.
 - **Voice messages:** run `./scripts/setup-whispercpp.sh` once.
 - **Code:** fork the repo and clone your fork instead, so `start.sh` pulls your version.
 
@@ -92,7 +93,6 @@ operator id), and check that Message Content Intent is on.
 | `/progress` | How much tool activity to show |
 | `/skills`, `/cron` | Manage skills and scheduled tasks |
 | `/config`, `/soul` | Channel settings and personality |
-| `/caveman` | Very short replies |
 | `/ping`, `/restart` | Status, and restart the bot |
 
 ## Run it permanently

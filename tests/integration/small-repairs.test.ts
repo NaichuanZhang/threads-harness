@@ -16,7 +16,7 @@ vi.mock("../../src/shared/paths.js", async (orig) => {
 });
 
 // Settings exported in the developer's shell must not reach the tests.
-for (const key of Object.keys(process.env)) if (/^(SDK|PILOT|ROUTER|ANTHROPIC|MENTION|LOCAL_LLM|NOTION|GATEWAY)_/.test(key)) delete process.env[key];
+for (const key of Object.keys(process.env)) if (/^(SDK|ROUTER|ANTHROPIC|MENTION|LOCAL_LLM|GATEWAY)_/.test(key)) delete process.env[key];
 // The router's judge must not reach the network from a test.
 process.env.ANTHROPIC_BASE_URL = "http://127.0.0.1:9";
 process.env.ANTHROPIC_AUTH_TOKEN = "test";
@@ -143,6 +143,16 @@ it("a conversation does not load the bot's own developer docs", async () => {
   const { claudeMdExcludes } = last().options.settings as { claudeMdExcludes: string[] };
   const root = path.resolve(import.meta.dirname, "../..");
   expect(claudeMdExcludes).toEqual([path.join(root, "CLAUDE.md"), path.join(root, "AGENTS.md")]);
+});
+
+it("a conversation gets the MCP servers from config.json next to the bot's own", async () => {
+  const file = path.join(DATA_DIR, "config-with-mcp.json");
+  writeFileSync(file, JSON.stringify({ mcpServers: { notes: { command: "notes-mcp" }, docs: { command: "docs-mcp", env: { KEY: "${NOT_SET_ANYWHERE}" } } } }));
+  vi.stubEnv("DISCORDCLAW_CONFIG", file);
+  try {
+    await thread("t-mcp").say("hello");
+    expect(Object.keys(last().options.mcpServers)).toEqual(["discordclaw", "notes"]);
+  } finally { vi.unstubAllEnvs(); }
 });
 
 it.each([

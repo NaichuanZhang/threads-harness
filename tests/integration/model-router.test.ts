@@ -34,7 +34,6 @@ import {
 
 const ENV_KEYS = [
   "SDK_ANTHROPIC_MODEL",
-  "PILOT_ANTHROPIC_MODEL",
   "ROUTER_MODEL_CODING",
   "ROUTER_MODEL_COMMON",
   "ROUTER_MODEL_JUDGE",
@@ -486,16 +485,13 @@ describe("structured decider", () => {
 describe("SDK_ANTHROPIC_MODEL pin disclosure", () => {
   beforeEach(() => {
     delete process.env.SDK_ANTHROPIC_MODEL;
-    delete process.env.PILOT_ANTHROPIC_MODEL;
   });
   afterAll(() => {
     delete process.env.SDK_ANTHROPIC_MODEL;
   });
 
-  it("reads the pin from SDK_ and legacy PILOT_ env names", () => {
+  it("reads the pin from the environment", () => {
     expect(getSdkModelPin()).toBeUndefined();
-    process.env.PILOT_ANTHROPIC_MODEL = "legacy-model";
-    expect(getSdkModelPin()).toBe("legacy-model");
     process.env.SDK_ANTHROPIC_MODEL = "pinned-model";
     expect(getSdkModelPin()).toBe("pinned-model");
   });

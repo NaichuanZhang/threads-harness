@@ -37,7 +37,6 @@ import {
   sdkSessionChannelIdsUnder,
   stopSdkSessionsUnder,
 } from "../sdk/index.js";
-import { CAVEMAN_LEVELS, getCavemanLevel } from "../shared/prompt-fragments.js";
 import { DEFAULT_PROGRESS_MODE, PROGRESS_MODES, getProgressMode } from "../sdk/activity.js";
 import type { ProgressMode } from "../sdk/activity.js";
 import {
@@ -254,24 +253,6 @@ export const slashCommands: ApplicationCommandData[] = [
           { name: "on", value: "on" },
           { name: "off", value: "off" },
           { name: "status", value: "status" },
-        ],
-      },
-    ],
-  },
-  {
-    name: "caveman",
-    description: "Toggle caveman-speak mode (terse replies) for this channel",
-    options: [
-      {
-        name: "level",
-        description: "Intensity level, or 'off' to disable (omit to show current status)",
-        type: ApplicationCommandOptionType.String,
-        required: false,
-        choices: [
-          { name: "lite", value: "lite" },
-          { name: "full", value: "full" },
-          { name: "ultra", value: "ultra" },
-          { name: "off", value: "off" },
         ],
       },
     ],
@@ -611,9 +592,6 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
         triggerRestart();
         break;
       }
-      case "caveman":
-        await handleCaveman(interaction);
-        break;
       case "local":
         await handleLocal(interaction);
         break;
@@ -1350,8 +1328,8 @@ async function handleInterrupt(
 /**
  * Suffix for settings a session only reads when it starts.
  *
- * A session's system prompt is fixed for its lifetime, so a caveman level or
- * channel prompt changed mid-session applies from the next one.
+ * A session's system prompt is fixed for its lifetime, so a channel prompt
+ * changed mid-session applies from the next one.
  */
 function sessionPromptNote(): string {
   return "\n-# A running session keeps the prompt it started with — `/clear` here to apply it now.";
@@ -2134,69 +2112,6 @@ async function handleLocal(
     ephemeral: false,
   });
   console.log(`[bot] Local model ${mode} for channel ${channelId} by ${interaction.user.tag}`);
-}
-
-// ---------------------------------------------------------------------------
-// /caveman
-// ---------------------------------------------------------------------------
-
-async function handleCaveman(
-  interaction: import("discord.js").ChatInputCommandInteraction,
-): Promise<void> {
-  const channelId = interaction.channelId;
-  const level = interaction.options.getString("level");
-
-  if (!level) {
-    const config = getChannelConfig(channelId);
-    const active = getCavemanLevel(config);
-    await interaction.reply({
-      content: active
-        ? `🪨 Caveman mode **on** in this channel — level \`${active}\`. Use \`/caveman level:off\` to disable.`
-        : "Caveman mode is **off** in this channel. Use `/caveman level:<lite|full|ultra>` to enable.",
-      ephemeral: true,
-    });
-    return;
-  }
-
-  const existing = getChannelConfig(channelId);
-  const settings = { ...(existing?.settings ?? {}) };
-
-  if (level === "off") {
-    delete settings.cavemanLevel;
-    setChannelConfig(channelId, {
-      guildId: interaction.guildId ?? undefined,
-      settings,
-    });
-    await interaction.reply({
-      content:
-        "🪨 Caveman mode **off** for this channel." + sessionPromptNote(),
-      ephemeral: true,
-    });
-    console.log(`[bot] Caveman mode disabled for channel ${channelId} by ${interaction.user.tag}`);
-    return;
-  }
-
-  if (!(CAVEMAN_LEVELS as readonly string[]).includes(level)) {
-    await interaction.reply({
-      content: `Unknown level \`${level}\`. Use lite, full, ultra, or off.`,
-      ephemeral: true,
-    });
-    return;
-  }
-
-  settings.cavemanLevel = level;
-  setChannelConfig(channelId, {
-    guildId: interaction.guildId ?? undefined,
-    settings,
-  });
-
-  await interaction.reply({
-    content:
-      `🪨 Caveman mode **on** for this channel — level \`${level}\`. Say "stop caveman" or run \`/caveman level:off\` to disable.` +
-      sessionPromptNote(),
-    ephemeral: true,
-  });
-  console.log(`[bot] Caveman mode set to "${level}" for channel ${channelId} by ${interaction.user.tag}`);
 }
 
 // ---------------------------------------------------------------------------

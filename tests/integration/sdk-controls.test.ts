@@ -17,7 +17,6 @@ describe("turn watchdog", () => {
   it("has a configurable timeout and soft cost cap", () => {
     expect(sessionSrc).toContain("SDK_TURN_TIMEOUT_MS");
     expect(sessionSrc).toContain("SDK_TURN_MAX_COST_USD");
-    // Read through pickSdkEnv so SDK_* and the pre-rename PILOT_* both work.
     expect(sessionSrc).toMatch(
       /pickSdkEnv\(process\.env, "TURN_TIMEOUT_MS"\) \|\| 15 \* 60 \* 1000/,
     );
