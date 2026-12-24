@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ---------------------------------------------------------------------------
-# Discord Harness deployment pipeline — pull, deps, migrate, build
+# Thread Harness deployment pipeline — pull, deps, migrate, build
 # Called by start.sh (initial deploy) and daemon (redeploys).
 # No process management — just deployment steps.
 # ---------------------------------------------------------------------------
@@ -36,7 +36,7 @@ notify() {
 # ---------------------------------------------------------------------------
 echo "[deploy] Pulling latest from origin/main..."
 if ! git pull origin main; then
-  notify "❌ discord-harness: git pull failed on $(hostname)"
+  notify "❌ thread-harness: git pull failed on $(hostname)"
   echo "[deploy] ERROR: git pull failed"
   exit 1
 fi
@@ -72,7 +72,7 @@ if [ -d "$MIGRATION_DIR" ]; then
         date -Iseconds > "$MARKER"
         echo "[deploy] Migration $MIGRATION_NAME completed"
       else
-        notify "❌ discord-harness: migration $MIGRATION_NAME failed. Bot NOT started."
+        notify "❌ thread-harness: migration $MIGRATION_NAME failed. Bot NOT started."
         echo "[deploy] ERROR: migration $MIGRATION_NAME failed"
         exit 1
       fi
@@ -105,7 +105,7 @@ if [ -f "$INSTALLED_UNIT" ] && [ -f "$SCRIPT_DIR/discordclaw.service.template" ]
     echo "[deploy] WARNING: $INSTALLED_UNIT differs from the repo copy."
     echo "[deploy]          The installed unit is what runs at boot. Install with:"
     echo "[deploy]          bash scripts/render-service.sh | sudo tee $INSTALLED_UNIT && sudo systemctl daemon-reload"
-    notify "⚠️ discord-harness: installed systemd unit has drifted from repo on $(hostname) — bot may not survive a reboot. See the deploy log for the fix."
+    notify "⚠️ thread-harness: installed systemd unit has drifted from repo on $(hostname) — bot may not survive a reboot. See the deploy log for the fix."
   fi
 fi
 

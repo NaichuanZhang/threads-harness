@@ -1,5 +1,5 @@
 {
-  "name": "discord-harness",
+  "name": "thread-harness",
   "version": "0.1.0",
   "private": true,
   "description": "A self-hosted Discord agent powered by the Claude Agent SDK",

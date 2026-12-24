@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/logo.svg" width="256" alt="Discord Harness">
+  <img src="assets/logo.svg" width="256" alt="Thread Harness">
 </p>
 
-# Discord Harness
+# Thread Harness
 
 A self-hosted Discord agent powered by Claude. Talk to it in a channel or DM, and
 it works on your machine: runs commands, edits files, browses the web, remembers
@@ -144,6 +144,6 @@ git fetch upstream && git merge upstream/main
 
 ## License
 
-[MIT](LICENSE). Discord Harness began as a simplified take on
+[MIT](LICENSE). Thread Harness began as a simplified take on
 [openclaw](https://github.com/openclaw/openclaw); see [NOTICE.md](NOTICE.md). It
 depends on the Claude Agent SDK, which is covered by Anthropic's own terms.
