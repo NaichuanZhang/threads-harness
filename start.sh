@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ---------------------------------------------------------------------------
-# Discord Harness startup script — deploy + launch watchdog daemon
+# Thread Harness startup script — deploy + launch watchdog daemon
 #
 # 1. Kill existing daemon/bot processes
 # 2. Run deployment pipeline (deploy.sh)
@@ -62,7 +62,7 @@ fi
 # ---------------------------------------------------------------------------
 echo "[start] Running deployment pipeline..."
 if ! bash "$SCRIPT_DIR/deploy.sh"; then
-  notify "❌ discord-harness: deployment pipeline failed on $(hostname)"
+  notify "❌ thread-harness: deployment pipeline failed on $(hostname)"
   echo "[start] ERROR: deployment pipeline failed"
   exit 1
 fi
@@ -72,5 +72,5 @@ fi
 # ---------------------------------------------------------------------------
 CURRENT_COMMIT=$(git log --oneline -1)
 echo "[start] Starting watchdog daemon ($CURRENT_COMMIT)..."
-notify "🚀 discord-harness deploying: $CURRENT_COMMIT"
+notify "🚀 thread-harness deploying: $CURRENT_COMMIT"
 exec npx tsx src/daemon/index.ts

@@ -815,7 +815,7 @@ export class SdkSession {
    */
   private buildLocalSystemPrompt(): string {
     return [
-      "You are a Discord agent (Discord Harness), a helpful assistant running on a local model and",
+      "You are a Discord agent (Thread Harness), a helpful assistant running on a local model and",
       `wired to Discord channel ${this.channelId}. Your text output is relayed to the`,
       "channel: answer conversationally and concisely, using Discord markdown.",
       "",
@@ -996,7 +996,7 @@ export class SdkSession {
         type: "preset",
         preset: "claude_code",
         append: [
-          "You are a Discord agent (Discord Harness), running as a Claude Agent SDK session",
+          "You are a Discord agent (Thread Harness), running as a Claude Agent SDK session",
           `wired directly to Discord channel ${this.channelId}. Your normal text output`,
           "is relayed to that channel, so answer conversationally and concisely, with",
           "Discord markdown. Keep replies short unless asked for depth.",

@@ -75,7 +75,7 @@ graph TB
         DG[Discord Gateway]
     end
 
-    subgraph Harness["Discord Harness"]
+    subgraph Harness["Thread Harness"]
         subgraph Bot["Bot (discord.js v14)"]
             CL[Client]
             MH[Message Handler]

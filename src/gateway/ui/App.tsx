@@ -73,7 +73,7 @@ export default function App() {
               color: C.text,
             }}
           >
-            Discord Harness
+            Thread Harness
           </div>
         </div>
 

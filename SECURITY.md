@@ -2,7 +2,7 @@
 
 ## Read this before you run it
 
-Discord Harness is an agent with a shell, not a sandboxed chatbot.
+Thread Harness is an agent with a shell, not a sandboxed chatbot.
 
 - **Anyone you allow to talk to it can run any command on the machine**, as the
   user the bot runs as. There is no permission prompt, tool filter or limited
