@@ -24,6 +24,14 @@ export function pickSdkEnv(
 
 const pick = pickSdkEnv;
 
+/**
+ * How full the context may get before the CLI summarises the conversation, as a
+ * percentage of the window left after the space it reserves for a reply. The
+ * CLI's own default waits until about 97%. Its getContextUsage() does not
+ * reflect this variable, so do not check it with that.
+ */
+const DEFAULT_AUTOCOMPACT_PCT = "80";
+
 export interface BuildSdkEnvOptions {
   /** Source environment. Defaults to process.env. */
   source?: NodeJS.ProcessEnv;
@@ -34,10 +42,10 @@ export interface BuildSdkEnvOptions {
 /**
  * Build the environment for an SDK child process.
  *
- * The full source environment is forwarded, then the marker is set, then the
- * SDK_* model overrides are applied, then explicit `overrides` win. No
- * variable is withheld — including DISCORD_BOT_TOKEN, GH_TOKEN and every
- * provider key.
+ * The full source environment is forwarded, then the marker and the compaction
+ * default are set, then the SDK_* model overrides are applied, then explicit
+ * `overrides` win. No variable is withheld — including DISCORD_BOT_TOKEN,
+ * GH_TOKEN and every provider key.
  */
 export function buildSdkEnv(
   options: BuildSdkEnvOptions = {},
@@ -49,6 +57,8 @@ export function buildSdkEnv(
 
   // Marker so a session child is identifiable from inside the workspace.
   env.DISCORDCLAW_SDK = "1";
+
+  env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE ||= DEFAULT_AUTOCOMPACT_PCT;
 
   // Session-only overrides, so an operator can point sessions at a separate
   // key/endpoint (or a cheaper model) than the rest of the bot uses.

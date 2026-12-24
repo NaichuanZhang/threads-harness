@@ -35,6 +35,15 @@ describe("buildSdkEnv", () => {
     expect(env.DISCORDCLAW_SDK).toBe("1");
   });
 
+  it("compacts at 80% of the context unless the operator chose a percentage", () => {
+    const pct = (value?: string) =>
+      buildSdkEnv({ source: { PATH: "/usr/bin", CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: value } })
+        .CLAUDE_AUTOCOMPACT_PCT_OVERRIDE;
+    expect(pct()).toBe("80");
+    expect(pct("")).toBe("80");
+    expect(pct("60")).toBe("60");
+  });
+
   it("forwards model auth so the session can reach a model", () => {
     const env = buildSdkEnv({
       source: {
