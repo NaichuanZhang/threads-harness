@@ -10,7 +10,7 @@
 // Where this sits in model precedence (interactive sessions only — cron keeps
 // its per-job override):
 //   /model selection > SDK_ANTHROPIC_MODEL pin > router > ANTHROPIC_MODEL env
-//   > DEFAULT_MODEL
+//   > defaultModel()
 // An explicit /model pick is a human decision, so the router stands down while
 // one is set; /model reset or /model name:auto hands control back. An explicit
 // /model name:auto is itself a human decision, so it also outranks the env pin
@@ -24,7 +24,7 @@ import { z } from "zod";
 import type Anthropic from "@anthropic-ai/sdk";
 import {
   AUTO_CONFIG_KEY,
-  FALLBACK_MODEL_IDS,
+  builtinModelIds,
   clearSelectedModel,
   getCachedSelectableModelIds,
   getSelectedModel,
@@ -104,7 +104,7 @@ function warnOnce(key: string, message: string, fields: Record<string, unknown>)
 /**
  * Resolve one tier to a concrete model id. Sync and never throws (it sits on
  * the message hot path), so it reads the cached catalog only; a cold cache
- * resolves against FALLBACK_MODEL_IDS until the boot-time warm lands.
+ * resolves against builtinModelIds() until the boot-time warm lands.
  *
  * Order: an exact `ROUTER_MODEL_<TIER>` id if the catalog lists it → the
  * newest model of the tier's family → the closest family that exists.
@@ -125,13 +125,13 @@ function resolveTierModel(tier: RouterTierKey, ids: readonly string[], cold: boo
     warnOnce(`family:${tier}:${family}:${near}`, `no "${family}" model in the endpoint catalog for the ${tier} tier — using ${near}`, { tier, family });
     return near;
   }
-  return override ?? FALLBACK_MODEL_IDS[0];
+  return override ?? builtinModelIds()[0];
 }
 
 export function getRouterModels(): RouterModels {
   const live = getCachedSelectableModelIds();
   const cold = !live || live.length === 0;
-  const ids = cold ? FALLBACK_MODEL_IDS : live;
+  const ids = cold ? builtinModelIds() : live;
   return {
     coding: resolveTierModel("coding", ids, cold),
     common: resolveTierModel("common", ids, cold),

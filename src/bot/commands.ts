@@ -49,7 +49,8 @@ import {
 } from "../agent/questions.js";
 import {
   AUTOCOMPLETE_LIMIT,
-  FALLBACK_MODEL_IDS,
+  builtinModelIds,
+  isModelOffered,
   cleanModelName,
   clearSelectedModel,
   describeModelResolution,
@@ -183,7 +184,7 @@ export const slashCommands: ApplicationCommandData[] = [
       },
       {
         name: "refresh",
-        description: "Re-fetch the model list from the proxy",
+        description: "Re-fetch the model list",
         type: ApplicationCommandOptionType.Boolean,
         required: false,
       },
@@ -700,7 +701,7 @@ async function respondWithThreadModelChoices(
   if (!q || "auto".includes(q)) {
     choices.push({ name: "auto — router picks per thread (default)", value: "auto" });
   }
-  for (const id of rankModelIds(cached ?? FALLBACK_MODEL_IDS, query)) {
+  for (const id of rankModelIds(cached ?? builtinModelIds(), query)) {
     if (choices.length >= AUTOCOMPLETE_LIMIT) break;
     choices.push({ name: id, value: id });
   }
@@ -738,7 +739,7 @@ async function respondWithModelChoices(
     });
   }
 
-  for (const id of rankModelIds(cached ?? FALLBACK_MODEL_IDS, query)) {
+  for (const id of rankModelIds(cached ?? builtinModelIds(), query)) {
     if (choices.length >= AUTOCOMPLETE_LIMIT) break;
     choices.push({ name: id === pinned ? `● ${id}` : id, value: id });
   }
@@ -766,7 +767,7 @@ type ModelOptionResult =
   | { ok: false; error: string };
 
 /**
- * Validate a user-supplied model id against the proxy catalog.
+ * Validate a user-supplied model id against the model catalog.
  *
  * `model: undefined` means the sentinel was used and the caller should clear
  * whatever override it manages. Awaits the catalog, so callers must already
@@ -779,16 +780,16 @@ async function validateModelOption(raw: string): Promise<ModelOptionResult> {
   }
 
   const list = await listModels();
-  if (list.models.some((m) => m.id === cleaned)) {
+  if (isModelOffered(cleaned, list.models.map((m) => m.id))) {
     return { ok: true, model: cleaned };
   }
 
-  // Proxy unreachable — accept rather than block a legitimate id, but say so.
+  // Catalog unreachable — accept rather than block a legitimate id, but say so.
   if (list.source === "fallback") {
     return {
       ok: true,
       model: cleaned,
-      warning: "the proxy was unreachable so this could not be verified",
+      warning: "the model list could not be read, so this is not verified",
     };
   }
 
@@ -796,7 +797,7 @@ async function validateModelOption(raw: string): Promise<ModelOptionResult> {
   const hint = suggestions.length
     ? `\n\nClosest matches:\n${suggestions.map((s) => `• \`${s}\``).join("\n")}`
     : "\n\nRun `/model` to see what is available.";
-  return { ok: false, error: `❌ \`${cleaned}\` is not a model this proxy offers.${hint}` };
+  return { ok: false, error: `❌ \`${cleaned}\` is not a model this endpoint offers.${hint}` };
 }
 
 function describeSource(source: string): string {
@@ -938,12 +939,14 @@ async function handleModel(
   const sdkPin = resolution.saved ? undefined : getEffectiveSdkModelPin();
   const active = list.models.find((m) => m.id === (sdkPin ?? resolution.model));
   const envUnknown =
-    resolution.env && list.source !== "fallback" && !list.models.some((m) => m.id === resolution.env);
+    resolution.env &&
+    list.source !== "fallback" &&
+    !isModelOffered(resolution.env, list.models.map((m) => m.id));
 
   const availability =
     list.source === "fallback"
-      ? `⚠️ Proxy unreachable — showing ${selectable.length} built-in fallback models`
-      : `${selectable.length} selectable · ${list.models.length} total from proxy`;
+      ? `⚠️ Could not read the model list — showing ${selectable.length} built-in models`
+      : `${selectable.length} selectable · ${list.models.length} total`;
 
   const auto = isAutoMode();
   const tiers = getRouterModels();
@@ -974,7 +977,7 @@ async function handleModel(
       {
         name: "Env `ANTHROPIC_MODEL`",
         value: resolution.env
-          ? `${envUnknown ? "⚠️ " : ""}\`${resolution.env}\`${envUnknown ? " — not offered by the proxy" : ""}`
+          ? `${envUnknown ? "⚠️ " : ""}\`${resolution.env}\`${envUnknown ? " — not offered by this endpoint" : ""}`
           : "_Not set_",
         inline: false,
       },
@@ -1011,7 +1014,7 @@ async function handleModel(
 
   if (resolution.healed) {
     embed.setDescription(
-      `⚠️ The configured model is not offered by the proxy — falling back to \`${resolution.model}\`.`,
+      `⚠️ The configured model is not offered by this endpoint — falling back to \`${resolution.model}\`.`,
     );
   }
 
@@ -2008,7 +2011,7 @@ async function handleThread(
     return;
   }
 
-  const ids = getCachedSelectableModelIds() ?? [...FALLBACK_MODEL_IDS];
+  const ids = getCachedSelectableModelIds() ?? builtinModelIds();
   if (!getCachedSelectableModelIds()) warmModelCache();
   const choice = resolveThreadModelChoice(modelToken, ids);
   if (!choice) {

@@ -46,9 +46,9 @@
 import { spawn } from "child_process";
 import { writeFileSync, unlinkSync, existsSync } from "fs";
 import { tmpdir } from "os";
-import { join, dirname } from "path";
+import { join } from "path";
 import { randomBytes } from "crypto";
-import { fileURLToPath } from "url";
+import { DATA_DIR } from "../shared/paths.js";
 import { count } from "../metrics/counters.js";
 import { P } from "../metrics/registry.js";
 import {
@@ -62,10 +62,7 @@ import {
 
 export { buildWhisperArgs, collapseRepeats };
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-/** Repo root — this file lives at <root>/src/audio/. */
-const REPO_ROOT = join(__dirname, "..", "..");
-const ASR_DIR = join(REPO_ROOT, "data", "asr", "whisper.cpp");
+const ASR_DIR = join(DATA_DIR, "asr", "whisper.cpp");
 
 const DEFAULT_BIN = join(ASR_DIR, "build", "bin", "whisper-cli");
 const MULTILINGUAL_MODEL = join(ASR_DIR, "models", "ggml-small.bin");

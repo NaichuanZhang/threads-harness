@@ -17,7 +17,14 @@ set -euo pipefail
 
 MODEL="${1:-base.en}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ASR_DIR="$REPO_ROOT/data/asr/whisper.cpp"
+cd "$REPO_ROOT"
+# The bot reads DISCORDCLAW_DATA_DIR from .env, so look there too.
+if [ -z "${DISCORDCLAW_DATA_DIR:-}" ] && [ -f .env ]; then
+  DISCORDCLAW_DATA_DIR="$(sed -n 's/^DISCORDCLAW_DATA_DIR=//p' .env | tail -1)"
+fi
+DATA_DIR="${DISCORDCLAW_DATA_DIR:-data}"
+mkdir -p "$DATA_DIR"
+ASR_DIR="$(cd "$DATA_DIR" && pwd)/asr/whisper.cpp"
 
 echo "==> whisper.cpp setup (model: $MODEL)"
 

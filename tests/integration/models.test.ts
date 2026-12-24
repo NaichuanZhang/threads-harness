@@ -14,8 +14,8 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import { initDb, getConfig, setConfig, deleteConfig } from "../../src/db/index.js";
 import {
   AUTOCOMPLETE_LIMIT,
-  DEFAULT_MODEL,
-  FALLBACK_MODEL_IDS,
+  defaultModel,
+  builtinModelIds,
   parseModelFamily,
   pickByFamily,
   pickClosestModel,
@@ -204,13 +204,13 @@ describe("listModels with an unreachable proxy", () => {
     const list = await listModels({ force: true });
 
     expect(list.source).toBe("fallback");
-    expect(list.models.map((m) => m.id)).toEqual([...FALLBACK_MODEL_IDS]);
+    expect(list.models.map((m) => m.id)).toEqual(builtinModelIds());
     expect(list.models.every((m) => m.mode === "chat")).toBe(true);
   });
 
   it("includes the default model in the fallback list", async () => {
     const ids = selectableModelIds(await listModels({ force: true }));
-    expect(ids).toContain(DEFAULT_MODEL);
+    expect(ids).toContain(defaultModel());
   });
 
   it("does not cache the fallback, so a recovered proxy is not hidden", async () => {
@@ -273,8 +273,8 @@ describe("resolveModel precedence", () => {
     invalidateModelCache();
   });
 
-  it("falls back to DEFAULT_MODEL when nothing is configured", () => {
-    expect(resolveModel()).toBe(DEFAULT_MODEL);
+  it("falls back to the built-in default when nothing is configured", () => {
+    expect(resolveModel()).toBe(defaultModel());
     expect(describeModelResolution().source).toBe("default");
   });
 
@@ -454,7 +454,7 @@ describe("listModels against a stub proxy", () => {
     const resolution = describeModelResolution();
     expect(resolution.saved).toBe("bedrock-claude-retired-9");
     expect(resolution.healed).toBe(true);
-    // No family in the id and DEFAULT_MODEL is not in this catalog: closest family (opus) wins.
+    // No family in the id and the built-in default is not in this catalog: closest family (opus) wins.
     expect(resolution.model).toBe("bedrock-claude-opus-5-1m");
     expect(resolveModel()).toBe("bedrock-claude-opus-5-1m");
   });
@@ -571,7 +571,7 @@ describe("model families", () => {
   });
 
   it("keeps the fallback list and default inside known families", () => {
-    for (const id of [...FALLBACK_MODEL_IDS, DEFAULT_MODEL]) expect(parseModelFamily(id)).toBeDefined();
-    expect(FALLBACK_MODEL_IDS).toContain(DEFAULT_MODEL);
+    for (const id of builtinModelIds()) expect(parseModelFamily(id)).toBeDefined();
+    expect(builtinModelIds()).toContain(defaultModel());
   });
 });

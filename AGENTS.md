@@ -9,7 +9,7 @@ Everything git tracks here is public, and stays in the history after it is
 deleted. **No tracked file may contain personal information about anyone**: the
 maintainer, users, or people who only appear in a message or log.
 
-That covers source, tests, fixtures, comments, docs, scripts, migrations,
+That covers source, tests, fixtures, comments, docs, scripts,
 screenshots, commit messages, branch names and PR text. Never commit:
 
 - **Identity:** names, usernames, emails, phone numbers, photos, or user, server
@@ -71,7 +71,7 @@ installs. Use the new name in anything a user reads.
 - `src/`: the bot (TypeScript, ESM, `.js` import extensions). `src/index.ts` boots it.
 - `src/shared/`: config, access control, models and other helpers.
 - `src/gateway/ui/`: dashboard SPA, built by Vite.
-- `tests/integration/`: vitest. `migrations/`: idempotent shell scripts.
+- `tests/integration/`: vitest. Schema changes go in `initDb()` in `src/db/index.ts`, and must be safe to run on every boot.
 - `data/`: all runtime state. Gitignored; never commit anything from it.
 
 ## Commands

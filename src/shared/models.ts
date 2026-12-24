@@ -1,3 +1,4 @@
+import type Anthropic from "@anthropic-ai/sdk";
 import { getConfig, setConfig, deleteConfig } from "../db/index.js";
 import { createLogger } from "../logging/logger.js";
 import { count } from "../metrics/counters.js";
@@ -8,9 +9,6 @@ import { P } from "../metrics/registry.js";
 // ---------------------------------------------------------------------------
 
 const log = createLogger("models");
-
-/** Built-in default when nothing else is configured. */
-export const DEFAULT_MODEL = "anthropic.claude-opus-5-5";
 
 /** Key in the global `config` table holding the persisted selection. */
 export const MODEL_CONFIG_KEY = "selected_model";
@@ -29,15 +27,37 @@ const REQUEST_TIMEOUT_MS = 5000; // 5s — matches mem9; never awaited on the au
 const CACHE_TTL_MS = 5 * 60_000; // 5min — model catalogs change rarely
 const FAILURE_BACKOFF_MS = 30_000; // don't hammer a proxy that is down
 
+/** Used when the catalog cannot be read. The first entry is the default model. */
+const BUILTIN_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"] as const;
+
+/** Bedrock-style proxies list Claude models under this prefix. */
+const PROXY_MODEL_PREFIX = "anthropic.";
+
+/** True when requests go to Anthropic's own API rather than a proxy. */
+export function isAnthropicApi(): boolean {
+  const baseUrl = process.env.ANTHROPIC_BASE_URL;
+  if (!baseUrl) return true;
+  try {
+    return new URL(baseUrl).hostname === "api.anthropic.com";
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Chat models verified against the proxy. Used when the catalog cannot be
- * fetched so model selection never presents an empty list.
+ * Model ids to fall back on, in the form the configured endpoint accepts.
+ * Read at call time, like every other endpoint setting here.
  */
-export const FALLBACK_MODEL_IDS: readonly string[] = [
-  "anthropic.claude-opus-5-5",
-  "anthropic.claude-sonnet-5-5",
-  "anthropic.claude-haiku-5-5",
-];
+export function builtinModelIds(): string[] {
+  return isAnthropicApi()
+    ? [...BUILTIN_MODELS]
+    : BUILTIN_MODELS.map((id) => `${PROXY_MODEL_PREFIX}${id}`);
+}
+
+/** Built-in default when nothing else is configured. */
+export function defaultModel(): string {
+  return builtinModelIds()[0];
+}
 
 /** Order tried when a model (or its whole family) is gone from the catalog. */
 export const FAMILY_FALLBACK_ORDER: readonly string[] = ["opus", "sonnet", "haiku"];
@@ -88,6 +108,18 @@ export function pickByFamily(family: string, ids: readonly string[]): string | u
     }
   }
   return best?.id;
+}
+
+/**
+ * Whether the catalog offers `id`. Anthropic lists some models only by their
+ * dated id (`claude-sonnet-4-5-20250929`) but also accepts the short one.
+ */
+export function isModelOffered(id: string, ids: Iterable<string>): boolean {
+  for (const offered of ids) {
+    if (offered === id) return true;
+    if (offered.startsWith(`${id}-`) && /^\d{8}$/.test(offered.slice(id.length + 1))) return true;
+  }
+  return false;
 }
 
 /**
@@ -184,7 +216,7 @@ function candidate(raw: string | undefined): string | undefined {
 
 function fallbackList(): ModelList {
   return {
-    models: FALLBACK_MODEL_IDS.map((id) => ({ id, mode: "chat" })),
+    models: builtinModelIds().map((id) => ({ id, mode: "chat" })),
     source: "fallback",
   };
 }
@@ -217,20 +249,44 @@ export function parseModelsResponse(json: unknown): ProxyModel[] {
       mode: typeof raw.mode === "string" ? raw.mode : undefined,
       maxInputTokens:
         typeof raw.max_input_tokens === "number" ? raw.max_input_tokens : undefined,
-      maxOutputTokens:
-        typeof raw.max_output_tokens === "number" ? raw.max_output_tokens : undefined,
+      // Anthropic calls the output limit max_tokens; LiteLLM max_output_tokens.
+      maxOutputTokens: [raw.max_output_tokens, raw.max_tokens].find((n) => typeof n === "number"),
     });
   }
   return models;
 }
 
+/** Read the catalog from Anthropic's own API. Exported for tests. */
+export async function fetchAnthropicModels(client: Pick<Anthropic, "models">): Promise<ProxyModel[]> {
+  const page = await client.models.list(
+    { limit: 1000 },
+    { timeout: REQUEST_TIMEOUT_MS, maxRetries: 0 },
+  );
+  return parseModelsResponse(page);
+}
+
+async function fetchDirectModels(): Promise<ModelList> {
+  if (!process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_AUTH_TOKEN) return fallbackList();
+  try {
+    const { anthropicClient } = await import("./anthropic.js");
+    const models = await fetchAnthropicModels(anthropicClient);
+    if (models.length > 0) {
+      lastFailureAt = 0;
+      log.info(`Fetched ${models.length} models from the Anthropic API`);
+      return { models, source: "proxy", fetchedAt: Date.now() };
+    }
+    log.warn("The Anthropic API returned an empty model list");
+  } catch (err: unknown) {
+    log.warn(`Model list fetch failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  lastFailureAt = Date.now();
+  return fallbackList();
+}
+
 async function fetchModels(): Promise<ModelList> {
   // Read env at call time so runtime changes and tests take effect.
   const baseUrl = process.env.ANTHROPIC_BASE_URL;
-  if (!baseUrl) {
-    // Direct api.anthropic.com has no LiteLLM-style catalog for this key setup.
-    return fallbackList();
-  }
+  if (!baseUrl || isAnthropicApi()) return fetchDirectModels();
 
   const token = process.env.ANTHROPIC_AUTH_TOKEN || process.env.ANTHROPIC_API_KEY;
   const { controller, clear } = makeAbortable();
@@ -282,7 +338,7 @@ async function fetchModels(): Promise<ModelList> {
 /**
  * Fetch the model catalog, or return the TTL-cached copy.
  *
- * Never throws. Falls back to FALLBACK_MODEL_IDS when the proxy is
+ * Never throws. Falls back to builtinModelIds() when the endpoint is
  * unreachable. Failures are not cached, but are rate-limited by
  * FAILURE_BACKOFF_MS so a down proxy is not hammered.
  */
@@ -401,7 +457,7 @@ export function clearSelectedModel(): void {
  * Precedence: explicit override (per-cron-job, or the model router's pick for
  * a new interactive session — see shared/model-router.ts, which itself yields
  * to a persisted selection) > persisted selection > the ANTHROPIC_MODEL env
- * var > DEFAULT_MODEL.
+ * var > defaultModel().
  *
  * The persisted selection deliberately outranks the env var: a runtime choice
  * that a deploy-time value could override would not be a runtime choice, and a
@@ -426,7 +482,7 @@ export function describeModelResolution(override?: string): ModelResolution {
     model = env;
     source = "env";
   } else {
-    model = DEFAULT_MODEL;
+    model = defaultModel();
     source = "default";
   }
 
@@ -435,19 +491,19 @@ export function describeModelResolution(override?: string): ModelResolution {
   // Self-heal a model the proxy no longer advertises. Only acts on a warm
   // catalog — a cold cache must never block a message.
   const cached = getCachedModelIdSet();
-  if (cached && !cached.has(model)) {
+  if (cached && !isModelOffered(model, cached)) {
     const ids = getCachedSelectableModelIds() ?? [];
     const sameFamily = (() => {
       const fam = parseModelFamily(model)?.family;
       return fam ? pickByFamily(fam, ids) : undefined;
     })();
     const replacement =
-      sameFamily ?? (cached.has(DEFAULT_MODEL) ? DEFAULT_MODEL : pickClosestModel(undefined, ids));
+      sameFamily ?? (cached.has(defaultModel()) ? defaultModel() : pickClosestModel(undefined, ids));
     if (replacement && replacement !== model) {
       if (!warnedIds.has(model)) {
         warnedIds.add(model);
         log.warn(
-          `Model "${model}" (from ${source}) is not advertised by the proxy — using "${replacement}"`,
+          `Model "${model}" (from ${source}) is not offered by the model endpoint — using "${replacement}"`,
         );
       }
       resolution.model = replacement;
@@ -470,7 +526,7 @@ export function resolveModel(override?: string): string {
   try {
     return describeModelResolution(override).model;
   } catch {
-    return candidate(override) ?? candidate(process.env.ANTHROPIC_MODEL) ?? DEFAULT_MODEL;
+    return candidate(override) ?? candidate(process.env.ANTHROPIC_MODEL) ?? defaultModel();
   }
 }
 
@@ -502,7 +558,7 @@ export function resolveFallbackModel(
     }
     const fromEnv = candidate(envModel);
     if (fromEnv && fromEnv !== primary) return fromEnv;
-    const catalog = (ids ?? getCachedSelectableModelIds() ?? FALLBACK_MODEL_IDS).filter(
+    const catalog = (ids ?? getCachedSelectableModelIds() ?? builtinModelIds()).filter(
       (id) => id !== primary,
     );
     const own = parseModelFamily(primary)?.family;

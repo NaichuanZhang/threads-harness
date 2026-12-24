@@ -128,8 +128,9 @@ describe("control socket", () => {
   it("is where the daemon probes", () => {
     // The daemon imports nothing from the bot, so only a test can keep the two paths equal.
     const daemon = readFileSync(new URL("../../src/daemon/index.ts", import.meta.url), "utf8");
-    const rel = daemon.match(/CONTROL_SOCKET = resolve\(ROOT, "data\/([^"]+)"\)/)?.[1];
+    const rel = daemon.match(/CONTROL_SOCKET = resolve\(DATA_DIR, "([^"]+)"\)/)?.[1];
     expect(join(DATA_DIR, rel ?? "missing")).toBe(CONTROL_SOCKET_PATH);
+    expect(daemon).toContain('DATA_DIR = resolve(ROOT, process.env.DISCORDCLAW_DATA_DIR || "data")');
     expect(daemon).toMatch(/socketPath: CONTROL_SOCKET,\s+path: "\/health"/);
   });
 });

@@ -49,7 +49,7 @@ describe("resolveFallbackModel", () => {
   });
 
   it("uses the built-in list on a cold cache and never throws", () => {
-    expect(resolveFallbackModel("anthropic.claude-opus-5-5")).toBe("anthropic.claude-sonnet-5-5");
+    expect(resolveFallbackModel("claude-opus-5-5")).toBe("claude-sonnet-5-5");
   });
 
   it("uses the env model as the default fallback unless it is the primary", () => {

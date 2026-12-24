@@ -173,10 +173,12 @@ describe("configuration", () => {
   it("resolves families against the built-in list while the catalog is cold", () => {
     invalidateModelCache();
     expect(getRouterModels()).toEqual({
-      coding: "anthropic.claude-opus-5-5",
-      common: "anthropic.claude-sonnet-5-5",
-      judge: "anthropic.claude-haiku-5-5",
+      coding: "claude-opus-5-5",
+      common: "claude-sonnet-5-5",
+      judge: "claude-haiku-5-5",
     });
+    process.env.ANTHROPIC_BASE_URL = "http://127.0.0.1:9";
+    expect(getRouterModels().coding).toBe("anthropic.claude-opus-5-5");
   });
 
   it("honours an exact-id override while cold, and a family override always", () => {
@@ -185,7 +187,7 @@ describe("configuration", () => {
     expect(getRouterModels().coding).toBe("some-model");
     delete process.env.ROUTER_MODEL_CODING;
     process.env.ROUTER_FAMILY_CODING = "haiku";
-    expect(getRouterModels().coding).toBe("anthropic.claude-haiku-5-5");
+    expect(getRouterModels().coding).toBe("claude-haiku-5-5");
   });
 
   it("is on by default and toggles through config", () => {

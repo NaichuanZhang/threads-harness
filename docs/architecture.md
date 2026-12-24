@@ -64,7 +64,7 @@ All logging functions (`appLog()`, `errorLog()`) are non-blocking and never thro
 
 **Watchdog Daemon** — Standalone process (`src/daemon/index.ts`) that spawns the bot, monitors health, handles crash recovery with backoff, and sends Discord webhook notifications. Exit code 100 from the bot triggers a deploy-restart (git pull + rebuild) rather than a simple respawn. Zero imports from the main bot.
 
-**Restart** — The bot can restart itself via `/restart` command or automatically after merging an evolution PR. On restart, stale instances are automatically detected and killed to prevent duplicate bots. An idempotent startup script (`start.sh`) handles deploy: `git pull` → run migrations → build → start → health check → auto-rollback on failure.
+**Restart** — The bot can restart itself via `/restart` command or automatically after merging an evolution PR. On restart, stale instances are automatically detected and killed to prevent duplicate bots. An idempotent startup script (`start.sh`) handles deploy: `git pull` → install dependencies if needed → build → start. There is no automatic rollback.
 
 ## Architecture
 
@@ -405,7 +405,7 @@ discord-harness/
 │   ├── daemon/                # Watchdog daemon (standalone process)
 │   │   └── index.ts           # Spawns bot, health monitoring, crash recovery with backoff
 │   ├── db/
-│   │   └── index.ts           # SQLite schema, migrations, query helpers
+│   │   └── index.ts           # SQLite schema and upgrades, query helpers
 │   └── gateway/
 │       ├── server.ts          # Express + WebSocket server
 │       ├── api.ts             # REST API (status, sessions, channels, config, soul, memory, cron, skills, evolutions, logs)
@@ -423,10 +423,8 @@ discord-harness/
 │   ├── MEMORY.md              # Long-term memory
 │   ├── memory/                # Daily memory notes
 │   ├── cron/                  # Job store + run history (gitignored)
-│   ├── skills/                # Installed skills (SKILL.md + companion files)
-│   └── .migrations/           # Marker files for completed migrations
-├── migrations/                # Idempotent migration scripts (run by start.sh)
-├── start.sh                   # Production startup: pull → migrate → build → start the daemon
+│   └── skills/                # Installed skills (SKILL.md + companion files)
+├── start.sh                   # Production startup: pull → build → start the daemon
 ├── config.example.json        # Template for data/config.json (who and where)
 ├── .env                       # Secrets and runtime tuning (template: .env.example)
 ├── package.json
