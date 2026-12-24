@@ -6,8 +6,11 @@
  * approach blows past that cap and the API rejects the whole reply with
  * `Invalid Form Body — embeds[0].description: BASE_TYPE_MAX_LENGTH`.
  *
- * These helpers keep each line short and chunk the result across multiple
- * embeds so the reply is always accepted.
+ * Discord also caps the text of *all* embeds in one message at 6000 characters
+ * combined, so chunking into several embeds of a single reply is not enough.
+ *
+ * These helpers keep each line short and chunk the result into pages. Each page
+ * is one embed and must be sent as its own message.
  */
 
 /** Discord's hard limit for a single embed description. */
@@ -16,8 +19,8 @@ export const EMBED_DESCRIPTION_LIMIT = 4096;
 /** Safety margin so we never bump into the hard limit. */
 export const EMBED_DESCRIPTION_BUDGET = 4000;
 
-/** Discord accepts at most 10 embeds per message. */
-export const MAX_EMBEDS_PER_REPLY = 10;
+/** Most messages one `/skills list` may send (over 100 skills). */
+export const MAX_SKILL_LIST_PAGES = 5;
 
 /** Per-skill description truncation length in the list view. */
 export const SKILL_DESCRIPTION_MAX = 120;
@@ -66,16 +69,17 @@ function omissionNotice(count: number): string {
 }
 
 /**
- * Build one or more embed descriptions for the installed skill list.
+ * Build the pages of the installed skill list, one embed description each.
  *
  * Every returned string is guaranteed to be under {@link EMBED_DESCRIPTION_LIMIT},
- * and at most `maxEmbeds` strings are returned (the last one gets an
- * "…and N more" notice when skills had to be dropped).
+ * and at most `maxPages` strings are returned (the last one gets an
+ * "…and N more" notice when skills had to be dropped). Send one page per
+ * message: two pages together can exceed Discord's 6000-character total.
  */
-export function buildSkillListEmbedDescriptions(
+export function buildSkillListPages(
   skills: SkillListEntry[],
   budget: number = EMBED_DESCRIPTION_BUDGET,
-  maxEmbeds: number = MAX_EMBEDS_PER_REPLY,
+  maxPages: number = MAX_SKILL_LIST_PAGES,
 ): string[] {
   if (skills.length === 0) return [];
 
@@ -101,13 +105,13 @@ export function buildSkillListEmbedDescriptions(
   }
   if (current.length > 0) chunks.push(current);
 
-  if (chunks.length <= maxEmbeds) {
+  if (chunks.length <= maxPages) {
     return chunks.map((lines) => lines.join("\n"));
   }
 
-  const kept = chunks.slice(0, maxEmbeds);
+  const kept = chunks.slice(0, maxPages);
   let omitted = chunks
-    .slice(maxEmbeds)
+    .slice(maxPages)
     .reduce((total, lines) => total + lines.length, 0);
   const last = kept[kept.length - 1]!;
 
