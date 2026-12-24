@@ -330,7 +330,7 @@ discord-harness/
 │   │   └── index.ts           # SQLite schema and upgrades, query helpers
 │   └── gateway/
 │       ├── server.ts          # Express + WebSocket server
-│       ├── api.ts             # REST API (status, sessions, channels, config, soul, memory, cron, skills, logs)
+│       ├── api.ts             # REST API (status, sessions, channels, soul, memory, cron, skills, logs)
 │       └── ui/                # React SPA (Vite)
 │           ├── App.tsx         # Layout, routing, shared styles
 │           ├── shared.ts       # Shared utilities (colors, apiFetch, formatters) — breaks circular deps

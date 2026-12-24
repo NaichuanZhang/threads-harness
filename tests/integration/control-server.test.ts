@@ -59,6 +59,13 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+const JOB = {
+  name: "x",
+  enabled: true,
+  schedule: { type: "every", intervalMs: 60_000 },
+  payload: { kind: "agentTurn", message: "hi" },
+};
+
 describe("control socket", () => {
   it("is private to the bot's user, and is removed on close", async () => {
     await start();
@@ -79,7 +86,7 @@ describe("control socket", () => {
   it("lists, creates, changes and removes cron jobs", async () => {
     await start();
     expect((await call("GET", "/cron")).body).toEqual({ jobs: [{ id: "j1" }] });
-    expect(await call("POST", "/cron", { name: "x" })).toEqual({ status: 201, body: { id: "new", name: "x" } });
+    expect(await call("POST", "/cron", JOB)).toEqual({ status: 201, body: { id: "new", ...JOB } });
     expect(await call("PUT", "/cron/j1", { enabled: false })).toEqual({ status: 200, body: { id: "j1", enabled: false } });
     expect((await call("PUT", "/cron/nope", {})).status).toBe(404);
     expect((await call("DELETE", "/cron/j1")).status).toBe(200);
@@ -101,11 +108,12 @@ describe("control socket", () => {
     await start();
     expect((await call("POST", "/cron", "{nope")).status).toBe(400);
     expect((await call("POST", "/cron", "[]")).status).toBe(400);
+    expect((await call("POST", "/cron", { name: "x" })).status).toBe(400);
     expect((await call("GET", "/")).status).toBe(404);
     expect((await call("GET", "/cron/a/b")).status).toBe(404);
     expect((await call("DELETE", "/cron/%zz")).status).toBe(500);
     services.cronService.add.mockImplementationOnce(() => { throw new Error("bad schedule"); });
-    expect(await call("POST", "/cron", {})).toMatchObject({ status: 500, body: { error: expect.stringContaining("bad schedule") } });
+    expect(await call("POST", "/cron", JOB)).toMatchObject({ status: 500, body: { error: expect.stringContaining("bad schedule") } });
     expect((await call("GET", "/cron")).status).toBe(200);
   });
 

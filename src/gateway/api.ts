@@ -4,12 +4,13 @@ import { writeFile, mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { DATA_DIR } from "../shared/paths.js";
 
-import { getDb, getSessionMessages, setChannelConfig, setConfig } from "../db/index.js";
+import { getDb, getSessionMessages, setChannelConfig } from "../db/index.js";
 import { listSessions, clearSession } from "../agent/sessions.js";
 import { activeSdkSessions } from "../sdk/index.js";
 import { getSoul, setSoul } from "../soul/soul.js";
 import type { CronService } from "../cron/service.js";
 import type { CronJobCreate, CronJobPatch } from "../cron/types.js";
+import { parseCronJobCreate } from "../cron/validate.js";
 import type { SkillService } from "../skills/service.js";
 import { getMemoryLines } from "../memory/memory.js";
 import { triggerRestart } from "../restart.js";
@@ -252,44 +253,6 @@ export function createApiRouter(opts: {
   });
 
   // =========================================================================
-  // Config
-  // =========================================================================
-
-  router.get("/config", (_req: Request, res: Response) => {
-    try {
-      const db = getDb();
-      const rows = db
-        .prepare("SELECT key, value FROM config")
-        .all() as Array<{ key: string; value: string }>;
-
-      const config: Record<string, string> = {};
-      for (const row of rows) {
-        config[row.key] = row.value;
-      }
-
-      res.json(config);
-    } catch (err) {
-      log("Error in GET /config:", err);
-      res.status(500).json({ error: String(err) });
-    }
-  });
-
-  router.put("/config", (req: Request, res: Response) => {
-    try {
-      const body = req.body as Record<string, string>;
-
-      for (const [key, value] of Object.entries(body)) {
-        setConfig(key, value);
-      }
-
-      res.json({ ok: true });
-    } catch (err) {
-      log("Error in PUT /config:", err);
-      res.status(500).json({ error: String(err) });
-    }
-  });
-
-  // =========================================================================
   // Soul
   // =========================================================================
 
@@ -507,9 +470,14 @@ export function createApiRouter(opts: {
 
   router.post("/cron", (req: Request, res: Response) => {
     try {
-      const body = req.body as CronJobCreate;
-      const job = cronService.add(body);
-      res.status(201).json(job);
+      let input: CronJobCreate;
+      try {
+        input = parseCronJobCreate(req.body);
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+        return;
+      }
+      res.status(201).json(cronService.add(input));
     } catch (err) {
       log("Error in POST /cron:", err);
       res.status(500).json({ error: String(err) });

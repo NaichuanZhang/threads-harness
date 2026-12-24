@@ -23,6 +23,7 @@ import { connect } from "node:net";
 import { join } from "node:path";
 import type { CronService } from "../cron/service.js";
 import type { CronJobCreate, CronJobPatch } from "../cron/types.js";
+import { parseCronJobCreate } from "../cron/validate.js";
 import { getHealth } from "./health.js";
 import { DATA_DIR } from "../shared/paths.js";
 import type { SkillService } from "../skills/service.js";
@@ -70,6 +71,14 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   return parsed as Record<string, unknown>;
 }
 
+function readCronJob(body: Record<string, unknown>): CronJobCreate {
+  try {
+    return parseCronJobCreate(body);
+  } catch (err) {
+    throw new BadRequest(err instanceof Error ? err.message : String(err));
+  }
+}
+
 async function handle(req: IncomingMessage, services: ControlServices): Promise<Reply> {
   const { cronService, skillService } = services;
   const { pathname } = new URL(req.url ?? "/", "http://bot");
@@ -87,7 +96,7 @@ async function handle(req: IncomingMessage, services: ControlServices): Promise<
     case "GET cron":
       return ok({ jobs: cronService.list() });
     case "POST cron":
-      return ok(cronService.add((await readJson(req)) as unknown as CronJobCreate), 201);
+      return ok(cronService.add(readCronJob(await readJson(req))), 201);
     case "PUT cron/:id": {
       const job = cronService.update(id!, (await readJson(req)) as CronJobPatch);
       return job ? ok(job) : notFound("cron job");
