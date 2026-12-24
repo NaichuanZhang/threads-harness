@@ -17,20 +17,3 @@ export const DATA_DIR = process.env.DISCORDCLAW_DATA_DIR
 
 /** Absolute path to the data/skills/ directory. */
 export const SKILLS_DIR = join(DATA_DIR, "skills");
-
-/**
- * @deprecated Use getWorktreeDir(evolutionId) instead.
- * Kept for backward compatibility but should not be used for new code.
- */
-export const BETA_DIR = join(PROJECT_ROOT, "beta");
-
-/** Base directory for all evolution worktrees. */
-export const WORKTREES_DIR = join(PROJECT_ROOT, "worktrees");
-
-/**
- * Get the worktree directory for a specific evolution.
- * Each evolution gets its own isolated worktree under worktrees/<id>/.
- */
-export function getWorktreeDir(evolutionId: string): string {
-  return join(WORKTREES_DIR, evolutionId);
-}

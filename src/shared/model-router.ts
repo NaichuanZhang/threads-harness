@@ -238,7 +238,7 @@ const STRONG_CODING: Array<[string, RegExp]> = [
   ["code_fence", /```/],
   ["file_path", new RegExp(`(^|[\\s"'\`(])[\\w./-]+\\.(${CODE_EXTENSIONS})\\b`, "i")],
   ["stack_trace", /(^|\n)\s*at\s+\S+\s+\(.*:\d+:\d+\)|Traceback \(most recent call last\)|\b\w+Error: /],
-  ["evolve", /\b(evolve|evolution|self[- ]modify|write a (pr|pull request))\b/i],
+  ["pull_request", /\b(write|open|create) a (pr|pull request)\b/i],
   ["write_code", /\b(write|implement|build|create|add|fix|refactor|debug|patch)\b.{0,40}\b(code|script|function|class|module|component|endpoint|test|tests|bug|feature|migration|schema|cli|tool|skill|router|parser|hook)\b/i],
   ["inline_code", /`[^`\n]{2,}`.*`[^`\n]{2,}`/s],
 ];

@@ -38,7 +38,7 @@ differ for someone else running this project, it is config.
 
 | What | Where it lives | Tracked? |
 |---|---|---|
-| People, servers, channels, local LLM host | `data/config.json` | No (template: `config.example.json`) |
+| People, servers, local LLM host | `data/config.json` | No (template: `config.example.json`) |
 | Secrets, API endpoints, runtime tuning | `.env` | No (template: `.env.example`) |
 | Scheduled tasks and where they post | `data/cron/jobs.json` | No |
 | Per-channel settings and prompts | SQLite `channel_configs` | No |

@@ -185,7 +185,7 @@ describe("ensureSdkSessionDir", () => {
 //
 // buildOptions() is private and constructing a real session would spawn the
 // CLI, so these are source-level guards — the same approach sdk-guards.test.ts
-// uses for the bridge and evolution wiring.
+// uses for the bridge wiring.
 // ---------------------------------------------------------------------------
 
 describe("session wiring", () => {

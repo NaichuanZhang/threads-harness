@@ -14,7 +14,7 @@ How the pieces fit together. `CLAUDE.md` has the implementation-level notes.
 
 **Skills** — Modular capabilities defined as SKILL.md files with YAML frontmatter. Install from GitHub URL or upload directly. Uses SDK progressive loading pattern: only skill metadata (name, description, path) is injected into the system prompt; the agent reads full skill content on demand via `read_skill` tool. Skills can include companion files (scripts, references). Manageable via dashboard and `/skills` command.
 
-**Dashboard** — Single-page React app at `http://localhost:3000`. Pages: Status, Sessions, Channels, Config, Cron, Skills, Evolution, Logs. Real-time message streaming via WebSocket.
+**Dashboard** — Single-page React app at `http://localhost:3000`. Pages: Status, Sessions, Channels, Config, Cron, Skills, Logs. Real-time message streaming via WebSocket.
 
 **Agent Runtime** — Every message and every scheduled `agentTurn` is handled by a [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk) session (`src/sdk/`) — one child process per Discord thread, DM or channel, keyed by target id. The tool loop, context compaction and duplicate-call handling are the SDK's; what this repo owns is the Discord side of it. See **Agent Sessions** below.
 
@@ -36,9 +36,9 @@ The transcribed text is passed to the agent as the message content. If whisper.c
 
 **Mid-conversation injection** — the SDK prompt is an async iterable, so a message arriving mid-turn is handed to the turn already running instead of queueing behind it. When that happens the bot reacts ↩️ on the message and posts a marker line naming the tool it interrupted, so the transcript shows where the course changed.
 
-**Tools** — an in-process MCP server (`createSdkMcpServer`) bridges `send_message`, `send_file`, `add_reaction`, `ask_user`, the memory tools, the context tools `get_channel_history` / `create_thread` / `get_conversation_history` / `get_conversation_stats`, the skill tools `read_skill` / `list_skill_files` (which honour `/skills disable`), and the full `evolve_*` set — so a session self-evolves through the same worktree → PR → CI → auto-merge path, with the plan-approval gate still enforced in code by `evolve_start`.
+**Tools** — an in-process MCP server (`createSdkMcpServer`) bridges `send_message`, `send_file`, `add_reaction`, `ask_user`, the memory tools, the context tools `get_channel_history` / `create_thread` / `get_conversation_history` / `get_conversation_stats`, the skill tools `read_skill` / `list_skill_files` (which refuse a disabled skill).
 
-**No sandbox, by operator choice** — `permissionMode: 'bypassPermissions'` with `allowDangerouslySkipPermissions: true`: no permission prompts, no `canUseTool` gate. cwd is the session's own folder under `data/sdk/workspace/sessions/` but nothing confines a session to it — paths and shell commands are unrestricted (a session can edit `src/**`, read `.env`, run `git push`) — and the child inherits the **full** environment (`src/sdk/env.ts`), so `DISCORD_BOT_TOKEN`, `GH_TOKEN` and every provider key are readable with one `Bash` call. Only convention holds: the system prompt says to route source changes through `evolve_*` — and since `settingSources: ['project']`, the workspace's own `CLAUDE.md` is loaded too, which is where the artifact-placement conventions live (`'user'` is still omitted, so the operator's `~/.claude` settings stay un-inherited). To restore a boundary, filter the child env in `env.ts` and set `permissionMode: 'default'` with a `canUseTool` gate or a `PreToolUse` hook.
+**No sandbox, by operator choice** — `permissionMode: 'bypassPermissions'` with `allowDangerouslySkipPermissions: true`: no permission prompts, no `canUseTool` gate. cwd is the session's own folder under `data/sdk/workspace/sessions/` but nothing confines a session to it — paths and shell commands are unrestricted (a session can edit `src/**`, read `.env`, run `git push`) — and the child inherits the **full** environment (`src/sdk/env.ts`), so `DISCORD_BOT_TOKEN`, `GH_TOKEN` and every provider key are readable with one `Bash` call. Only convention holds: the system prompt says to change the bot's code on a branch, never in the running checkout — and since `settingSources: ['project']`, the workspace's own `CLAUDE.md` is loaded too, which is where the artifact-placement conventions live (`'user'` is still omitted, so the operator's `~/.claude` settings stay un-inherited). To restore a boundary, filter the child env in `env.ts` and set `permissionMode: 'default'` with a `canUseTool` gate or a `PreToolUse` hook.
 
 **Identity and configuration** — `SOUL.md`, the memory-recall instructions and `/caveman` are injected into the system prompt from `src/shared/prompt-fragments.ts`, and a channel prompt (`/config set-prompt`) goes in under a `## Channel Instructions` heading. Both are read at session start, so a change mid-session applies from the next one (the replies say so with a `-# 🧪` note) and both fall back to the parent channel, since the session lives on a thread while those commands write to the channel above it. `/model` (or a per-job cron model) sets the model a *new* session starts on; `SDK_ANTHROPIC_MODEL` still wins and a running child keeps the model it started with. Model auth arrives with the inherited environment — set `SDK_ANTHROPIC_API_KEY` / `SDK_ANTHROPIC_BASE_URL` to point sessions at a separate key or endpoint.
 
@@ -48,23 +48,17 @@ The transcribed text is passed to the agent as the message content. If whisper.c
 
 **Attachments** are handed over as paths, not content blocks: an image or document is downloaded to `data/sdk/workspace/inbox/<messageId>/`, size-capped (`SDK_ATTACHMENT_MAX_BYTES`, default 25 MB) with sanitised filenames, pruned after 24 h (`SDK_INBOX_MAX_AGE_MS`), and its absolute path is appended to the message so the session reads it with its own tools.
 
-**Output and limits** — relayed output goes through a batching queue (`src/sdk/relay-queue.ts`): tool-progress lines are merged on a short debounce and a 5-sends/5s token bucket waits rather than dropping. Each turn ends with a `-# 📊` usage footer (per-turn tokens, cost as the delta of the SDK's cumulative total, latency), a failed tool posts `-# ⚠️ <tool> failed`, and an idle reap says so in the channel. A wedged turn is interrupted by a watchdog (`SDK_TURN_TIMEOUT_MS`, default 15 min) rather than killed, so the session stays resumable and you can just say "continue"; `SDK_TURN_MAX_COST_USD` adds a `-# 💸` line when a single turn passes a soft cost cap. Turns are logged like everything else — the user message and one assistant row per turn go into the normal `messages` tables, so `/history`, the archive, `get_conversation_history` and the log viewer all see them — and a failed turn records an `error` signal for the reflection daemon. `/interrupt` is the softer sibling of `/stop`: scoped to the channel or thread it is used in, it calls the SDK's native `Query.interrupt()`, aborting the running turn but keeping the child and its context, and its reply names the tool that was in flight. It also clears our pending queue; the shipped CLI does not implement `cancel_queued`, so anything already handed over may still run and is reported back once the CLI advertises `interrupt_receipt_v1`. An interrupt is not a rollback — files written and commands run stay. `/clear`, `/stop` and `/restart` act on the whole channel scope (the channel plus live sessions in threads under it), because sessions key to threads while the commands are usually typed in the parent. Known limit: no message-edit streaming.
-
-**Evolution Engine** — The bot can modify its own source code through GitHub pull requests. All changes are isolated in a git worktree at `worktrees/<id>/`, validated, and submitted as PRs via `gh` CLI. Validation (typecheck and the full test suite) runs in the worktree. If a check fails, no PR is opened. With `EVOLUTION_AUTO_MERGE=true` a passing PR is merged and deployed; otherwise it waits for a human.
+**Output and limits** — relayed output goes through a batching queue (`src/sdk/relay-queue.ts`): tool-progress lines are merged on a short debounce and a 5-sends/5s token bucket waits rather than dropping. Each turn ends with a `-# 📊` usage footer (per-turn tokens, cost as the delta of the SDK's cumulative total, latency), a failed tool posts `-# ⚠️ <tool> failed`, and an idle reap says so in the channel. A wedged turn is interrupted by a watchdog (`SDK_TURN_TIMEOUT_MS`, default 15 min) rather than killed, so the session stays resumable and you can just say "continue"; `SDK_TURN_MAX_COST_USD` adds a `-# 💸` line when a single turn passes a soft cost cap. Turns are logged like everything else — the user message and one assistant row per turn go into the normal `messages` tables, so `/history`, the archive, `get_conversation_history` and the log viewer all see them — and a session failure goes to the error log. `/interrupt` is the softer sibling of `/stop`: scoped to the channel or thread it is used in, it calls the SDK's native `Query.interrupt()`, aborting the running turn but keeping the child and its context, and its reply names the tool that was in flight. It also clears our pending queue; the shipped CLI does not implement `cancel_queued`, so anything already handed over may still run and is reported back once the CLI advertises `interrupt_receipt_v1`. An interrupt is not a rollback — files written and commands run stay. `/clear`, `/stop` and `/restart` act on the whole channel scope (the channel plus live sessions in threads under it), because sessions key to threads while the commands are usually typed in the parent. Known limit: no message-edit streaming.
 
 **Structured Logging** — Two SQLite-backed log streams for observability:
 - **Application log** (`application_log`): General operational events with level (`debug`, `info`, `warn`, `error`), category, and optional metadata.
 - **Error log** (`error_log`): Errors with stack traces, categorized for breakdown analysis.
 
-All logging functions (`appLog()`, `errorLog()`) are non-blocking and never throw — errors during log persistence are silently caught. Use `createLogger(category)` for scoped module loggers. Logs are viewable in the dashboard Logs page and automatically pruned during reflection cycles.
-
-**Reflection System** — Autonomous self-improvement discovery. Two components:
-- **Signal collection** (`reflection/signals.ts`): Passively records events — errors, tool failures, duplicate loop patterns. Never throws, ensuring it can't crash the main pipeline. Auto-prunes signals older than 7 days.
-- **Reflection daemon** (`reflection/daemon.ts`): Runs on a configurable interval (default: every 6 hours). Gathers signals and structured logs (error breakdowns by category, recent errors), builds a structured analysis prompt, calls Claude, and if an improvement is found, records it as an evolution idea and posts a proposal to a Discord channel. Level 1 trust: never auto-implements — always requires human approval.
+All logging functions (`appLog()`, `errorLog()`) are non-blocking and never throw — errors during log persistence are silently caught. Use `createLogger(category)` for scoped module loggers. Logs are viewable in the dashboard Logs page and pruned hourly.
 
 **Watchdog Daemon** — Standalone process (`src/daemon/index.ts`) that spawns the bot, monitors health, handles crash recovery with backoff, and sends Discord webhook notifications. Exit code 100 from the bot triggers a deploy-restart (git pull + rebuild) rather than a simple respawn. Zero imports from the main bot.
 
-**Restart** — The bot can restart itself via `/restart` command or automatically after merging an evolution PR. On restart, stale instances are automatically detected and killed to prevent duplicate bots. An idempotent startup script (`start.sh`) handles deploy: `git pull` → install dependencies if needed → build → start. There is no automatic rollback.
+**Restart** — The bot can restart itself via the `/restart` command, which also deploys the latest `main`. On restart, stale instances are automatically detected and killed to prevent duplicate bots. An idempotent startup script (`start.sh`) handles deploy: `git pull` → install dependencies if needed → build → start. There is no automatic rollback.
 
 ## Architecture
 
@@ -93,9 +87,7 @@ graph TB
             MEM[Memory System<br/>FTS5 + mem9]
             SESS[Session Manager<br/>+ Archiving]
             CRON[Cron Service]
-            EVO[Evolution Engine<br/>Self-Modification]
             VOICE[Voice Transcription<br/>local whisper.cpp]
-            REFL[Reflection Daemon<br/>Signal Analysis]
             LOG[Structured Logging<br/>App / Error]
         end
 
@@ -129,9 +121,6 @@ graph TB
     TL <-->|prompt + tool results| CLAUDE
     TL -->|memory_search, memory_get| MEM
     TL -->|send_message, send_file, add_reaction, create_thread, ask_user| CL
-    TL -->|evolve_start, evolve_write, evolve_propose| EVO
-    EVO -->|git worktree, gh pr create| GH[GitHub]
-    EVO --> DB
     MH -->|log| DB
     MH -->|broadcast| WS
     LOG --> DB
@@ -141,9 +130,6 @@ graph TB
     CRON -->|agentTurn → thread| PM
     CRON -->|deliver| CL
     CRON --> FS
-    REFL -->|collect signals + logs| DB
-    REFL -->|analyze| CLAUDE
-    REFL -->|propose ideas| EVO
     API --> DB
     API --> SESS
     API --> SOUL
@@ -273,65 +259,12 @@ graph LR
     UI -->|GET/PUT /api/soul| API
     UI -->|GET/PUT /api/memory| API
     UI -->|CRUD /api/cron| API
-    UI -->|GET /api/evolutions| API
     UI -->|GET /api/logs/*| API
     UI <-->|real-time logs| WS
 
     API --> DB
     API --> FS
     API --> CRON
-```
-
-### Evolution Flow
-
-```mermaid
-sequenceDiagram
-    participant U as Discord User
-    participant A as Agent
-    participant E as Evolution Engine
-    participant W as Worktree
-    participant GH as GitHub
-    participant DC as Deploy Channel
-
-    U->>A: "Add feature X"
-    A->>U: Build plan (files, changes, risks)
-    U->>A: "yes" (plan approved)
-    A->>E: evolve_start(reason, plan, plan_approved)
-    E->>W: git worktree add worktrees/<id>/
-    E->>W: symlink node_modules
-    E-->>A: evolution ID + branch
-
-    loop Make Changes
-        A->>W: evolve_write(path, content)
-        A->>W: evolve_read(path)
-        A->>W: evolve_bash(command)
-    end
-
-    A->>E: evolve_propose(summary)
-
-    E->>W: npm run typecheck
-    E->>W: vitest run
-
-    E->>W: git add + commit
-    E->>GH: git push + gh pr create
-    E->>E: git worktree remove
-    E-->>A: PR URL
-
-    A->>U: "PR created: github.com/.../pull/N"
-
-    U->>A: "Show me the PR"
-    A->>E: evolve_review(id)
-    E->>GH: gh pr diff
-    E-->>A: summary + diff
-    A->>U: Shows changes for review
-
-    U->>A: "Merge it"
-    A->>E: evolve_merge(id)
-    E->>GH: gh pr merge --squash
-    E->>DC: Create deployment thread
-    E->>E: triggerRestart()
-    E->>E: start.sh: git pull → migrate → build → start
-    E->>E: Daemon health check ✓
 ```
 
 ## Project Structure
@@ -361,7 +294,7 @@ discord-harness/
 │   │   ├── relay-queue.ts     # Batching send queue: debounced merge + 5-per-5s token bucket (no dropped lines)
 │   │   ├── attachments.ts     # Downloads Discord attachments into <session>/inbox and hands over paths
 │   │   ├── session-dirs.ts    # Per-session folders + cwd, CLAUDE.md scaffolding, transcript relocation
-│   │   ├── bridge.ts          # In-process MCP server re-exporting Discord/memory/skill/history/evolve_* tools
+│   │   ├── bridge.ts          # In-process MCP server re-exporting Discord/memory/skill/history tools
 │   │   ├── cron-route.ts      # Routes a cron agentTurn to a session: fresh thread, the thread itself, or the DM
 │   │   ├── env.ts             # Child-process env: full inheritance, secrets included (no allowlist)
 │   │   └── index.ts           # Public surface
@@ -379,7 +312,7 @@ discord-harness/
 │   │   ├── memory.ts          # File discovery, FTS5 indexing, BM25 search, query sanitization
 │   │   ├── mem9.ts            # mem9 cloud memory API client (semantic vector search)
 │   │   └── tools.ts           # memory_search + memory_get + mem9_store/update/delete tool definitions
-│   ├── shared/                # Utilities shared across the runtime, the reflection daemon and the slash commands
+│   ├── shared/                # Utilities shared across the runtime and the slash commands
 │   │   ├── paths.ts           # Project root resolution
 │   │   ├── config.ts          # Loads data/config.json: the only source of ids, hosts and repo URL
 │   │   ├── access.ts          # Who may use the bot and the dashboard
@@ -392,15 +325,8 @@ discord-harness/
 │   │   ├── types.ts           # Job, schedule, payload, delivery types
 │   │   ├── store.ts           # JSON persistence + JSONL run history + hot-reload
 │   │   └── service.ts         # Timer loop, execution, retry, auto-disable, thread-only delivery for agentTurn
-│   ├── reflection/            # Autonomous self-improvement
-│   │   ├── signals.ts         # Passive signal collection (errors, tool failures, duplicate loops)
-│   │   └── daemon.ts          # Periodic analysis, idea generation, channel proposals
-│   ├── evolution/             # Self-evolution system
-│   │   ├── engine.ts          # Git worktree lifecycle, PR creation via gh CLI, deployment notifications
-│   │   ├── log.ts             # Evolution SQLite table + CRUD
-│   │   ├── tools.ts           # Agent tools: evolve_start/read/write/bash/propose/suggest/cancel/review/merge
-│   │   └── health.ts          # Bot health: database, Discord, services
 │   ├── control/
+│   │   ├── health.ts          # Bot health: database, Discord, services
 │   │   └── server.ts          # Local unix socket: health probe, cron and skill requests
 │   ├── daemon/                # Watchdog daemon (standalone process)
 │   │   └── index.ts           # Spawns bot, health monitoring, crash recovery with backoff
@@ -408,11 +334,11 @@ discord-harness/
 │   │   └── index.ts           # SQLite schema and upgrades, query helpers
 │   └── gateway/
 │       ├── server.ts          # Express + WebSocket server
-│       ├── api.ts             # REST API (status, sessions, channels, config, soul, memory, cron, skills, evolutions, logs)
+│       ├── api.ts             # REST API (status, sessions, channels, config, soul, memory, cron, skills, logs)
 │       └── ui/                # React SPA (Vite)
 │           ├── App.tsx         # Layout, routing, shared styles
 │           ├── shared.ts       # Shared utilities (colors, apiFetch, formatters) — breaks circular deps
-│           └── pages/          # Status, Sessions, Channels, Config, Cron, Skills, Evolution, Logs
+│           └── pages/          # Status, Sessions, Channels, Config, Cron, Skills, Logs
 ├── tests/
 │   └── integration/           # Integration tests (vitest)
 │       └── boot.test.ts       # Critical boot path: DB, Soul, Memory, Skills, Images, Tools

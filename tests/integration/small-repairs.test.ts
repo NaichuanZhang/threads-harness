@@ -1,6 +1,5 @@
 // One test per small repair. Everything runs through the real entry points; the
 // only stand-ins are the Agent SDK's query() and the Discord objects.
-import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -16,8 +15,8 @@ vi.mock("../../src/shared/paths.js", async (orig) => {
   return { ...((await orig()) as object), DATA_DIR: mkdtempSync(path.join(tmpdir(), "harness-test-")) };
 });
 
-// evolve runs this suite with the live bot's settings.
-for (const key of Object.keys(process.env)) if (/^(SDK|PILOT|ROUTER|ANTHROPIC|MENTION|LOCAL_LLM|EVOLUTION|NOTION|GATEWAY)_/.test(key)) delete process.env[key];
+// Settings exported in the developer's shell must not reach the tests.
+for (const key of Object.keys(process.env)) if (/^(SDK|PILOT|ROUTER|ANTHROPIC|MENTION|LOCAL_LLM|NOTION|GATEWAY)_/.test(key)) delete process.env[key];
 // The router's judge must not reach the network from a test.
 process.env.ANTHROPIC_BASE_URL = "http://127.0.0.1:9";
 process.env.ANTHROPIC_AUTH_TOKEN = "test";
@@ -262,25 +261,6 @@ it("a crash alert fits in a Discord message and keeps the newest lines", () => {
   expect(alert).toContain("at step 49");
   expect(alert.split("```")).toHaveLength(3); // one block, whatever the log holds
 });
-
-it("when a change fails its tests, the bot is told which test and why", () => {
-  // The very words and the very cut of the gate in engine.ts, on two small test files that talk a lot.
-  const gate = readFileSync("src/evolution/engine.ts", "utf8");
-  const words = JSON.parse(gate.match(/execFileAsync\("npx", (\["vitest".*?\])/)![1]) as string[];
-  const shown = Number(gate.match(/tests failed in worktree:\\n\$\{output\.slice\(0, (\d+)\)/)![1]);
-  const dir = path.join(DATA_DIR, "gate");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(path.join(dir, "chatty.test.js"), 'for (let i = 0; i < 90; i++) it(`works ${i}`, () => { console.log("a line of the log ".repeat(9)); console.error("one of the errors it expects ".repeat(9)); });');
-  const talk = 'for (let i = 0; i < 90; i++) console.log("a line of the log ".repeat(9));';
-  writeFileSync(path.join(dir, "feature.test.js"), `it("my new feature", () => { ${talk} throw new Error("the reason"); });`);
-  // Without this session's own variables: started by an agent, vitest is brief by itself.
-  const run = spawnSync("npx", [...words, "--globals", "--root", dir], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: dir } });
-  expect(run.status).toBe(1);
-  const [first, then] = gate.match(/err\.(\w+) \|\| ""\) \+ "\\n" \+ \(err\.(\w+) \|\| ""\);\n *throw new Error\(`Integration/)!.slice(1) as Array<"stdout" | "stderr">;
-  const told = `${run[first!]}\n${run[then!]}`.slice(0, shown);
-  expect(told).toContain("my new feature");
-  expect(told).toContain("the reason");
-}, 30_000);
 
 it("/help is gone from the command list", () => {
   expect(slashCommands.map((c) => c.name)).not.toContain("help");

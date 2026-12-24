@@ -8,9 +8,7 @@ import {
   getLocalModelConfig,
   resolveLocalModelFlag,
   isLeanLocal,
-  LOCAL_DENIED_BRIDGE_TOOLS,
 } from "../../src/shared/local-model.js";
-import { readFileSync } from "node:fs";
 import { buildSdkEnv } from "../../src/sdk/env.js";
 
 describe("local model sessions", () => {
@@ -71,15 +69,5 @@ describe("local model sessions", () => {
     expect(isLeanLocal({ LOCAL_LLM_CONTEXT: "131072" })).toBe(false);
     expect(isLeanLocal({ LOCAL_LLM_CONTEXT: "131072", LOCAL_LLM_LEAN: "on" })).toBe(true);
     expect(isLeanLocal({ LOCAL_LLM_CONTEXT: "32768", LOCAL_LLM_LEAN: "off" })).toBe(false);
-  });
-
-  it("withholds every bridged evolve tool from local sessions", () => {
-    const bridge = readFileSync(new URL("../../src/sdk/bridge.ts", import.meta.url), "utf8");
-    const evolveTools = [...bridge.matchAll(/"(evolve_[a-z]+)"/g)].map((m) => m[1]);
-    expect(evolveTools.length).toBeGreaterThan(0);
-    for (const name of new Set(evolveTools)) expect(LOCAL_DENIED_BRIDGE_TOOLS).toContain(name);
-    const session = readFileSync(new URL("../../src/sdk/session.ts", import.meta.url), "utf8");
-    expect(session).toContain("exceptTools: LOCAL_DENIED_BRIDGE_TOOLS");
-    expect(session).toContain("local ? LOCAL_NO_EVOLVE_NOTE : this.buildEvolutionPrompt()");
   });
 });

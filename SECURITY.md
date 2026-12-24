@@ -11,8 +11,8 @@ Thread Harness is an agent with a shell, not a sandboxed chatbot.
   and model credentials.
 - **Content can carry instructions.** Web pages, files, forwarded messages and
   other people's posts the bot reads may try to steer it (prompt injection).
-- **It can rewrite itself.** Self-evolution PRs wait for you by default. With
-  `EVOLUTION_AUTO_MERGE=true` they deploy with no human reading the diff.
+- **It can change its own code.** The checkout is on the same disk, and the
+  prompt asks it to use a branch and a pull request, but nothing enforces that.
 - **The dashboard is as powerful as the bot.** It listens on `127.0.0.1` unless
   you set `GATEWAY_HOST`. Other machines then need `GATEWAY_TOKEN`; programs on
   the same machine never do. It is plain HTTP.
@@ -22,12 +22,12 @@ Thread Harness is an agent with a shell, not a sandboxed chatbot.
 1. Run it as its own unprivileged user, ideally in a VM or on a spare machine
    with nothing on it you cannot lose.
 2. Keep `allowedUserIds` empty until you need it.
-3. Give it its own API keys with spending limits, and a GitHub token limited to
-   your fork.
+3. Give it its own API keys with spending limits, and, if it needs GitHub, a token
+   limited to the repositories it works on.
 4. To reach the dashboard from another machine, use an SSH tunnel
    (`ssh -L 3000:127.0.0.1:3000 your-host`), or a VPN or HTTPS proxy with a long
    random `GATEWAY_TOKEN` (`openssl rand -hex 32`). Never the open internet.
-5. Turn on branch protection for your fork.
+5. Turn on branch protection for any repository it can push to.
 
 ## Reporting a vulnerability
 

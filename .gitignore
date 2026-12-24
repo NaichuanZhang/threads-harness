@@ -7,6 +7,4 @@ data/
 !.env.example
 reference/
 .claude-design/
-beta/
-worktrees/
 claude-history.md

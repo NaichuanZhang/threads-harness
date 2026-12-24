@@ -2135,7 +2135,7 @@ async function handleLocal(
   await interaction.reply({
     content:
       (mode === "on"
-        ? `🏠 Local model **on** for this ${parentId ? "thread" : "channel and its threads"} — ${where}. Lean mode: shell/file tools + send_message/send_file/memory_search, no skills or evolve. First reply after a cold load can take a few minutes.`
+        ? `🏠 Local model **on** for this ${parentId ? "thread" : "channel and its threads"} — ${where}. Lean mode: shell/file tools + send_message/send_file/memory_search, no skills. First reply after a cold load can take a few minutes.`
         : `☁️ Local model **off** for this ${parentId ? "thread" : "channel"} — back to cloud models.`) +
       (stopped > 0 ? `\n-# Session reset (${stopped} stopped) — context starts fresh.` : ""),
     ephemeral: false,

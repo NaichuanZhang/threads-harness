@@ -6,7 +6,7 @@
 //   1. application_log — general operational events (info, warn, debug)
 //   2. error_log       — errors & exceptions (error, fatal)
 //
-// Storage: SQLite tables (queryable by reflection daemon, evolve, debug).
+// Storage: SQLite tables (shown on the dashboard's Logs page).
 // Console output: preserved for daemon log buffer & human readability.
 // ---------------------------------------------------------------------------
 
@@ -24,12 +24,11 @@ export type LogCategory =
   | "cron"
   | "daemon"
   | "db"
-  | "evolution"
   | "gateway"
   | "memory"
   | "models"
-  | "reflection"
   | "router"
+  | "sdk"
   | "skills"
   | "soul"
   | "startup"

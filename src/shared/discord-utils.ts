@@ -105,7 +105,7 @@ export async function sendChunked(
  *
  * @param channel  The Discord channel object.
  * @param threadName  Desired thread name (will be truncated to 100 chars).
- * @param source  Label for log messages (e.g. "agent", "cron", "evolution").
+ * @param source  Label for log messages (e.g. "agent", "cron").
  * @returns The thread channel to send messages in (or the original channel).
  */
 export async function ensureThread(

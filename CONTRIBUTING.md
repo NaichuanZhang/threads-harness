@@ -27,8 +27,7 @@ Should it be a [skill](docs/architecture.md#key-systems) instead? If existing
 tools can do it with the right instructions, a `SKILL.md` needs no code change.
 
 PRs written with AI help are fine. You are responsible for what they contain, so
-read the diff first. If your bot opened the PR itself, make sure it targets your
-fork unless you mean to send the change here.
+read the diff first.
 
 Security problems go through [SECURITY.md](SECURITY.md), not public issues.
 Contributions are licensed under the [MIT License](LICENSE).

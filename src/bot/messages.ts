@@ -21,7 +21,7 @@ import {
 } from "../sdk/attachments.js";
 import { isRestarting } from "../restart.js";
 import { transcribeAudio, getLastTranscriptionFailureSummary } from "../audio/transcribe.js";
-import { recordSignal } from "../reflection/signals.js";
+import { createLogger } from "../logging/logger.js";
 import {
   hasLiveSdkSession,
   sdkSessionInboxDir,
@@ -48,6 +48,8 @@ import {
   formatForwardedBlock,
   snapshotsFromMessage,
 } from "./forwarded.js";
+
+const log = createLogger("bot");
 
 // ---------------------------------------------------------------------------
 // Bot client reference (needed for mention checks)
@@ -590,16 +592,9 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
       const failureSummary = getLastTranscriptionFailureSummary();
       const voiceChannelName =
         "name" in message.channel && message.channel.name ? message.channel.name : "DM";
-      console.error(
-        `[bot] Voice transcription unavailable for ${message.author.tag} in ${voiceChannelName}. ${failureSummary || "No diagnostic details captured."}`,
-      );
-
-      recordSignal({
-        type: "error",
-        source: "messages",
-        detail: `Voice transcription failed: ${failureSummary || "no diagnostic details"}`,
-        metadata: { channelName: voiceChannelName, attachmentCount: message.attachments.size },
-        userId: message.author.id,
+      log.error("Voice transcription failed", failureSummary || "no diagnostic details", {
+        channelName: voiceChannelName,
+        attachmentCount: message.attachments.size,
       });
 
       await message.reply(

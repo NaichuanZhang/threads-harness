@@ -135,45 +135,6 @@ export function initDb(): void {
       end_line UNINDEXED
     );
 
-    CREATE TABLE IF NOT EXISTS evolutions (
-      id TEXT PRIMARY KEY,
-      triggered_by TEXT,
-      trigger_message TEXT,
-      branch TEXT,
-      pr_url TEXT,
-      pr_number INTEGER,
-      status TEXT NOT NULL DEFAULT 'idea',
-      changes_summary TEXT,
-      files_changed TEXT,
-      created_at INTEGER NOT NULL DEFAULT (unixepoch() * 1000),
-      proposed_at INTEGER,
-      merged_at INTEGER,
-      deployed_at INTEGER
-    );
-
-    CREATE TABLE IF NOT EXISTS signals (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      type TEXT NOT NULL,
-      source TEXT,
-      detail TEXT NOT NULL,
-      metadata TEXT,
-      session_id TEXT,
-      user_id TEXT,
-      created_at INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
-    );
-
-    CREATE TABLE IF NOT EXISTS reflection_runs (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      started_at INTEGER NOT NULL,
-      completed_at INTEGER,
-      signals_analyzed INTEGER DEFAULT 0,
-      outcome TEXT,
-      proposal TEXT,
-      evolution_id TEXT,
-      error TEXT,
-      created_at INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
-    );
-
     CREATE TABLE IF NOT EXISTS agent_questions (
       id TEXT PRIMARY KEY,
       channel_id TEXT NOT NULL,
@@ -243,30 +204,8 @@ export function initDb(): void {
     `);
   }
 
-  // ---------------------------------------------------------------------------
-  // Migrations — add worktree_dir column to evolutions for multi-worktree support
-  // ---------------------------------------------------------------------------
-
-  const evolutionColumns = d.prepare("PRAGMA table_info(evolutions)").all() as { name: string }[];
-  const hasWorktreeDir = evolutionColumns.some((c) => c.name === "worktree_dir");
-
-  if (!hasWorktreeDir) {
-    d.exec(`ALTER TABLE evolutions ADD COLUMN worktree_dir TEXT`);
-  }
-
-  // Migration — add plan column: the human-approved build plan captured at
-  // evolve_start time. Required because deploys are auto-merged, so the plan
-  // approval is the primary human gate and must be auditable.
-  const hasPlan = evolutionColumns.some((c) => c.name === "plan");
-
-  if (!hasPlan) {
-    d.exec(`ALTER TABLE evolutions ADD COLUMN plan TEXT`);
-  }
-
   // Create indexes (idempotent — CREATE INDEX IF NOT EXISTS)
   d.exec(`
-    CREATE INDEX IF NOT EXISTS idx_signals_type ON signals(type);
-    CREATE INDEX IF NOT EXISTS idx_signals_created_at ON signals(created_at);
     CREATE INDEX IF NOT EXISTS idx_messages_created_at ON messages(created_at);
   `);
 
@@ -502,7 +441,7 @@ export function addMessage(opts: {
 }
 
 // ---------------------------------------------------------------------------
-// Cross-session message queries (for reflection, cron, history review)
+// Cross-session message queries (for the history tools)
 // ---------------------------------------------------------------------------
 
 /**
