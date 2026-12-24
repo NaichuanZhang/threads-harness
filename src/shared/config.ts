@@ -67,6 +67,8 @@ const guestThread = z.strictObject({
       error: z.string().min(1).default("Sorry, something went wrong. Please try again later."),
       noAnswer: z.string().min(1).default("Sorry, I can't help with that here."),
       notYours: z.string().min(1).default("These buttons are for someone else."),
+      /** Discord allows 45 characters on a text box label. */
+      inputLabel: z.string().min(1).max(45).default("Your message"),
     })
     .prefault({}),
   tools: z.array(guestTool).default([]),
