@@ -80,8 +80,6 @@ import {
   buildCavemanInstructions,
   getCavemanLevel,
 } from "../shared/prompt-fragments.js";
-import { count } from "../metrics/counters.js";
-import { P } from "../metrics/registry.js";
 import { computeTurnCost } from "./turn-cost.js";
 import {
   LOCAL_BRIDGE_TOOLS,
@@ -639,7 +637,6 @@ export class SdkSession {
    * still run and is reported back via `stillQueued`.
    */
   async interrupt(): Promise<SdkInterruptResult> {
-    count(P.sdkSessionInterrupt);
     const dropped = this.queue.length;
     const lastTool = this.lastToolName;
     this.queue = [];
@@ -737,7 +734,6 @@ export class SdkSession {
    */
   async stop(reason = "stopped", notice?: string): Promise<void> {
     if (this.closed) return;
-    count(P.sdkSessionStop);
     this.closed = true;
     cancelQuestionsFor(this.channelId); // now: by the time the child is gone, a new session may be asking
     this.stopTyping();
@@ -1308,7 +1304,6 @@ export class SdkSession {
     const taskIds = new Set([...liveTaskIds(this.tasks), firstTaskId]);
     const view = boardView(this.tasks, taskIds);
     this.board = { handle: this.outbound.pushEditable(renderBoard(view)), taskIds };
-    count(P.sdkSubagentBoard);
   }
 
   private refreshBoard(board: SubagentBoardMessage): void {
@@ -1357,7 +1352,6 @@ export class SdkSession {
     if (this.closed || !stream) return "not_running";
     try {
       await stream.stopTask(taskId);
-      count(P.sdkSubagentStop);
       return "stopped";
     } catch (err) {
       console.error(
@@ -1372,7 +1366,6 @@ export class SdkSession {
   steerSubagent(taskId: string, text: string, userId: string, userName: string): boolean {
     const task = findTask(this.tasks, taskId);
     if (this.closed || !task || !text.trim()) return false;
-    count(P.sdkSubagentSteer);
     this.submit({ text: steerMessageText(task, text), userId, userName });
     return true;
   }
@@ -1627,7 +1620,6 @@ export function submitToSdkSession(
   } else {
     session.setTarget(target);
   }
-  count(P.sdkTurnSubmit);
   session.submit(message);
   return session;
 }

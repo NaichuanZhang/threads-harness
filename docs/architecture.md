@@ -30,8 +30,6 @@ How the pieces fit together. `CLAUDE.md` has the implementation-level notes.
 
 The transcribed text is passed to the agent as the message content. If whisper.cpp is unavailable the user gets a friendly message and the logs record why (e.g. `whisper.cpp: binary missing at ...`). Supports OGG, MP3, WAV, M4A, WebM, FLAC, and other common audio formats.
 
-**Live voice** — Not implemented. `src/voice/` holds an unwired interface skeleton (`types.ts` + `README.md`) for a future speech-to-speech model.
-
 **Agent Sessions** — Every Discord message and every scheduled `agentTurn` is served by a [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk) session (`src/sdk/`): one child process per target, keyed by thread / DM / channel id. A top-level message spawns a thread via the normal `createThreadForReply` path and the session keys to that **thread**, so each thread is an isolated session with its own context. Sessions are resumed by SDK session id after a restart, reaped after `SDK_IDLE_MS` (default 30 min) idle, killed by `/stop`, and any child that outlives a hard kill is swept at boot by matching its cwd. If a stored session id can no longer be resumed, the session is cleared, whatever the CLI never answered is replayed, and a fresh one starts rather than every later turn failing.
 
 **Mid-conversation injection** — the SDK prompt is an async iterable, so a message arriving mid-turn is handed to the turn already running instead of queueing behind it. When that happens the bot reacts ↩️ on the message and posts a marker line naming the tool it interrupted, so the transcript shows where the course changed.
@@ -281,13 +279,10 @@ discord-harness/
 │   ├── agent/                 # Tool definitions + session bookkeeping (bridged into SDK sessions)
 │   │   ├── tools.ts           # Discord tools (send_message, send_file, add_reaction, get_channel_history, create_thread, ask_user)
 │   │   ├── questions.ts       # Pending ask_user questions (embed + buttons, answer routing)
-│   │   ├── tool-paths.ts      # Workspace path resolution for the file tools
 │   │   └── sessions.ts        # Per-thread/DM session tracking + TTL + message archiving
 │   ├── audio/                 # Voice message handling
 │   │   ├── transcribe.ts      # Voice-message transcription (whisper.cpp) + failure diagnostics
 │   │   └── whispercpp-transcribe.ts # Local whisper.cpp backend (native binary, no Python)
-│   ├── voice/                 # Unwired skeleton for a future duplex voice model
-│   │   ├── types.ts           # VoiceTransport / DuplexVoiceModel / DuplexEvent interfaces
 │   │   └── README.md          # What live voice would still need
 │   ├── sdk/                   # The agent runtime: one Claude Agent SDK session per thread/DM/channel
 │   │   ├── session.ts         # Per-channel SDK session, streaming-input queue, relay, usage footer, resume self-heal, idle reap, orphan sweep

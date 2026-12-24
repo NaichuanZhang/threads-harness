@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Discord tool definitions for the Anthropic Messages API
+// Discord tool handlers. The model-facing definitions are in sdk/bridge.ts.
 // ---------------------------------------------------------------------------
 
 import { existsSync, statSync } from "fs";
@@ -39,183 +39,6 @@ import type { CronService } from "../cron/service.js";
 const MIN_FOLLOWUP_DELAY_SECONDS = 30;
 const MAX_FOLLOWUP_DELAY_SECONDS = 86400;
 
-export const discordTools = [
-  {
-    name: "send_message",
-    description: "Send a message to a Discord channel",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        channel_id: { type: "string", description: "Discord channel ID" },
-        text: { type: "string", description: "Message text to send" },
-      },
-      required: ["channel_id", "text"],
-    },
-  },
-  {
-    name: "send_file",
-    description:
-      "Send a file (attachment) to a Discord channel. Optionally include a text message alongside the file. Use this to share PDFs, images, HTML files, or any other file from disk.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        channel_id: { type: "string", description: "Discord channel ID" },
-        file_path: {
-          type: "string",
-          description:
-            "Absolute path to the file on disk to send as an attachment",
-        },
-        message: {
-          type: "string",
-          description:
-            "Optional text message to include with the file attachment",
-        },
-        filename: {
-          type: "string",
-          description:
-            "Optional custom filename for the attachment (defaults to the original filename)",
-        },
-      },
-      required: ["channel_id", "file_path"],
-    },
-  },
-  {
-    name: "add_reaction",
-    description: "React to a message with an emoji",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        channel_id: { type: "string", description: "Channel ID" },
-        message_id: {
-          type: "string",
-          description: "Message ID to react to",
-        },
-        emoji: {
-          type: "string",
-          description: "Emoji to react with (unicode or custom :name:id)",
-        },
-      },
-      required: ["channel_id", "message_id", "emoji"],
-    },
-  },
-  {
-    name: "get_channel_history",
-    description:
-      "FALLBACK for Discord scrollback that is NOT already in your context. " +
-      "The current conversation is already in your context, so call this only " +
-      "for messages from before it started, messages older than what you have " +
-      "seen, or a DIFFERENT channel. Calling it on the current conversation " +
-      "duplicates history you already have.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        channel_id: { type: "string", description: "Channel ID" },
-        limit: {
-          type: "number",
-          description: "Number of messages (default 20, max 100)",
-        },
-      },
-      required: ["channel_id"],
-    },
-  },
-  {
-    name: "create_thread",
-    description:
-      "Create a new thread in a Discord channel. Returns the thread's channel ID which you can then use with send_message to post inside it.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        channel_id: {
-          type: "string",
-          description: "Parent channel ID to create the thread in",
-        },
-        name: {
-          type: "string",
-          description:
-            "Thread name (max 100 characters, e.g. '4/10' for a date-based thread)",
-        },
-        message: {
-          type: "string",
-          description:
-            "Optional initial message to send in the thread. If omitted, creates an empty thread.",
-        },
-      },
-      required: ["channel_id", "name"],
-    },
-  },
-  {
-    name: "ask_user",
-    description:
-      "Ask the user a question with a proper Discord interface (embed + clickable buttons) and @mention them so they get a real notification. Blocks until they answer, they reply with text, or the wait times out. Use this whenever you need a decision, a clarification, or an approval instead of guessing. With `options`, the user clicks a choice (or a dropdown if more than 5). Without `options`, they answer by replying in the channel.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        question: {
-          type: "string",
-          description: "The question to ask. Keep it short and specific.",
-        },
-        options: {
-          type: "array",
-          items: { type: "string" },
-          description:
-            `Optional answer choices (max ${MAX_SELECT_OPTIONS}). 1-${MAX_BUTTON_OPTIONS} render as buttons, more render as a dropdown. Omit for a free-text answer.`,
-        },
-        channel_id: {
-          type: "string",
-          description:
-            "Channel or thread ID to ask in. Defaults to the current conversation.",
-        },
-        user_id: {
-          type: "string",
-          description:
-            "User ID to @mention. Defaults to the user in the current conversation.",
-        },
-        mention: {
-          type: "boolean",
-          description:
-            "Whether to @mention the user so they get a notification (default true).",
-        },
-        wait_seconds: {
-          type: "number",
-          description:
-            `How long to wait for an answer (default ${DEFAULT_WAIT_SECONDS}, max ${MAX_WAIT_SECONDS}).`,
-        },
-        context: {
-          type: "string",
-          description:
-            "Optional extra context shown under the question (why you're asking, tradeoffs).",
-        },
-      },
-      required: ["question"],
-    },
-  },
-  {
-    name: "schedule_followup",
-    description:
-      "Schedule a one-shot agent turn to run later in a Discord channel. This is the ONLY reliable way to report back after a background job (transcription, download, build, scrape, long-running Bash/Monitor task) finishes — a background process cannot post to Discord once your current turn ends, so promising to 'let you know when it's done' without calling this tool will silently fail. The scheduled run is a full agent turn with normal tool access, not a canned message: give it enough instructions to check the actual result and report it, not just 'follow up'.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        delay_seconds: {
-          type: "number",
-          description: `Seconds from now to run (clamped to ${MIN_FOLLOWUP_DELAY_SECONDS}-${MAX_FOLLOWUP_DELAY_SECONDS}, i.e. 30s to 24h).`,
-        },
-        instructions: {
-          type: "string",
-          description:
-            "What the scheduled turn should do, e.g. 'Check /tmp/job.log for the whisper transcription started earlier, read the result, and post a summary here.'",
-        },
-        channel_id: {
-          type: "string",
-          description:
-            "Channel or thread ID to run in. Defaults to the current conversation.",
-        },
-      },
-      required: ["delay_seconds", "instructions"],
-    },
-  },
-];
-
 // ---------------------------------------------------------------------------
 // Discord client reference
 // ---------------------------------------------------------------------------
@@ -241,30 +64,6 @@ export function setCronService(service: CronService): void {
 }
 
 // ---------------------------------------------------------------------------
-// Session context for thread routing
-// ---------------------------------------------------------------------------
-
-/**
- * Current thread ID, set by the message handler before tool dispatch.
- * When set, tools like send_message and send_file will route to this
- * existing thread instead of creating a new one — prevents duplicate
- * threads when the conversation is already happening in a thread.
- */
-let currentThreadId: string | null = null;
-
-/** Current user ID, used by ask_user to @mention the right person. */
-let currentUserId: string | null = null;
-
-export function setToolSessionContext(
-  _sessionId: string | null,
-  threadId?: string | null,
-  userId?: string | null,
-): void {
-  currentThreadId = threadId ?? null;
-  currentUserId = userId ?? null;
-}
-
-// ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
@@ -275,46 +74,6 @@ function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-// ---------------------------------------------------------------------------
-// Helper: resolve send target for guild text channels
-// ---------------------------------------------------------------------------
-
-/**
- * Given a guild text channel, resolve where to actually send the message/file.
- * If we're already in a thread (currentThreadId is set), reuse it.
- * Otherwise, create a new thread.
- *
- * @returns [sendTarget, threadId] — the channel to send to and its ID if it's a thread.
- */
-async function resolveThreadTarget(
-  channel: any,
-  threadName: string,
-  source: string,
-): Promise<[any, string | undefined]> {
-  // If the conversation is already in a thread, reuse it instead of creating a new one
-  if (currentThreadId) {
-    try {
-      const existingThread = await discordClient.channels.fetch(currentThreadId);
-      if (existingThread && existingThread.send) {
-        console.log(
-          `[${source}] Reusing existing thread ${currentThreadId} (skipping new thread creation)`,
-        );
-        return [existingThread, currentThreadId];
-      }
-    } catch (err) {
-      // Thread may have been deleted/archived — fall through to create a new one
-      console.warn(
-        `[${source}] Could not fetch existing thread ${currentThreadId}, creating new one:`,
-        err instanceof Error ? err.message : err,
-      );
-    }
-  }
-
-  // No existing thread context — create a new thread
-  const sendTarget = await ensureThread(channel, threadName, source);
-  return [sendTarget, sendTarget.id];
 }
 
 // ---------------------------------------------------------------------------
@@ -347,11 +106,8 @@ export async function handleDiscordTool(
         let threadId: string | undefined;
         if (isGuildTextChannel(channel)) {
           const threadName = generateThreadName(text);
-          [sendTarget, threadId] = await resolveThreadTarget(
-            channel,
-            threadName,
-            "agent",
-          );
+          sendTarget = await ensureThread(channel, threadName, "agent");
+          threadId = sendTarget.id;
         }
 
         // Use sendChunked to automatically split messages exceeding 2000 chars
@@ -399,7 +155,7 @@ export async function handleDiscordTool(
         }
 
         // Enforce thread-only policy for files: if targeting a guild text
-        // channel, route to existing thread or create a new one so
+        // channel, create a thread so
         // files stay organized and don't clutter the main channel.
         let sendTarget = channel;
         let threadId: string | undefined;
@@ -408,11 +164,8 @@ export async function handleDiscordTool(
             message || filename,
             `File: ${filename}`,
           );
-          [sendTarget, threadId] = await resolveThreadTarget(
-            channel,
-            threadName,
-            "agent:send_file",
-          );
+          sendTarget = await ensureThread(channel, threadName, "agent:send_file");
+          threadId = sendTarget.id;
         }
 
         const attachment: { attachment: string; name?: string } = {
@@ -606,13 +359,13 @@ export async function handleDiscordTool(
           return JSON.stringify({ error: "question is required" });
         }
         const channelId =
-          (input.channel_id as string) || currentThreadId || "";
+          (input.channel_id as string) || "";
         if (!channelId) {
           return JSON.stringify({
             error: "channel_id is required (no current conversation context)",
           });
         }
-        const userId = (input.user_id as string) || currentUserId || null;
+        const userId = (input.user_id as string) || null;
         const mention = input.mention !== false;
         const extraContext = (input.context as string) || undefined;
 

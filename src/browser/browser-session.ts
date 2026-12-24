@@ -40,8 +40,6 @@ import {
   type HandBackInput,
 } from "./handback.js";
 import { assertBrowserUrlAllowed, checkCommittedUrl } from "./url-gate.js";
-import { count } from "../metrics/counters.js";
-import { P } from "../metrics/registry.js";
 
 export const MAX_ACTION_LOG = 50;
 export const DEFAULT_HUMAN_TIMEOUT_MS = 10 * 60 * 1000;
@@ -258,7 +256,6 @@ export class BrowserSession {
     this.idleTimer = setTimeout(() => {
       this.idleTimer = null;
       if (this.state !== "human-control") return;
-      count(P.browserIdleRelease);
       this.handBack(this.controllerUserId ?? "unknown", {}, { auto: "idle", idleMs: ms });
     }, ms);
     this.idleTimer.unref?.();
@@ -298,7 +295,6 @@ export class BrowserSession {
     if (!this.transition("takeover")) return false;
     this.controllerUserId = userId;
     this.takeovers++;
-    count(P.browserTakeover);
     this.record("human", "takeover", `<@${userId}> took control`);
     return true;
   }
@@ -366,7 +362,6 @@ export class BrowserSession {
     this.controllerUserId = null;
     this.humanReason = null;
     this.handBackOptions = [];
-    count(P.browserHandBack);
     this.record("human", kind, detail);
   }
 
@@ -384,7 +379,6 @@ export class BrowserSession {
       this.handBackOptions = [];
       return Promise.reject(new Error("Could not hand over to a human."));
     }
-    count(P.browserRequestHuman);
     this.humanReason = reason.slice(0, 300);
     this.record("agent", "request_human", this.humanReason);
     return new Promise<HumanWaitOutcome>((resolve) => {
@@ -524,7 +518,6 @@ export class BrowserSession {
   private async enforceCommittedUrl(url: string): Promise<void> {
     const verdict = checkCommittedUrl(url);
     if (verdict.ok) return;
-    count(P.browserUrlRefused);
     if (this.state === "running") {
       try {
         await this.page.send("Page.navigate", { url: "about:blank" });
@@ -564,19 +557,13 @@ export class BrowserSession {
     await this.refreshMeta();
     await this.enforceCommittedUrl(this.url);
     await this.captureThumb();
-    count(P.browserAction);
     this.record("agent", kind, detail);
     return result;
   }
 
   async navigate(rawUrl: string): Promise<string> {
     const url = normalizeBrowserUrl(rawUrl);
-    try {
-      assertBrowserUrlAllowed(url);
-    } catch (err) {
-      count(P.browserUrlRefused);
-      throw err;
-    }
+    assertBrowserUrlAllowed(url);
     return this.agentAct("navigate", url, async () => {
       const load = this.waitForEvent("Page.loadEventFired", NAVIGATION_TIMEOUT_MS);
       const res = await this.page.send<{ errorText?: string; loaderId?: string }>("Page.navigate", { url });

@@ -1,8 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { getConfig, setConfig, deleteConfig } from "../db/index.js";
 import { createLogger } from "../logging/logger.js";
-import { count } from "../metrics/counters.js";
-import { P } from "../metrics/registry.js";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -355,7 +353,6 @@ export async function listModels(opts?: { force?: boolean }): Promise<ModelList>
 
   // Collapse concurrent callers (e.g. autocomplete keystrokes) into one request.
   if (!inflight) {
-    count(P.modelsListFetch);
     inflight = fetchModels().finally(() => {
       inflight = null;
     });
@@ -374,7 +371,6 @@ export function getCachedModelList(): ModelList | undefined {
 }
 
 export function invalidateModelCache(): void {
-  count(P.modelsCacheInvalidate);
   cache = null;
   lastFailureAt = 0;
 }
@@ -384,7 +380,6 @@ export function invalidateModelCache(): void {
  * called at boot so the first autocomplete sees the real catalog.
  */
 export function warmModelCache(): void {
-  count(P.modelsCacheWarm);
   void listModels().catch(() => {
     /* listModels never throws; this is belt-and-braces */
   });
@@ -396,11 +391,6 @@ export function selectableModelIds(list: ModelList): string[] {
   const chat = usable.filter((m) => m.mode === "chat").map((m) => m.id);
   const rest = usable.filter((m) => m.mode !== "chat").map((m) => m.id);
   return [...chat, ...rest];
-}
-
-/** Ranked selectable ids, fetching the catalog if needed. Never throws. */
-export async function listSelectableModelIds(): Promise<string[]> {
-  return selectableModelIds(await listModels());
 }
 
 /** Sync cache-only variant for the autocomplete path. undefined = cold cache. */

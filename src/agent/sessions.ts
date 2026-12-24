@@ -4,7 +4,6 @@ import {
   getSession,
   createSession,
   updateSessionActivity,
-  getSessionMessages,
   deleteSession,
   pruneMessageHistory,
   type Session,
@@ -16,7 +15,6 @@ import {
 // ---------------------------------------------------------------------------
 
 const DEFAULT_TTL_HOURS = 24;
-const DEFAULT_MAX_MESSAGES = 50;
 
 /** Archived messages are kept for 30 days by default */
 const MESSAGE_HISTORY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -92,30 +90,11 @@ export function resolveSession(opts: {
 }
 
 /**
- * Return the most recent messages for a session, for context building.
- */
-export function getSessionHistory(
-  sessionId: string,
-  maxMessages: number = DEFAULT_MAX_MESSAGES,
-): Message[] {
-  return getSessionMessages(sessionId, maxMessages);
-}
-
-/**
  * Delete a session and archive its messages.
  */
 export function clearSession(sessionId: string): void {
   console.log(`[sessions] Clearing session ${sessionId}`);
   deleteSession(sessionId);
-}
-
-/**
- * Store the Claude SDK agent session ID so we can resume conversations.
- */
-export function setAgentSessionId(sessionId: string, agentSessionId: string): void {
-  getDb()
-    .prepare("UPDATE sessions SET agent_session_id = ? WHERE id = ?")
-    .run(agentSessionId, sessionId);
 }
 
 /**

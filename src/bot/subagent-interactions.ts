@@ -21,8 +21,6 @@ import {
   renderDetail,
   renderSteerModal,
 } from "../sdk/subagent-board.js";
-import { count } from "../metrics/counters.js";
-import { P } from "../metrics/registry.js";
 
 type SubInteraction = ButtonInteraction | StringSelectMenuInteraction | ModalSubmitInteraction;
 
@@ -70,7 +68,6 @@ async function route(interaction: SubInteraction): Promise<void> {
       await replyEphemeral(interaction, NOT_TRACKED);
       return;
     }
-    count(P.sdkSubagentDetail);
     const detail = renderDetail(found.task);
     await interaction.reply({ ...detail, ephemeral: true } as never);
     return;

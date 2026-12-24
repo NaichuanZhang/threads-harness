@@ -31,8 +31,6 @@ import {
   pickByFamily,
   pickClosestModel,
 } from "./models.js";
-import { count } from "../metrics/counters.js";
-import { P } from "../metrics/registry.js";
 
 const log = createLogger("router");
 
@@ -421,11 +419,9 @@ export async function routeModel(text: string, opts: RouteOptions = {}): Promise
   const h = classifyHeuristic(text, { ...opts, bias });
 
   if (h.verdict === "escalate") {
-    count(P.routerEscalate);
     return { tier: "coding", model: models.coding, source: "heuristic", escalated: true, hits: h.hits };
   }
   if (h.verdict !== "ambiguous") {
-    count(P.routerHeuristic);
     return { tier: h.verdict, model: models[h.verdict], source: "heuristic", escalated: false, hits: h.hits };
   }
 
@@ -438,7 +434,6 @@ export async function routeModel(text: string, opts: RouteOptions = {}): Promise
     const tier = parseJudgeReply(raw);
     const judgeMs = Date.now() - started;
     if (tier) {
-      count(P.routerJudge);
       return {
         tier,
         model: models[tier],
@@ -454,7 +449,6 @@ export async function routeModel(text: string, opts: RouteOptions = {}): Promise
     const judgeMs = Date.now() - started;
     const judgeError = err instanceof Error ? err.message : String(err);
     const tier: RouteTier = bias === "strong" ? "coding" : "common";
-    count(P.routerJudgeFallback);
     log.error("judge failed — falling back", err, {
       channelId: opts.channelId,
       bias,
@@ -496,7 +490,6 @@ export async function planSessionModel(input: SessionModelInput): Promise<Sessio
   const base = { channelId: input.channelId, live: input.hasLiveSession };
 
   const skip = (reason: Extract<SessionModelPlan, { action: "skip" }>["reason"], extra: Record<string, unknown> = {}) => {
-    if (reason === "model_pin") count(P.routerBypassedPin);
     // info, not debug: the DB sink drops debug, and a skip is the one branch
     // an operator asks about ("why did this thread get fable?").
     log.info(`skipped: ${reason}`, { ...base, ...extra });

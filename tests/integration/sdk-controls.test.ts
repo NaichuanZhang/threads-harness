@@ -88,7 +88,7 @@ describe("/clear", () => {
     const handler = commandsSrc.slice(commandsSrc.indexOf("async function handleClear"));
     const body = handler.slice(0, 3000);
     expect(body).toContain("clearSession(session.id)");
-    expect(body).toContain("clearThreadHistoryCache(");
+    expect(body).toContain("markThreadCleared(");
     // Both halves run on every /clear — there is no branch that skips one.
     expect(body.indexOf("resetSdkSessionScope")).toBeLessThan(
       body.indexOf("clearSession(session.id)"),

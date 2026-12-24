@@ -54,7 +54,7 @@ export interface LogEntry {
 const MAX_STORED_LENGTH = 2000;
 
 /** Minimum log level to record in DB. Console always gets everything. */
-let minDbLevel: LogLevel = "info";
+const MIN_DB_LEVEL: LogLevel = "info";
 
 const LEVEL_ORDER: Record<LogLevel, number> = {
   debug: 0,
@@ -64,16 +64,8 @@ const LEVEL_ORDER: Record<LogLevel, number> = {
   fatal: 4,
 };
 
-/**
- * Set the minimum log level for DB persistence.
- * Logs below this level still go to console but aren't stored.
- */
-export function setMinLogLevel(level: LogLevel): void {
-  minDbLevel = level;
-}
-
 function shouldPersist(level: LogLevel): boolean {
-  return LEVEL_ORDER[level] >= LEVEL_ORDER[minDbLevel];
+  return LEVEL_ORDER[level] >= LEVEL_ORDER[MIN_DB_LEVEL];
 }
 
 // ---------------------------------------------------------------------------
@@ -91,7 +83,7 @@ function truncate(s: string, max: number = MAX_STORED_LENGTH): string {
 
 /**
  * Write an application log entry.
- * Always writes to console. Persists to DB if level >= minDbLevel.
+ * Always writes to console. Persists to DB if level >= MIN_DB_LEVEL.
  */
 export function appLog(entry: LogEntry): void {
   const prefix = `[${entry.category}]`;

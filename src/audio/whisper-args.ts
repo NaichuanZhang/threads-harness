@@ -1,6 +1,6 @@
 /**
  * Pure helpers for the whisper.cpp backend (no imports, so tests never pull
- * in the db/metrics module graph). See whispercpp-transcribe.ts.
+ * in the db module graph). See whispercpp-transcribe.ts.
  */
 
 /**

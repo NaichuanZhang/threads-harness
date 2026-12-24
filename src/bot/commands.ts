@@ -20,14 +20,12 @@ import { sdkSessionInboxDir } from "../sdk/session-dirs.js";
 import type { SdkChannelTarget } from "../sdk/session.js";
 import { LOCAL_MODEL_SETTING, getLocalModelConfig, resolveLocalModelFlag } from "../shared/local-model.js";
 import { clearSession, resolveSession } from "../agent/sessions.js";
-import { clearThreadHistoryCache } from "./thread-history.js";
+import { markThreadCleared } from "./thread-history.js";
 import { buildSkillListEmbedDescriptions } from "./skills-list.js";
 import { getChannelConfig, setChannelConfig, getDb } from "../db/index.js";
 import { getSoul } from "../soul/soul.js";
 import { triggerRestart } from "../restart.js";
 import { isUserAllowed } from "../shared/access.js";
-import { count as countInvocation } from "../metrics/counters.js";
-import { P } from "../metrics/registry.js";
 import {
   activeSdkChannelIds,
   interruptSdkSession,
@@ -82,7 +80,6 @@ import {
 import type { SkillService } from "../skills/service.js";
 import type { CronService } from "../cron/service.js";
 import type { CronJob, CronSchedule, CronPayload, CronDelivery } from "../cron/types.js";
-import { countCommand } from "../metrics/counters.js";
 import { handleSubagentInteraction, isSubagentCustomId } from "./subagent-interactions.js";
 import { handleBrowserInteraction, isBrowserCustomId } from "./browser-interactions.js";
 
@@ -512,7 +509,6 @@ export const slashCommands: ApplicationCommandData[] = [
  * posted in the channel — and never run the handler.
  */
 async function denyInteraction(interaction: Interaction): Promise<void> {
-  countInvocation(P.accessDenied);
   console.log(`[bot] Denied interaction from non-allowlisted user ${interaction.user?.id}`);
   try {
     if (interaction.isAutocomplete()) {
@@ -570,9 +566,6 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
   if (!interaction.isChatInputCommand()) return;
 
   const { commandName } = interaction;
-
-  // Usage metrics — which commands and subcommands actually get used
-  countCommand(commandName, interaction.options.getSubcommand(false) ?? undefined);
 
   try {
     switch (commandName) {
@@ -1222,7 +1215,7 @@ async function handleClear(
   });
   clearSession(session.id);
   if (isThread && interaction.channel) {
-    clearThreadHistoryCache(interaction.channel.id);
+    markThreadCleared(interaction.channel.id);
   }
 
   await interaction.reply({

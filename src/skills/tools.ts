@@ -1,13 +1,11 @@
 // ---------------------------------------------------------------------------
-// Skill tool definitions for the Anthropic Messages API
+// Skill tool handlers. The model-facing definitions are in sdk/bridge.ts.
 // ---------------------------------------------------------------------------
 
 import fs from "node:fs";
 import path from "node:path";
 import { SKILLS_DIR } from "../shared/paths.js";
 import { getSkillService } from "./service.js";
-import { count, countSkill } from "../metrics/counters.js";
-import { P } from "../metrics/registry.js";
 
 /**
  * A disabled skill is absent from the prompt listing, so a model only reaches
@@ -24,44 +22,6 @@ function disabledSkillError(skillName: string): string | null {
   return null;
 }
 
-export const skillTools = [
-  {
-    name: "read_skill",
-    description:
-      "Read the full content of an installed skill's SKILL.md or any companion file within the skill directory. Use this when a task matches a skill's description from the available skills list.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        skill_name: {
-          type: "string",
-          description: "Name of the skill (from <available_skills>)",
-        },
-        file: {
-          type: "string",
-          description:
-            "Relative path within the skill directory (default: SKILL.md)",
-        },
-      },
-      required: ["skill_name"],
-    },
-  },
-  {
-    name: "list_skill_files",
-    description:
-      "List all files in an installed skill's directory to discover companion scripts, references, and resources.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        skill_name: {
-          type: "string",
-          description: "Name of the skill",
-        },
-      },
-      required: ["skill_name"],
-    },
-  },
-];
-
 // ---------------------------------------------------------------------------
 // Tool handler
 // ---------------------------------------------------------------------------
@@ -74,8 +34,6 @@ export function handleSkillTool(
     switch (name) {
       case "read_skill": {
         const skillName = input.skill_name as string;
-        count(P.skillsRead);
-        countSkill(skillName);
         const file = (input.file as string) || "SKILL.md";
 
         // Validate skill directory exists
