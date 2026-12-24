@@ -20,7 +20,7 @@ import { sdkSessionInboxDir } from "../sdk/session-dirs.js";
 import type { SdkChannelTarget } from "../sdk/session.js";
 import { LOCAL_MODEL_SETTING, getLocalModelConfig, resolveLocalModelFlag } from "../shared/local-model.js";
 import { clearSession, resolveSession } from "../agent/sessions.js";
-import { buildSkillListEmbedDescriptions } from "./skills-list.js";
+import { buildSkillListPages } from "./skills-list.js";
 import { getChannelConfig, setChannelConfig, getDb } from "../db/index.js";
 import { getSoul } from "../soul/soul.js";
 import { triggerRestart } from "../restart.js";
@@ -1418,24 +1418,29 @@ async function handleSkills(
         return;
       }
 
-      // Descriptions are truncated and chunked so we never exceed Discord's
-      // 4096-char embed description limit (see src/bot/skills-list.ts).
-      const descriptions = buildSkillListEmbedDescriptions(skills);
-      const embeds = descriptions.map((description, i) =>
-        new EmbedBuilder()
+      // One embed per message: Discord limits an embed description to 4096
+      // characters and all embeds of a message to 6000 combined
+      // (see src/bot/skills-list.ts).
+      const pages = buildSkillListPages(skills);
+      for (const [i, page] of pages.entries()) {
+        const embed = new EmbedBuilder()
           .setTitle(
-            descriptions.length > 1
-              ? `Installed Skills (${i + 1}/${descriptions.length})`
+            pages.length > 1
+              ? `Installed Skills (${i + 1}/${pages.length})`
               : "Installed Skills",
           )
-          .setDescription(description)
-          .setColor(0x5865f2),
-      );
-      embeds[embeds.length - 1]!.setFooter({
-        text: `${skills.length} skill(s)`,
-      });
+          .setDescription(page)
+          .setColor(0x5865f2);
+        if (i === pages.length - 1) {
+          embed.setFooter({ text: `${skills.length} skill(s)` });
+        }
 
-      await interaction.reply({ embeds, ephemeral: true });
+        if (i === 0) {
+          await interaction.reply({ embeds: [embed], ephemeral: true });
+        } else {
+          await interaction.followUp({ embeds: [embed], ephemeral: true });
+        }
+      }
       break;
     }
 
