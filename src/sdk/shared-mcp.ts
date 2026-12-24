@@ -1,0 +1,173 @@
+// One process for all sessions, for MCP servers marked `"shared": true` in
+// data/config.json. Each session gets a small in-process server that passes its
+// calls to that process. It starts when first needed and stops when idle.
+
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import {
+  CallToolRequestSchema,
+  CallToolResultSchema,
+  InitializeRequestSchema,
+  LATEST_PROTOCOL_VERSION,
+  ListToolsRequestSchema,
+  ListToolsResultSchema,
+  SUPPORTED_PROTOCOL_VERSIONS,
+  type Tool,
+} from "@modelcontextprotocol/sdk/types.js";
+import { createSdkMcpServer, type McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
+import { createLogger } from "../logging/logger.js";
+import type { McpServers, StdioMcpServer } from "../shared/mcp-servers.js";
+import { DATA_DIR } from "../shared/paths.js";
+
+const log = createLogger("sdk");
+
+const IDLE_MS = 5 * 60_000;
+/** The first start may have to download the server's package. */
+const START_TIMEOUT_MS = 60_000;
+/** Only a backstop: the session has its own limit, and cancels through the signal. */
+const CALL_TIMEOUT_MS = 30 * 60_000;
+
+/** What a session needs to know about a server before it calls it. */
+interface Catalog {
+  tools: Tool[];
+  instructions?: string;
+}
+
+export class SharedMcpProcess {
+  private client: Promise<Client> | null = null;
+  private known: Catalog | null = null;
+  private inUse = 0;
+  private idleTimer: NodeJS.Timeout | undefined;
+
+  constructor(
+    private readonly name: string,
+    private readonly config: StdioMcpServer,
+    private readonly idleMs = IDLE_MS,
+  ) {}
+
+  /** Remembered after the first start, so a new session does not start the process. */
+  async catalog(): Promise<Catalog> {
+    if (!this.known) await this.use(async () => {});
+    return this.known!;
+  }
+
+  /**
+   * A call that was running when the process died fails, and is not repeated:
+   * it may already have changed something. The next call starts a new process.
+   */
+  callTool(name: string, args: Record<string, unknown> | undefined, signal: AbortSignal) {
+    return this.use((client) =>
+      client.request(
+        { method: "tools/call", params: { name, arguments: args } },
+        CallToolResultSchema,
+        { signal, timeout: CALL_TIMEOUT_MS },
+      ),
+    );
+  }
+
+  async stop(): Promise<void> {
+    clearTimeout(this.idleTimer);
+    const client = this.client;
+    this.client = null;
+    await client?.then((c) => c.close()).catch(() => {});
+  }
+
+  private async use<T>(run: (client: Client) => Promise<T>): Promise<T> {
+    clearTimeout(this.idleTimer);
+    this.inUse++;
+    try {
+      this.client ??= this.start();
+      return await run(await this.client);
+    } finally {
+      if (--this.inUse === 0 && this.client) {
+        this.idleTimer = setTimeout(() => void this.stop(), this.idleMs);
+        this.idleTimer.unref();
+      }
+    }
+  }
+
+  private start(): Promise<Client> {
+    const starting = this.connect(() => {
+      if (this.client === starting) this.client = null;
+    });
+    return starting;
+  }
+
+  private async connect(onGone: () => void): Promise<Client> {
+    const client = new Client({ name: "thread-harness", version: "1.0.0" });
+    client.onclose = onGone;
+    try {
+      const { command, args, env } = this.config;
+      const transport = new StdioClientTransport({ command, args, env, cwd: DATA_DIR });
+      await client.connect(transport, { timeout: START_TIMEOUT_MS });
+      this.known = { tools: await listTools(client), instructions: client.getInstructions() };
+      log.info(`Shared MCP server "${this.name}" started`);
+      return client;
+    } catch (err) {
+      onGone();
+      await client.close().catch(() => {});
+      log.warn(`Shared MCP server "${this.name}" did not start: ${err}`);
+      throw err;
+    }
+  }
+}
+
+async function listTools(client: Client): Promise<Tool[]> {
+  const tools: Tool[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await client.request(
+      { method: "tools/list", params: { cursor } },
+      ListToolsResultSchema,
+      { timeout: START_TIMEOUT_MS },
+    );
+    tools.push(...page.tools);
+    cursor = page.nextCursor;
+  } while (cursor);
+  return tools;
+}
+
+/** One session's end of a shared process. */
+export function createSharedMcpServer(name: string, process: SharedMcpProcess) {
+  const config = createSdkMcpServer({ name });
+  const { server } = config.instance;
+  server.registerCapabilities({ tools: {} });
+  // Answered here because the instructions are only known once the process has run.
+  server.setRequestHandler(InitializeRequestSchema, async ({ params }) => ({
+    protocolVersion: SUPPORTED_PROTOCOL_VERSIONS.includes(params.protocolVersion)
+      ? params.protocolVersion
+      : LATEST_PROTOCOL_VERSION,
+    capabilities: { tools: {} },
+    serverInfo: { name, version: "1.0.0" },
+    instructions: (await process.catalog()).instructions,
+  }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: (await process.catalog()).tools,
+  }));
+  server.setRequestHandler(CallToolRequestSchema, ({ params }, { signal }) =>
+    process.callTool(params.name, params.arguments, signal),
+  );
+  return config;
+}
+
+/** By name and settings: after a config change, old sessions keep the old process. */
+const processes = new Map<string, SharedMcpProcess>();
+
+/** The configured servers in the form a session takes them, shared ones connected up. */
+export function connectMcpServers(servers: McpServers): Record<string, McpServerConfig> {
+  return Object.fromEntries(
+    Object.entries(servers).map(([name, config]): [string, McpServerConfig] => {
+      if (!("command" in config)) return [name, config];
+      const { shared, ...own } = config;
+      if (!shared) return [name, own];
+      const key = JSON.stringify([name, own]);
+      const process = processes.get(key) ?? new SharedMcpProcess(name, own);
+      processes.set(key, process);
+      return [name, createSharedMcpServer(name, process)];
+    }),
+  );
+}
+
+export async function stopSharedMcpServers(): Promise<void> {
+  await Promise.all([...processes.values()].map((process) => process.stop()));
+}

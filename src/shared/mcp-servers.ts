@@ -7,16 +7,22 @@ const RESERVED_NAME = "discordclaw";
 
 const stringMap = z.record(z.string(), z.string());
 
+const stdioServer = z.strictObject({
+  type: z.literal("stdio").optional(),
+  command: z.string().min(1),
+  args: z.array(z.string()).default([]),
+  env: stringMap.default({}),
+  /** One process for all sessions instead of one each, see sdk/shared-mcp.ts. */
+  shared: z.boolean().optional(),
+});
+
+export type StdioMcpServer = z.infer<typeof stdioServer>;
+
 export const mcpServersSchema = z
   .record(
     z.string().regex(/^[A-Za-z0-9_-]+$/, "may only contain letters, digits, - and _"),
     z.union([
-      z.strictObject({
-        type: z.literal("stdio").optional(),
-        command: z.string().min(1),
-        args: z.array(z.string()).default([]),
-        env: stringMap.default({}),
-      }),
+      stdioServer,
       z.strictObject({
         type: z.enum(["http", "sse"]),
         url: z.url(),
