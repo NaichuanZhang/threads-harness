@@ -1,11 +1,18 @@
-// Checks a job that arrives over HTTP (dashboard or control socket) before it is stored.
+// Checks a job, or a change to one, that arrives over HTTP (dashboard or control
+// socket) before it is stored.
 
 import { Cron } from "croner";
 import { z } from "zod";
-import type { CronJobCreate } from "./types.js";
+import type { CronJobCreate, CronJobPatch } from "./types.js";
 
 const schedule = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("at"), timestamp: z.number().int().positive() }),
+  z.object({
+    type: z.literal("at"),
+    timestamp: z
+      .number()
+      .int()
+      .refine((ms) => ms > Date.now(), "must be in the future, in milliseconds since 1970"),
+  }),
   z.object({ type: z.literal("every"), intervalMs: z.number().int().positive() }),
   z
     .object({ type: z.literal("cron"), expression: z.string().min(1), tz: z.string().optional() })
@@ -21,14 +28,26 @@ const payload = z.discriminatedUnion("kind", [
   }),
 ]);
 
+const delivery = z.object({ channelId: z.string().min(1), mentionUser: z.string().optional() });
+
 const jobSchema = z.looseObject({
   name: z.string().min(1),
   enabled: z.boolean().default(true),
   schedule,
   payload,
-  delivery: z
-    .object({ channelId: z.string().min(1), mentionUser: z.string().optional() })
-    .optional(),
+  delivery: delivery.optional(),
+});
+
+/** Every field a change may set. Others, such as `id` or `state`, are dropped. */
+const patchSchema = z.object({
+  name: z.string().min(1).optional(),
+  description: z.string().optional(),
+  enabled: z.boolean().optional(),
+  schedule: schedule.optional(),
+  payload: payload.optional(),
+  delivery: delivery.optional(),
+  deleteAfterRun: z.boolean().optional(),
+  timeoutMs: z.number().int().positive().optional(),
 });
 
 function isCronExpression(expression: string, timezone?: string): boolean {
@@ -43,5 +62,12 @@ function isCronExpression(expression: string, timezone?: string): boolean {
 export function parseCronJobCreate(input: unknown): CronJobCreate {
   const result = jobSchema.safeParse(input);
   if (!result.success) throw new Error(`Invalid cron job: ${z.prettifyError(result.error)}`);
+  return result.data;
+}
+
+/** Throws an Error with a readable message when `input` would break the job. */
+export function parseCronJobPatch(input: unknown): CronJobPatch {
+  const result = patchSchema.safeParse(input);
+  if (!result.success) throw new Error(`Invalid cron job change: ${z.prettifyError(result.error)}`);
   return result.data;
 }

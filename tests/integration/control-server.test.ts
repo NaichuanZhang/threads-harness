@@ -89,6 +89,7 @@ describe("control socket", () => {
     expect(await call("POST", "/cron", JOB)).toEqual({ status: 201, body: { id: "new", ...JOB } });
     expect(await call("PUT", "/cron/j1", { enabled: false })).toEqual({ status: 200, body: { id: "j1", enabled: false } });
     expect((await call("PUT", "/cron/nope", {})).status).toBe(404);
+    expect((await call("PUT", "/cron/j1", { schedule: null })).status).toBe(400);
     expect((await call("DELETE", "/cron/j1")).status).toBe(200);
     expect((await call("DELETE", "/cron/nope")).status).toBe(404);
   });

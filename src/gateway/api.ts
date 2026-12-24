@@ -10,7 +10,7 @@ import { activeSdkSessions } from "../sdk/index.js";
 import { getSoul, setSoul } from "../soul/soul.js";
 import type { CronService } from "../cron/service.js";
 import type { CronJobCreate, CronJobPatch } from "../cron/types.js";
-import { parseCronJobCreate } from "../cron/validate.js";
+import { parseCronJobCreate, parseCronJobPatch } from "../cron/validate.js";
 import type { SkillService } from "../skills/service.js";
 import { getMemoryLines } from "../memory/memory.js";
 import { triggerRestart } from "../restart.js";
@@ -487,8 +487,14 @@ export function createApiRouter(opts: {
   router.put("/cron/:id", (req: Request, res: Response) => {
     try {
       const id = param(req, "id");
-      const body = req.body as CronJobPatch;
-      const job = cronService.update(id, body);
+      let patch: CronJobPatch;
+      try {
+        patch = parseCronJobPatch(req.body);
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+        return;
+      }
+      const job = cronService.update(id, patch);
       if (!job) {
         res.status(404).json({ error: "Cron job not found" });
         return;

@@ -22,8 +22,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import { connect } from "node:net";
 import { join } from "node:path";
 import type { CronService } from "../cron/service.js";
-import type { CronJobCreate, CronJobPatch } from "../cron/types.js";
-import { parseCronJobCreate } from "../cron/validate.js";
+import { parseCronJobCreate, parseCronJobPatch } from "../cron/validate.js";
 import { getHealth } from "./health.js";
 import { DATA_DIR } from "../shared/paths.js";
 import type { SkillService } from "../skills/service.js";
@@ -71,9 +70,10 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   return parsed as Record<string, unknown>;
 }
 
-function readCronJob(body: Record<string, unknown>): CronJobCreate {
+/** Run a check on the request body; what it throws is the caller's mistake. */
+function checked<T>(parse: (body: unknown) => T, body: unknown): T {
   try {
-    return parseCronJobCreate(body);
+    return parse(body);
   } catch (err) {
     throw new BadRequest(err instanceof Error ? err.message : String(err));
   }
@@ -96,9 +96,9 @@ async function handle(req: IncomingMessage, services: ControlServices): Promise<
     case "GET cron":
       return ok({ jobs: cronService.list() });
     case "POST cron":
-      return ok(cronService.add(readCronJob(await readJson(req))), 201);
+      return ok(cronService.add(checked(parseCronJobCreate, await readJson(req))), 201);
     case "PUT cron/:id": {
-      const job = cronService.update(id!, (await readJson(req)) as CronJobPatch);
+      const job = cronService.update(id!, checked(parseCronJobPatch, await readJson(req)));
       return job ? ok(job) : notFound("cron job");
     }
     case "DELETE cron/:id":
