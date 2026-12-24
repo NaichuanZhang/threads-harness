@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { ComponentType } from "discord.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { initDb, setChannelConfig } from "../../src/db/index.js";
 import { countGuestTurn, handleGuestMessage } from "../../src/guest/handler.js";
@@ -144,7 +145,7 @@ describe("guest turn", () => {
 describe("guest messages", () => {
   function message(authorId: string, content: string, id = "5") {
     const self: Record<string, unknown> = {
-      id, content, channelId: THREAD, system: false, poll: null, attachments: new Map(),
+      id, content, channelId: THREAD, system: false, poll: null, components: [], attachments: new Map(),
       author: { id: authorId, username: `u${authorId.slice(-1)}`, bot: false },
       createdAt: new Date(0), createdTimestamp: 0,
       client: { user: { id: BOT } },
@@ -161,6 +162,15 @@ describe("guest messages", () => {
     await handleGuestMessage(m, thread, turn);
     expect(m.reply).toHaveBeenCalledWith({ content: "hello @everyone", allowedMentions: { parse: [], repliedUser: true } });
     expect(turn.mock.calls[0]![0]).toMatchObject({ operatorPrompt: "Collect feedback.", context, messages: [{ role: "guest", text: "@assistant hi" }] });
+  });
+
+  it("shows the model which buttons a message has", async () => {
+    const turn = vi.fn().mockResolvedValue({ text: "ok", toolsUsed: [] });
+    const m = message(GUEST, at);
+    const button = (label: string, disabled: boolean) => ({ type: ComponentType.Button, label, disabled });
+    Object.assign(m, { components: [{ type: ComponentType.ActionRow, components: [button("Yes", false), button("No", true)] }] });
+    await handleGuestMessage(m, thread, turn);
+    expect(turn.mock.calls[0]![0].messages[0].text).toBe("@assistant hi\n[buttons: Yes / No (closed)]");
   });
 
   it("ignores strangers and messages without a mention", async () => {

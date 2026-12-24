@@ -7,7 +7,7 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { Message } from "discord.js";
+import { ComponentType, type Message } from "discord.js";
 import { getChannelConfig, setChannelConfig } from "../db/index.js";
 import { createLogger } from "../logging/logger.js";
 import { isRestarting } from "../restart.js";
@@ -53,11 +53,17 @@ function describe(message: Message, thread: GuestThread, botId: string): GuestTh
   const poll = message.poll
     ? `\n[poll: ${message.poll.question.text} | ${[...message.poll.answers.values()].map((a) => a.text).join(" / ")}]`
     : "";
+  const labels = message.components.flatMap((row) =>
+    row.type === ComponentType.ActionRow
+      ? row.components.flatMap((c) => (c.type === ComponentType.Button && c.label ? [`${c.label}${c.disabled ? " (closed)" : ""}`] : []))
+      : [],
+  );
+  const buttons = labels.length ? `\n[buttons: ${labels.join(" / ")}]` : "";
   return {
     at: message.createdAt.toISOString(),
     role,
     name: author.username,
-    text: message.content.replaceAll(`<@${botId}>`, "@assistant").replaceAll(`<@!${botId}>`, "@assistant") + poll,
+    text: message.content.replaceAll(`<@${botId}>`, "@assistant").replaceAll(`<@!${botId}>`, "@assistant") + poll + buttons,
     attachments: [...message.attachments.values()].map((a) => a.name),
   };
 }
