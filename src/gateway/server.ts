@@ -1,5 +1,5 @@
 import express from "express";
-import { createServer } from "node:http";
+import { createServer, type Server } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import { join } from "node:path";
 import { existsSync } from "node:fs";
@@ -33,22 +33,26 @@ export function broadcastLog(data: { type: string; [key: string]: any }): void {
 // Gateway server
 // ---------------------------------------------------------------------------
 
+/** Only this machine can connect unless the operator says otherwise. */
+export const DEFAULT_GATEWAY_HOST = "127.0.0.1";
+
 export function startGateway(opts: {
   port: number;
+  /** Address to listen on (GATEWAY_HOST). */
+  host?: string;
   token: string;
   cronService: CronService;
   skillService: SkillService;
   discordClient?: any;
-}): { close: () => void } {
-  const { port, token, cronService, skillService, discordClient } = opts;
+}): { close: () => void; server: Server } {
+  const { port, host = DEFAULT_GATEWAY_HOST, token, cronService, skillService, discordClient } = opts;
 
   const app = express();
 
   // ---------- Auth middleware for /api/* ----------
   // The API can edit the soul, skills, cron jobs and memory, so it is as
-  // powerful as the bot itself. Callers on this machine (skills, the daemon's
-  // health probe, long-job) are trusted; anyone else needs GATEWAY_TOKEN.
-  // /api/health stays open for start.sh and monitors.
+  // powerful as the bot itself. Callers on this machine are trusted; anyone
+  // else needs GATEWAY_TOKEN. /api/health stays open for monitors.
   app.use("/api", (req, res, next) => {
     if (req.path === "/health") return next();
     const allowed = isGatewayRequestAllowed({
@@ -137,12 +141,13 @@ export function startGateway(opts: {
   });
 
   // ---------- Listen ----------
-  server.listen(port, () => {
-    console.log(`[gateway] Server listening on port ${port}`);
+  server.listen(port, host, () => {
+    console.log(`[gateway] Server listening on ${host}:${port}`);
   });
 
   // ---------- Close function ----------
   return {
+    server,
     close: () => {
       console.log("[gateway] Shutting down...");
       // Close all WebSocket connections

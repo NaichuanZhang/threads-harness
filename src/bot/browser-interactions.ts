@@ -44,6 +44,21 @@ function isLocalBase(base: string): boolean {
   }
 }
 
+/**
+ * Why a live-view link may not open for the person who asked, or "".
+ * A public address with the default listening address is fine behind a proxy or
+ * tunnel on this machine and dead without one, so that note is a hint.
+ */
+export function viewerLinkNote(base: string, listenHost = process.env.GATEWAY_HOST): string {
+  if (isLocalBase(base)) {
+    return "\n-# ⚠️ This is a localhost URL, so it only opens on the bot's own machine. Set `GATEWAY_PUBLIC_URL` to a reachable address (e.g. a Tailscale name) to use it from elsewhere.";
+  }
+  if (!listenHost || isLocalBase(`http://${listenHost}`)) {
+    return "\n-# ⚠️ The bot only accepts connections from its own machine. If this link does not open and no proxy or tunnel runs there, set `GATEWAY_HOST` and restart.";
+  }
+  return "";
+}
+
 type BrowserInteraction = ButtonInteraction | ModalSubmitInteraction;
 
 async function replyEphemeral(interaction: BrowserInteraction, content: string): Promise<void> {
@@ -81,12 +96,9 @@ async function route(interaction: BrowserInteraction): Promise<void> {
       const { token } = mintViewerToken(session.id, userId);
       const base = gatewayBaseUrl();
       const minutes = Math.round(VIEWER_TOKEN_TTL_MS / 60000);
-      const warning = isLocalBase(base)
-        ? "\n-# ⚠️ This is a localhost URL, so it only opens on the bot's own machine. Set `GATEWAY_PUBLIC_URL` to a reachable address (e.g. a Tailscale name) to use it from elsewhere."
-        : "";
       await replyEphemeral(
         interaction,
-        `🔗 Live view (private to you, valid ${minutes} min — don't share it): ${viewerUrl(session.id, token, base)}${warning}`,
+        `🔗 Live view (private to you, valid ${minutes} min — don't share it): ${viewerUrl(session.id, token, base)}${viewerLinkNote(base)}`,
       );
       return;
     }

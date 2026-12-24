@@ -81,7 +81,8 @@ npm run build:ui
 npm run dev
 ```
 
-@mention the bot in a channel, or DM it. The dashboard is at `http://localhost:3000`.
+@mention the bot in a channel, or DM it. The dashboard is at `http://localhost:3000`,
+on this machine only unless you set `GATEWAY_HOST`.
 
 **If it stays silent:** look for `[config]` lines in the output (a missing or wrong
 operator id), and check that Message Content Intent is on.
