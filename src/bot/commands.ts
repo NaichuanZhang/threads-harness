@@ -216,7 +216,7 @@ export const slashCommands: ApplicationCommandData[] = [
   },
   {
     name: "thread",
-    description: "Start a new thread on a chosen model (local Qwen, auto, or a specific model)",
+    description: "Start a new thread on a chosen model (local, auto, or a specific model)",
     options: [
       {
         name: "prompt",
@@ -666,11 +666,12 @@ async function respondWithThreadModelChoices(
   const q = query.trim().toLowerCase();
   const choices: { name: string; value: string }[] = [];
   const local = getLocalModelConfig();
-  if (!q || "local".includes(q) || "qwen".includes(q)) {
+  if (!q || "local".includes(q)) {
     choices.push({ name: `local — ${local.model} on your own hardware (private, free)`, value: "local" });
   }
   if (!q || "auto".includes(q)) {
-    choices.push({ name: "auto — router picks per thread (default)", value: "auto" });
+    const name = isModelRouterEnabled() ? "auto — the router picks one" : "auto — the bot's current model";
+    choices.push({ name, value: "auto" });
   }
   for (const id of rankModelIds(cached ?? builtinModelIds(), query)) {
     if (choices.length >= AUTOCOMPLETE_LIMIT) break;

@@ -1,3 +1,6 @@
+import { join } from "node:path";
+import { DATA_DIR } from "./paths.js";
+
 /**
  * How to use the memory system. Tool names are unprefixed here; the session's
  * MCP bridge exposes the same tools as `mcp__discordclaw__memory_search` etc.
@@ -12,4 +15,6 @@ You have access to a persistent memory system. Use it proactively:
 Search memory when:
 - A user asks "do you remember…" or references something from the past
 - You need context about a user, project, or ongoing topic
-- You want to check if you've discussed something before`;
+- You want to check if you've discussed something before
+
+To remember something, write it as Markdown in ${join(DATA_DIR, "memory")}/ (one file per topic). It is searchable a moment later.`;

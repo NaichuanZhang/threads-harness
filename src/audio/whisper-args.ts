@@ -69,9 +69,6 @@ export function collapseRepeats(text: string, minRun = 3): string {
   return out.join("").replace(/\s+/g, " ").trim();
 }
 
-/** Default initial prompt: steers Mandarin output to Simplified + punctuation. */
-export const DEFAULT_WHISPER_PROMPT = "以下是普通话的句子，使用简体中文。";
-
 /** Parse whisper-cli's `auto-detected language: xx (p = …)` stderr line. */
 export function parseDetectedLanguage(stderr: string): string | null {
   const m = stderr.match(/auto-detected language:\s*([a-z]{2,3})\b/i);

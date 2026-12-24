@@ -139,20 +139,10 @@ describe("BrowserSession via the registry", () => {
     expect(pages[0].count("Emulation.setDeviceMetricsOverride")).toBe(1);
   });
 
-  it("presents as normal Chrome unless BROWSER_STEALTH=0", async () => {
+  it("does not disguise the browser", async () => {
     setBrowserLauncher(fakeLauncher());
     await openBrowser("chan-ua");
-    const ua = pages[0].calls.find((c) => c.method === "Emulation.setUserAgentOverride");
-    expect(ua?.params.userAgent).toMatch(/ Chrome\/147/);
-    expect(JSON.stringify(ua?.params)).not.toContain("Headless");
-
-    process.env.BROWSER_STEALTH = "0";
-    try {
-      await openBrowser("chan-ua-off");
-      expect(pages[1].count("Emulation.setUserAgentOverride")).toBe(0);
-    } finally {
-      delete process.env.BROWSER_STEALTH;
-    }
+    expect(pages[0].count("Emulation.setUserAgentOverride")).toBe(0);
   });
 
   it("enforces BROWSER_MAX", async () => {

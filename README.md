@@ -21,9 +21,9 @@ things and runs scheduled tasks.
 - 🧠 **Memory.** Markdown notes with full-text search, plus optional mem9 cloud memory.
 - 📦 **Skills.** Drop a `SKILL.md` folder into `data/skills/`, or install one from GitHub.
 - ⏰ **Scheduled tasks.** Cron jobs that run the agent and post the result.
-- 🌐 **Browser.** Drives a headless Chromium you can watch live and take over.
-- 🎤 **Voice messages.** Transcribed on your machine with whisper.cpp.
-- 🧭 **Model choice.** Picks a model per thread, or pin one. Can use a local llama.cpp server.
+- 🌐 **Browser (optional).** Drives a headless Chromium you can watch live and take over.
+- 🎤 **Voice messages (optional).** Transcribed on your machine with whisper.cpp.
+- 🧭 **Model choice.** One model, one per thread, or automatic. Can use a local llama.cpp server.
 - 📊 **Dashboard.** Sessions, memory, cron, skills and logs in the browser.
 
 ## Quick start
@@ -77,7 +77,9 @@ operator id), and check that Message Content Intent is on.
 - **Personality:** edit `data/SOUL.md`. It reloads on save.
 - **Skills:** add folders to `data/skills/`, or use `/skills add-github`.
 - **More tools:** add MCP servers under `mcpServers` in `data/config.json`.
+- **Browser:** install Chromium and set `BROWSER_ENABLED=1` in `.env`. It is a plain headless browser and does not hide that from websites.
 - **Voice messages:** run `./scripts/setup-whispercpp.sh` once.
+- **Automatic model choice:** `/model name:auto` uses a cheaper model for everyday requests. It looks for English keywords.
 - **Code:** fork the repo and clone your fork instead, so `start.sh` pulls your version.
 
 ## Commands

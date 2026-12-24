@@ -17,7 +17,8 @@
 import { getAppConfig, type AppConfig } from "./config.js";
 
 export const DEFAULT_LOCAL_LLM_BASE_URL = "http://localhost:8080";
-export const DEFAULT_LOCAL_LLM_MODEL = "qwen4-35b-a3b";
+/** llama-server ignores the name; llama-swap needs the real one in config. */
+export const DEFAULT_LOCAL_LLM_MODEL = "local-model";
 export const DEFAULT_LOCAL_LLM_CONTEXT = 32768;
 export const DEFAULT_LOCAL_LLM_MAX_OUTPUT = 8192;
 

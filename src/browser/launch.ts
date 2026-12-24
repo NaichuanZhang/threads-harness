@@ -17,7 +17,6 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { DATA_DIR } from "../shared/paths.js";
 import { CdpClient, findOrCreatePage } from "./cdp.js";
-import { stealthEnabled } from "./stealth.js";
 
 export const VIEWPORT = { width: 1280, height: 800 } as const;
 
@@ -109,9 +108,14 @@ export function resolveBrowserBinary(): string | null {
   return resolvedBinary;
 }
 
-/** BROWSER_ENABLED is not "0" and a binary exists. */
+/** The operator turned the browser on (BROWSER_ENABLED=1). Off by default. */
+export function browserRequested(): boolean {
+  return /^(1|true|yes|on)$/i.test(process.env.BROWSER_ENABLED?.trim() ?? "");
+}
+
+/** Turned on, and there is a Chromium to run. */
 export function browserFeatureEnabled(): boolean {
-  return process.env.BROWSER_ENABLED !== "0" && resolveBrowserBinary() !== null;
+  return browserRequested() && resolveBrowserBinary() !== null;
 }
 
 function chromiumArgs(profileDir: string): string[] {
@@ -129,9 +133,6 @@ function chromiumArgs(profileDir: string): string[] {
     "--disable-dev-shm-usage",
     "--mute-audio",
     "--password-store=basic",
-    // navigator.webdriver stays false, as in a normal Chrome (see stealth.ts).
-    ...(stealthEnabled() ? ["--disable-blink-features=AutomationControlled"] : []),
-    "--lang=en-US",
   ];
   // Chromium's sandbox refuses to run as root; elsewhere keep it on.
   if (process.getuid?.() === 0 || process.env.BROWSER_NO_SANDBOX === "1") args.push("--no-sandbox");

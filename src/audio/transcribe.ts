@@ -31,14 +31,11 @@ export function getLastTranscriptionFailureSummary(): string | null {
  *
  * @param url - URL of the audio file (e.g., Discord attachment URL)
  * @param filename - Original filename (used to determine format)
- * @param _onStatus - progress callback; kept for callers, currently unused
  */
 export async function transcribeAudio(
   url: string,
   filename?: string,
-  _onStatus?: (msg: string) => void,
 ): Promise<string | null> {
-
   let reason: string;
   try {
     const text = await transcribeAudioWhisperCpp(url, filename);

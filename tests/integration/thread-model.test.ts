@@ -26,7 +26,6 @@ describe("thread model prefix", () => {
 
   it("resolves local, auto, families, short and exact ids", () => {
     expect(resolveThreadModelChoice("local", IDS)).toEqual({ kind: "local" });
-    expect(resolveThreadModelChoice("QWEN", IDS)).toEqual({ kind: "local" });
     expect(resolveThreadModelChoice("auto", IDS)).toEqual({ kind: "auto" });
     expect(resolveThreadModelChoice("opus", IDS)).toEqual({ kind: "model", id: "bedrock-claude-opus-5-5" });
     expect(resolveThreadModelChoice("fable", IDS)).toEqual({ kind: "model", id: "anthropic.claude-fable-5-2" });

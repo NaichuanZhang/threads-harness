@@ -113,14 +113,8 @@ function hasAudioAttachments(message: DiscordMessage): boolean {
  * Attempt to transcribe audio attachments from a message.
  * Fully local (whisper.cpp, see ../audio/transcribe.ts).
  * Returns transcribed text or null if transcription isn't possible.
- *
- * @param onStatus - optional callback for surfacing progress (e.g. one-time
- *   local model setup) to the user.
  */
-async function transcribeVoiceMessage(
-  message: DiscordMessage,
-  onStatus?: (msg: string) => void,
-): Promise<string | null> {
+async function transcribeVoiceMessage(message: DiscordMessage): Promise<string | null> {
   // Get audio attachments
   const audioAttachments = message.attachments.filter((att) =>
     AUDIO_EXTENSIONS.test(att.name || ""),
@@ -132,7 +126,7 @@ async function transcribeVoiceMessage(
 
   for (const [, attachment] of audioAttachments) {
     try {
-      const text = await transcribeAudio(attachment.url, attachment.name, onStatus);
+      const text = await transcribeAudio(attachment.url, attachment.name);
       if (text) {
         transcriptions.push(text);
       }
@@ -563,16 +557,7 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
       message.channel.sendTyping().catch(() => {});
     }
 
-    // Surface first-time local model setup progress (one-time, can take a
-    // few minutes) directly in the channel instead of leaving the user
-    // guessing.
-    const onTranscriptionStatus = (msg: string) => {
-      if ("send" in message.channel) {
-        (message.channel as TextChannel | ThreadChannel).send(msg).catch(() => {});
-      }
-    };
-
-    const transcript = await transcribeVoiceMessage(message, onTranscriptionStatus);
+    const transcript = await transcribeVoiceMessage(message);
 
     if (transcript) {
       console.log(
@@ -587,8 +572,7 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
       }
     } else if (!cleanContent && !hasImages && !hasDocuments) {
       // No transcription available and no text content and no images and no documents.
-      // Log full diagnostics (why local + fallback both failed) so this is easy to
-      // debug from server logs, even though the user only sees a friendly message.
+      // The user gets a short message; the reason goes to the log.
       const failureSummary = getLastTranscriptionFailureSummary();
       const voiceChannelName =
         "name" in message.channel && message.channel.name ? message.channel.name : "DM";
@@ -598,7 +582,7 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
       });
 
       await message.reply(
-        "🎤 I couldn't transcribe your voice message — local transcription setup may still be running or failed, and no fallback is configured. Please try again shortly, or type your message instead.",
+        "🎤 I couldn't transcribe that voice message, so please type it instead. If this always happens, voice messages may not be set up on this bot.",
       );
       return;
     }
