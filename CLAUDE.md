@@ -198,7 +198,7 @@ The dashboard's Logs page shows both tables. `pruneLogs()` runs hourly from `src
 
 ### Gateway
 
-Express server + WebSocket at `/ws/logs` for real-time log streaming. REST API at `/api/*` exposes CRUD for sessions, channels, config, soul, memory, skills and cron. Health check at `/api/health` (no auth). Auth: see **Access control**. React SPA dashboard served from `dist/ui/`.
+Express server + WebSocket at `/ws/logs` for real-time log streaming. REST API at `/api/*` exposes CRUD for sessions, channels, soul, memory, skills and cron. A cron job, new or changed, here or on the control socket, is checked by `cron/validate.ts`; an unusable one is a 400. Health check at `/api/health` (no auth). Auth: see **Access control**. React SPA dashboard served from `dist/ui/`.
 
 ### Database Schema
 

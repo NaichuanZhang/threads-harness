@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { apiFetch, relativeTime, C, S } from "../App";
+import { buildCronJob } from "../cron-job";
 
 // ── Types (matching the real API / cron service shapes) ──────────────
 
@@ -105,19 +106,16 @@ function CreateJobForm({ onCreated }: { onCreated: () => void }) {
   const [error, setError] = useState("");
 
   const submit = () => {
-    if (!name.trim() || !schedule.trim()) return;
+    let job;
+    try {
+      job = buildCronJob({ name, scheduleType, schedule, message, channelId });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      return;
+    }
     setSaving(true);
     setError("");
-    apiFetch("/api/cron", {
-      method: "POST",
-      body: JSON.stringify({
-        name: name.trim(),
-        scheduleType,
-        schedule: schedule.trim(),
-        message: message.trim(),
-        channelId: channelId.trim() || undefined,
-      }),
-    })
+    apiFetch("/api/cron", { method: "POST", body: JSON.stringify(job) })
       .then(() => {
         setSaving(false);
         setOpen(false);
@@ -180,7 +178,10 @@ function CreateJobForm({ onCreated }: { onCreated: () => void }) {
           </div>
           <select
             value={scheduleType}
-            onChange={(e) => setScheduleType(e.target.value)}
+            onChange={(e) => {
+              setScheduleType(e.target.value);
+              setSchedule("");
+            }}
             style={{
               ...S.input,
               width: "100%",
@@ -197,26 +198,21 @@ function CreateJobForm({ onCreated }: { onCreated: () => void }) {
             Schedule
           </div>
           <input
+            type={scheduleType === "at" ? "datetime-local" : "text"}
             value={schedule}
             onChange={(e) => setSchedule(e.target.value)}
-            placeholder={
-              scheduleType === "cron"
-                ? "0 9 * * *"
-                : scheduleType === "every"
-                  ? "30m"
-                  : "09:00"
-            }
+            placeholder={scheduleType === "every" ? "30m" : "0 9 * * *"}
             style={{ ...S.input, width: "100%" }}
           />
         </div>
         <div>
           <div style={{ fontSize: 12, color: C.textDim, marginBottom: 3 }}>
-            Channel ID (optional)
+            Channel ID
           </div>
           <input
             value={channelId}
             onChange={(e) => setChannelId(e.target.value)}
-            placeholder="123456789"
+            placeholder="100000000000000001"
             style={{ ...S.input, width: "100%" }}
           />
         </div>
@@ -224,13 +220,13 @@ function CreateJobForm({ onCreated }: { onCreated: () => void }) {
 
       <div style={{ marginBottom: 10 }}>
         <div style={{ fontSize: 12, color: C.textDim, marginBottom: 3 }}>
-          Message / Payload
+          Message for the agent
         </div>
         <textarea
           value={message}
           onChange={(e) => setMessage(e.target.value)}
           rows={3}
-          placeholder="Message content or JSON payload"
+          placeholder="Summarise what happened yesterday"
           style={S.textarea}
         />
       </div>
