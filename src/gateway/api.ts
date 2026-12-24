@@ -238,13 +238,14 @@ export function createApiRouter(opts: {
   router.put("/channels/:id", (req: Request, res: Response) => {
     try {
       const id = param(req, "id");
-      const body = req.body as {
+      // Only these: the parent and the /clear time are not for a client to set.
+      const { enabled, systemPrompt, settings } = req.body as {
         enabled?: boolean;
         systemPrompt?: string;
         settings?: Record<string, unknown>;
       };
 
-      setChannelConfig(id, body);
+      setChannelConfig(id, { enabled, systemPrompt, settings });
       res.json({ ok: true });
     } catch (err) {
       log("Error in PUT /channels/:id:", err);

@@ -1,8 +1,44 @@
 // ---------------------------------------------------------------------------
 // Shared conversation history tools — bridged into every SDK session
+//
+// The log holds every user's messages from every server and DM. A session reads
+// its own server, or its own DM. Searching all of it takes an explicit
+// `scope: "all"`, and works only in the operator's DM with the bot.
 // ---------------------------------------------------------------------------
 
-import { getRecentMessages, getConversationStats } from "../db/index.js";
+import { getRecentMessages, getConversationStats, type ConversationScope } from "../db/index.js";
+import { getAppConfig } from "./config.js";
+
+/** Where a session lives. Comes from the Discord channel, never from the model. */
+export interface ConversationPlace {
+  channelId: string;
+  /** Unset for a DM. */
+  guildId?: string | null;
+  /** The person on the other side of a DM. */
+  dmUserId?: string | null;
+}
+
+/**
+ * What this call may read. The operator is recognised by the DM the session
+ * lives in, not by who spoke last: an answer in a server is read by everyone
+ * there, and a scheduled job runs in the operator's name wherever it posts.
+ */
+function resolveScope(requested: unknown, place: ConversationPlace): ConversationScope {
+  if (requested === "all") {
+    const { operatorUserId } = getAppConfig().discord;
+    const isOperatorDm = !place.guildId && Boolean(operatorUserId) && place.dmUserId === operatorUserId;
+    if (!isOperatorDm) {
+      throw new Error("scope 'all' is only for the operator, in their own direct message with the bot. Leave it out to search here.");
+    }
+    return "all";
+  }
+  return place.guildId ? { guildId: place.guildId } : { channelId: place.channelId };
+}
+
+function describeScope(scope: ConversationScope): string {
+  if (scope === "all") return "all";
+  return "guildId" in scope ? "this server" : "this conversation";
+}
 
 // ---------------------------------------------------------------------------
 // Tool handler
@@ -11,8 +47,10 @@ import { getRecentMessages, getConversationStats } from "../db/index.js";
 export function handleConversationHistoryTool(
   name: string,
   input: Record<string, unknown>,
+  place: ConversationPlace,
 ): string {
   try {
+    const scope = resolveScope(input.scope, place);
     switch (name) {
       case "get_conversation_history": {
         const hours = (input.hours as number) || 24;
@@ -20,6 +58,7 @@ export function handleConversationHistoryTool(
         const role = input.role as string | undefined;
 
         const messages = getRecentMessages({
+          scope,
           sinceMs: hours * 60 * 60 * 1000,
           limit,
           role,
@@ -35,6 +74,7 @@ export function handleConversationHistoryTool(
         }));
 
         return JSON.stringify({
+          scope: describeScope(scope),
           count: formatted.length,
           hours_back: hours,
           messages: formatted,
@@ -43,8 +83,8 @@ export function handleConversationHistoryTool(
 
       case "get_conversation_stats": {
         const hours = (input.hours as number) || 24;
-        const stats = getConversationStats(hours * 60 * 60 * 1000);
-        return JSON.stringify(stats);
+        const stats = getConversationStats(scope, hours * 60 * 60 * 1000);
+        return JSON.stringify({ scope: describeScope(scope), ...stats });
       }
 
       default:

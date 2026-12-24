@@ -120,9 +120,9 @@ describe("scoped session lookups", () => {
 
   it("clears the stored resume id for every channel it stops", () => {
     const fn = fnBody(sessionSrc, "export async function resetSdkSessionScope(", 1400);
-    expect(fn).toContain("clearSdkSessionId(");
+    expect(fn).toContain("resetSdkSession(");
     expect(fn).toContain("stopped");
-    expect(fn).toContain("cleared");
+    expect(fn).toContain("idle");
   });
 
   it("/stop falls back to the scope when no session matches the channel", () => {

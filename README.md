@@ -91,7 +91,7 @@ operator id), and check that Message Content Intent is on.
 | `/local` | Run this thread or channel on your local model |
 | `/interrupt` | Stop the current turn, keep the context |
 | `/stop`, `/stopall` | End the sessions here, or everywhere |
-| `/clear` | Forget this conversation |
+| `/clear` | Forget this conversation; in a channel, its threads too |
 | `/progress` | How much tool activity to show |
 | `/skills`, `/cron` | Manage skills and scheduled tasks |
 | `/config`, `/soul` | Channel settings and personality |
