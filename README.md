@@ -53,6 +53,7 @@ mkdir -p data && cp config.example.json data/config.json
 ```
 
 - In **`.env`**, set `DISCORD_BOT_TOKEN` and `ANTHROPIC_API_KEY`. To use your own Claude subscription instead of a key, see [Signing in to Claude](docs/configuration.md#signing-in-to-claude).
+- **Codex** is optional, on a ChatGPT plan or an OpenAI key: see [Using Codex](docs/configuration.md#using-codex).
 - In **`data/config.json`**, set `discord.operatorUserId` to your own Discord user id, in quotes. To find it, turn on Developer Mode in Discord, right-click your name and choose **Copy User ID**. The bot ignores everyone until you do.
 
 Secrets go in `.env`; who and where go in `data/config.json`. Neither is tracked

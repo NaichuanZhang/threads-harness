@@ -1,0 +1,244 @@
+// One conversation with Codex: one app-server, for as long as the session lasts.
+//
+// A message starts a turn when Codex is idle and joins the running one otherwise.
+
+import { ConversationGoneError, type AgentEvent, type AgentSession, type StartOptions, type ToolServer } from "../types.js";
+import { startAppServer, withAppServer, type AppServer } from "./app-server.js";
+import { codexAuth } from "./auth.js";
+import { CodexEvents, codexPlanUsage } from "./events.js";
+import { CODEX_PREFIX, codexModelId } from "./models.js";
+import { serveTools, type ToolSocket } from "./tool-socket.js";
+
+/** A tool can wait for a person (a question, a browser takeover). */
+const TOOL_TIMEOUT_SEC = 1800;
+/** A shared server's first start may have to download its package. */
+const TOOL_START_SEC = 60;
+/** How long an interrupted turn may take to end. */
+const INTERRUPT_WAIT_MS = 10_000;
+const GONE = /no rollout found|invalid session id/i;
+
+/** Events in the order they came, for one reader. */
+class Outbox {
+  private readonly queue: AgentEvent[] = [];
+  private wake: (() => void) | undefined;
+  private over: { error?: Error } | undefined;
+
+  push(...events: AgentEvent[]): void {
+    this.queue.push(...events);
+    this.wake?.();
+  }
+
+  end(error?: Error): void {
+    this.over ??= { error };
+    this.wake?.();
+  }
+
+  async *read(): AsyncGenerator<AgentEvent> {
+    for (;;) {
+      while (this.queue.length > 0) yield this.queue.shift()!;
+      if (this.over?.error) throw this.over.error;
+      if (this.over) return;
+      await new Promise<void>((resolve) => {
+        this.wake = resolve;
+      });
+    }
+  }
+}
+
+/** An entry of Codex's `mcp_servers`. Undefined when Codex cannot use the server. */
+async function mcpServer(name: string, server: ToolServer, sockets: ToolSocket[]): Promise<Record<string, unknown> | undefined> {
+  if (server.type === "in-process") {
+    const socket = await serveTools(() => server.create().instance);
+    sockets.push(socket);
+    return {
+      command: socket.command,
+      args: socket.args,
+      startup_timeout_sec: TOOL_START_SEC,
+      tool_timeout_sec: TOOL_TIMEOUT_SEC,
+      // Always in view, not behind Codex's tool search.
+      omit_tools_from: ["deferred"],
+    };
+  }
+  if ("command" in server) return { command: server.command, args: server.args, env: server.env };
+  if (server.type === "http") return { url: server.url, http_headers: server.headers };
+  console.warn(`[codex] MCP server "${name}" skipped: Codex does not support the sse type`);
+  return undefined;
+}
+
+async function threadParams(options: StartOptions, sockets: ToolSocket[]): Promise<Record<string, unknown>> {
+  const servers: Record<string, unknown> = {};
+  for (const [name, server] of Object.entries(options.tools)) {
+    const entry = await mcpServer(name, server, sockets);
+    if (entry) servers[name] = { ...entry, default_tools_approval_mode: "approve" };
+  }
+  const model = codexModelId(options.model);
+  return {
+    ...(model ? { model } : {}),
+    cwd: options.cwd,
+    // Unguarded by operator choice, like every session.
+    approvalPolicy: "never",
+    sandbox: "danger-full-access",
+    developerInstructions: options.instructions,
+    config: {
+      mcp_servers: servers,
+      // The session's notes file, and the ones above it up to the workspace root
+      // (the folder that has `sessions` in it), but not the bot's own source docs.
+      project_doc_fallback_filenames: ["CLAUDE.md"],
+      project_root_markers: ["sessions"],
+    },
+  };
+}
+
+interface OpenedThread {
+  thread: { id: string };
+  model?: string;
+}
+
+async function openThread(codex: AppServer, params: object, resume: string | undefined): Promise<OpenedThread> {
+  if (!resume) return codex.request<OpenedThread>("thread/start", params);
+  try {
+    return await codex.request<OpenedThread>("thread/resume", { ...params, threadId: resume, excludeTurns: true });
+  } catch (err) {
+    // Any other failure (signed out, being reinstalled) passes, and the
+    // conversation is still there then.
+    const reason = err instanceof Error ? err.message : String(err);
+    throw GONE.test(reason) ? new ConversationGoneError(reason, { cause: err }) : err;
+  }
+}
+
+const atMost = (ms: number, work: Promise<void>) =>
+  Promise.race([work, new Promise<void>((resolve) => void setTimeout(resolve, ms).unref())]);
+
+export function startCodex(options: StartOptions): AgentSession {
+  const { signal } = options.abort;
+  const outbox = new Outbox();
+  const sockets: ToolSocket[] = [];
+  let server: AppServer | undefined;
+  let events: CodexEvents | undefined;
+  let threadId = "";
+  /** True while a turn of our own, that the channel should not see, is running. */
+  let quiet = false;
+  /** Settles when the message being handed over belongs to a turn. */
+  let handover: Promise<void> = Promise.resolve();
+  let onTurnEnd: (() => void)[] = [];
+  /** Goes up with every interrupt, so a message still waiting for its turn is dropped. */
+  let interrupts = 0;
+
+  const closeAll = () => {
+    server?.close();
+    for (const socket of sockets.splice(0)) socket.close();
+  };
+  const nextTurnEnd = () => new Promise<void>((resolve) => void onTurnEnd.push(resolve));
+  const turnEnded = () => {
+    const waiting = onTurnEnd;
+    onTurnEnd = [];
+    for (const resolve of waiting) resolve();
+  };
+
+  const compactIfFull = async (codex: AppServer, state: CodexEvents) => {
+    const { context } = state;
+    if (!context?.window || (context.used / context.window) * 100 < options.compactAtPercent) return;
+    // Measured again after the next turn.
+    state.context = undefined;
+    quiet = true;
+    try {
+      const done = nextTurnEnd();
+      await codex.request("thread/compact/start", { threadId });
+      await done;
+    } finally {
+      quiet = false;
+    }
+  };
+
+  const deliver = async (codex: AppServer, state: CodexEvents, content: string) => {
+    const input = [{ type: "text", text: content, text_elements: [] }];
+    const before = interrupts;
+    if (state.activeTurn) {
+      const over = nextTurnEnd();
+      try {
+        await codex.request("turn/steer", { threadId, expectedTurnId: state.activeTurn, input });
+        return;
+      } catch {
+        // The turn was just ending, so this message starts the next one.
+        if (state.activeTurn) await over;
+      }
+    }
+    if (interrupts === before) await compactIfFull(codex, state);
+    if (interrupts !== before) return;
+    const { turn } = await codex.request<{ turn: { id: string } }>("turn/start", { threadId, input });
+    // Now rather than at `turn/started`, so a message right behind this one joins the turn.
+    if (state.latestTurn !== turn.id) state.activeTurn = turn.id;
+  };
+
+  const run = async () => {
+    if (codexAuth() === "none") {
+      throw new Error("Codex is not installed or not signed in. Run `npm run codex:setup` on the bot's machine.");
+    }
+    const codex = await startAppServer({ cwd: options.cwd, signal });
+    server = codex;
+    void codex.exited.then((reason) => {
+      outbox.end(signal.aborted ? undefined : new Error(reason));
+      turnEnded();
+      // Nothing else would: the loop below is waiting for the next message.
+      closeAll();
+    });
+    const params = await threadParams(options, sockets);
+    if (signal.aborted) return;
+    const opened = await openThread(codex, params, options.resume);
+    threadId = opened.thread.id;
+    const state = new CodexEvents(threadId);
+    events = state;
+    outbox.push({ type: "ready", sessionId: threadId, model: opened.model ? `${CODEX_PREFIX}${opened.model}` : options.model });
+
+    codex.onNotification((notification) => {
+      const reported = state.translate(notification);
+      // Subagents and plan limits are not part of the hidden turn.
+      outbox.push(...(quiet ? reported.filter(({ type }) => type === "subagent" || type === "plan-usage") : reported));
+      if (notification.method === "turn/completed" && notification.params.threadId === threadId) turnEnded();
+    });
+    if (codexAuth() === "plan") {
+      const show = ({ rateLimits }: { rateLimits?: unknown }) => {
+        const usage = codexPlanUsage(rateLimits);
+        if (usage) outbox.push({ type: "plan-usage", usage });
+      };
+      codex.request<{ rateLimits?: unknown }>("account/rateLimits/read").then(show, () => {});
+    }
+
+    for await (const message of options.messages) {
+      handover = deliver(codex, state, message);
+      await handover;
+    }
+  };
+
+  void run()
+    .then(() => outbox.end(), (err: unknown) => outbox.end(err instanceof Error ? err : new Error(String(err))))
+    .finally(closeAll);
+
+  return {
+    [Symbol.asyncIterator]: () => outbox.read(),
+    async interrupt() {
+      // Between "start a turn" and its answer there is no turn to name yet.
+      if (!events?.activeTurn) await atMost(INTERRUPT_WAIT_MS, handover.catch(() => {}));
+      interrupts += 1;
+      const turnId = events?.activeTurn;
+      if (server && turnId) {
+        const over = nextTurnEnd();
+        await server.request("turn/interrupt", { threadId, turnId });
+        await atMost(INTERRUPT_WAIT_MS, over);
+      }
+      return { stillQueued: [] };
+    },
+    async stopSubagent(id) {
+      const turnId = events?.agentTurn(id);
+      if (!server || !turnId) throw new Error("that subagent is not running");
+      await server.request("turn/interrupt", { threadId: id, turnId });
+    },
+  };
+}
+
+export function forkCodexThread(sessionId: string, cwd: string): Promise<string> {
+  return withAppServer(cwd, async (codex) => {
+    const { thread } = await codex.request<OpenedThread>("thread/fork", { threadId: sessionId, cwd, excludeTurns: true });
+    return thread.id;
+  });
+}

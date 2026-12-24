@@ -1,0 +1,115 @@
+#!/usr/bin/env node
+// Stands in for `codex app-server`: the same messages, scripted by what the user says.
+import { appendFileSync } from "node:fs";
+
+const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
+const note = (method, params) => send({ method, params });
+let threadId = "thread-1";
+let turns = 0;
+let active;
+
+const usage = (total, last) =>
+  note("thread/tokenUsage/updated", {
+    threadId,
+    tokenUsage: {
+      total: { totalTokens: total },
+      last: { totalTokens: last, inputTokens: last - 10, cachedInputTokens: 20, outputTokens: 10 },
+      modelContextWindow: 1000,
+    },
+  });
+
+function begin() {
+  active = `turn-${++turns}`;
+  const id = active;
+  // Codex answers the request first and announces the turn after it.
+  setImmediate(() => note("turn/started", { threadId, turn: { id } }));
+  return id;
+}
+
+function end(status = "completed", error = null) {
+  const id = active;
+  active = undefined;
+  note("turn/completed", { threadId, turn: { id, status, error, durationMs: 5 } });
+}
+
+function runCommand() {
+  const item = { type: "commandExecution", id: "t1", command: "/bin/sh -c 'false'", commandActions: [{ type: "unknown" }] };
+  note("item/started", { threadId, turnId: active, item });
+  note("item/completed", { threadId, turnId: active, item: { ...item, status: "failed", exitCode: 1 } });
+}
+
+function say(text) {
+  note("item/completed", { threadId, turnId: active, item: { type: "agentMessage", id: "m", text } });
+}
+
+const handlers = {
+  initialize: () => ({}),
+  "account/rateLimits/read": () => ({ rateLimits: { primary: { usedPercent: 7, windowDurationMins: 300 }, secondary: null } }),
+  "thread/start": () => ({ thread: { id: threadId }, model: "gpt-test" }),
+  "thread/resume": ({ threadId: id }) => {
+    if (id === "gone") throw new Error("no rollout found");
+    threadId = id;
+    return { thread: { id }, model: "gpt-test" };
+  },
+  "thread/compact/start": () => {
+    begin();
+    setTimeout(() => end(), 20);
+    return {};
+  },
+  "turn/start": ({ input }) => {
+    const [{ text }] = input;
+    const id = begin();
+    if (text.includes("wait")) {
+      setTimeout(() => say("waiting"), 20);
+      return { turn: { id } };
+    }
+    setTimeout(() => {
+      if (text.includes("crash")) process.exit(3);
+      if (text.includes("fail")) return end("failed", { message: "No more plan", codexErrorInfo: "usageLimitExceeded" });
+      if (text === "work") {
+        runCommand();
+        say("done");
+        usage(turns * 1000, 130);
+        return end();
+      }
+      say(text.endsWith("env") ? `token: ${process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "none"}` : `answer to ${text}`);
+      usage(turns * 1000, text.includes("fill") ? 900 : 100);
+      end();
+    }, 20);
+    return { turn: { id } };
+  },
+  "turn/steer": ({ input, expectedTurnId }) => {
+    const [{ text }] = input;
+    if (text.includes("late")) {
+      end();
+      throw new Error("no active turn");
+    }
+    if (expectedTurnId !== active) throw new Error("wrong turn");
+    say(`also ${text}`);
+    usage(turns * 1000, 100);
+    end();
+    return { turnId: active };
+  },
+  "turn/interrupt": () => {
+    setTimeout(() => end("interrupted"), 20);
+    return {};
+  },
+};
+
+function receive(line) {
+  const { id, method, params } = JSON.parse(line);
+  if (process.env.CODEX_LOG) appendFileSync(process.env.CODEX_LOG, `${JSON.stringify({ method, params })}\n`);
+  if (id === undefined) return;
+  try {
+    send({ id, result: handlers[method](params) });
+  } catch (err) {
+    send({ id, error: { code: -32600, message: err.message } });
+  }
+}
+
+let rest = "";
+process.stdin.setEncoding("utf8").on("data", (chunk) => {
+  const lines = (rest + chunk).split("\n");
+  rest = lines.pop();
+  lines.forEach(receive);
+});

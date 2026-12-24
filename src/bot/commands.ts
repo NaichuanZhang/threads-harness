@@ -18,7 +18,7 @@ import {
 import { dispatchToSdkSession, generateThreadName, registerBotThread } from "./messages.js";
 import { markThreadForTitle } from "../shared/thread-title.js";
 import { formatAttachmentBlock, saveSdkAttachments } from "../sdk/attachments.js";
-import { claude } from "../providers/claude/index.js";
+import { PROVIDERS, setUpProviders } from "../providers/registry.js";
 import { sdkSessionDir, sdkSessionInboxDir } from "../sdk/session-dirs.js";
 import type { SdkChannelTarget } from "../sdk/session.js";
 import { LOCAL_MODEL_SETTING, getLocalModelConfig, resolveLocalModelFlag } from "../shared/local-model.js";
@@ -29,7 +29,7 @@ import { getSoul, setSoul } from "../soul/soul.js";
 import { getRecentLogs } from "../logging/queries.js";
 import { formatLogs } from "./logs-list.js";
 import { triggerRestart } from "../restart.js";
-import { isMentionOnlyGuild, isUserAllowed } from "../shared/access.js";
+import { isMentionOnlyGuild, isUserAllowed, mayScheduleJobs } from "../shared/access.js";
 import { guestButtonThread, handleGuestButton } from "../guest/buttons.js";
 import {
   activeSdkChannelIds,
@@ -46,6 +46,7 @@ import {
   stopAllSdkSessions,
   sdkSessionChannelIdsUnder,
   stopSdkSessionsUnder,
+  storedProvider,
 } from "../sdk/index.js";
 import { DEFAULT_PROGRESS_MODE, PROGRESS_MODES, getProgressMode } from "../sdk/activity.js";
 import type { ProgressMode } from "../sdk/activity.js";
@@ -761,7 +762,7 @@ async function respondWithThreadModelChoices(
   query: string,
 ): Promise<void> {
   const cached = getCachedSelectableModelIds();
-  if (!cached) warmModelCache();
+  warmModelCache();
   const q = query.trim().toLowerCase();
   const choices: { name: string; value: string }[] = [];
   const local = getLocalModelConfig();
@@ -792,7 +793,7 @@ async function respondWithModelChoices(
   opts: { offerAuto?: boolean } = {},
 ): Promise<void> {
   const cached = getCachedSelectableModelIds();
-  if (!cached) warmModelCache();
+  warmModelCache();
 
   // The ● marks what is *pinned*, not what resolveModel() falls back to —
   // when nothing is pinned the answer is "auto" (or the env/default chain),
@@ -999,6 +1000,7 @@ async function handleModel(
         (isModelRouterEnabled()
           ? `The model router stands down while a selection is pinned — \`/model name:auto\` hands control back to it. `
           : "") +
+        (setUpProviders().length > 1 ? "A thread that already has a conversation stays with the agent it started with. " : "") +
         pinWarning(),
     });
     return;
@@ -1739,6 +1741,9 @@ function parseScheduleInput(input: string, tz?: string): CronSchedule {
   return { type: "cron", expression: input.trim(), tz };
 }
 
+/** `/cron` subcommands that make a job run, or decide what it runs on. */
+const CRON_STARTS_WORK = new Set(["add", "run", "enable", "set-model"]);
+
 async function handleCron(
   interaction: import("discord.js").ChatInputCommandInteraction,
 ): Promise<void> {
@@ -1751,6 +1756,13 @@ async function handleCron(
   }
 
   const subcommand = interaction.options.getSubcommand();
+  if (CRON_STARTS_WORK.has(subcommand) && !mayScheduleJobs(interaction.user.id)) {
+    await interaction.reply({
+      content: "Jobs run as the operator, on their own subscription here, so only they can add, change or run one.",
+      ephemeral: true,
+    });
+    return;
+  }
 
   switch (subcommand) {
     case "list": {
@@ -2148,7 +2160,7 @@ async function handleThread(
   }
 
   const ids = knownModelIds();
-  if (!getCachedSelectableModelIds()) warmModelCache();
+  warmModelCache();
   const choice = resolveThreadModelChoice(modelToken, ids);
   if (!choice) {
     await interaction.reply({
@@ -2263,7 +2275,8 @@ async function handleFork(
       midTurn: isSdkSessionBusy(source.id),
     };
     // First, so that a conversation that cannot be copied leaves no empty thread.
-    const sdkSessionId = await claude.fork(sourceSessionId, sdkSessionDir(source.id, parent.id));
+    const provider = storedProvider(source.id) ?? PROVIDERS[0];
+    const sdkSessionId = await provider.fork(sourceSessionId, sdkSessionDir(source.id, parent.id));
 
     // No starter message in the parent: a fork of a private thread is private
     // too, and its prompt must not show up in the channel.

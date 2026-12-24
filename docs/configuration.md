@@ -140,8 +140,9 @@ self-hosted bot counts is between you and Anthropic.
 
 On a subscription:
 
-- **Only the operator can use the bot.** Everyone else in `allowedUserIds` is ignored.
-  The same goes when neither a key nor a token is set.
+- **Only the operator can use it.** Everyone else in `allowedUserIds` is ignored, unless
+  Codex runs on an API key: then they can use Codex threads. The same goes when neither
+  a key nor a token is set.
 - **Guest threads do not work.** They need an API key.
 - The usage footer shows how much of your plan is used instead of a price, and
   `SDK_TURN_MAX_COST_USD` has no effect.
@@ -150,6 +151,49 @@ On a subscription:
   too, including ones other people added earlier.
 
 The log says which sign-in is in use when the bot starts (`Claude: …`).
+
+## Using Codex
+
+A thread can run on OpenAI's Codex instead of Claude. On the bot's machine:
+
+```bash
+npm run codex:setup
+```
+
+This installs a fixed Codex version (about 380 MB) under `data/codex` and starts
+OpenAI's own sign-in, which shows a code to enter in a browser on any device. It is
+separate from any Codex you use yourself. Restart the bot afterwards.
+
+- **ChatGPT plan:** the default. Only the operator can then use Codex threads, and add,
+  change or run scheduled jobs. Others on the allowlist can still use Claude threads, if
+  Claude runs on an API key. This keeps honest people out, not a determined one: anyone
+  with a session has a shell on the machine.
+- **API key:** `printenv OPENAI_API_KEY | npm run codex:setup -- --api-key`
+- **Sign in again:** `npm run codex:setup -- --login`
+
+OpenAI does not allow this sign-in for commercial or hosted services, and recommends
+[Sign in with ChatGPT](https://developers.openai.com/siwc) for apps you offer to others.
+
+Then choose it like any other model:
+
+| | |
+|---|---|
+| One thread | Start it with `[codex] …` or `[gpt-6.1-sol] …`, or use `/thread model:` |
+| Every new conversation | `/model name:codex/default`, or a `codex/…` id from the list |
+| A scheduled job | `/cron set-model <id> codex/default` |
+
+`[claude] …` starts a Claude thread when Codex is the default. If neither a key nor a
+token for Claude is in `.env`, Codex is the default.
+
+A Codex thread has the same tools, skills, personality, `/fork`, `/interrupt`, `/stop`,
+subagent board and plan usage in the footer. The differences:
+
+- A conversation stays with the agent it started with. Moving it to the other one starts
+  over.
+- The model router does not pick Codex models.
+- `mcpServers` of type `sse` are left out, because Codex does not support them.
+- With an API key the footer shows tokens but no price, because Codex does not report one.
+- Codex's own settings go in a `config.toml` in `data/codex/home`.
 
 ## Environment variables
 
@@ -160,6 +204,7 @@ The log says which sign-in is in use when the bot starts (`Claude: …`).
 | `CLAUDE_CODE_OAUTH_TOKEN` | Yes* | Token for your own Claude subscription, from `claude setup-token` |
 | `ANTHROPIC_BASE_URL` | No | Proxy URL (overrides default API endpoint) |
 | `ANTHROPIC_AUTH_TOKEN` | No | Auth token for proxy (used instead of API key) |
+| `CODEX_BIN` | No | Your own copy of Codex, instead of the one `npm run codex:setup` installs |
 | `ANTHROPIC_MODEL` | No | Fallback model name (default: `claude-opus-5-5`, or `anthropic.claude-opus-5-5` behind a proxy). A `/model` selection is stored in the DB and takes precedence. |
 | `BROWSER_ENABLED` | No | `1` gives sessions the `browser_*` tools (default: off). Needs Chromium; `BROWSER_BIN` sets its path |
 | `BROWSER_VIEW_HOST` | No | Address the browser's live view listens on (default: `127.0.0.1`, this machine only) |
@@ -180,4 +225,4 @@ The log says which sign-in is in use when the bot starts (`Claude: …`).
 | `SDK_ANTHROPIC_MODEL` | No | Override the model used by sessions |
 | `SDK_ANTHROPIC_BASE_URL` | No | Alternate Anthropic-compatible endpoint for sessions (e.g. a local gateway) |
 
-*One of `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`, or `CLAUDE_CODE_OAUTH_TOKEN` is required.
+*One of `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`, or `CLAUDE_CODE_OAUTH_TOKEN` is required, unless you only use Codex.

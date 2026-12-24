@@ -17,17 +17,28 @@
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import type { TaskEvent } from "../sdk/subagent-board.js";
 
-export type ProviderId = "claude";
+export type ProviderId = "claude" | "codex";
 
 export interface AgentProvider {
   readonly id: ProviderId;
   /** For people: "Claude". */
   readonly label: string;
+  /** Put on messages it answers. Without one, the model's family decides. */
+  readonly mark?: string;
+  /**
+   * What its model ids start with in this bot, which is how a model names its
+   * provider. Claude's have nothing, because people already use them that way.
+   */
+  readonly modelPrefix: string;
+  /** Does `StartOptions.local` work with it? */
+  readonly runsLocalModels: boolean;
 
   /** How it is signed in. Asked for every message, so it must be cheap. */
   auth(): ProviderAuth;
   /** For the boot log. */
   status(): ProviderStatus;
+  /** False when it cannot run at all: not installed, or nobody signed in. */
+  isReady(): boolean;
 
   /** Models that can be named without asking anyone, the default first. */
   builtinModels(): string[];

@@ -16,7 +16,7 @@ How the pieces fit together. `CLAUDE.md` has the implementation-level notes.
 
 **Browser** — Optional headless Chromium that a session can drive. A live view shows it and lets a person take over, through short-lived links on the only network port this bot opens.
 
-**Agent Runtime** — Every message and every scheduled `agentTurn` is handled by a [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk) session (`src/sdk/`) — one child process per Discord thread, DM or channel, keyed by target id. The tool loop, context compaction and duplicate-call handling are the SDK's; what this repo owns is the Discord side of it. See **Agent Sessions** below.
+**Agent Runtime** — Every message and every scheduled `agentTurn` is handled by a [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk) session (`src/sdk/`) — one child process per Discord thread, DM or channel, keyed by target id. The tool loop, context compaction and duplicate-call handling are the SDK's; what this repo owns is the Discord side of it. See **Agent Sessions** below. A thread can use OpenAI's Codex instead: both are behind one interface in `src/providers/`.
 
 **Thread-First Replies** — In guild text channels, every bot response creates a thread on the user's message. Bot-created threads don't require @mentions for follow-up. Monitored channels auto-respond to all messages without @mention. DMs bypass threading entirely.
 
@@ -244,7 +244,8 @@ discord-harness/
 │   ├── providers/             # The agents that can be behind a conversation, all with one interface
 │   │   ├── types.ts           # AgentProvider, AgentSession, AgentEvent: the contract
 │   │   ├── registry.ts        # The providers there are
-│   │   └── claude/            # Claude Agent SDK: session, events, transcripts, models, environment
+│   │   ├── claude/            # Claude Agent SDK: sign-in, models, session, events, transcripts
+│   │   └── codex/             # Codex app-server: sign-in, models, session, events, setup
 │   ├── sdk/                   # The Discord side: one session per thread/DM/channel
 │   │   ├── session.ts         # Message queue, relay, usage footer, resume self-heal, idle reap, orphan sweep
 │   │   ├── session-prompt.ts  # What an agent is told when a session starts

@@ -1,4 +1,4 @@
-import { isDirectMention, isMentionOnlyGuild } from "../shared/access.js";
+import { isDirectMention, isMentionOnlyGuild, personalPlanNote } from "../shared/access.js";
 import {
   type Client,
   type Message as DiscordMessage,
@@ -27,6 +27,8 @@ import {
   stopSdkSession,
   submitToSdkSession,
   type SdkChannelTarget,
+  plannedProvider,
+  refusedProvider,
 } from "../sdk/index.js";
 import { describeDecision, planSessionModel, shortModelName } from "../shared/model-router.js";
 import { resolveLocalModelFlag } from "../shared/local-model.js";
@@ -723,6 +725,18 @@ export interface DispatchInput {
 
 export async function dispatchToSdkSession(input: DispatchInput): Promise<void> {
   const { target, replyTarget, text } = input;
+  const note = (line: string) => {
+    if (replyTarget && typeof replyTarget === "object" && "send" in replyTarget) {
+      (replyTarget as TextChannel | ThreadChannel).send(line).catch(() => {});
+    }
+  };
+  // The session checks this too. Here it comes before anything is saved.
+  const refused = refusedProvider(input.userId, target.id, target.parentId);
+  if (refused) {
+    note(`-# ${personalPlanNote(refused)}`);
+    return;
+  }
+
   // Log the human side into the normal conversation tables so the thread is
   // visible to /history, the archive and get_conversation_history. The assistant
   // side is written by the session itself, once per turn.
@@ -761,17 +775,13 @@ export async function dispatchToSdkSession(input: DispatchInput): Promise<void> 
   const local = resolveLocalModelFlag(ownSettings, parentSettings);
   const pinned = local ? undefined : resolveThreadModel(ownSettings, parentSettings);
   const live = hasLiveSdkSession(target.id);
-  const note = (line: string) => {
-    if (replyTarget && typeof replyTarget === "object" && "send" in replyTarget) {
-      (replyTarget as TextChannel | ThreadChannel).send(line).catch(() => {});
-    }
-  };
   try {
     const plan = await planSessionModel({
       text,
       channelId: target.id,
       hasLiveSession: live,
       local,
+      provider: plannedProvider(target.id, target.parentId).id,
       threadModel: pinned,
       attachmentNames: input.attachmentNames,
     });

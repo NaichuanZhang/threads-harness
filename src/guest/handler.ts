@@ -12,8 +12,9 @@ import { getChannelConfig, setChannelConfig } from "../db/index.js";
 import { createLogger } from "../logging/logger.js";
 import { isRestarting } from "../restart.js";
 import { isDirectMention, isGuestAllowed, isUserAllowed } from "../shared/access.js";
+import { claude } from "../providers/claude/index.js";
 import type { GuestThread } from "../shared/config.js";
-import { resolveModel } from "../shared/models.js";
+import { resolveModelFor } from "../shared/models.js";
 import { DATA_DIR } from "../shared/paths.js";
 import { runGuestTurn, type GuestThreadMessage } from "./turn.js";
 
@@ -95,7 +96,7 @@ async function answer(message: Message, thread: GuestThread, botId: string, turn
     .map((m) => describe(m, thread, botId));
   const result = await turn({
     thread,
-    model: thread.model || resolveModel(),
+    model: thread.model || resolveModelFor(claude),
     operatorPrompt,
     messages,
     context: { threadId: thread.threadId, userId: message.author.id, messageId: message.id },

@@ -1,0 +1,389 @@
+// The real session and dispatch code against tests/fixtures/codex-app-server.mjs,
+// which speaks Codex's protocol without a model.
+
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../../src/shared/paths.js", async (original) => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  return { ...((await original()) as object), DATA_DIR: mkdtempSync(path.join(tmpdir(), "harness-codex-")) };
+});
+// No Claude in this file: a call to it is a bug.
+vi.mock("@anthropic-ai/claude-agent-sdk", async (original) => ({
+  ...((await original()) as object),
+  query: () => {
+    throw new Error("asked Claude");
+  },
+}));
+
+const OPERATOR = "100000000000000001";
+const FRIEND = "100000000000000002";
+vi.stubEnv("OPERATOR_USER_ID", OPERATOR);
+vi.stubEnv("ALLOWED_USER_IDS", FRIEND);
+vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+const FIXTURE = path.resolve("tests/fixtures/codex-app-server.mjs");
+vi.stubEnv("CODEX_BIN", FIXTURE);
+vi.stubEnv("THREAD_AUTO_TITLE", "0");
+
+const { DATA_DIR } = await import("../../src/shared/paths.js");
+const { codexAuth } = await import("../../src/providers/codex/auth.js");
+const { CODEX_HOME } = await import("../../src/providers/codex/install.js");
+const { claude } = await import("../../src/providers/claude/index.js");
+const { codex } = await import("../../src/providers/codex/index.js");
+const { createBridgeMcpServer } = await import("../../src/sdk/bridge.js");
+const { modelFamilyEmoji, planSessionModel, shortModelName } = await import("../../src/shared/model-router.js");
+const { parseModelPrefix, resolveThreadModelChoice } = await import("../../src/shared/thread-model.js");
+const { mayScheduleJobs } = await import("../../src/shared/access.js");
+const { getChannelConfig, initDb, setChannelConfig } = await import("../../src/db/index.js");
+const { dispatchToSdkSession } = await import("../../src/bot/messages.js");
+const session = await import("../../src/sdk/session.js");
+const models = await import("../../src/shared/models.js");
+
+const LOG = path.join(DATA_DIR, "codex.log");
+vi.stubEnv("CODEX_LOG", LOG);
+const login = (contents: object) => writeFileSync(path.join(CODEX_HOME, "auth.json"), JSON.stringify(contents));
+const asked = () => (existsSync(LOG) ? readFileSync(LOG, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []);
+const askedFor = (method: string) => asked().filter((entry) => entry.method === method).map((entry) => entry.params);
+
+let next = 0;
+function thread(settings: Record<string, unknown> = { threadModel: "codex/gpt-test" }) {
+  const id = `1000000000000001${String(next++).padStart(2, "0")}`;
+  setChannelConfig(id, { settings });
+  const sent: string[] = [];
+  const target = {
+    id,
+    parentId: "100000000000000010",
+    guildId: "100000000000000011",
+    send: async (message: unknown) => {
+      sent.push(typeof message === "string" ? message : ((message as { content?: string }).content ?? "[embed]"));
+      return { edit: async () => {} };
+    },
+  };
+  const say = (text: string, userId = OPERATOR) =>
+    dispatchToSdkSession({
+      target, replyTarget: target, text, userId, userName: "op", sessionThreadId: id, channelId: target.parentId,
+      guildId: target.guildId, isDM: false, channelName: "general", attachmentNames: [],
+    });
+  const until = (pattern: RegExp) => vi.waitFor(() => expect(sent.join("\n")).toMatch(pattern), { timeout: 8000, interval: 20 });
+  return { id, sent, say, until, target, settings: () => getChannelConfig(id)?.settings ?? {} };
+}
+
+beforeAll(async () => {
+  await initDb();
+  session.ensureSdkDirs();
+  mkdirSync(CODEX_HOME, { recursive: true });
+});
+beforeEach(() => {
+  vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "");
+  login({ tokens: { access_token: "fake" } });
+  writeFileSync(LOG, "");
+});
+afterAll(async () => {
+  await session.stopAllSdkSessions();
+  vi.unstubAllEnvs();
+});
+
+describe("a Codex thread", () => {
+  it("answers, shows the plan instead of a price, and remembers whose conversation it is", async () => {
+    const t = thread();
+    await t.say("hello");
+    await t.until(/📊/);
+    const seen = t.sent.join("\n");
+    expect(seen).toContain("🟠 running on `gpt-test`");
+    expect(seen).toContain("answer to [op]: hello");
+    expect(seen).toMatch(/📊 gpt-test · .*plan 5h 7%/);
+    expect(seen).not.toContain("$");
+    expect(t.settings()).toMatchObject({ sdkSessionId: "thread-1", provider: "codex" });
+
+    const [start] = askedFor("thread/start");
+    expect(start).toMatchObject({ model: "gpt-test", approvalPolicy: "never" });
+    expect(start.cwd).toContain(t.id);
+    expect(start.developerInstructions).toContain("memory_search");
+    expect(start.config.mcp_servers.discordclaw.omit_tools_from).toEqual(["deferred"]);
+  });
+
+  it("adds a message to the running turn, and starts a new one when that turn is just over", async () => {
+    const t = thread();
+    await t.say("please wait");
+    await t.say("more");
+    await t.until(/also \[op\]: more[\s\S]*📊/);
+    expect(askedFor("turn/start")).toHaveLength(1);
+
+    await t.say("wait again");
+    await t.say("late one");
+    await t.until(/answer to \[op\]: late one/);
+    expect(askedFor("turn/start")).toHaveLength(3);
+  });
+
+  it("interrupts and carries on in the same conversation", async () => {
+    const t = thread();
+    await t.say("wait");
+    await vi.waitFor(() => expect(askedFor("turn/start")).toHaveLength(1), { timeout: 8000 });
+    expect(await session.interruptSdkSession(t.id)).toMatchObject({ ok: true });
+    await t.say("next");
+    await t.until(/answer to \[op\]: next/);
+    expect(askedFor("thread/start")).toHaveLength(1);
+  });
+
+  it("shrinks a full conversation before the next turn, out of sight", async () => {
+    const t = thread();
+    await t.say("fill it");
+    await t.until(/fill it[\s\S]*📊/);
+    expect(askedFor("thread/compact/start")).toHaveLength(0);
+    await t.say("go on");
+    await t.until(/answer to \[op\]: go on[\s\S]*📊/);
+    expect(askedFor("thread/compact/start")).toHaveLength(1);
+    expect(t.sent.filter((line) => line.includes("📊"))).toHaveLength(2);
+  });
+
+  it("keeps text with unusual line separators in one piece", async () => {
+    const t = thread();
+    await t.say("one\u2028two\u2029three");
+    await t.until(/answer to \[op\]: one\u2028two\u2029three[\s\S]*📊/);
+  });
+
+  it("never gives Codex the Claude plan token", async () => {
+    vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "plan-token");
+    const t = thread();
+    await t.say("env");
+    await t.until(/token: none/);
+  });
+
+  it("reports a failed turn and a crash", async () => {
+    const t = thread();
+    await t.say("fail");
+    await t.until(/Turn ended with an error: No more plan/);
+    await t.say("crash");
+    await t.until(/SDK session error: Codex stopped \(code 3\)/);
+  });
+
+  it("resumes, and starts fresh when the conversation is gone", async () => {
+    const t = thread({ threadModel: "codex/gpt-test", sdkSessionId: "old", provider: "codex" });
+    await t.say("hi");
+    await t.until(/📊/);
+    expect(askedFor("thread/resume")[0]).toMatchObject({ threadId: "old", excludeTurns: true });
+
+    const lost = thread({ threadModel: "codex/gpt-test", sdkSessionId: "gone", provider: "codex" });
+    await lost.say("still there?");
+    await lost.until(/couldn't resume[\s\S]*answer to \[op\]: still there\?/);
+  });
+});
+
+describe("when Codex will not start", () => {
+  it.each([
+    ["an ordinary thread", {}],
+    ["a thread set to Codex", { threadModel: "codex/gpt-test" }],
+  ])("keeps the conversation of %s, and does not hand the message to Claude", async (_name, settings) => {
+    const t = thread({ sdkSessionId: "old", provider: "codex", ...settings });
+    vi.stubEnv("CODEX_BIN", "/nonexistent/codex");
+    try {
+      await t.say("hello");
+      await t.until(/SDK session error: Codex is not installed or not signed in/);
+    } finally {
+      vi.stubEnv("CODEX_BIN", FIXTURE);
+    }
+    expect(t.sent.join("\n")).not.toContain("starting a fresh one");
+    expect(t.settings()).toMatchObject({ sdkSessionId: "old", provider: "codex" });
+    await vi.waitFor(() => expect(session.hasLiveSdkSession(t.id)).toBe(false));
+    await t.say("again");
+    await t.until(/answer to \[op\]: again/);
+    expect(askedFor("thread/resume")[0]).toMatchObject({ threadId: "old" });
+  });
+
+  it("stays with Codex when the conversation itself is gone", async () => {
+    const t = thread({ sdkSessionId: "gone", provider: "codex" });
+    await t.say("still there?");
+    await t.until(/couldn't resume[\s\S]*answer to \[op\]: still there\?/);
+  });
+
+  it("cleans up after a crash", async () => {
+    const folders = () => readdirSync(tmpdir()).filter((name) => /^harness-[A-Za-z0-9]{6}$/.test(name));
+    const before = new Set(folders());
+    const t = thread();
+    await t.say("hello");
+    await t.until(/📊/);
+    const [own] = askedFor("thread/start").map((p) => path.basename(path.dirname(p.config.mcp_servers.discordclaw.args.at(-1))));
+    expect(before.has(own)).toBe(false);
+    expect(folders()).toContain(own);
+    await t.say("crash");
+    await t.until(/Codex stopped/);
+    await vi.waitFor(() => expect(folders()).not.toContain(own));
+  });
+});
+
+describe("which agent a thread uses", () => {
+  it("keeps an existing conversation with its agent when the bot-wide model changes", () => {
+    const older = thread({ sdkSessionId: "a" });
+    const newer = thread({ sdkSessionId: "b", provider: "codex" });
+    const fresh = thread({});
+    models.setSelectedModel("codex/gpt-test");
+    try {
+      expect([older, newer, fresh].map((t) => session.plannedProvider(t.id).id)).toEqual(["claude", "codex", "codex"]);
+      expect(models.resolveModelFor(claude)).toMatch(/^claude-/);
+    } finally {
+      models.clearSelectedModel();
+    }
+    expect([newer, fresh].map((t) => session.plannedProvider(t.id).id)).toEqual(["codex", "claude"]);
+  });
+
+  it("does not let one job's model cost a thread its conversation", () => {
+    const existing = thread({ sdkSessionId: "a" });
+    expect(session.plannedProvider(existing.id, null, "codex/gpt-test").id).toBe("claude");
+    expect(session.plannedProvider(thread({}).id, null, "codex/gpt-test").id).toBe("codex");
+    expect(session.plannedProvider(thread({ sdkSessionId: "a", threadModel: "codex/gpt-test" }).id).id).toBe("codex");
+  });
+
+  it("says so when a thread is moved to the other agent, and forgets the old conversation", async () => {
+    const t = thread({ threadModel: "codex/gpt-test", sdkSessionId: "claude-conversation" });
+    await t.say("hello");
+    await t.until(/moved to Codex[\s\S]*answer to/);
+    expect(askedFor("thread/resume")).toHaveLength(0);
+  });
+
+  it("falls back to Claude when Codex is gone, and to Codex when there is no Claude", () => {
+    expect(codexAuth()).toBe("plan");
+    expect(models.knownModelIds()).toContain("codex/default");
+    expect(models.defaultModel()).toMatch(/^claude-/);
+    vi.stubEnv("ANTHROPIC_API_KEY", "");
+    expect(models.defaultModel()).toBe("codex/default");
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+    login({});
+    expect(models.resolveModel("codex/gpt-test")).toMatch(/^claude-/);
+    expect(models.knownModelIds()).not.toContain("codex/default");
+  });
+});
+
+describe("which model a session gets", () => {
+  afterEach(() => models.clearSelectedModel());
+
+  it("is the job's, then the thread's, then the operator's default, then whatever suits the provider", () => {
+    vi.stubEnv("SDK_ANTHROPIC_MODEL", "claude-haiku-5-5");
+    models.setSelectedModel("codex/default");
+    try {
+      expect(models.resolveSessionModelFor(codex, [undefined, "codex/gpt-mini"])).toBe("codex/gpt-mini");
+      expect(models.resolveSessionModelFor(codex, ["codex/gpt-job", "codex/gpt-mini"])).toBe("codex/gpt-job");
+      expect(models.resolveSessionModelFor(codex, ["claude-opus-5-5", undefined])).toBe("codex/default");
+      expect(models.resolveSessionModelFor(claude, [undefined, undefined])).toBe("claude-haiku-5-5");
+    } finally {
+      vi.stubEnv("SDK_ANTHROPIC_MODEL", "");
+    }
+  });
+
+  it("starts a job in a pinned thread on the thread's model", async () => {
+    const t = thread({ threadModel: "codex/gpt-mini" });
+    session.submitToSdkSession(t.target, { text: "job", userId: OPERATOR, userName: "cron" });
+    await t.until(/📊/);
+    expect(askedFor("thread/start")[0]).toMatchObject({ model: "gpt-mini" });
+  });
+});
+
+describe("model lists of several providers", () => {
+  beforeEach(() => models.invalidateModelCache());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    models.invalidateModelCache();
+  });
+
+  it("keeps one's when the other fails, and does not ask that one again at once", async () => {
+    vi.spyOn(claude, "listModels").mockResolvedValue([{ id: "claude-opus-9" }]);
+    const failing = vi.spyOn(codex, "listModels").mockRejectedValue(new Error("down"));
+    expect(await models.listModels()).toMatchObject({ source: "fallback", models: [{ id: "claude-opus-9" }, { id: "codex/default" }] });
+    await models.listModels();
+    expect(failing).toHaveBeenCalledTimes(1);
+    expect(models.listedModelIds(claude)).toEqual(["claude-opus-9"]);
+    expect(models.resolveModel("claude-opus-4-1")).toBe("claude-opus-9");
+    expect(models.resolveModel("codex/gpt-new")).toBe("codex/gpt-new");
+  });
+
+  it("keeps Codex's where Claude has nobody to ask, as at a cloud provider", async () => {
+    vi.spyOn(claude, "listModels").mockResolvedValue(undefined);
+    const listing = vi.spyOn(codex, "listModels").mockResolvedValue([{ id: "codex/default" }, { id: "codex/gpt-6.1-sol" }]);
+    await models.listModels();
+    await models.listModels();
+    expect(listing).toHaveBeenCalledTimes(1);
+    expect(models.knownModelIds()).toContain("codex/gpt-6.1-sol");
+  });
+});
+
+describe("choosing a Codex model", () => {
+  const ids = ["claude-opus-5-5", "codex/default", "codex/gpt-6.1-sol"];
+
+  it("understands an agent's name, a full id and a short one", () => {
+    const pick = (text: string) => resolveThreadModelChoice(parseModelPrefix(text)!.token, ids);
+    expect(pick("[codex] hi")).toEqual({ kind: "model", id: "codex/default" });
+    expect(pick("[claude] hi")).toEqual({ kind: "model", id: models.resolveModelFor(claude) });
+    expect(pick("[codex/gpt-6.1-sol] hi")).toEqual({ kind: "model", id: "codex/gpt-6.1-sol" });
+    expect(pick("[gpt-6.1] hi")).toEqual({ kind: "model", id: "codex/gpt-6.1-sol" });
+    login({});
+    expect(pick("[codex] hi")).toBeUndefined();
+  });
+
+  it("has its own mark and a short name", () => {
+    expect(modelFamilyEmoji("codex/gpt-6.1-sol")).toBe("🟠");
+    expect(shortModelName("codex/gpt-6.1-sol")).toBe("gpt-6.1-sol");
+  });
+
+  it("is left alone by the router", async () => {
+    const plan = await planSessionModel({ text: "use a smarter model", channelId: "1", hasLiveSession: true, provider: "codex" });
+    expect(plan).toEqual({ action: "skip", reason: "other_provider" });
+  });
+});
+
+describe("a personal ChatGPT plan", () => {
+  it("serves only the operator", async () => {
+    const t = thread();
+    await t.say("hi", FRIEND);
+    await t.until(/only they can use it/);
+    expect(asked()).toEqual([]);
+  });
+
+  it("also when a message does not come through the channel", async () => {
+    const t = thread();
+    await t.say("wait");
+    await vi.waitFor(() => expect(askedFor("turn/start")).toHaveLength(1), { timeout: 8000 });
+    // The way a subagent steer or a browser note arrives.
+    session.submitToSdkSession(t.target, { text: "do this", userId: FRIEND, userName: "friend" });
+    await t.until(/only they can use it/);
+    expect(askedFor("turn/steer")).toHaveLength(0);
+
+    const quiet = thread();
+    session.submitToSdkSession(quiet.target, { text: "do this", userId: FRIEND, userName: "friend" });
+    await quiet.until(/only they can use it/);
+    expect(session.hasLiveSdkSession(quiet.id)).toBe(false);
+  });
+
+  it("keeps others from sending a follow-up there from a Claude thread", async () => {
+    const server = (mayRunIn: () => boolean) => createBridgeMcpServer({ channelId: "1", mayRunIn }).instance;
+    const [theirs, ours] = InMemoryTransport.createLinkedPair();
+    await server(() => false).connect(theirs);
+    const client = new Client({ name: "t", version: "1" });
+    await client.connect(ours);
+    const result = await client.callTool({ name: "schedule_followup", arguments: { delay_seconds: 60, instructions: "x", channel_id: "2" } });
+    expect(JSON.stringify(result.content)).toContain("Not scheduled");
+    await client.close();
+  });
+
+  it("keeps others from scheduling jobs, which run as the operator", () => {
+    expect([OPERATOR, FRIEND].map((id) => mayScheduleJobs(id))).toEqual([true, false]);
+    login({ OPENAI_API_KEY: "fake" });
+    expect(mayScheduleJobs(FRIEND)).toBe(true);
+    // Claude not set up at all is not a subscription to protect.
+    vi.stubEnv("ANTHROPIC_API_KEY", "");
+    expect(mayScheduleJobs(FRIEND)).toBe(true);
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+  });
+
+  it("does not apply to an API key", async () => {
+    login({ OPENAI_API_KEY: "fake" });
+    expect(codexAuth()).toBe("api");
+    const t = thread();
+    await t.say("hi", FRIEND);
+    await t.until(/📊/);
+    expect(t.sent.join("\n")).not.toMatch(/plan|\$/);
+  });
+});

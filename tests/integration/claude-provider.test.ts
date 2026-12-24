@@ -88,6 +88,7 @@ describe("Claude failing to start", () => {
 
 describe("a session whose own side breaks", () => {
   it("lets go of the agent", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
     const session = new SdkSession({ id: "100000000000000022", send: async () => {} });
     let signal: AbortSignal | undefined;
     vi.spyOn(claude, "start").mockImplementation((options) => {

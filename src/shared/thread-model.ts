@@ -18,7 +18,8 @@
 // Pure: no db, no network. Catalog ids are passed in.
 // ---------------------------------------------------------------------------
 
-import { pickByFamily } from "./models.js";
+import { plainModelId, PROVIDERS } from "../providers/registry.js";
+import { pickByFamily, resolveModelFor } from "./models.js";
 import { LOCAL_MODEL_SETTING } from "./local-model.js";
 
 export const THREAD_MODEL_SETTING = "threadModel";
@@ -31,11 +32,11 @@ export type ThreadModelChoice =
   | { kind: "model"; id: string };
 
 function short(id: string): string {
-  return id.replace(/^(?:bedrock|anthropic)[-.]claude-/, "").replace(/^claude-/, "").toLowerCase();
+  return plainModelId(id).replace(/^(?:bedrock|anthropic)[-.]claude-/, "").replace(/^claude-/, "").toLowerCase();
 }
 
 /**
- * Turn a user token (`local`, `auto`, `opus`, `opus-5-5`, an exact catalog id)
+ * Turn a user token (`local`, `auto`, `codex`, `opus`, `opus-5-5`, an exact catalog id)
  * into a choice. Undefined when it names nothing we know — callers must then
  * leave the text alone (a `[urgent]` prefix is just text).
  */
@@ -47,6 +48,10 @@ export function resolveThreadModelChoice(
   if (!t) return undefined;
   if (t === "local") return { kind: "local" };
   if (t === "auto" || t === "router") return { kind: "auto" };
+
+  // "claude", "codex": that agent, on the model it would pick itself.
+  const provider = PROVIDERS.find(({ id }) => id === t);
+  if (provider) return provider.isReady() ? { kind: "model", id: resolveModelFor(provider) } : undefined;
 
   const exact = ids.find((id) => id.toLowerCase() === t);
   if (exact) return { kind: "model", id: exact };
@@ -74,7 +79,7 @@ export function resolveThreadModelChoice(
  * or undefined when the message does not start with a bracketed token.
  */
 export function parseModelPrefix(text: string): { token: string; rest: string } | undefined {
-  const m = /^\s*\[([A-Za-z0-9._:-]{2,80})\]\s*/.exec(text);
+  const m = /^\s*\[([A-Za-z0-9._:/-]{2,80})\]\s*/.exec(text);
   if (!m) return undefined;
   return { token: m[1], rest: text.slice(m[0].length) };
 }
