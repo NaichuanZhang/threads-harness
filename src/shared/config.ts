@@ -66,9 +66,12 @@ const guestThread = z.strictObject({
       limit: z.string().min(1).default("I've reached today's message limit here. Please try again tomorrow."),
       error: z.string().min(1).default("Sorry, something went wrong. Please try again later."),
       noAnswer: z.string().min(1).default("Sorry, I can't help with that here."),
+      notYours: z.string().min(1).default("These buttons are for someone else."),
     })
     .prefault({}),
   tools: z.array(guestTool).default([]),
+  /** Program to run when a guest clicks a button with customId `guest:<value>`. */
+  buttonCommand: z.array(z.string().min(1)).min(1).optional(),
 });
 
 export type GuestThread = z.infer<typeof guestThread>;

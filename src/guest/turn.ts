@@ -113,7 +113,7 @@ export async function runGuestTurn(input: GuestTurnInput): Promise<GuestTurnResu
         ? await runTool(tool, call.input, input.context)
         : { ok: false, text: "There is no such tool." };
       if (tool && result.ok) toolsUsed.push(tool.name);
-      results.push({ type: "tool_result", tool_use_id: call.id, content: result.text, is_error: !result.ok });
+      results.push({ type: "tool_result", tool_use_id: call.id, content: result.text || "done", is_error: !result.ok });
     }
     messages.push({ role: "user", content: results });
   }

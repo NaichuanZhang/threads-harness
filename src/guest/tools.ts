@@ -104,7 +104,7 @@ export async function runGuestTool(
           const detail = stderr.trim() || stdout.trim() || "the tool failed";
           resolve({ ok: false, text: detail.slice(0, ERROR_CHARS) });
         } else {
-          resolve({ ok: true, text: stdout.trim().slice(0, OUTPUT_CHARS) || "done" });
+          resolve({ ok: true, text: stdout.trim().slice(0, OUTPUT_CHARS) });
         }
       },
     );

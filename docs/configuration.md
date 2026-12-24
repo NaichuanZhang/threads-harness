@@ -57,7 +57,8 @@ or access to other conversations. Slash commands and other channels stay closed.
 | `promptFile` | Your instructions, a path relative to `data/`. Read for every message; without it the bot does not answer |
 | `model` | Default: the bot's normal model |
 | `dailyLimit` | Messages answered per day in that thread (default: `30`) |
-| `notices` | Fixed replies in your guests' language: `limit`, `error`, `noAnswer` (default: English) |
+| `buttonCommand` | Program to run when a guest clicks a button, see below (default: none) |
+| `notices` | Fixed replies in your guests' language: `limit`, `error`, `noAnswer`, `notYours` (default: English) |
 | `tools` | Programs the assistant may run (default: none) |
 
 - **A tool is a program with fixed arguments.** The model's values are checked
@@ -66,6 +67,12 @@ or access to other conversations. Slash commands and other channels stay closed.
   Stdout goes back to the model; a non-zero exit is reported as an error. It has
   30 seconds, and gets `GUEST_THREAD_ID`, `GUEST_USER_ID` and `GUEST_MESSAGE_ID`
   but none of the bot's other environment variables.
+- **Buttons.** For a question with fixed answers, one of your programs can post a
+  message with the bot's token and buttons whose `custom_id` is `guest:<value>`.
+  When someone in `userIds` clicks one, `buttonCommand` gets `{"value": "..."}` on
+  stdin and the message's id in `GUEST_MESSAGE_ID`. If it succeeds, the buttons
+  are locked and its stdout, if any, is posted. Nobody else's click counts, yours
+  included. Buttons keep working after a restart.
 - **Everyone is a guest in that thread, you included.** Guests can read what is
   said there, so your own @mention gets the limited assistant too.
 - It calls the Anthropic API directly, with `ANTHROPIC_API_KEY` or

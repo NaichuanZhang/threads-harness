@@ -25,6 +25,7 @@ import { getChannelConfig, setChannelConfig, getDb } from "../db/index.js";
 import { getSoul } from "../soul/soul.js";
 import { triggerRestart } from "../restart.js";
 import { isUserAllowed } from "../shared/access.js";
+import { guestButtonThread, handleGuestButton } from "../guest/buttons.js";
 import {
   activeSdkChannelIds,
   interruptSdkSession,
@@ -521,7 +522,15 @@ async function denyInteraction(interaction: Interaction): Promise<void> {
 }
 
 export async function handleInteraction(interaction: Interaction): Promise<void> {
-  // Access control first: every command, button, select, modal and autocomplete.
+  // A guest's button in a guest thread; everything else goes on to the allowlist.
+  // Checked without an await: /clear must take effect before the next message.
+  const guestThread = guestButtonThread(interaction);
+  if (guestThread) {
+    await handleGuestButton(interaction as ButtonInteraction, guestThread);
+    return;
+  }
+
+  // Access control: every command, button, select, modal and autocomplete.
   if (!isUserAllowed(interaction.user?.id)) {
     await denyInteraction(interaction);
     return;
