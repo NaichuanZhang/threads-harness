@@ -73,6 +73,33 @@ describe("guest buttons", () => {
     expect(i.followUp.mock.calls[0]![0].content).not.toContain("/secret");
   });
 
+  it("opens a text box, then passes the text on and keeps the buttons open", async () => {
+    const run = vi.fn().mockResolvedValue({ ok: true, text: "noted" });
+    const open = press(GUEST, "guest-input:note");
+    const showModal = vi.fn().mockResolvedValue(undefined);
+    Object.assign(open, { showModal, component: { label: "Add a comment" } });
+    await handle(open, run);
+    expect(run).not.toHaveBeenCalled();
+    const modal = showModal.mock.calls[0]![0].toJSON();
+    expect(modal).toMatchObject({ custom_id: "guest-input:note", title: "Add a comment" });
+
+    const submit = press(GUEST, "guest-input:note");
+    Object.assign(submit, { isButton: () => false, isModalSubmit: () => true, fields: { getTextInputValue: () => " blue, please " } });
+    await handle(submit, run);
+    expect(run.mock.calls[0]![1]).toEqual({ value: "note", text: "blue, please" });
+    expect(submit.editReply).not.toHaveBeenCalled();
+    expect(submit.followUp).toHaveBeenCalledWith({ content: "noted", allowedMentions: { parse: [] } });
+  });
+
+  it("does not open the text box for anyone else", async () => {
+    const i = press(OPERATOR, "guest-input:note");
+    const showModal = vi.fn();
+    Object.assign(i, { showModal });
+    await handle(i, vi.fn());
+    expect(showModal).not.toHaveBeenCalled();
+    expect(i.reply).toHaveBeenCalled();
+  });
+
   it("runs a double click once", async () => {
     let finish = () => {};
     const run = vi.fn().mockImplementation(() => new Promise((r) => { finish = () => r({ ok: true, text: "" }); }));

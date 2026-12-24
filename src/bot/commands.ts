@@ -1,6 +1,7 @@
 import {
   type Interaction,
   type ButtonInteraction,
+  type ModalSubmitInteraction,
   type StringSelectMenuInteraction,
   type ApplicationCommandData,
   type AutocompleteInteraction,
@@ -526,7 +527,7 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
   // Checked without an await: /clear must take effect before the next message.
   const guestThread = guestButtonThread(interaction);
   if (guestThread) {
-    await handleGuestButton(interaction as ButtonInteraction, guestThread);
+    await handleGuestButton(interaction as ButtonInteraction | ModalSubmitInteraction, guestThread);
     return;
   }
 
