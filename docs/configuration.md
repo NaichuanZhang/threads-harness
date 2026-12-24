@@ -91,7 +91,8 @@ can use: a command to run, or a URL. Keep keys in `.env` and refer to them as
   "notion": {
     "command": "npx",
     "args": ["-y", "@notionhq/notion-mcp-server"],
-    "env": { "NOTION_TOKEN": "${NOTION_API_KEY}" }
+    "env": { "NOTION_TOKEN": "${NOTION_API_KEY}" },
+    "shared": true
   },
   "docs": {
     "type": "http",
@@ -100,6 +101,14 @@ can use: a command to run, or a URL. Keep keys in `.env` and refer to them as
   }
 }
 ```
+
+By default every session starts its own copy of a command. `"shared": true` runs
+one copy for all of them, which starts when it is first needed and stops after
+5 minutes without a call. Use it for servers that only pass requests on to an
+API. Leave it off for a server that remembers something between calls (a browser,
+a current folder), or conversations will get in each other's way. A shared server
+offers its tools only, not prompts or resources, and gets just the basic
+environment (`PATH`, `HOME` and the like) plus its own `env`.
 
 A change applies to sessions started after it. Lean local-model sessions do not
 get these servers.

@@ -19,6 +19,7 @@ import { setCommandsSkillService, setCommandsCronService } from "./bot/commands.
 import { startControlServer } from "./control/server.js";
 import { startGateway } from "./gateway/server.js";
 import { browserFeatureEnabled, browserRequested } from "./browser/launch.js";
+import { stopSharedMcpServers } from "./sdk/shared-mcp.js";
 import { stopAllBrowsers, sweepOrphanBrowserProcesses } from "./browser/manager.js";
 import { cleanExpiredSessions } from "./agent/sessions.js";
 import { setRestartHandler } from "./restart.js";
@@ -285,6 +286,7 @@ async function main(): Promise<void> {
 
     // Kill headless browsers (and their profiles) before the gateway goes
     await stopAllBrowsers().catch(() => 0);
+    await stopSharedMcpServers();
 
     // Close gateway and control socket
     gateway.close();
@@ -310,6 +312,7 @@ async function main(): Promise<void> {
       stopMemoryWatcher();
       skillService.stop();
       await stopAllBrowsers().catch(() => 0);
+      await stopSharedMcpServers();
       gateway.close();
       control.close();
       // process.exit() runs neither SIGTERM nor beforeExit, so the session

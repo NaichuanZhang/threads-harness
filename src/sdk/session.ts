@@ -31,7 +31,8 @@ import type {
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { getAppConfig } from "../shared/config.js";
-import { resolveMcpServers, type McpServers } from "../shared/mcp-servers.js";
+import { resolveMcpServers } from "../shared/mcp-servers.js";
+import { connectMcpServers } from "./shared-mcp.js";
 import { DATA_DIR, PROJECT_ROOT } from "../shared/paths.js";
 import { getChannelConfig, getThreadIds, setChannelConfig, addMessage } from "../db/index.js";
 import type { ChannelConfig } from "../db/index.js";
@@ -918,12 +919,12 @@ export class SdkSession {
   }
 
   /** The operator's own MCP servers, from `mcpServers` in data/config.json. */
-  private configuredMcpServers(): McpServers {
+  private configuredMcpServers(): NonNullable<Options["mcpServers"]> {
     const { servers, skipped } = resolveMcpServers(getAppConfig().mcpServers, process.env);
     for (const { server, variable } of skipped) {
       log.warn(`MCP server "${server}" skipped: ${variable} is not set`);
     }
-    return servers;
+    return connectMcpServers(servers);
   }
 
   private buildOptions(): Options {
