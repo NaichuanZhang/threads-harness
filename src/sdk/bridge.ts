@@ -16,7 +16,7 @@ import { handleDiscordTool } from "../agent/tools.js";
 import { isMem9Enabled } from "../memory/mem9.js";
 import { handleMemoryTool } from "../memory/tools.js";
 import { handleSkillTool } from "../skills/tools.js";
-import { handleConversationHistoryTool } from "../shared/conversation-history.js";
+import { handleConversationHistoryTool, type ConversationPlace } from "../shared/conversation-history.js";
 import { handleBrowserTool } from "../browser/tools.js";
 import { browserFeatureEnabled } from "../browser/launch.js";
 import type { EditableHandle } from "./relay-queue.js";
@@ -24,6 +24,10 @@ import type { EditableHandle } from "./relay-queue.js";
 export interface SdkBridgeOptions {
   /** Channel the session lives in — used as the default target. */
   channelId: string;
+  /** The server that channel is in. Unset for a DM. */
+  guildId?: string | null;
+  /** The person on the other side, when the channel is a DM. */
+  dmUserId?: string | null;
   /**
    * Who the session is talking to *right now*, as a getter rather than a value.
    * The MCP server is built once per session, so a captured string would freeze
@@ -101,9 +105,17 @@ function runSkillTool(
 function runHistoryTool(
   name: string,
   input: Record<string, unknown>,
+  place: ConversationPlace,
 ): { content: Array<{ type: "text"; text: string }> } {
-  return textResult(handleConversationHistoryTool(name, input));
+  return textResult(handleConversationHistoryTool(name, input, place));
 }
+
+const historyScope = z
+  .enum(["current", "all"])
+  .optional()
+  .describe(
+    "'current' (default): this server, or this DM. 'all': every server and DM. 'all' works only in the operator's own DM with the bot; use it only when they ask to search everything.",
+  );
 
 /** mem9 cloud memory, only when data/skills/mem9/auth.json configures it. */
 function mem9BridgeTools() {
@@ -289,7 +301,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
       "to recall or store durable facts. read_skill/list_skill_files load the " +
       "host bot's skill library on demand. get_channel_history / " +
       "get_conversation_history / get_conversation_stats read Discord scrollback and " +
-      "cross-session history. schedule_followup schedules a real future agent turn — " +
+      "past sessions of this server or DM. schedule_followup schedules a real future agent turn — " +
       "use it instead of telling the user 'I'll let you know when it's done', since a " +
       "background job cannot post to Discord once your turn ends. " +
       "The browser_* tools (when present) drive a headless Chromium: browser_snapshot " +
@@ -538,7 +550,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
 
       tool(
         "get_conversation_history",
-        "Get recent conversation messages from the bot's database, spanning all sessions and channels (including archived ones). Returns messages newest-first.",
+        "Get recent conversation messages from the bot's database, across the sessions of this server or this DM (including archived ones). Leaves out what was cleared with /clear. Returns messages newest-first.",
         {
           hours: z
             .number()
@@ -552,25 +564,29 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             .string()
             .optional()
             .describe("Filter by role: 'user' or 'assistant' (default both)"),
+          scope: historyScope,
         },
         async (args) =>
           runHistoryTool("get_conversation_history", {
             hours: args.hours,
             limit: args.limit,
             role: args.role,
-          }),
+            scope: args.scope,
+          }, options),
       ),
 
       tool(
         "get_conversation_stats",
-        "Get statistics about recent conversations: total sessions, messages, unique users.",
+        "Get statistics about recent conversations in this server or this DM: total sessions, messages, unique users.",
         {
           hours: z
             .number()
             .optional()
             .describe("How many hours back to look (default 24)"),
+          scope: historyScope,
         },
-        async (args) => runHistoryTool("get_conversation_stats", { hours: args.hours }),
+        async (args) =>
+          runHistoryTool("get_conversation_stats", { hours: args.hours, scope: args.scope }, options),
       ),
 
       ...browserBridgeTools(options),

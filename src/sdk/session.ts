@@ -33,7 +33,7 @@ import type {
 import { getAppConfig } from "../shared/config.js";
 import { resolveMcpServers, type McpServers } from "../shared/mcp-servers.js";
 import { DATA_DIR, PROJECT_ROOT } from "../shared/paths.js";
-import { getChannelConfig, setChannelConfig, addMessage } from "../db/index.js";
+import { getChannelConfig, getThreadIds, setChannelConfig, addMessage } from "../db/index.js";
 import type { ChannelConfig } from "../db/index.js";
 import { getSelectedModel, resolveFallbackModel, resolveModel } from "../shared/models.js";
 import { modelFamilyEmoji, shortModelName } from "../shared/model-router.js";
@@ -156,14 +156,18 @@ const MAX_LIVE_BOARDS = 4;
 // Channel config helpers
 // ---------------------------------------------------------------------------
 
-/** Persist the SDK session id so we can `resume` after a restart. */
-function saveSdkSessionId(channelId: string, sdkSessionId: string): void {
+/**
+ * Persist the SDK session id so we can `resume` after a restart. The parent goes
+ * with it: that is how a reset in the channel finds this thread once its session
+ * is no longer running.
+ */
+function saveSdkSessionId(channelId: string, parentId: string | null, sdkSessionId: string): void {
   const config = getChannelConfig(channelId);
   const settings: Record<string, unknown> = {
     ...(config?.settings ?? {}),
     sdkSessionId,
   };
-  setChannelConfig(channelId, { settings });
+  setChannelConfig(channelId, { settings, ...(parentId ? { parentId } : {}) });
 }
 
 /**
@@ -220,6 +224,8 @@ export interface SdkChannelTarget {
   parentId?: string | null;
   /** Server the channel is in. Discord channel objects already carry it. */
   guildId?: string | null;
+  /** The person on the other side of a DM. Discord DM channels already carry it. */
+  recipientId?: string | null;
 }
 
 export interface SdkIncomingMessage {
@@ -938,6 +944,8 @@ export class SdkSession {
       mcpServers: {
         discordclaw: createBridgeMcpServer({
           channelId: this.channelId,
+          guildId: this.target.guildId,
+          dmUserId: this.target.recipientId,
           // A getter, not a value: the server is built once but the person
           // talking changes, and ask_user must follow them.
           getUserId: this.currentUserId,
@@ -1138,9 +1146,10 @@ export class SdkSession {
         this.capabilities = Array.isArray(caps)
           ? caps.filter((c): c is string => typeof c === "string")
           : [];
-        if (sessionId) {
+        // Once stopped, never: /clear has just dropped the id.
+        if (sessionId && !this.closed) {
           this.sdkSessionId = sessionId;
-          saveSdkSessionId(this.channelId, sessionId);
+          saveSdkSessionId(this.channelId, this.parentId, sessionId);
           console.log(`[sdk] session id ${sessionId} for ${this.channelId}`);
         }
         this.checkTranscriptLocation(message as { transcript_path?: unknown });
@@ -1730,28 +1739,33 @@ export async function stopSdkSession(channelId: string): Promise<boolean> {
  * Returns whether a live session was stopped.
  */
 export async function resetSdkSession(channelId: string): Promise<boolean> {
-  const stopped = await stopSdkSession(channelId);
-  clearSdkSessionId(channelId);
-  return stopped;
+  const stopping = stopSdkSession(channelId);
+  // Before the wait: a message that arrives meanwhile starts a new session, and
+  // must not find the old id.
+  if (loadSdkSessionId(channelId)) clearSdkSessionId(channelId);
+  return stopping;
 }
 
 /**
- * `/clear` semantics for a whole channel: reset the sessions it owns (itself and
- * its threads) and drop their stored resume ids, plus the channel's own stored
- * id even when nothing is running there. Returns how many live sessions were
- * stopped and how many stored ids were dropped.
+ * `/clear` semantics for a whole channel: reset the channel and its threads,
+ * running or not. A thread whose session was reaped still has a stored resume
+ * id, and its next message would bring the old conversation back. Returns how
+ * many running sessions were stopped and how many idle ones were forgotten.
  */
 export async function resetSdkSessionScope(
   channelId: string,
-): Promise<{ stopped: number; cleared: number }> {
-  const ids = sdkSessionChannelIdsUnder(channelId);
-  let stopped = 0;
-  for (const id of ids) {
-    if (await stopSdkSession(id)) stopped += 1;
-    clearSdkSessionId(id);
-  }
-  if (!ids.includes(channelId)) clearSdkSessionId(channelId);
-  return { stopped, cleared: ids.includes(channelId) ? ids.length : ids.length + 1 };
+): Promise<{ stopped: number; idle: number }> {
+  const ids = new Set([channelId, ...sdkSessionChannelIdsUnder(channelId), ...getThreadIds(channelId)]);
+  const reset = await Promise.all(
+    [...ids].map(async (id) => {
+      const wasStored = loadSdkSessionId(id) !== undefined;
+      return { wasStored, wasRunning: await resetSdkSession(id) };
+    }),
+  );
+  return {
+    stopped: reset.filter((r) => r.wasRunning).length,
+    idle: reset.filter((r) => r.wasStored && !r.wasRunning).length,
+  };
 }
 
 /** Stop every SDK session. Returns how many were stopped. */

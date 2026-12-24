@@ -20,7 +20,6 @@ import { sdkSessionInboxDir } from "../sdk/session-dirs.js";
 import type { SdkChannelTarget } from "../sdk/session.js";
 import { LOCAL_MODEL_SETTING, getLocalModelConfig, resolveLocalModelFlag } from "../shared/local-model.js";
 import { clearSession, resolveSession } from "../agent/sessions.js";
-import { markThreadCleared } from "./thread-history.js";
 import { buildSkillListEmbedDescriptions } from "./skills-list.js";
 import { getChannelConfig, setChannelConfig, getDb } from "../db/index.js";
 import { getSoul } from "../soul/soul.js";
@@ -1179,9 +1178,9 @@ async function handleClear(
   // conversation rows — so the reset that matters is stopping the session and
   // forgetting its resume id. Scope, not one channel: sessions are keyed to
   // threads, so /clear in the parent channel resets the channel *and* the
-  // threads under it, which otherwise kept their context while this reported
-  // success.
-  const { stopped } = await resetSdkSessionScope(interaction.channelId);
+  // threads under it, running or idle, which otherwise kept their context while
+  // this reported success.
+  const { stopped, idle } = await resetSdkSessionScope(interaction.channelId);
 
   // Our own rows are still what /history and the archive read, so clear them
   // too — otherwise a cleared channel keeps replaying in the transcript.
@@ -1193,15 +1192,18 @@ async function handleClear(
     isDM,
   });
   clearSession(session.id);
-  if (isThread && interaction.channel) {
-    markThreadCleared(interaction.channel.id);
-  }
+  // From here on the history tools leave out everything said before now, here
+  // and in the threads below.
+  setChannelConfig(interaction.channelId, {
+    guildId: interaction.guildId ?? undefined,
+    clearedAt: Date.now(),
+  });
 
   await interaction.reply({
     content:
-      stopped > 0
-        ? `Stopped ${stopped} session(s) and dropped their context. The next message starts fresh.`
-        : "No live session here — cleared the stored session id and conversation rows, so the next message starts fresh.",
+      stopped > 0 || idle > 0
+        ? `Dropped the context of ${stopped} running and ${idle} idle session(s). The next message starts fresh.`
+        : "No session here — cleared the conversation rows, so the next message starts fresh.",
     ephemeral: true,
   });
   console.log(
@@ -2103,13 +2105,13 @@ async function handleLocal(
   setChannelConfig(channelId, { guildId: interaction.guildId ?? undefined, settings });
 
   // A transcript cannot safely move between providers, so start fresh.
-  const { stopped } = await resetSdkSessionScope(channelId);
+  const { stopped, idle } = await resetSdkSessionScope(channelId);
   await interaction.reply({
     content:
       (mode === "on"
         ? `🏠 Local model **on** for this ${parentId ? "thread" : "channel and its threads"} — ${where}. Lean mode: shell/file tools + send_message/send_file/memory_search, no skills. First reply after a cold load can take a few minutes.`
         : `☁️ Local model **off** for this ${parentId ? "thread" : "channel"} — back to cloud models.`) +
-      (stopped > 0 ? `\n-# Session reset (${stopped} stopped) — context starts fresh.` : ""),
+      (stopped > 0 || idle > 0 ? `\n-# Reset ${stopped} running and ${idle} idle session(s) — context starts fresh.` : ""),
     ephemeral: false,
   });
   console.log(`[bot] Local model ${mode} for channel ${channelId} by ${interaction.user.tag}`);

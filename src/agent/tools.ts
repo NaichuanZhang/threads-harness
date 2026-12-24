@@ -13,7 +13,7 @@ import {
   StringSelectMenuBuilder,
 } from "discord.js";
 import { registerBotThread } from "../bot/messages.js";
-import { getThreadClearCutoff } from "../bot/thread-history.js";
+import { getClearCutoff } from "../db/index.js";
 import {
   isGuildTextChannel,
   ensureThread,
@@ -234,8 +234,9 @@ export async function handleDiscordTool(
         const messages = await channel.messages.fetch({ limit });
 
         // Honour /clear: messages at or before the cutoff were explicitly
-        // forgotten for this thread and must not be resurrected here.
-        const cutoff = getThreadClearCutoff(channelId);
+        // forgotten, here or in the channel above, and must not come back.
+        // (`parentId` of anything but a thread is its category.)
+        const cutoff = getClearCutoff(channelId, channel.isThread?.() ? channel.parentId : null);
         const all = Array.from(messages.values()) as any[];
         const visible = cutoff
           ? all.filter((msg: any) => msg.createdTimestamp > cutoff)

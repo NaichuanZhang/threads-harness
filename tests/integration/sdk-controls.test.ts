@@ -67,7 +67,7 @@ describe("resetSdkSession", () => {
   it("stops the session and drops the stored resume id", () => {
     const fn = sessionSrc.slice(sessionSrc.indexOf("export async function resetSdkSession("));
     expect(fn.slice(0, 400)).toContain("stopSdkSession(channelId)");
-    expect(fn.slice(0, 400)).toContain("clearSdkSessionId(channelId)");
+    expect(fn.slice(0, 500)).toContain("clearSdkSessionId(channelId)");
   });
 
   it("is exported from the sdk barrel", () => {
@@ -87,7 +87,7 @@ describe("/clear", () => {
     const handler = commandsSrc.slice(commandsSrc.indexOf("async function handleClear"));
     const body = handler.slice(0, 3000);
     expect(body).toContain("clearSession(session.id)");
-    expect(body).toContain("markThreadCleared(");
+    expect(body).toContain("clearedAt: Date.now()");
     // Both halves run on every /clear — there is no branch that skips one.
     expect(body.indexOf("resetSdkSessionScope")).toBeLessThan(
       body.indexOf("clearSession(session.id)"),
