@@ -149,7 +149,8 @@ describe("what /clear hides from the history tools", () => {
     ];
     setDiscordClient({
       channels: {
-        fetch: async (id: string) => ({
+        // discord.js puts the id in a URL and leaves %xx as it is, so the answer carries the decoded id.
+        fetch: async (asked: string, id = decodeURIComponent(asked)) => ({
           id, guildId, isThread: () => id === threadId, parentId: id === threadId ? channelId : "a-category",
           messages: { fetch: async () => new Map(scrollback.map((m) => [m.id, m])) },
         }),
@@ -183,6 +184,14 @@ describe("what /clear hides from the history tools", () => {
       expect(text, id).toContain(after);
       expect(text, id).not.toContain(cleared);
     }
+  });
+
+  it("stays hidden when the channel id is percent-encoded", async () => {
+    await command("clear", { id: threadId, parentId: channelId });
+    const encoded = `%${threadId.charCodeAt(0).toString(16)}${threadId.slice(1)}`;
+    const text = await afterRestart("get_channel_history", { channel_id: encoded }, {});
+    expect(text).toContain(after);
+    expect(text).not.toContain(cleared);
   });
 
   it("stays hidden in the bot's own copy of the conversation", async () => {

@@ -245,7 +245,7 @@ export async function handleDiscordTool(
         // Honour /clear: messages at or before the cutoff were explicitly
         // forgotten, here or in the channel above, and must not come back.
         // (`parentId` of anything but a thread is its category.)
-        const cutoff = getClearCutoff(channelId, channel.isThread?.() ? channel.parentId : null);
+        const cutoff = getClearCutoff(channel.id, channel.isThread?.() ? channel.parentId : null);
         const all = Array.from(messages.values()) as any[];
         const visible = cutoff
           ? all.filter((msg: any) => msg.createdTimestamp > cutoff)
