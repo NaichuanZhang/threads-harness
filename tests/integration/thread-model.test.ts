@@ -23,6 +23,8 @@ describe("thread model prefix", () => {
     expect(parseModelPrefix("  [opus-5-5]hi")).toEqual({ token: "opus-5-5", rest: "hi" });
     expect(parseModelPrefix("no prefix [local]")).toBeUndefined();
     expect(parseModelPrefix("[a] too short")).toBeUndefined();
+    expect(parseModelPrefix("<@&42> @here [local] hi")).toEqual({ token: "local", rest: "hi" });
+    expect(parseModelPrefix("<@&42> hi [local]")).toBeUndefined();
   });
 
   it("resolves local, auto, families, short and exact ids", () => {

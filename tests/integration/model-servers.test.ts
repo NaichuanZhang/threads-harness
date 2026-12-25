@@ -17,13 +17,16 @@ for (const name of ["BASE_URL", "MODEL", "CONTEXT", "MAX_OUTPUT", "LEAN"]) vi.st
 
 /** Options of every child that was started. */
 const started: Array<{ env: Record<string, string>; tools?: unknown; systemPrompt?: unknown }> = [];
+/** What they were told. */
+const prompts: string[] = [];
 vi.mock("@anthropic-ai/claude-agent-sdk", async (orig) => ({
   ...((await orig()) as object),
-  query: ({ prompt, options }: { prompt: AsyncIterable<unknown>; options: (typeof started)[number] }) => {
+  query: ({ prompt, options }: { prompt: AsyncIterable<{ message: { content: string } }>; options: (typeof started)[number] }) => {
     started.push(options);
     const base = { session_id: "transcript", parent_tool_use_id: null };
     const gen = (async function* () {
-      for await (const _ of prompt) {
+      for await (const { message } of prompt) {
+        prompts.push(message.content);
         yield { type: "system", subtype: "init", ...base, model: options.env.ANTHROPIC_MODEL, tools: [], capabilities: [] };
         yield {
           type: "result", subtype: "success", is_error: false, ...base, result: "ok",
@@ -65,6 +68,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
   started.length = 0;
+  prompts.length = 0;
   vi.stubEnv("MY_KEY", "gateway-key");
   useServers({ gateway, "big-box": bigBox });
 });
@@ -260,6 +264,24 @@ describe("a [server] prefix", () => {
     expect(thread.setting()).toBe("gateway");
     await thread.quiet();
     expect(started.map(({ env }) => env.ANTHROPIC_BASE_URL)).toEqual(["http://gateway:3001"]);
+  });
+
+  // A message can address the bot through its role, or everyone in the channel.
+  it.each([
+    ["<@&42> [gateway] hello", "http://gateway:3001"],
+    ["<@7> <@&42>[local] hello", "http://localhost:8080"],
+    ["<@&42> <@7> [gateway] hello", "http://gateway:3001"],
+    ["@everyone [gateway] hello", "http://gateway:3001"],
+  ])("counts after a mention: %s", async (content, address) => {
+    const thread = await post(content);
+    await thread.quiet();
+    expect(started.map(({ env }) => env.ANTHROPIC_BASE_URL)).toEqual([address]);
+    expect(prompts).toEqual(["[op]: hello"]);
+  });
+
+  it("leaves a role in the text alone when no name follows it", async () => {
+    await (await post("<@&42> meets at noon, tell <@&43>")).quiet();
+    expect(prompts).toEqual(["[op]: <@&42> meets at noon, tell <@&43>"]);
   });
 
   it("never sends the text to the cloud because the key is missing", async () => {

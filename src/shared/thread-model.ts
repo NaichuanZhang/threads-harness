@@ -104,10 +104,11 @@ export function notSetUpNote(token: string): string | undefined {
 
 /**
  * A leading `[token]` on a message. Returns the token and the remaining text,
- * or undefined when the message does not start with a bracketed token.
+ * or undefined when the message does not start with a bracketed token. A mention
+ * may come first, because a role or @everyone can call the bot too.
  */
 export function parseModelPrefix(text: string): { token: string; rest: string } | undefined {
-  const m = /^\s*\[([A-Za-z0-9._:/-]{2,80})\]\s*/.exec(text);
+  const m = /^(?:\s|<@&\d+>|@everyone|@here)*\[([A-Za-z0-9._:/-]{2,80})\]\s*/.exec(text);
   if (!m) return undefined;
   return { token: m[1], rest: text.slice(m[0].length) };
 }
