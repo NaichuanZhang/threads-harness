@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { ChannelType, Collection, MessageType } from "discord.js";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../src/shared/paths.js", async (original) => {
@@ -40,7 +41,7 @@ const { enableAutoMode, modelFamilyEmoji, planSessionModel, setModelRouterEnable
 const { parseModelPrefix, resolveThreadModelChoice } = await import("../../src/shared/thread-model.js");
 const { mayScheduleJobs } = await import("../../src/shared/access.js");
 const { getChannelConfig, initDb, setChannelConfig } = await import("../../src/db/index.js");
-const { dispatchToSdkSession } = await import("../../src/bot/messages.js");
+const { dispatchToSdkSession, handleMessage, setMessageClient } = await import("../../src/bot/messages.js");
 const { setTuning } = await import("../../src/sdk/tuning.js");
 const { buildConversationView, buildDefaultsView } = await import("../../src/bot/model-show.js");
 const session = await import("../../src/sdk/session.js");
@@ -461,6 +462,25 @@ describe("choosing a Codex model", () => {
     expect(pick("[gpt-6.1] hi")).toEqual({ kind: "model", id: "codex/gpt-6.1-sol" });
     login({});
     expect(pick("[codex] hi")).toBeUndefined();
+  });
+
+  it.each(["[codex] hi", "[Codex/gpt-6.1-sol] hi", "[codex]"])("says so when Codex is not set up, and sends %s to nobody", async (content) => {
+    login({});
+    setMessageClient({ user: { id: "bot1" } } as never);
+    const claudeStart = vi.spyOn(claude, "start");
+    const startThread = vi.fn();
+    const replies: string[] = [];
+    await handleMessage({
+      id: "m1", type: MessageType.Default, system: false, content, embeds: [], guildId: "g1", channelId: "chan1",
+      channel: { id: "chan1", name: "general", type: ChannelType.GuildText, isDMBased: () => false, isThread: () => false, sendTyping: async () => {} },
+      author: { id: OPERATOR, bot: false, tag: "op", username: "op", displayName: "op" },
+      flags: { has: () => false }, attachments: new Collection(), mentions: { has: () => true },
+      startThread, react: async () => {}, reply: async (text: string) => void replies.push(text),
+    } as never);
+    expect(replies).toEqual([expect.stringMatching(/Codex is not set up[\s\S]*npm run codex:setup/)]);
+    expect(startThread).not.toHaveBeenCalled();
+    expect(claudeStart).not.toHaveBeenCalled();
+    claudeStart.mockRestore();
   });
 
   it("has its own mark and a short name", () => {

@@ -40,6 +40,8 @@ export interface AgentProvider {
   status(): ProviderStatus;
   /** False when it cannot run at all: not installed, or nobody signed in. */
   isReady(): boolean;
+  /** The command that sets it up. Absent when there is none, as with a provider that is always ready. */
+  readonly setupCommand?: string;
 
   /** Models that can be named without asking anyone, the default first. */
   builtinModels(): string[];

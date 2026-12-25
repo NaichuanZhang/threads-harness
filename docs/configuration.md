@@ -201,6 +201,9 @@ Then choose it like any other model:
 | Every new conversation | `/model set name:codex/default`, or a `codex/…` id from the list |
 | A scheduled job | `/cron set-model <id> codex/default` |
 
+While Codex is not set up, a message that starts with `[codex]` goes to nobody, and the
+bot says so.
+
 `[claude] …` starts a Claude thread when Codex is the default. If neither a key nor a
 token for Claude is in `.env`, Codex is the default.
 

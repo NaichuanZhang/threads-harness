@@ -35,6 +35,7 @@ import { resolveLocalModelFlag } from "../shared/local-model.js";
 import {
   type ThreadModelChoice,
   applyThreadModelChoice,
+  notSetUpNote,
   parseModelPrefix,
   resolveThreadModel,
   resolveThreadModelChoice,
@@ -600,11 +601,17 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
   let replyTarget: DiscordMessage["channel"] | ThreadChannel = message.channel;
 
   // 6c. `[local] …` / `[opus] …` / `[<model>] …` on a message that opens a
-  // thread: start that thread on the chosen model. Unknown tokens stay as text.
+  // thread: start that thread on the chosen model. Unknown tokens stay as text,
+  // but one that names an agent must not quietly go to another one.
   let threadChoice: ThreadModelChoice | undefined;
   if (shouldCreateThread) {
     const prefix = parseModelPrefix(cleanContent);
     if (prefix) {
+      const problem = notSetUpNote(prefix.token);
+      if (problem) {
+        await message.reply(problem);
+        return;
+      }
       const ids = knownModelIds();
       // A bare "[local]" with nothing after it has nothing to send — leave it.
       if (prefix.rest.trim() || allAttachments.length > 0 || forwardBlock) {

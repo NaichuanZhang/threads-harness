@@ -15,6 +15,7 @@ export const codex: AgentProvider = {
   auth: () => codexAuth(),
   status: codexStatus,
   isReady: () => codexAuth() !== "none",
+  setupCommand: "npm run codex:setup",
   builtinModels: () => [CODEX_DEFAULT_MODEL],
   listModels: listCodexModels,
   // OpenAI decides itself how long it keeps a conversation cached.

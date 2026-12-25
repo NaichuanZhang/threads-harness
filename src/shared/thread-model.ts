@@ -75,6 +75,18 @@ export function resolveThreadModelChoice(
 }
 
 /**
+ * What to tell someone whose `[codex]` or `[codex/…]` names an agent that is not
+ * set up. Undefined for every other token.
+ */
+export function notSetUpNote(token: string): string | undefined {
+  const t = token.toLowerCase();
+  const provider = PROVIDERS.find(({ id, modelPrefix }) => t === id || (modelPrefix && t.startsWith(modelPrefix)));
+  if (!provider || provider.isReady()) return undefined;
+  const setup = provider.setupCommand ? ` To set it up, run \`${provider.setupCommand}\` on the bot's machine.` : "";
+  return `⚠️ ${provider.label} is not set up on this bot, so I did not pass this message on.${setup} Without \`[${token}]\` the default agent answers.`;
+}
+
+/**
  * A leading `[token]` on a message. Returns the token and the remaining text,
  * or undefined when the message does not start with a bracketed token.
  */
