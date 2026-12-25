@@ -201,6 +201,10 @@ Then choose it like any other model:
 | Every new conversation | `/model set name:codex/default`, or a `codex/…` id from the list |
 | A scheduled job | `/cron set-model <id> codex/default` |
 
+`[codex/gpt-6.1-sol]` always goes to Codex. The short `[gpt-6.1-sol]` needs Codex's model
+list, which the bot asks for when it starts. Until it has the list, that prefix is plain
+text.
+
 While Codex is not set up, a message that starts with `[codex]` goes to nobody, and the
 bot says so.
 

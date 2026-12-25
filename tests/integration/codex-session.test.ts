@@ -497,11 +497,21 @@ describe("choosing a Codex model", () => {
     expect(pick("[codex] hi")).toBeUndefined();
   });
 
-  it.each(["[codex] hi", "[Codex/gpt-6.1-sol] hi", "[codex]"])("says so when Codex is not set up, and sends %s to nobody", async (content) => {
+  it("goes to Codex for every codex/ id, in the list or not", () => {
+    const pick = (text: string) => resolveThreadModelChoice(parseModelPrefix(text)!.token, ids);
+    expect(pick("[codex/gpt-new] hi")).toEqual({ kind: "model", id: "codex/gpt-new" });
+    expect(pick("[Codex/gpt-new] hi")).toEqual({ kind: "model", id: "codex/gpt-new" });
+    expect(pick("[codex/] hi")).toEqual({ kind: "model", id: "codex/default" });
+    expect(pick("[gpt-new] hi")).toBeUndefined();
     login({});
+    expect(pick("[codex/gpt-new] hi")).toBeUndefined();
+  });
+
+  /** Say something in a channel, where it opens a thread. */
+  async function post(content: string) {
     setMessageClient({ user: { id: "bot1" } } as never);
-    const claudeStart = vi.spyOn(claude, "start");
-    const startThread = vi.fn();
+    const opened = thread({});
+    const startThread = vi.fn(async ({ name }: { name: string }) => Object.assign(opened.target, { name }));
     const replies: string[] = [];
     await handleMessage({
       id: "m1", type: MessageType.Default, system: false, content, embeds: [], guildId: "g1", channelId: "chan1",
@@ -510,10 +520,51 @@ describe("choosing a Codex model", () => {
       flags: { has: () => false }, attachments: new Collection(), mentions: { has: () => true },
       startThread, react: async () => {}, reply: async (text: string) => void replies.push(text),
     } as never);
+    return { ...opened, startThread, replies };
+  }
+
+  it.each(["[codex] hi", "[Codex/gpt-6.1-sol] hi", "[codex]"])("says so when Codex is not set up, and sends %s to nobody", async (content) => {
+    login({});
+    const claudeStart = vi.spyOn(claude, "start");
+    const { replies, startThread } = await post(content);
     expect(replies).toEqual([expect.stringMatching(/Codex is not set up[\s\S]*npm run codex:setup/)]);
     expect(startThread).not.toHaveBeenCalled();
     expect(claudeStart).not.toHaveBeenCalled();
     claudeStart.mockRestore();
+  });
+
+  describe("while Codex does not give its model list", () => {
+    beforeEach(() => {
+      models.invalidateModelCache();
+      vi.spyOn(claude, "listModels").mockResolvedValue([{ id: "claude-opus-5-5" }]);
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      models.invalidateModelCache();
+    });
+
+    it.each(["[gpt-6.1-sol] hi", "[codex/gpt-6.1-sol] hi"])("goes by its last one for %s, and asks for a new one", async (content) => {
+      const listing = vi.spyOn(codex, "listModels").mockResolvedValue([{ id: "codex/default" }, { id: "codex/gpt-6.1-sol" }]);
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() - 60 * 60_000);
+      await models.listModels();
+      clock.mockRestore();
+      expect(models.listedModelIds(codex)).toBeUndefined();
+      listing.mockClear().mockRejectedValue(new Error("no answer"));
+
+      const t = await post(content);
+      expect(listing).toHaveBeenCalledTimes(1);
+      expect(t.settings()).toMatchObject({ threadModel: "codex/gpt-6.1-sol" });
+      await t.until(/answer to \[op\]: hi/);
+      expect(askedFor("thread/start")[0]).toMatchObject({ model: "gpt-6.1-sol" });
+    });
+
+    it("needs none for a codex/ id", async () => {
+      const listing = vi.spyOn(codex, "listModels").mockRejectedValue(new Error("no answer"));
+      const t = await post("[codex/gpt-6.1-sol] hi");
+      expect(listing).toHaveBeenCalledTimes(1);
+      await t.until(/answer to \[op\]: hi/);
+      expect(askedFor("thread/start")[0]).toMatchObject({ model: "gpt-6.1-sol" });
+    });
   });
 
   it("has its own mark and a short name", () => {

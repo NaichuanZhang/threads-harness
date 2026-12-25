@@ -36,9 +36,9 @@ function short(id: string): string {
 }
 
 /**
- * Turn a user token (`local`, `auto`, `codex`, `opus`, `opus-5-5`, an exact catalog id)
- * into a choice. Undefined when it names nothing we know — callers must then
- * leave the text alone (a `[urgent]` prefix is just text).
+ * Turn a user token (`local`, `auto`, `codex`, `codex/<model>`, `opus`, `opus-5-5`,
+ * an exact catalog id) into a choice. Undefined when it names nothing we know —
+ * callers must then leave the text alone (a `[urgent]` prefix is just text).
  */
 export function resolveThreadModelChoice(
   token: string,
@@ -50,11 +50,17 @@ export function resolveThreadModelChoice(
   if (t === "auto" || t === "router") return { kind: "auto" };
 
   // "claude", "codex": that agent, on the model it would pick itself.
-  const provider = PROVIDERS.find(({ id }) => id === t);
+  const provider = PROVIDERS.find(({ id, modelPrefix }) => t === id || t === modelPrefix);
   if (provider) return provider.isReady() ? { kind: "model", id: resolveModelFor(provider) } : undefined;
 
   const exact = ids.find((id) => id.toLowerCase() === t);
   if (exact) return { kind: "model", id: exact };
+
+  // "codex/…" says who answers, also while that agent's list is missing or leaves the model out.
+  const owner = PROVIDERS.find(({ modelPrefix }) => modelPrefix && t.startsWith(modelPrefix));
+  if (owner?.isReady()) {
+    return { kind: "model", id: owner.modelPrefix + token.trim().slice(owner.modelPrefix.length) };
+  }
 
   const byShort = ids.find((id) => short(id) === t);
   if (byShort) return { kind: "model", id: byShort };

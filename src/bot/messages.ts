@@ -41,7 +41,7 @@ import {
   resolveThreadModelChoice,
 } from "../shared/thread-model.js";
 import { markThreadForTitle } from "../shared/thread-title.js";
-import { knownModelIds } from "../shared/models.js";
+import { knownModelIds, warmModelCache } from "../shared/models.js";
 import type Anthropic from "@anthropic-ai/sdk";
 import {
   forwardChannelLabel,
@@ -613,6 +613,7 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
         return;
       }
       const ids = knownModelIds();
+      warmModelCache();
       // A bare "[local]" with nothing after it has nothing to send — leave it.
       if (prefix.rest.trim() || allAttachments.length > 0 || forwardBlock) {
         threadChoice = resolveThreadModelChoice(prefix.token, ids);

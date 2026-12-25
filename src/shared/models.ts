@@ -179,10 +179,6 @@ function builtinList(provider: AgentProvider): ProviderModel[] {
   return provider.builtinModels().map((id) => ({ id, mode: "chat" }));
 }
 
-function fallbackList(): ModelList {
-  return { models: setUpProviders().flatMap(builtinList), source: "fallback" };
-}
-
 function isChatCapable(model: ProviderModel): boolean {
   if (model.mode && NON_CHAT_MODES.has(model.mode)) return false;
   return !NON_CHAT_PREFIXES.some((p) => model.id.startsWith(p));
@@ -288,9 +284,13 @@ export function getCachedSelectableModelIds(): string[] | undefined {
   return list ? selectableModelIds(list) : undefined;
 }
 
-/** Ids to choose from right now: the cached list, or the built-in one. Sync. */
+/**
+ * Ids somebody can name right now: the last list each provider gave, however old,
+ * or its built-in one. Sync.
+ */
 export function knownModelIds(): string[] {
-  return getCachedSelectableModelIds() ?? fallbackList().models.map(({ id }) => id);
+  const models = setUpProviders().flatMap((provider) => catalogs.get(provider.id)?.models ?? builtinList(provider));
+  return selectableModelIds({ models, source: "cache" });
 }
 
 /**
