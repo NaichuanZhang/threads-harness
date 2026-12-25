@@ -20,6 +20,7 @@ const start = (more: Partial<StartOptions> = {}): StartOptions => ({
   instructions: "You are a Discord agent",
   tools: {},
   compactAtPercent: 80,
+  tuning: {},
   ...more,
 });
 
@@ -53,6 +54,24 @@ describe("what Claude's CLI is started with", () => {
     const full = claudeOptions(start({ local: { lean: false } }));
     expect(full.settingSources).toEqual(["project"]);
     expect(full.tools).toBeUndefined();
+  });
+});
+
+describe("/cache and /effort on Claude", () => {
+  it("go to the CLI only when they are set", () => {
+    expect(claudeOptions(start())).not.toHaveProperty("effort");
+    expect(claudeOptions(start()).settings).not.toHaveProperty("promptCacheTtl");
+    const options = claudeOptions(start({ tuning: { cache: "1h", effort: "low" } }));
+    expect(options).toMatchObject({ effort: "low", settings: { promptCacheTtl: "1h" } });
+  });
+
+  it("can be replaced while it runs, but taking one back needs a new start", async () => {
+    const applied: unknown[] = [];
+    const query = Object.assign((async function* () {})(), { applyFlagSettings: async (s: unknown) => void applied.push(s) });
+    const conversation = startClaude(start({ tuning: { effort: "low" } }), (() => query) as never);
+    expect(await conversation.retune({ effort: "high", cache: "1h" })).toBe(true);
+    expect(await conversation.retune({ effort: "high" })).toBe(false);
+    expect(applied).toEqual([{ effortLevel: "high", promptCacheTtl: "1h" }]);
   });
 });
 
@@ -95,7 +114,7 @@ describe("a session whose own side breaks", () => {
       const events = (async function* () {
         yield { type: "text", text: "hi" } as const;
       })();
-      return Object.assign(events, { interrupt: async () => ({ stillQueued: [] }), stopSubagent: async () => {} });
+      return Object.assign(events, { interrupt: async () => ({ stillQueued: [] }), stopSubagent: async () => {}, retune: async () => true });
     });
     Object.assign(session, { handle: () => { throw new Error("database is locked"); } });
     session.submit({ text: "hello", userId: "100000000000000001", userName: "op" });

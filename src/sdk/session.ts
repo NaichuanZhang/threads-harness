@@ -70,6 +70,7 @@ import { cancelQuestionsFor } from "../agent/questions.js";
 import { createLogger } from "../logging/logger.js";
 import { formatPlanUsage, latestPlanUsage, rememberPlanUsage } from "./plan-usage.js";
 import { computeTurnCost } from "./turn-cost.js";
+import { sessionTuning, type SessionTuning } from "./tuning.js";
 import {
   LOCAL_BRIDGE_TOOLS,
   isLeanLocal,
@@ -339,6 +340,8 @@ export class SdkSession {
 
   /** The running agent, to interrupt it or stop a subagent. */
   private agent: AgentSession | null = null;
+  /** `/cache` and `/effort` as the running agent has them. */
+  private tuning: SessionTuning = {};
 
   /**
    * Model the child reports in its `system/init` handshake — what is actually
@@ -426,6 +429,25 @@ export class SdkSession {
 
   get guildId(): string | null {
     return this.target.guildId ?? null;
+  }
+
+  /**
+   * Switch to the current `/cache` and `/effort`. Null when nothing changes for
+   * this session.
+   */
+  async applyTuning(): Promise<"updated" | "reopen" | "later" | null> {
+    if (this.local || this.closed || !this.agent) return null;
+    const want = sessionTuning(this.channelId, this.parentId);
+    if (want.cache === this.tuning.cache && want.effort === this.tuning.effort) return null;
+    try {
+      if (await this.agent.retune(want)) {
+        this.tuning = want;
+        return "updated";
+      }
+    } catch (err) {
+      log.warn("Could not change session settings while running", { channelId: this.channelId, error: String(err) });
+    }
+    return this.isBusy ? "later" : "reopen";
   }
 
   /** Refresh the channel object (it can be re-fetched between messages). */
@@ -754,6 +776,8 @@ export class SdkSession {
     this.local = local !== undefined;
     this.lean = local?.lean === true;
     this.onPlan = !local && isPersonal(claude.auth());
+    // The local server knows neither.
+    this.tuning = local ? {} : sessionTuning(this.channelId, this.parentId);
     const model = resolveSessionModel(this.modelOverride);
     return claude.start({
       messages: this.messages(),
@@ -775,6 +799,7 @@ export class SdkSession {
         ...(this.lean ? {} : this.configuredTools()),
       },
       compactAtPercent: compactAtPercent(),
+      tuning: this.tuning,
       local,
     });
   }
@@ -1392,6 +1417,30 @@ export function steerSdkSubagent(
   const found = findSdkSubagent(channelId, taskId);
   if (!found) return false;
   return found.session.steerSubagent(taskId, text, userId, userName);
+}
+
+export interface TuningResult {
+  /** Switched while running. */
+  updated: number;
+  /** Idle ones that were closed; the next message resumes them with the new settings. */
+  reopened: number;
+  /** Busy ones that keep the old settings until they next close. */
+  later: number;
+}
+
+/** Bring every live session in line with `/cache` and `/effort`. */
+export async function applySdkTuning(): Promise<TuningResult> {
+  const result: TuningResult = { updated: 0, reopened: 0, later: 0 };
+  await Promise.all(
+    [...sessions.values()].map(async (session) => {
+      const outcome = await session.applyTuning();
+      if (outcome === "reopen") {
+        await stopSdkSession(session.channelId);
+        result.reopened += 1;
+      } else if (outcome) result[outcome] += 1;
+    }),
+  );
+  return result;
 }
 
 /** Stop the SDK session for one channel. Returns true if one was running. */

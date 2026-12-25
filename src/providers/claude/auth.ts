@@ -4,7 +4,8 @@
 // that. The operator does it with `claude setup-token`, and the bot only passes
 // the token on to the CLI. Nothing here returns or logs a credential.
 
-import type { ProviderAuth, ProviderStatus } from "../types.js";
+import type { TuningKind } from "../../sdk/tuning.js";
+import { isPersonal, type ProviderAuth, type ProviderStatus, type TuningDefault } from "../types.js";
 
 type Env = NodeJS.ProcessEnv;
 
@@ -61,4 +62,11 @@ export function claudeStatus(env: Env = process.env): ProviderStatus {
       ? [`${PLAN_TOKEN} is set but not used: the ${SUMMARY[auth]} comes first and is billed separately. Remove it from .env to use your plan.`]
       : [],
   };
+}
+
+/** The CLI keeps the cache for an hour on a plan, and for 5 minutes when tokens are paid for. */
+export function claudeTuningDefault(kind: TuningKind, env: Env = process.env): TuningDefault {
+  if (kind === "effort") return {};
+  if (isOn(env.ENABLE_PROMPT_CACHING_1H)) return { value: "1h", source: "`ENABLE_PROMPT_CACHING_1H` env" };
+  return isPersonal(claudeAuth(env)) ? { value: "1h", source: "automatic on a plan" } : { value: "5m" };
 }

@@ -16,6 +16,7 @@
 
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import type { TaskEvent } from "../sdk/subagent-board.js";
+import type { SessionTuning, TuningKind } from "../sdk/tuning.js";
 
 export type ProviderId = "claude";
 
@@ -33,6 +34,9 @@ export interface AgentProvider {
   builtinModels(): string[];
   /** What the account offers. Undefined when there is no way to ask. Throws when asking fails. */
   listModels(): Promise<ProviderModel[] | undefined>;
+
+  /** What applies while `/cache` or `/effort` is not set. Undefined when it has no such setting. */
+  tuningDefault(kind: TuningKind): TuningDefault | undefined;
 
   /** Start or resume a conversation. */
   start(options: StartOptions): AgentSession;
@@ -63,6 +67,13 @@ export function isPersonal(auth: ProviderAuth): boolean {
 export interface ProviderStatus {
   summary: string;
   warnings: string[];
+}
+
+export interface TuningDefault {
+  /** Undefined: it depends on the model. */
+  value?: string;
+  /** Where the value comes from, when that is worth saying. */
+  source?: string;
 }
 
 export interface ProviderModel {
@@ -98,6 +109,8 @@ export interface StartOptions {
   tools: Record<string, ToolServer>;
   /** Shrink the conversation once it fills this share of the context window. */
   compactAtPercent: number;
+  /** `/cache` and `/effort`. What is not set is up to the provider. */
+  tuning: SessionTuning;
   /** Run on the local model server. `lean`: only the basics, for a small context window. */
   local?: { lean: boolean };
 }
@@ -110,6 +123,8 @@ export interface AgentSession extends AsyncIterable<AgentEvent> {
    */
   interrupt(): Promise<{ stillQueued: string[] }>;
   stopSubagent(id: string): Promise<void>;
+  /** Use these from now on. False when that takes a fresh start, on the same conversation. */
+  retune(tuning: SessionTuning): Promise<boolean>;
 }
 
 /** An MCP server for the agent. */
