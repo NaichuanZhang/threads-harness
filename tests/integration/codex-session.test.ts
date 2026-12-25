@@ -114,6 +114,24 @@ describe("a Codex thread", () => {
     expect(start.config.mcp_servers.discordclaw.omit_tools_from).toEqual(["deferred"]);
   });
 
+  it("is shown the notes in the workspace, and none from the folders above it", async () => {
+    // Codex looks for notes from the closest folder with one of these names in it
+    // down to the session's. A checkout or a home folder in git must not be that.
+    const t = thread();
+    await t.say("hello");
+    await t.until(/📊/);
+    const [start] = askedFor("thread/start");
+    expect(start.config).toMatchObject({ project_root_markers: ["sessions"], project_doc_fallback_filenames: ["CLAUDE.md"] });
+    expect(path.dirname(session.SDK_SESSIONS_DIR)).toBe(session.SDK_WORKSPACE_DIR);
+    expect(path.basename(session.SDK_SESSIONS_DIR)).toBe("sessions");
+  });
+
+  it("is not shown notes from folders in a small question outside a conversation", async () => {
+    const question = { system: "s", prompt: "p", answer: { name: "a", description: "d", schema: { type: "object" as const } }, timeoutMs: 5000, maxTokens: 10, maxRetries: 0 };
+    await codex.ask(question).catch(() => {}); // the stand-in answers in plain text
+    expect(askedFor("thread/start")).toEqual([expect.objectContaining({ ephemeral: true, config: { project_doc_max_bytes: 0 } })]);
+  });
+
   it("adds a message to the running turn, and starts a new one when that turn is just over", async () => {
     const t = thread();
     await t.say("please wait");
