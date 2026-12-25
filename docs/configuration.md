@@ -152,6 +152,11 @@ Set one of these in `.env`. If several are set, the first one listed wins.
    they are used and billed instead. `npm run setup` can remove them for you once the
    token is there. The token lasts a year. Treat it like a password.
 
+**After a change here, stop the bot and start it again** with `./start.sh` or
+`sudo systemctl restart discordclaw`. `/restart` can keep the old key, and you go on
+paying for it: the watchdog stays running, and one started by an older version
+passes its old values on.
+
 **Before you use a subscription:** Anthropic
 [recommends API keys](https://code.claude.com/docs/en/legal-and-compliance) for tools
 built on its Agent SDK, and a plan is for one person's ordinary use. Whether a

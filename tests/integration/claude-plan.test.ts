@@ -60,9 +60,21 @@ describe("how the bot signs in to Claude", () => {
     expect(ttl({})).toBe("5m");
   });
 
+  it.each([
+    ["ANTHROPIC_API_KEY", { ANTHROPIC_API_KEY: "k" }],
+    ["ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL", { ANTHROPIC_BASE_URL: "http://localhost:4000", ANTHROPIC_AUTH_TOKEN: "k" }],
+    ["SDK_ANTHROPIC_API_KEY, ANTHROPIC_API_KEY", { SDK_ANTHROPIC_API_KEY: "k", ANTHROPIC_API_KEY: "k" }],
+    ["SDK_ANTHROPIC_BASE_URL", { SDK_ANTHROPIC_BASE_URL: "http://localhost:4000" }],
+    ["CLAUDE_CODE_USE_BEDROCK", { CLAUDE_CODE_USE_BEDROCK: "1", CLAUDE_CODE_USE_VERTEX: "0" }],
+  ])("names what to remove to use the plan: %s", (names, env) => {
+    const [warning] = claudeStatus({ CLAUDE_CODE_OAUTH_TOKEN: TOKEN, ...env }).warnings;
+    expect(warning).toContain(`CLAUDE_CODE_OAUTH_TOKEN is set but not used. This comes first and is billed separately: ${names}.`);
+    expect(warning).toMatch(/stop the bot and start it again.*start\.sh.*systemctl restart discordclaw.*\/restart can keep/);
+  });
+
   it("says which credential wins, without printing it", () => {
     const both = claudeStatus({ CLAUDE_CODE_OAUTH_TOKEN: TOKEN, ANTHROPIC_API_KEY: "k-secret" });
-    expect(both.warnings.join("\n")).toContain("not used");
+    expect(both.warnings).toHaveLength(1);
     expect(JSON.stringify([both, claudeStatus({ CLAUDE_CODE_OAUTH_TOKEN: TOKEN })])).not.toMatch(/plan-token|k-secret/);
     expect(claudeStatus({ ANTHROPIC_API_KEY: "k" }).warnings).toEqual([]);
   });

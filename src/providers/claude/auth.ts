@@ -11,7 +11,7 @@ type Env = NodeJS.ProcessEnv;
 
 export const PLAN_TOKEN = "CLAUDE_CODE_OAUTH_TOKEN";
 
-const CLOUD_FLAGS = [
+const CLOUD_FLAGS: readonly string[] = [
   "CLAUDE_CODE_USE_BEDROCK",
   "CLAUDE_CODE_USE_MANTLE",
   "CLAUDE_CODE_USE_VERTEX",
@@ -19,7 +19,7 @@ const CLOUD_FLAGS = [
   "CLAUDE_CODE_USE_ANTHROPIC_AWS",
   "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
   "CLAUDE_CODE_USE_GATEWAY",
-] as const;
+];
 
 const isOn = (value: string | undefined) => /^(1|true|yes|on)$/i.test(value?.trim() ?? "");
 
@@ -33,6 +33,16 @@ export function isAnthropicApi(baseUrl: string | undefined = process.env.ANTHROP
   }
 }
 
+/** What is set that the CLI prefers to a plan token, the winner first. */
+function setBeforePlan(env: Env): string[] {
+  const baseUrl = env.SDK_ANTHROPIC_BASE_URL ? "SDK_ANTHROPIC_BASE_URL" : "ANTHROPIC_BASE_URL";
+  return [
+    ...CLOUD_FLAGS.filter((name) => isOn(env[name])),
+    ...["SDK_ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"].filter((name) => env[name]),
+    ...(isAnthropicApi(env[baseUrl] ?? "") ? [] : [baseUrl]),
+  ];
+}
+
 /** Can the bot call the Messages API itself, without going through the CLI? */
 export function hasDirectApi(env: Env = process.env): boolean {
   return Boolean(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN);
@@ -43,9 +53,8 @@ export function hasDirectApi(env: Env = process.env): boolean {
  * That can be a plan or a Console account billed per token, and there is no telling which.
  */
 export function claudeAuth(env: Env = process.env): ProviderAuth {
-  if (CLOUD_FLAGS.some((name) => isOn(env[name]))) return "cloud";
-  if (env.SDK_ANTHROPIC_API_KEY || hasDirectApi(env)) return "api";
-  if (!isAnthropicApi(env.SDK_ANTHROPIC_BASE_URL || env.ANTHROPIC_BASE_URL || "")) return "api";
+  const [first] = setBeforePlan(env);
+  if (first) return CLOUD_FLAGS.includes(first) ? "cloud" : "api";
   return env[PLAN_TOKEN] ? "plan" : "none";
 }
 
@@ -57,12 +66,15 @@ const SUMMARY: Record<ProviderAuth, string> = {
 };
 
 export function claudeStatus(env: Env = process.env): ProviderStatus {
-  const auth = claudeAuth(env);
-  const unused = env[PLAN_TOKEN] && auth !== "plan";
+  const first = env[PLAN_TOKEN] ? setBeforePlan(env) : [];
   return {
-    summary: SUMMARY[auth],
-    warnings: unused
-      ? [`${PLAN_TOKEN} is set but not used: the ${SUMMARY[auth]} comes first and is billed separately. Remove it from .env to use your plan.`]
+    summary: SUMMARY[claudeAuth(env)],
+    warnings: first.length > 0
+      ? [
+          `${PLAN_TOKEN} is set but not used. This comes first and is billed separately: ${first.join(", ")}. ` +
+            "To use your plan, remove that from .env, then stop the bot and start it again with ./start.sh " +
+            "or `sudo systemctl restart discordclaw`. /restart can keep the old key.",
+        ]
       : [],
   };
 }

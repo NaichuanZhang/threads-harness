@@ -378,7 +378,7 @@ describe("running it again", () => {
     const { config, output } = await setup([[/keep.*token/i, true], [/keep.*333333333333333333/i, true], [/keep.*key/i, true]]);
     expect(readFileSync(paths.env, "utf8")).toBe(before);
     expect(config).toEqual(own);
-    expect(output).toMatch(/already running, restart it/);
+    expect(output).toMatch(/already running, stop it and start it again.*\/restart can keep/);
   });
 
   it("does not reformat a line whose value stays the same", async () => {

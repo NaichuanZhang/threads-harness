@@ -259,7 +259,7 @@ function finish(
       "\nDone. Start the bot:\n",
       "  npm run dev\n",
       "Then @mention it in a channel, and it answers in a new thread. Or send it a DM.",
-      ...(done.configuredBefore ? ["If it is already running, restart it: .env is only read at the start."] : []),
+      ...(done.configuredBefore ? ["If it is already running, stop it and start it again: /restart can keep the old values."] : []),
     ].join("\n"),
   );
 }
