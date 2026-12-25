@@ -28,7 +28,7 @@ Integration tests live in `tests/integration/` and use **vitest**. They validate
 - **Image extraction**: Pure function — markdown parsing for URL/file images
 - **Tools**: what the MCP bridge really hands to a session
 
-GitHub Actions (`.github/workflows/ci.yml`) runs the typecheck, the tests and a secret scan on every PR. `tests/setup-database.ts` creates the database once before the test files run, in a temporary `DISCORDCLAW_DATA_DIR`, so running the tests never touches a live bot's data.
+GitHub Actions (`.github/workflows/ci.yml`) runs the typecheck, the tests and a secret scan on every PR. `tests/setup-database.ts` creates an empty database once, in a temporary folder, and `tests/own-database.ts` gives each test file its own copy as `DISCORDCLAW_DATA_DIR`, because the files run at the same time. So running the tests never touches a live bot's data.
 
 To add new tests, create files matching `tests/**/*.test.ts`.
 
