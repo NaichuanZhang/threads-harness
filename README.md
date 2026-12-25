@@ -89,7 +89,7 @@ operator id), and check that Message Content Intent is on.
 | `/thread` | Start a thread on a model you choose |
 | `/fork` | Copy this thread's conversation into a new thread and carry on there |
 | `/model show`, `/model set` | Show model, effort, cost and cache time (in a channel: the defaults), or change the model |
-| `/local` | Run this thread or channel on your local model |
+| `/local` | Run this thread or channel on your local model, or on a free-model gateway |
 | `/interrupt` | Stop the current turn, keep the context |
 | `/stop`, `/stopall` | End the sessions here, or everywhere |
 | `/clear` | Forget this conversation; in a channel, its threads too |

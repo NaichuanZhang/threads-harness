@@ -7,6 +7,7 @@
 // its session starts:
 //
 //   local      → settings.localModel = true        (see shared/local-model.ts)
+//   free       → settings.localModel = "free"
 //   <model id> → settings.threadModel = <id>, localModel = false
 //   auto       → neither pinned; localModel = false (router decides)
 //
@@ -15,11 +16,11 @@
 // outranks the bot-wide `/model` pin and `SDK_ANTHROPIC_MODEL` — it is the most
 // specific explicit choice there is. The router stands down for pinned threads.
 //
-// Pure: no db, no network. Catalog ids are passed in.
+// No db, no network. Catalog ids are passed in.
 // ---------------------------------------------------------------------------
 
 import { pickByFamily } from "./models.js";
-import { LOCAL_MODEL_SETTING, resolveLocalModelFlag } from "./local-model.js";
+import { LOCAL_MODEL_SETTING, resolveLocalModelFlag, endpointEmoji, isFreeModelConfigured } from "./local-model.js";
 
 export const THREAD_MODEL_SETTING = "threadModel";
 
@@ -27,6 +28,7 @@ const FAMILIES = ["opus", "sonnet", "haiku", "fable", "mythos"];
 
 export type ThreadModelChoice =
   | { kind: "local" }
+  | { kind: "free" }
   | { kind: "auto" }
   | { kind: "model"; id: string };
 
@@ -46,6 +48,8 @@ export function resolveThreadModelChoice(
   const t = token.trim().toLowerCase();
   if (!t) return undefined;
   if (t === "local") return { kind: "local" };
+  // Not offered until it is set up; "[free]" is then ordinary text.
+  if (t === "free" && isFreeModelConfigured()) return { kind: "free" };
   if (t === "auto" || t === "router") return { kind: "auto" };
 
   const exact = ids.find((id) => id.toLowerCase() === t);
@@ -85,8 +89,8 @@ export function applyThreadModelChoice(
   choice: ThreadModelChoice,
 ): Record<string, unknown> {
   const next = { ...(settings ?? {}) };
-  if (choice.kind === "local") {
-    next[LOCAL_MODEL_SETTING] = true;
+  if (choice.kind === "local" || choice.kind === "free") {
+    next[LOCAL_MODEL_SETTING] = choice.kind === "free" ? "free" : true;
     delete next[THREAD_MODEL_SETTING];
   } else if (choice.kind === "model") {
     next[THREAD_MODEL_SETTING] = choice.id;
@@ -120,7 +124,7 @@ export function pinnedModel(
 
 /** Human label for a choice, for confirmations. */
 export function describeThreadModelChoice(choice: ThreadModelChoice): string {
-  if (choice.kind === "local") return "🏠 local";
+  if (choice.kind === "local" || choice.kind === "free") return `${endpointEmoji(choice.kind)} ${choice.kind}`;
   if (choice.kind === "auto") return "🧭 auto";
   return `📌 \`${short(choice.id)}\``;
 }

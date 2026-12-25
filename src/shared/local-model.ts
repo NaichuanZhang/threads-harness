@@ -10,6 +10,11 @@
 // affected. Thread row first, then the parent, so a thread can opt out under a
 // local channel (`false` on the thread wins).
 //
+// The same switch can point at a second server: `settings.localModel === "free"`
+// is the free-model gateway (`freeLlm`, e.g. FreeLLMAPI). It has its own address,
+// key and limits, and unlike a local model it sends the conversation to outside
+// providers.
+//
 // Pure apart from reading process.env and data/config.json — no db import, so it is testable and
 // importable from the session without widening its module graph.
 // ---------------------------------------------------------------------------
@@ -22,8 +27,16 @@ export const DEFAULT_LOCAL_LLM_MODEL = "local-model";
 export const DEFAULT_LOCAL_LLM_CONTEXT = 32768;
 export const DEFAULT_LOCAL_LLM_MAX_OUTPUT = 8192;
 
-/** Settings key on `channel_configs.settings`. */
+export const DEFAULT_FREE_LLM_BASE_URL = "http://localhost:3001";
+/** The gateway picks a model for each request. */
+export const DEFAULT_FREE_LLM_MODEL = "auto";
+export const DEFAULT_FREE_LLM_CONTEXT = 65536;
+
+/** Settings key on `channel_configs.settings`: true (local), "free", or false. */
 export const LOCAL_MODEL_SETTING = "localModel";
+
+/** The servers a session can run on instead of the cloud. */
+export type LocalEndpoint = "local" | "free";
 
 /**
  * Lean tool set for local sessions. A 32K window cannot hold the full Claude
@@ -37,6 +50,8 @@ export interface LocalModelConfig {
   model: string;
   contextTokens: number;
   maxOutputTokens: number;
+  /** Sent instead of the cloud credentials. */
+  apiKey: string;
 }
 
 function positiveInt(raw: string | undefined, fallback: number): number {
@@ -44,34 +59,75 @@ function positiveInt(raw: string | undefined, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
+/** The CLI appends /v1/messages itself; tolerate an OpenAI-style …/v1 value. */
+function serverRoot(url: string): string {
+  return url.replace(/\/+$/, "").replace(/\/v1$/, "");
+}
+
 export function getLocalModelConfig(
   source: NodeJS.ProcessEnv = process.env,
   file: AppConfig["localLlm"] = getAppConfig().localLlm,
 ): LocalModelConfig {
-  const baseUrl = (source.LOCAL_LLM_BASE_URL?.trim() || file.baseUrl || DEFAULT_LOCAL_LLM_BASE_URL)
-    // The CLI appends /v1/messages itself; tolerate an OpenAI-style …/v1 value.
-    .replace(/\/+$/, "")
-    .replace(/\/v1$/, "");
   return {
-    baseUrl,
+    baseUrl: serverRoot(source.LOCAL_LLM_BASE_URL?.trim() || file.baseUrl || DEFAULT_LOCAL_LLM_BASE_URL),
     model: source.LOCAL_LLM_MODEL?.trim() || file.model || DEFAULT_LOCAL_LLM_MODEL,
     contextTokens: positiveInt(source.LOCAL_LLM_CONTEXT, DEFAULT_LOCAL_LLM_CONTEXT),
     maxOutputTokens: positiveInt(source.LOCAL_LLM_MAX_OUTPUT, DEFAULT_LOCAL_LLM_MAX_OUTPUT),
+    apiKey: "sk-local",
   };
 }
 
-/**
- * Resolve the flag thread-first, then parent. Only an explicit boolean counts;
- * anything else (unset, garbage) is "not decided here".
- */
+export function getFreeModelConfig(
+  source: NodeJS.ProcessEnv = process.env,
+  file: AppConfig["freeLlm"] = getAppConfig().freeLlm,
+): LocalModelConfig {
+  return {
+    baseUrl: serverRoot(source.FREE_LLM_BASE_URL?.trim() || file.baseUrl || DEFAULT_FREE_LLM_BASE_URL),
+    model: source.FREE_LLM_MODEL?.trim() || file.model || DEFAULT_FREE_LLM_MODEL,
+    contextTokens: positiveInt(source.FREE_LLM_CONTEXT, DEFAULT_FREE_LLM_CONTEXT),
+    maxOutputTokens: positiveInt(source.FREE_LLM_MAX_OUTPUT, DEFAULT_LOCAL_LLM_MAX_OUTPUT),
+    apiKey: source.FREE_LLM_API_KEY?.trim() || "sk-free",
+  };
+}
+
+/** `free` is offered only once an address and a key are set. */
+export function isFreeModelConfigured(
+  source: NodeJS.ProcessEnv = process.env,
+  file: AppConfig["freeLlm"] = getAppConfig().freeLlm,
+): boolean {
+  return Boolean((source.FREE_LLM_BASE_URL?.trim() || file.baseUrl) && source.FREE_LLM_API_KEY?.trim());
+}
+
+export function getEndpointConfig(endpoint: LocalEndpoint): LocalModelConfig {
+  return endpoint === "free" ? getFreeModelConfig() : getLocalModelConfig();
+}
+
+export function endpointEmoji(endpoint: LocalEndpoint): string {
+  return endpoint === "free" ? "🆓" : "🏠";
+}
+
+/** Whether a row decides for itself. Anything else (unset, garbage) inherits. */
+export function hasOwnEndpoint(settings: Record<string, unknown> | undefined): boolean {
+  const value = settings?.[LOCAL_MODEL_SETTING];
+  return typeof value === "boolean" || value === "free";
+}
+
+/** The server a conversation runs on, thread first, then parent. Undefined is the cloud. */
+export function resolveLocalEndpoint(
+  own: Record<string, unknown> | undefined,
+  parent: Record<string, unknown> | undefined,
+): LocalEndpoint | undefined {
+  const value = (hasOwnEndpoint(own) ? own : parent)?.[LOCAL_MODEL_SETTING];
+  if (value === "free") return "free";
+  return value === true ? "local" : undefined;
+}
+
+/** True when a conversation runs on either server, so no cloud model applies. */
 export function resolveLocalModelFlag(
   own: Record<string, unknown> | undefined,
   parent: Record<string, unknown> | undefined,
 ): boolean {
-  const mine = own?.[LOCAL_MODEL_SETTING];
-  if (typeof mine === "boolean") return mine;
-  const theirs = parent?.[LOCAL_MODEL_SETTING];
-  return theirs === true;
+  return resolveLocalEndpoint(own, parent) !== undefined;
 }
 
 /**
@@ -83,8 +139,8 @@ export function resolveLocalModelFlag(
 export function buildLocalModelEnv(cfg: LocalModelConfig = getLocalModelConfig()): Record<string, string> {
   return {
     ANTHROPIC_BASE_URL: cfg.baseUrl,
-    ANTHROPIC_API_KEY: "sk-local",
-    ANTHROPIC_AUTH_TOKEN: "sk-local",
+    ANTHROPIC_API_KEY: cfg.apiKey,
+    ANTHROPIC_AUTH_TOKEN: cfg.apiKey,
     ANTHROPIC_MODEL: cfg.model,
     // Background calls (titles, summaries, compaction helpers) ask for these
     // aliases; the local server only knows one model id.
@@ -125,6 +181,15 @@ export function isLeanLocal(source: NodeJS.ProcessEnv = process.env): boolean {
   return getLocalModelConfig(source).contextTokens < LEAN_CONTEXT_THRESHOLD;
 }
 
+/**
+ * Free-gateway sessions are lean unless `FREE_LLM_LEAN=off`: the full prompt and
+ * tool list use up free quotas quickly, and carry more of the operator's notes
+ * to outside providers.
+ */
+export function isLeanFree(source: NodeJS.ProcessEnv = process.env): boolean {
+  return !["off", "0", "false", "no"].includes((source.FREE_LLM_LEAN ?? "").trim().toLowerCase());
+}
+
 /** Added to a full local session's prompt. */
 export const LOCAL_MODEL_NOTE = [
   "",
@@ -135,3 +200,9 @@ export const LOCAL_MODEL_NOTE = [
   "for a change to the bot itself, or for work that needs stronger reasoning,",
   "tell them to start a cloud thread for it.",
 ].join("\n");
+
+/** The same, for a full session on the free gateway. */
+export const FREE_MODEL_NOTE = LOCAL_MODEL_NOTE.replace("## Local model limits", "## Free model limits").replace(
+  "running on a local model",
+  "running on a free hosted model",
+);

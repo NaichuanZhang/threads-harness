@@ -98,6 +98,13 @@ const schema = z.strictObject({
       model: z.string().default(""),
     })
     .prefault({}),
+  /** Free-model gateway (e.g. FreeLLMAPI). Its key is FREE_LLM_API_KEY in .env. */
+  freeLlm: z
+    .strictObject({
+      baseUrl: z.string().default(""),
+      model: z.string().default(""),
+    })
+    .prefault({}),
   /** Extra tools for every session. `${NAME}` in a value is read from the environment. */
   mcpServers: mcpServersSchema,
 });

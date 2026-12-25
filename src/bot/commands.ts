@@ -19,7 +19,18 @@ import { markThreadForTitle } from "../shared/thread-title.js";
 import { formatAttachmentBlock, saveSdkAttachments } from "../sdk/attachments.js";
 import { sdkSessionInboxDir } from "../sdk/session-dirs.js";
 import type { SdkChannelTarget } from "../sdk/session.js";
-import { LOCAL_MODEL_SETTING, getLocalModelConfig, resolveLocalModelFlag } from "../shared/local-model.js";
+import {
+  LOCAL_MODEL_SETTING,
+  endpointEmoji,
+  getEndpointConfig,
+  getFreeModelConfig,
+  getLocalModelConfig,
+  hasOwnEndpoint,
+  isFreeModelConfigured,
+  isLeanFree,
+  isLeanLocal,
+  resolveLocalEndpoint,
+} from "../shared/local-model.js";
 import { clearSession, resolveSession } from "../agent/sessions.js";
 import {
   TUNING_SOURCE,
@@ -285,7 +296,7 @@ export const slashCommands: ApplicationCommandData[] = [
       },
       {
         name: "model",
-        description: "local, auto, or a model (opus, sonnet, an exact id…)",
+        description: "local, free, auto, or a model (opus, sonnet, an exact id…)",
         type: ApplicationCommandOptionType.String,
         required: false,
         autocomplete: true,
@@ -313,15 +324,16 @@ export const slashCommands: ApplicationCommandData[] = [
   },
   {
     name: "local",
-    description: "Run this thread/channel on the local model instead of the cloud",
+    description: "Run this thread/channel on the local model or the free gateway instead of the cloud",
     options: [
       {
         name: "mode",
-        description: "on, off, or status (default)",
+        description: "on, free, off, or status (default)",
         type: ApplicationCommandOptionType.String,
         required: false,
         choices: [
           { name: "on", value: "on" },
+          { name: "free (gateway to free hosted models)", value: "free" },
           { name: "off", value: "off" },
           { name: "status", value: "status" },
         ],
@@ -756,6 +768,9 @@ async function respondWithThreadModelChoices(
   const local = getLocalModelConfig();
   if (!q || "local".includes(q)) {
     choices.push({ name: `local — ${local.model} on your own hardware (private, free)`, value: "local" });
+  }
+  if (isFreeModelConfigured() && (!q || "free".includes(q))) {
+    choices.push({ name: `free — ${getFreeModelConfig().model} on the free gateway (outside providers, not private)`, value: "free" });
   }
   if (!q || "auto".includes(q)) {
     const name = isModelRouterEnabled() ? "auto — the router picks one" : "auto — the bot's current model";
@@ -1936,7 +1951,7 @@ async function handleThread(
   const choice = resolveThreadModelChoice(modelToken, ids);
   if (!choice) {
     await interaction.reply({
-      content: `Unknown model \`${modelToken}\`. Try \`local\`, \`auto\`, a family (\`opus\`, \`sonnet\`) or pick from the list.`,
+      content: `Unknown model \`${modelToken}\`. Try \`local\`,${isFreeModelConfigured() ? " \`free\`," : ""} \`auto\`, a family (\`opus\`, \`sonnet\`) or pick from the list.`,
       ephemeral: true,
     });
     return;
@@ -2129,23 +2144,32 @@ async function handleLocal(
   const channel = interaction.channel;
   const parentId = channel && "isThread" in channel && channel.isThread() ? channel.parentId : null;
   const own = getChannelConfig(channelId);
-  const cfg = getLocalModelConfig();
+  const on = resolveLocalEndpoint(own?.settings, parentId ? getChannelConfig(parentId)?.settings : undefined);
+  const endpoint = mode === "free" || (mode === "status" && on === "free") ? "free" : "local";
+  const cfg = getEndpointConfig(endpoint);
   const where = `\`${cfg.model}\` at ${cfg.baseUrl}`;
+  const title = `${endpointEmoji(endpoint)} ${endpoint === "free" ? "Free gateway" : "Local model"}`;
 
   if (mode === "status") {
-    const on = resolveLocalModelFlag(own?.settings, parentId ? getChannelConfig(parentId)?.settings : undefined);
-    const inherited = on && typeof own?.settings?.[LOCAL_MODEL_SETTING] !== "boolean";
+    const inherited = on && !hasOwnEndpoint(own?.settings);
     await interaction.reply({
       content: on
-        ? `🏠 Local model **on** here${inherited ? " (inherited from the parent channel)" : ""} — ${where}. \`/local mode:off\` to go back to the cloud.`
+        ? `${title} **on** here${inherited ? " (inherited from the parent channel)" : ""} — ${where}. \`/local mode:off\` to go back to the cloud.`
         : `☁️ Local model **off** here (cloud models). \`/local mode:on\` to run on ${where}.`,
       ephemeral: true,
     });
     return;
   }
 
-  if (mode !== "on" && mode !== "off") {
-    await interaction.reply({ content: `Unknown mode \`${mode}\`. Use on, off or status.`, ephemeral: true });
+  if (mode !== "on" && mode !== "free" && mode !== "off") {
+    await interaction.reply({ content: `Unknown mode \`${mode}\`. Use on, free, off or status.`, ephemeral: true });
+    return;
+  }
+  if (mode === "free" && !isFreeModelConfigured()) {
+    await interaction.reply({
+      content: "The free gateway is not set up. Set `freeLlm.baseUrl` in `data/config.json` and `FREE_LLM_API_KEY` in `.env`, then restart.",
+      ephemeral: true,
+    });
     return;
   }
 
@@ -2153,16 +2177,22 @@ async function handleLocal(
   // An explicit false on a thread opts it out under a local channel; on a
   // top-level channel "off" just clears the key (the default is off).
   if (mode === "on") settings[LOCAL_MODEL_SETTING] = true;
+  else if (mode === "free") settings[LOCAL_MODEL_SETTING] = "free";
   else if (parentId) settings[LOCAL_MODEL_SETTING] = false;
   else delete settings[LOCAL_MODEL_SETTING];
   setChannelConfig(channelId, { guildId: interaction.guildId ?? undefined, settings });
 
   // A transcript cannot safely move between providers, so start fresh.
   const { stopped, idle } = await resetSdkSessionScope(channelId);
+  const lean = endpoint === "free" ? isLeanFree() : isLeanLocal();
+  const tools = lean ? "Lean mode: shell/file tools + send_message/send_file/memory_search, no skills." : "Full tools.";
+  const caution = endpoint === "free"
+    ? "Messages and tool output go to outside providers, so keep private things out."
+    : "First reply after a cold load can take a few minutes.";
   await interaction.reply({
     content:
-      (mode === "on"
-        ? `🏠 Local model **on** for this ${parentId ? "thread" : "channel and its threads"} — ${where}. Lean mode: shell/file tools + send_message/send_file/memory_search, no skills. First reply after a cold load can take a few minutes.`
+      (mode !== "off"
+        ? `${title} **on** for this ${parentId ? "thread" : "channel and its threads"} — ${where}. ${tools} ${caution}`
         : `☁️ Local model **off** for this ${parentId ? "thread" : "channel"} — back to cloud models.`) +
       (stopped > 0 || idle > 0 ? `\n-# Reset ${stopped} running and ${idle} idle session(s) — context starts fresh.` : ""),
     ephemeral: false,

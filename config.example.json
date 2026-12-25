@@ -8,5 +8,9 @@
   "localLlm": {
     "baseUrl": "http://localhost:8080",
     "model": "local-model"
+  },
+  "freeLlm": {
+    "baseUrl": "",
+    "model": "auto"
   }
 }

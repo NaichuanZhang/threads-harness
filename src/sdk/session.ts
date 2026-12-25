@@ -88,10 +88,14 @@ import {
   LOCAL_BRIDGE_TOOLS,
   LOCAL_BUILTIN_TOOLS,
   LOCAL_MODEL_NOTE,
+  FREE_MODEL_NOTE,
+  endpointEmoji,
+  getEndpointConfig,
+  isLeanFree,
   isLeanLocal,
   buildLocalModelEnv,
-  getLocalModelConfig,
-  resolveLocalModelFlag,
+  resolveLocalEndpoint,
+  type LocalEndpoint,
 } from "../shared/local-model.js";
 
 // ---------------------------------------------------------------------------
@@ -375,7 +379,7 @@ export class SdkSession {
   private closed = false;
   private started = false;
   /** Decided once per child in buildOptions(): local-model lean mode. */
-  private local = false;
+  private local: LocalEndpoint | undefined;
   /** Local and lean (short prompt, minimal tools) — below 64K context by default. */
   private lean = false;
 
@@ -628,7 +632,7 @@ export class SdkSession {
     if (!before || before !== this.activeModel) {
       this.say(
         this.local
-          ? `-# 🏠 running locally on ${label} (${getLocalModelConfig().baseUrl}) — ${this.lean ? "lean mode, no skills" : "full tools"}`
+          ? `-# ${endpointEmoji(this.local)} running ${this.local === "free" ? "on the free gateway," : "locally on"} ${label} (${getEndpointConfig(this.local).baseUrl}) — ${this.lean ? "lean mode, no skills" : "full tools"}`
           : `-# ${modelFamilyEmoji(this.activeModel)} running on ${label}`,
       );
       console.log(`[sdk] ${this.channelId} running on ${this.activeModel ?? "unknown"}`);
@@ -831,12 +835,12 @@ export class SdkSession {
    * (a cron job's model), both of which outrank it.
    */
   private modelEmoji(): string {
-    return this.local && this.activeModel ? "🏠" : modelFamilyEmoji(this.activeModel);
+    return this.local && this.activeModel ? endpointEmoji(this.local) : modelFamilyEmoji(this.activeModel);
   }
 
-  /** `/local` flag, thread row first, then the parent channel. Default off. */
-  private isLocalModel(): boolean {
-    return resolveLocalModelFlag(
+  /** `/local` choice, thread row first, then the parent channel. Default: the cloud. */
+  private localEndpoint(): LocalEndpoint | undefined {
+    return resolveLocalEndpoint(
       getChannelConfig(this.channelId)?.settings,
       this.parentId ? getChannelConfig(this.parentId)?.settings : undefined,
     );
@@ -849,7 +853,8 @@ export class SdkSession {
    */
   private buildLocalSystemPrompt(): string {
     return [
-      "You are a Discord agent (Threads Harness), a helpful assistant running on a local model and",
+      "You are a Discord agent (Threads Harness), a helpful assistant running on a " +
+        `${this.local === "free" ? "free hosted" : "local"} model and`,
       `wired to Discord channel ${this.channelId}. Your text output is relayed to the`,
       "channel: answer conversationally and concisely, using Discord markdown.",
       "",
@@ -960,9 +965,9 @@ export class SdkSession {
     const resume = loadSdkSessionId(this.channelId);
     // A resumed child's cumulative cost includes the transcript it resumes.
     this.lastCostUsd = resume ? loadSdkCostBaseline(this.channelId) : 0;
-    this.local = this.isLocalModel();
+    this.local = this.localEndpoint();
     const local = this.local;
-    this.lean = local && isLeanLocal();
+    this.lean = local === "free" ? isLeanFree() : local === "local" && isLeanLocal();
     const lean = this.lean;
     // No cloud fallback for a local child: its base URL is the local server.
     const fallbackModel = local ? undefined : this.fallbackModelOption();
@@ -1042,7 +1047,7 @@ export class SdkSession {
           this.buildChannelPrompt() +
           this.buildForkPrompt() +
           this.buildSkillsPrompt() +
-          (local ? LOCAL_MODEL_NOTE : ""),
+          (local === "free" ? FREE_MODEL_NOTE : local ? LOCAL_MODEL_NOTE : ""),
       },
       ...(resume ? { resume } : {}),
       stderr: (data: string) => {
@@ -1050,7 +1055,7 @@ export class SdkSession {
         if (trimmed) console.error(`[sdk:cli] ${trimmed.slice(0, 500)}`);
       },
     };
-    return local ? this.applyLocalOptions(options) : options;
+    return local ? this.applyLocalOptions(options, local) : options;
   }
 
   /**
@@ -1058,10 +1063,10 @@ export class SdkSession {
    * (cloud credentials replaced), the small built-in tool set, and no project
    * settings — the repo CLAUDE.md alone would fill a 32K window.
    */
-  private applyLocalOptions(options: Options): Options {
+  private applyLocalOptions(options: Options, endpoint: LocalEndpoint): Options {
     return {
       ...options,
-      env: buildSdkEnv({ overrides: buildLocalModelEnv() }),
+      env: buildSdkEnv({ overrides: buildLocalModelEnv(getEndpointConfig(endpoint)) }),
       // Full mode (enough context) keeps the normal tools and project
       // settings.
       ...(this.lean ? { tools: [...LOCAL_BUILTIN_TOOLS], settingSources: [] } : {}),
@@ -1494,7 +1499,7 @@ export class SdkSession {
       ? ` (failover from ${shortModelName(decided.failoverFrom)})`
       : "";
     if (failedOver) console.log(`[sdk] ${this.channelId} turn ran on ${model}, started on ${decided.failoverFrom}`);
-    const footer = `-# 📊 ${model}${failedOver} · ${fmtTokens(inTokens + cacheRead + cacheCreate)} in${cached} / ${fmtTokens(outTokens)} out · ${this.local ? "local, $0" : `$${turnCost.toFixed(4)}`}${durationPart}`;
+    const footer = `-# 📊 ${model}${failedOver} · ${fmtTokens(inTokens + cacheRead + cacheCreate)} in${cached} / ${fmtTokens(outTokens)} out · ${this.local ? `${this.local}, $0` : `$${turnCost.toFixed(4)}`}${durationPart}`;
     if (!this.local && SDK_TURN_MAX_COST_USD > 0 && turnCost > SDK_TURN_MAX_COST_USD) {
       return `${footer}\n-# 💸 that turn cost $${turnCost.toFixed(4)}, over the $${SDK_TURN_MAX_COST_USD.toFixed(2)} soft cap`;
     }

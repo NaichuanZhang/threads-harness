@@ -16,6 +16,7 @@ Two files, both gitignored:
 | `discord.mentionOnlyGuildIds` | Servers where the bot only answers a direct @mention |
 | `discord.guestThreads` | Threads where people who are *not* on the allowlist get a limited assistant, see below. Empty = off |
 | `localLlm.baseUrl`, `localLlm.model` | Local llama.cpp server used by `/local` |
+| `freeLlm.baseUrl`, `freeLlm.model` | Free-model gateway such as [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi), used by `free`. Also needs `FREE_LLM_API_KEY` in `.env`. Conversations go to outside providers |
 | `mcpServers` | Extra tools for every session, see below |
 
 Ids are strings, in quotes. Edits apply without a restart. An invalid edit is logged and the previous config stays in use.
