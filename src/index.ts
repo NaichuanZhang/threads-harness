@@ -12,6 +12,7 @@ import { setCronService } from "./agent/tools.js";
 import { initSoul, stopSoulWatcher } from "./soul/soul.js";
 import { initMemory, stopMemoryWatcher } from "./memory/memory.js";
 import { isMem9Enabled } from "./memory/mem9.js";
+import { checkChannel, deliverText } from "./cron/deliver.js";
 import { CronService, type CronAgentTurnContext } from "./cron/service.js";
 import { SkillService } from "./skills/service.js";
 import { createClient, startBot, stopBot } from "./bot/client.js";
@@ -27,7 +28,7 @@ import { cleanExpiredSessions } from "./agent/sessions.js";
 import { setRestartHandler } from "./restart.js";
 import { setHealthDiscordClient, setServicesReady } from "./control/health.js";
 import { pruneLogs } from "./logging/queries.js";
-import { ensureThread, sendChunked } from "./shared/discord-utils.js";
+import { ensureThread } from "./shared/discord-utils.js";
 import { warmModelCache } from "./shared/models.js";
 import { hasDirectApi } from "./providers/claude/auth.js";
 import { startupReport } from "./providers/registry.js";
@@ -36,8 +37,7 @@ import { serverNotModelNote } from "./shared/local-model.js";
 import { pinnedModel } from "./shared/thread-model.js";
 import { getAppConfig } from "./shared/config.js";
 
-// Set once the Discord client exists (step 5). The cron agent-turn router
-// needs it, and cron is started before the client connects.
+// Set once the Discord client exists (step 4). The cron agent-turn router needs it.
 let discordClient: any = null;
 
 // ---------------------------------------------------------------------------
@@ -186,40 +186,23 @@ async function main(): Promise<void> {
     console.warn("[discordclaw] BROWSER_ENABLED is set but no Chromium was found; set BROWSER_BIN or install one");
   }
 
-  // 4. Start cron service
+  // 4. Start Discord bot
+  console.log("[discordclaw] Connecting to Discord...");
+  const client = createClient();
+  discordClient = client;
+  await startBot(client);
+
+  // 5. Start cron service. Only now, because a job can be due at once (one that
+  // fell due while the bot was down, or waits for its next try).
   console.log("[discordclaw] Starting cron service...");
   const cronService = new CronService();
   cronService.setExecuteAgentTurn((message, model, context) =>
     runCronAgentTurn(message, model, context),
   );
-  cronService.start();
-  setCommandsCronService(cronService);
-  setCronService(cronService);
-
-  // 5. Start Discord bot
-  console.log("[discordclaw] Connecting to Discord...");
-  const client = createClient();
-  // Published for the cron agent-turn router, which is registered before the
-  // client exists but only ever called once jobs start firing.
-  discordClient = client;
-  await startBot(client);
-
-  // Wire cron → Discord delivery now that the client is ready
-  cronService.setSendToDiscord(async (channelId, text, mentionUser) => {
-    const channel: any = await client.channels.fetch(channelId);
-    if (!channel?.send) {
-      console.error(`[cron] Cannot send to channel ${channelId}`);
-      return;
-    }
-    const prefix = mentionUser ? `<@${mentionUser}> ` : "";
-    const fullText = prefix + text;
-    const target = await ensureThread(
-      channel,
-      fullText.split("\n")[0].slice(0, 100) || "Cron notification",
-      "cron",
-    );
-    await sendChunked(target, fullText);
-  });
+  cronService.setCheckChannel((channelId) => checkChannel(client, channelId));
+  cronService.setSendToDiscord((channelId, text, mentionUser) =>
+    deliverText(client, channelId, text, mentionUser),
+  );
 
   // Wire cron → admin DM fallback
   try {
@@ -235,6 +218,10 @@ async function main(): Promise<void> {
 
   // Not awaited: a slow or refused message must not hold up the start
   void noticeRemovedDashboard(client);
+
+  cronService.start();
+  setCommandsCronService(cronService);
+  setCronService(cronService);
 
   // Set health check references
   setHealthDiscordClient(client);

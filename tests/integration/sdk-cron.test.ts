@@ -119,6 +119,16 @@ describe("cron agent-turn router", () => {
     expect(check).toBeLessThan(routerBody.indexOf("ensureThread("));
   });
 
+  it("starts running jobs only once Discord is connected", () => {
+    // A job can be due at once, for example a retry that a restart interrupted.
+    const start = indexSrc.indexOf("cronService.start()");
+    expect(start).toBeGreaterThan(indexSrc.indexOf("await startBot(client)"));
+    for (const wiring of ["setCheckChannel(", "setSendToDiscord(", "setAdminDmChannelId("]) {
+      expect(indexSrc).toContain(`cronService.${wiring}`);
+      expect(start).toBeGreaterThan(indexSrc.indexOf(`cronService.${wiring}`));
+    }
+  });
+
   it("is what cron actually calls", () => {
     expect(indexSrc).toMatch(/setExecuteAgentTurn\(\(message, model, context\) =>\s*\n?\s*runCronAgentTurn\(message, model, context\)/);
   });

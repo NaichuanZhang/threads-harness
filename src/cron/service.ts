@@ -1,9 +1,11 @@
 import { Cron } from "croner";
+import { describeError, isTemporaryError } from "./errors.js";
 import { CronStore } from "./store.js";
 import type {
   CronJob,
   CronJobCreate,
   CronJobPatch,
+  CronRetry,
   CronRunEntry,
 } from "./types.js";
 
@@ -14,6 +16,24 @@ function log(...args: unknown[]): void {
 const MAX_CONSECUTIVE_ERRORS = 3;
 const MAX_TIMER_DELAY_MS = 60_000;
 const CRON_JOB_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes (default)
+
+/** Wait before trying again after a connection problem. Doubles with every try, up to the maximum. */
+const RETRY_FIRST_DELAY_MS = 30_000;
+const RETRY_MAX_DELAY_MS = 5 * 60_000;
+/** How long a run is tried again, unless the job's next regular run comes first. */
+const RETRY_WINDOW_MS = 24 * 60 * 60_000;
+
+/** When to try a run again after a connection problem, or undefined to give up. */
+function planRetry(
+  previous: CronRetry | undefined,
+  nextRegularMs: number | undefined,
+): { atMs: number; retry: CronRetry } | undefined {
+  const now = Date.now();
+  const attempts = (previous?.attempts ?? 0) + 1;
+  const untilMs = previous?.untilMs ?? Math.min(now + RETRY_WINDOW_MS, nextRegularMs ?? Infinity);
+  const atMs = now + Math.min(RETRY_FIRST_DELAY_MS * 2 ** (attempts - 1), RETRY_MAX_DELAY_MS);
+  return atMs < untilMs ? { atMs, retry: { attempts, untilMs } } : undefined;
+}
 
 /**
  * Wraps a promise with a timeout. Rejects with an error if the promise
@@ -48,6 +68,7 @@ export class CronService {
   private store: CronStore;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running = false;
+  private ticking = false;
   private sendToDiscord:
     | ((channelId: string, text: string, mentionUser?: string) => Promise<void>)
     | null = null;
@@ -58,6 +79,7 @@ export class CronService {
         context?: CronAgentTurnContext,
       ) => Promise<string>)
     | null = null;
+  private checkChannel: ((channelId: string) => Promise<void>) | null = null;
   private adminDmChannelId: string | null = null;
 
   constructor() {
@@ -77,7 +99,7 @@ export class CronService {
     for (const job of this.store.getJobs()) {
       if (!job.enabled) continue;
       const next = this.computeNextRun(job);
-      this.store.updateJobState(job.id, { nextRunAtMs: next });
+      if (!this.hasRunWaiting(job, next)) this.setNextRun(job, next);
     }
 
     this.armTimer();
@@ -122,6 +144,14 @@ export class CronService {
   }
 
   /**
+   * Set the check that a job's channel can be reached. It runs before anything
+   * is posted, while trying again is still safe.
+   */
+  setCheckChannel(fn: (channelId: string) => Promise<void>): void {
+    this.checkChannel = fn;
+  }
+
+  /**
    * Set the admin's DM channel ID as a fallback delivery target.
    * When a job has no `delivery` configured, output will be sent here.
    */
@@ -137,20 +167,26 @@ export class CronService {
   add(input: CronJobCreate): CronJob {
     const job = this.store.addJob(input);
     const next = this.computeNextRun(job);
-    this.store.updateJobState(job.id, { nextRunAtMs: next });
+    this.setNextRun(job, next);
     log(`Job added: "${job.name}" (${job.id}), next run: ${next ? new Date(next).toISOString() : "none"}`);
     if (this.running) this.armTimer();
     return job;
   }
 
   update(id: string, patch: CronJobPatch): CronJob | undefined {
-    const job = this.store.updateJob(id, patch);
+    const before = this.store.getJob(id);
+    const wasEnabled = before?.enabled;
+    // A one-shot job that failed is off. A new time means that it should run.
+    const isRearmed =
+      patch.schedule !== undefined &&
+      before?.schedule.type === "at" &&
+      before.schedule.timestamp <= Date.now();
+    const job = this.store.updateJob(id, isRearmed ? { enabled: true, ...patch } : patch);
     if (!job) return undefined;
 
     // Recompute next run if schedule or enabled changed
-    if (patch.schedule !== undefined || patch.enabled !== undefined) {
-      const next = job.enabled ? this.computeNextRun(job) : undefined;
-      this.store.updateJobState(id, { nextRunAtMs: next });
+    if (patch.schedule !== undefined || job.enabled !== wasEnabled) {
+      this.setNextRun(job, job.enabled ? this.computeNextRun(job) : undefined);
     }
 
     if (this.running) this.armTimer();
@@ -178,7 +214,7 @@ export class CronService {
       return;
     }
     log(`Force-running job "${job.name}" (${job.id})`);
-    await this.executeJob(job);
+    await this.executeJob(job, true);
   }
 
   getRunHistory(jobId: string, limit?: number): CronRunEntry[] {
@@ -221,6 +257,38 @@ export class CronService {
     }
   }
 
+  /**
+   * True when the run time saved before a restart still counts: a run waiting
+   * for its next try, or a one-shot job that fell due while the bot was down.
+   */
+  private hasRunWaiting(job: CronJob, next: number | undefined): boolean {
+    const { nextRunAtMs, retry } = job.state;
+    if (nextRunAtMs === undefined) return false;
+    if (job.schedule.type === "at") return next === undefined;
+    return retry !== undefined && Date.now() < retry.untilMs;
+  }
+
+  /**
+   * Save when a job runs next. A one-shot job that has no run left and did not
+   * succeed is switched off, so that it does not look as if it still waits.
+   */
+  private setNextRun(job: CronJob, nextRunAtMs: number | undefined, retry?: CronRetry): void {
+    this.store.updateJobState(job.id, { nextRunAtMs, retry });
+
+    const { lastRunStatus } = job.state;
+    const isOver = job.enabled && job.schedule.type === "at" && nextRunAtMs === undefined;
+    if (!isOver || lastRunStatus === "ok") return;
+
+    log(`One-shot job "${job.name}" (${job.id}) did not succeed and has no run left, switching it off`);
+    if (!lastRunStatus) {
+      this.store.updateJobState(job.id, {
+        lastRunStatus: "skipped",
+        lastError: "its time passed without a completed run",
+      });
+    }
+    this.store.updateJob(job.id, { enabled: false });
+  }
+
   // ---------------------------------------------------------------------------
   // Timer management
   // ---------------------------------------------------------------------------
@@ -259,8 +327,27 @@ export class CronService {
   }
 
   private async tick(): Promise<void> {
-    if (!this.running) return;
+    // Adding or changing a job re-arms the timer, also in the middle of a run.
+    // The tick doing that run arms the timer again when it is done.
+    if (!this.running || this.ticking) return;
 
+    this.ticking = true;
+    try {
+      await this.runDueJobs();
+    } finally {
+      this.ticking = false;
+    }
+
+    // Re-arm the timer for the next cycle
+    this.armTimer();
+  }
+
+  private isDue(job: CronJob | undefined, now: number): boolean {
+    const next = job?.enabled ? job.state.nextRunAtMs : undefined;
+    return next !== undefined && next <= now;
+  }
+
+  private async runDueJobs(): Promise<void> {
     // Hot-reload: pick up any jobs added/changed externally on disk
     const hasNewJobs = this.store.reload();
     if (hasNewJobs) {
@@ -268,29 +355,20 @@ export class CronService {
       for (const job of this.store.getJobs()) {
         if (!job.enabled) continue;
         if (job.state.nextRunAtMs === undefined) {
-          const next = this.computeNextRun(job);
-          this.store.updateJobState(job.id, { nextRunAtMs: next });
+          this.setNextRun(job, this.computeNextRun(job));
         }
       }
     }
 
     const now = Date.now();
-    const dueJobs = this.store
-      .getJobs()
-      .filter(
-        (j) =>
-          j.enabled &&
-          j.state.nextRunAtMs !== undefined &&
-          j.state.nextRunAtMs <= now,
-      );
+    const dueIds = this.store.getJobs().filter((j) => this.isDue(j, now)).map((j) => j.id);
 
-    // Execute due jobs sequentially
-    for (const job of dueJobs) {
-      await this.executeJob(job);
+    // Execute due jobs sequentially. Each is looked up again, because it may have
+    // been removed, disabled or run by hand while an earlier one was running.
+    for (const id of dueIds) {
+      const job = this.store.getJob(id);
+      if (job && this.isDue(job, now)) await this.executeJob(job);
     }
-
-    // Re-arm the timer for the next cycle
-    this.armTimer();
   }
 
   // ---------------------------------------------------------------------------
@@ -316,17 +394,47 @@ export class CronService {
   // Job execution
   // ---------------------------------------------------------------------------
 
-  private async executeJob(job: CronJob): Promise<void> {
+  /** The error that keeps a job's channel out of reach, if any. */
+  private async findDeliveryProblem(job: CronJob): Promise<unknown> {
+    const channelId = this.resolveDelivery(job)?.channelId.trim();
+    if (!channelId || !this.checkChannel) return undefined;
+    try {
+      await this.checkChannel(channelId);
+      return undefined;
+    } catch (err) {
+      return err;
+    }
+  }
 
+  private async executeJob(job: CronJob, isManual = false): Promise<void> {
     const startedAt = Date.now();
     let status: "ok" | "error" = "ok";
     let result: string | undefined;
     let error: string | undefined;
+    let isTemporary = false;
+
+    // Tries that ended because the machine slept do not count for this one.
+    const saved = job.state.retry;
+    const previous = saved && startedAt < saved.untilMs ? saved : undefined;
+
+    const problem = await this.findDeliveryProblem(job);
+
+    if (!isManual) {
+      // The check can take a while without a connection. The job may have been
+      // removed, disabled or run by hand in the meantime.
+      if (!this.isDue(this.store.getJob(job.id), startedAt)) return;
+
+      // Saved before anything is posted: if the bot stops in the middle, the
+      // message may be out already, so the next start must not run it again.
+      this.store.updateJobState(job.id, { nextRunAtMs: undefined, retry: undefined });
+    }
 
     // Use per-job timeout if specified, otherwise fall back to global default
     const timeoutMs = job.timeoutMs ?? CRON_JOB_TIMEOUT_MS;
 
     try {
+      if (problem) throw problem;
+
       if (job.payload.kind === "systemEvent") {
         // For system events, log the text. Delivery to Discord happens below
         // if a delivery channel is configured.
@@ -387,11 +495,12 @@ export class CronService {
       });
     } catch (err) {
       status = "error";
-      error =
-        err instanceof Error ? err.message : String(err);
+      error = describeError(err);
+      isTemporary = isTemporaryError(err);
       log(`Error executing job "${job.name}" (${job.id}):`, error);
 
-      const consecutiveErrors = (job.state?.consecutiveErrors ?? 0) + 1;
+      // A connection problem says nothing about the job.
+      const consecutiveErrors = (job.state?.consecutiveErrors ?? 0) + (isTemporary ? 0 : 1);
 
       this.store.updateJobState(job.id, {
         lastRunAtMs: Date.now(),
@@ -401,7 +510,7 @@ export class CronService {
       });
 
       // Auto-disable after too many consecutive failures
-      if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+      if (!isTemporary && consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
         log(
           `Job "${job.name}" (${job.id}) disabled after ${consecutiveErrors} consecutive errors`,
         );
@@ -429,9 +538,16 @@ export class CronService {
 
     // Recompute next run time (re-fetch job in case state was updated)
     const updatedJob = this.store.getJob(job.id);
-    if (updatedJob && updatedJob.enabled) {
-      const next = this.computeNextRun(updatedJob);
-      this.store.updateJobState(job.id, { nextRunAtMs: next });
+    if (!updatedJob?.enabled) return;
+
+    // A manual run that failed does not change what was already waiting.
+    if (isManual && status === "error") return;
+
+    const next = this.computeNextRun(updatedJob);
+    const again = isTemporary && !isManual ? planRetry(previous, next) : undefined;
+    if (again) {
+      log(`No connection for "${job.name}" (${job.id}), next try at ${new Date(again.atMs).toISOString()}`);
     }
+    this.setNextRun(updatedJob, again?.atMs ?? next, again?.retry);
   }
 }
