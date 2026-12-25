@@ -29,6 +29,7 @@ import { isUserAllowed } from "../shared/access.js";
 import { guestButtonThread, handleGuestButton } from "../guest/buttons.js";
 import {
   activeSdkChannelIds,
+  applySdkTuning,
   interruptSdkSession,
   activeSdkSessionCount,
   activeSdkSessions,
@@ -44,6 +45,7 @@ import {
   sdkSessionChannelIdsUnder,
   stopSdkSessionsUnder,
 } from "../sdk/index.js";
+import { TUNING, defaultCacheTtl, resolveTuning, setTuning, type TuningKind, type TuningValue } from "../sdk/tuning.js";
 import { DEFAULT_PROGRESS_MODE, PROGRESS_MODES, getProgressMode } from "../sdk/activity.js";
 import type { ProgressMode } from "../sdk/activity.js";
 import {
@@ -217,6 +219,56 @@ export const slashCommands: ApplicationCommandData[] = [
           { name: "verbose", value: "verbose" },
           { name: "off", value: "off" },
           { name: "default", value: "default" },
+        ],
+      },
+    ],
+  },
+  {
+    name: "cache",
+    description: "How long a conversation stays cached between messages: 5 minutes or 1 hour",
+    options: [
+      {
+        name: "time",
+        description: "1h suits conversations with pauses, 5m suits steady work (empty = show current)",
+        type: ApplicationCommandOptionType.String,
+        required: false,
+        choices: [
+          { name: "5 minutes", value: "5m" },
+          { name: "1 hour", value: "1h" },
+          { name: "default", value: "default" },
+        ],
+      },
+      {
+        name: "where",
+        description: "here (default) = this thread, or this channel and its threads; everywhere = all of them",
+        type: ApplicationCommandOptionType.String,
+        required: false,
+        choices: [
+          { name: "here", value: "here" },
+          { name: "everywhere", value: "everywhere" },
+        ],
+      },
+    ],
+  },
+  {
+    name: "effort",
+    description: "How hard the model thinks: low, medium, high, xhigh or max",
+    options: [
+      {
+        name: "level",
+        description: "Lower is faster and cheaper, higher is more thorough (empty = show current)",
+        type: ApplicationCommandOptionType.String,
+        required: false,
+        choices: [...TUNING.effort.values, "default"].map((value) => ({ name: value, value })),
+      },
+      {
+        name: "where",
+        description: "here (default) = this thread, or this channel and its threads; everywhere = all of them",
+        type: ApplicationCommandOptionType.String,
+        required: false,
+        choices: [
+          { name: "here", value: "here" },
+          { name: "everywhere", value: "everywhere" },
         ],
       },
     ],
@@ -631,6 +683,12 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
         break;
       case "progress":
         await handleProgress(interaction);
+        break;
+      case "cache":
+        await handleTuning(interaction, "cache", interaction.options.getString("time"));
+        break;
+      case "effort":
+        await handleTuning(interaction, "effort", interaction.options.getString("level"));
         break;
       default:
         await interaction.reply({
@@ -2270,6 +2328,50 @@ const PROGRESS_DESCRIPTIONS: Record<ProgressMode, string> = {
   verbose: "every tool call with its exact command or path",
   off: "replies and the usage footer only",
 };
+
+// ---------------------------------------------------------------------------
+// /cache and /effort
+// ---------------------------------------------------------------------------
+
+const TUNING_TEXT: Record<TuningKind, { title: string; words: (value: string) => string }> = {
+  cache: { title: "🧊 Cache time", words: (value) => (value === "1h" ? "1 hour" : "5 minutes") },
+  effort: { title: "🧠 Thinking effort", words: (value) => value },
+};
+
+function describeTuning(kind: TuningKind, { value, source }: TuningValue): string {
+  const { title, words } = TUNING_TEXT[kind];
+  if (!value) return `${title} is **${kind === "cache" ? words(defaultCacheTtl()) : "the model's own default"}** here (nothing set).`;
+  const from = { here: "set here", channel: "from the parent channel", everywhere: "set everywhere", default: "" }[source];
+  return `${title} is **${words(value)}** here (${from}).`;
+}
+
+async function handleTuning(
+  interaction: import("discord.js").ChatInputCommandInteraction,
+  kind: TuningKind,
+  picked: string | null,
+): Promise<void> {
+  const { channelId, channel } = interaction;
+  const parentId = channel && "isThread" in channel && channel.isThread() ? channel.parentId : null;
+  if (!picked) {
+    await interaction.reply({ content: describeTuning(kind, resolveTuning(kind, channelId, parentId)), ephemeral: true });
+    return;
+  }
+  if (picked !== "default" && !(TUNING[kind].values as readonly string[]).includes(picked)) {
+    await interaction.reply({ content: `Unknown value \`${picked}\`. Use ${TUNING[kind].values.join(", ")} or default.`, ephemeral: true });
+    return;
+  }
+  const everywhere = interaction.options.getString("where") === "everywhere";
+  await interaction.deferReply({ ephemeral: true });
+  setTuning(kind, picked === "default" ? undefined : picked, everywhere ? "everywhere" : { channelId, guildId: interaction.guildId });
+  const { updated, reopened, later } = await applySdkTuning();
+  const now = resolveTuning(kind, channelId, parentId);
+  const lines = [describeTuning(kind, now)];
+  if (everywhere && now.source !== "everywhere" && now.source !== "default") lines.push("-# This place has its own setting, which wins over the one you just changed.");
+  if (updated + reopened > 0) lines.push(`-# Applied to ${updated + reopened} open session(s). Each reloads its conversation once, on the next message.`);
+  if (later > 0) lines.push(`-# ${later} busy session(s) keep the old setting until they next close.`);
+  await interaction.editReply({ content: lines.join("\n") });
+  console.log(`[bot] ${kind} set to "${picked}" (${everywhere ? "everywhere" : channelId}) by ${interaction.user.tag}`);
+}
 
 async function handleProgress(
   interaction: import("discord.js").ChatInputCommandInteraction,
