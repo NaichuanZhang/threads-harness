@@ -67,7 +67,7 @@ graph TB
         DG[Discord Gateway]
     end
 
-    subgraph Harness["Thread Harness"]
+    subgraph Harness["Threads Harness"]
         subgraph Bot["Bot (discord.js v14)"]
             CL[Client]
             MH[Message Handler]
@@ -268,7 +268,7 @@ graph LR
 ## Project Structure
 
 ```
-discord-harness/
+threads-harness/
 ├── src/
 │   ├── index.ts              # Entry point: start all systems, kill stale instances on restart
 │   ├── restart.ts            # Shared restart trigger — avoids circular deps

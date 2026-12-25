@@ -71,7 +71,7 @@ export default function App() {
               color: C.text,
             }}
           >
-            Thread Harness
+            Threads Harness
           </div>
         </div>
 

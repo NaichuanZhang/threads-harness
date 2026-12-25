@@ -6,7 +6,7 @@ open an issue first so we can agree on the approach before you build it.
 ## Set up
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/discord-harness.git && cd discord-harness
+git clone https://github.com/YOUR_USERNAME/threads-harness.git && cd threads-harness
 npm install
 npm run typecheck && npm test
 ```
