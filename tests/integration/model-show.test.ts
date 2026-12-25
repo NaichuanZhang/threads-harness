@@ -34,7 +34,7 @@ const { getSelectedModel, invalidateModelCache, setSelectedModel } = await impor
 const { isAutoMode, isModelRouterEnabled } = await import("../../src/shared/model-router.js");
 const { setTuning } = await import("../../src/sdk/tuning.js");
 const { rememberPlanUsage } = await import("../../src/sdk/plan-usage.js");
-const { claude } = await import("../../src/providers/claude/index.js");
+const { codex } = await import("../../src/providers/codex/index.js");
 const sdk = await import("../../src/sdk/session.js");
 
 let n = 0;
@@ -139,10 +139,11 @@ describe("/model show in a thread", () => {
   it("shows what is used of a plan instead of a price, for a provider that runs on one", async () => {
     setChannelConfig(threadId, { settings: { sdkCostUsd: 1.234 } });
     expect((await show()).fields.Cost).toContain("$1.23");
-    const auth = vi.spyOn(claude, "auth").mockReturnValue("plan");
+    setChannelConfig(threadId, { settings: { sdkSessionId: "a", provider: "codex" } });
+    const auth = vi.spyOn(codex, "auth").mockReturnValue("plan");
     try {
       expect((await show()).fields.Cost).toBe("**on your plan**\nusage shows after the next reply");
-      rememberPlanUsage("claude", { windows: [{ label: "5h", percent: 42 }], extra: false });
+      rememberPlanUsage("codex", { windows: [{ label: "5h", percent: 42 }], extra: false });
       expect((await show()).fields.Cost).toBe("**plan 5h 42%**\nused by the whole account");
     } finally {
       auth.mockRestore();
