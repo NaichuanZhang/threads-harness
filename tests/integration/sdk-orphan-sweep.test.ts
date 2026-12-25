@@ -384,6 +384,25 @@ describe("sweepOrphanSdkProcesses", () => {
       kill.mockRestore();
     }
   });
+
+  it("only kills what is still the same process after the grace period", async () => {
+    ensureSdkDirs();
+    const cwd = realpathSync.native(SDK_WORKSPACE_DIR);
+    const before = { 200: { ppid: 1, cwd, cmdline: CLAUDE_CMD }, 201: { ppid: 200, cwd, cmdline: "node watch.js" } };
+    // 200 ended and its pid went to someone else. 201 lost its parent.
+    const after = { 200: { ppid: 1, cwd, cmdline: "vim notes.md" }, 201: { ppid: 1, cwd, cmdline: "node watch.js" } };
+    const listings = [before, after];
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
+    try {
+      expect(sweepOrphanSdkProcesses(() => table(listings.shift()!), 20)).toBe(2);
+      await vi.waitFor(() => expect(kill).toHaveBeenCalledWith(201, "SIGKILL"));
+      expect(kill).not.toHaveBeenCalledWith(200, "SIGKILL");
+    } finally {
+      log.mockRestore();
+      kill.mockRestore();
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -542,6 +561,19 @@ describe.skipIf(!HAS_BASH || !HAS_PROCESS_LIST)("findOrphans against real proces
 
     expect(sweepOrphanSdkProcesses()).toBe(2);
     await until(() => running().length === 0);
+  });
+
+  it("kills a command that ignores SIGTERM, also when its shell did end", async () => {
+    const dir = leftover(
+      "sweep-stubborn",
+      `bash -c 'trap "" TERM; echo $$ > command.pid; for i in {1..60}; do sleep 1; done'; true`,
+    );
+    await until(() => read(dir, "command.pid") !== "");
+    const pid = Number(read(dir, "command.pid"));
+    cleanup.push(() => commandLine(pid).includes("trap") && process.kill(pid, "SIGKILL"));
+
+    expect(sweepOrphanSdkProcesses(undefined, 500)).toBeGreaterThanOrEqual(2);
+    await until(() => !commandLine(pid).includes("trap"));
   });
 
   it("lets a job that was detached on purpose finish", async () => {
