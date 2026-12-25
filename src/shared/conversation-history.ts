@@ -4,6 +4,9 @@
 // The log holds every user's messages from every server and DM. A session reads
 // its own server, or its own DM. Searching all of it takes an explicit
 // `scope: "all"`, and works only in the operator's DM with the bot.
+//
+// `get_channel_history` (agent/tools.ts) reads Discord instead of the log, and
+// follows the same rule through resolveScope() and channelRefusal().
 // ---------------------------------------------------------------------------
 
 import { getRecentMessages, getConversationStats, type ConversationScope } from "../db/index.js";
@@ -23,12 +26,12 @@ export interface ConversationPlace {
  * lives in, not by who spoke last: an answer in a server is read by everyone
  * there, and a scheduled job runs in the operator's name wherever it posts.
  */
-function resolveScope(requested: unknown, place: ConversationPlace): ConversationScope {
+export function resolveScope(requested: unknown, place: ConversationPlace): ConversationScope {
   if (requested === "all") {
     const { operatorUserId } = getAppConfig().discord;
     const isOperatorDm = !place.guildId && Boolean(operatorUserId) && place.dmUserId === operatorUserId;
     if (!isOperatorDm) {
-      throw new Error("scope 'all' is only for the operator, in their own direct message with the bot. Leave it out to search here.");
+      throw new Error("scope 'all' is only for the operator, in their own direct message with the bot. Leave it out to read here.");
     }
     return "all";
   }
@@ -38,6 +41,18 @@ function resolveScope(requested: unknown, place: ConversationPlace): Conversatio
 function describeScope(scope: ConversationScope): string {
   if (scope === "all") return "all";
   return "guildId" in scope ? "this server" : "this conversation";
+}
+
+/**
+ * Why a channel may not be read in this scope, or null when it may. Takes the
+ * channel Discord returned: the id a model asked for says nothing about whose it is.
+ */
+export function channelRefusal(scope: ConversationScope, channel: { id: string; guildId?: string | null }): string | null {
+  const allowed = scope === "all"
+    || ("guildId" in scope ? channel.guildId === scope.guildId : channel.id === scope.channelId);
+  if (allowed) return null;
+  return `Channel ${channel.id} is outside ${describeScope(scope)}, so it cannot be read from here. ` +
+    "Only the operator can read it, with scope 'all' in their own direct message with the bot.";
 }
 
 // ---------------------------------------------------------------------------
