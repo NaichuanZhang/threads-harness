@@ -69,6 +69,8 @@ export class CronService {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running = false;
   private ticking = false;
+  /** Ids of the jobs that are run by hand or being posted, so that no second run starts next to it. */
+  private busy = new Set<string>();
   private sendToDiscord:
     | ((channelId: string, text: string, mentionUser?: string) => Promise<void>)
     | null = null;
@@ -216,8 +218,17 @@ export class CronService {
       log(`forceRun: job ${id} not found`);
       return;
     }
+    if (this.busy.has(id)) throw new Error("it is already running");
+
     log(`Force-running job "${job.name}" (${job.id})`);
-    await this.executeJob(job, true);
+    this.busy.add(id);
+    try {
+      await this.executeJob(job, true);
+    } finally {
+      this.busy.delete(id);
+      // The timer passed over this job.
+      if (this.running) this.armTimer();
+    }
   }
 
   getRunHistory(jobId: string, limit?: number): CronRunEntry[] {
@@ -308,7 +319,7 @@ export class CronService {
     // Find the earliest nextRunAtMs among enabled jobs
     let earliest: number | undefined;
     for (const job of this.store.getJobs()) {
-      if (!job.enabled) continue;
+      if (!job.enabled || this.busy.has(job.id)) continue;
       const next = job.state.nextRunAtMs;
       if (next !== undefined && (earliest === undefined || next < earliest)) {
         earliest = next;
@@ -346,7 +357,8 @@ export class CronService {
   }
 
   private isDue(job: CronJob | undefined, now: number): boolean {
-    const next = job?.enabled ? job.state.nextRunAtMs : undefined;
+    if (!job?.enabled || this.busy.has(job.id)) return false;
+    const next = job.state.nextRunAtMs;
     return next !== undefined && next <= now;
   }
 
@@ -356,7 +368,7 @@ export class CronService {
     if (hasNewJobs) {
       // Compute next run times for newly discovered jobs (those without a nextRunAtMs)
       for (const job of this.store.getJobs()) {
-        if (!job.enabled) continue;
+        if (!job.enabled || this.busy.has(job.id)) continue;
         if (job.state.nextRunAtMs === undefined) {
           this.setNextRun(job, this.computeNextRun(job));
         }
@@ -418,6 +430,26 @@ export class CronService {
 
   private async executeJob(job: CronJob, isManual = false): Promise<void> {
     const startedAt = Date.now();
+    const problem = await this.findDeliveryProblem(job);
+
+    // The check can take a while without a connection. The job may have been
+    // removed, disabled or run by hand in the meantime.
+    if (!isManual && !this.isDue(this.store.getJob(job.id), startedAt)) return;
+
+    this.busy.add(job.id);
+    try {
+      await this.postJob(job, startedAt, problem, isManual);
+    } finally {
+      this.busy.delete(job.id);
+    }
+  }
+
+  private async postJob(
+    job: CronJob,
+    startedAt: number,
+    problem: unknown,
+    isManual: boolean,
+  ): Promise<void> {
     let status: "ok" | "error" = "ok";
     let result: string | undefined;
     let error: string | undefined;
@@ -427,17 +459,12 @@ export class CronService {
     const saved = job.state.retry;
     const previous = saved && startedAt < saved.untilMs ? saved : undefined;
 
-    const problem = await this.findDeliveryProblem(job);
-
-    if (!isManual) {
-      // The check can take a while without a connection. The job may have been
-      // removed, disabled or run by hand in the meantime.
-      if (!this.isDue(this.store.getJob(job.id), startedAt)) return;
-
-      // Saved before anything is posted: if the bot stops in the middle, the
-      // message may be out already, so the next start must not run it again.
-      this.store.updateJobState(job.id, { nextRunAtMs: undefined });
-    }
+    // Take the run that is due or waits for its next try, also when run by hand.
+    // Saved before anything is posted: if the bot stops in the middle, the
+    // message may be out already, so the next start must not run it again.
+    const { nextRunAtMs } = job.state;
+    const isTaken = nextRunAtMs !== undefined && (saved !== undefined || nextRunAtMs <= Date.now());
+    if (isTaken) this.store.updateJobState(job.id, { nextRunAtMs: undefined });
 
     // Use per-job timeout if specified, otherwise fall back to global default
     const timeoutMs = job.timeoutMs ?? CRON_JOB_TIMEOUT_MS;
@@ -551,8 +578,14 @@ export class CronService {
     const updatedJob = this.store.getJob(job.id);
     if (!updatedJob?.enabled) return;
 
-    // A manual run that failed does not change what was already waiting.
-    if (isManual && status === "error") return;
+    // A manual run that failed does not change what was already waiting, unless
+    // the job got a new time during that run.
+    if (isManual && status === "error") {
+      if (isTaken && updatedJob.state.nextRunAtMs === undefined) {
+        this.store.updateJobState(job.id, { nextRunAtMs });
+      }
+      return;
+    }
 
     // When the next regular run fell due during this one, tries count for that one now.
     const isOvertaken = saved?.regularMs !== undefined && saved.regularMs <= completedAt;

@@ -1,7 +1,7 @@
 // What happens to a scheduled job that falls due while there is no connection,
 // for example right after the machine wakes up.
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CronJobCreate } from "../../src/cron/types.js";
@@ -405,6 +405,95 @@ describe("never twice", () => {
     expect(delivered).toBe(1);
   });
 
+  describe("during a /cron run that takes a second", () => {
+    const slowly = (then: () => unknown) => async (): Promise<void> => {
+      await new Promise((resolve) => setTimeout(resolve, SECOND));
+      await then();
+    };
+
+    /** Adds a job that fails once, and stops half a second before its next try. */
+    async function beforeRetry(schedule: CronJobCreate["schedule"] = once): Promise<string> {
+      const { id } = service.add(job({ schedule }));
+      await wait(MINUTE + 29.5 * SECOND);
+      expect(tries).toEqual([0]);
+      failure = undefined;
+      return id;
+    }
+
+    it.each([["one-shot", once], ["daily", daily]])("does not start the next try of a %s job", async (_name, schedule) => {
+      const id = await beforeRetry(schedule);
+      service.setSendToDiscord(slowly(run));
+      void service.forceRun(id);
+      await wait(HOUR);
+      expect(delivered).toBe(1);
+    });
+
+    it("does not start the next try while the channel is checked", async () => {
+      const id = await beforeRetry();
+      let checks = 0;
+      service.setCheckChannel(async () => (checks++ === 0 ? slowly(() => {})() : undefined));
+      void service.forceRun(id);
+      await wait(HOUR);
+      expect(delivered).toBe(1);
+    });
+
+    it("does not start a run that falls due", async () => {
+      failure = undefined;
+      const { id } = service.add(job({}));
+      await wait(59.5 * SECOND);
+      service.setSendToDiscord(slowly(run));
+      void service.forceRun(id);
+      await wait(HOUR);
+      expect(delivered).toBe(1);
+    });
+
+    it("starts the next try afterwards when that run failed", async () => {
+      const id = await beforeRetry();
+      service.setSendToDiscord(slowly(() => {
+        service.setSendToDiscord(async () => void (await run()));
+        throw forbidden();
+      }));
+      void service.forceRun(id);
+      await wait(2 * SECOND);
+      expect(delivered).toBe(1);
+      expect(tries.map(Math.round)).toEqual([0, 31]);
+    });
+
+    it("does not start the next try after a restart that cut that run off", async () => {
+      const id = await beforeRetry();
+      service.setSendToDiscord(() => new Promise(() => {}));
+      void service.forceRun(id);
+      await wait(100);
+      service.stop();
+      boot();
+      await wait(HOUR);
+      expect(delivered).toBe(0);
+      expect(only().enabled).toBe(false);
+    });
+
+    it("does not switch the job off when another one is added to jobs.json", async () => {
+      const id = await beforeRetry();
+      service.setSendToDiscord(slowly(() => { throw forbidden(); }));
+      void service.forceRun(id);
+      await wait(100);
+      const path = join(dir, "cron", "jobs.json");
+      const { jobs } = JSON.parse(readFileSync(path, "utf8"));
+      const other = { ...job({ schedule: daily }), id: "other" };
+      writeFileSync(path, JSON.stringify({ version: 1, jobs: [...jobs, other] }));
+      utimesSync(path, new Date("2100-01-01"), new Date("2100-01-01")); // surely newer
+      await wait(SECOND);
+      expect(service.list().map((j) => [j.id, j.enabled])).toEqual([[id, true], ["other", true]]);
+    });
+  });
+
+  it("refuses /cron run while the scheduled run is posting", async () => {
+    service.setSendToDiscord(() => { delivered++; return new Promise(() => {}); });
+    const { id } = service.add(job({}));
+    await wait(MINUTE + SECOND);
+    expect(await cron("run", id)).toMatch(/already running/);
+    expect(delivered).toBe(1);
+  });
+
   it("drops a waiting retry when the job is disabled, and keeps it when it is only renamed", async () => {
     const { id } = service.add(job({ schedule: daily }));
     await wait(MINUTE + SECOND);
@@ -447,6 +536,8 @@ async function cron(sub: string, id?: string): Promise<string> {
     isAutocomplete: () => false, isButton: () => false, isStringSelectMenu: () => false, isModalSubmit: () => false,
     isChatInputCommand: () => true,
     reply: async (r: (typeof replies)[number]) => void replies.push(r),
+    deferReply: async () => {},
+    editReply: async (r: (typeof replies)[number]) => void replies.push(r),
   } as never);
   return replies[0]!.content ?? replies[0]!.embeds![0]!.toJSON().description!;
 }
