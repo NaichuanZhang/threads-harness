@@ -5,10 +5,18 @@ import { CLOUD_SWITCHES } from "./auth.js";
 
 /**
  * What the CLI would take along from the bot's own connection: the switches to a
- * cloud account, which beat the address, the one for a gateway, and a proxy's
- * headers, which can hold a secret. The CLI reads an empty value as not set.
+ * cloud account and a socket, which beat the address, the switch for a gateway, and
+ * a proxy's headers, body fields and metadata, which can hold a secret. The CLI
+ * reads an empty value as not set.
  */
-const BOT_CONNECTION: readonly string[] = [...CLOUD_SWITCHES, "CLAUDE_CODE_USE_GATEWAY", "ANTHROPIC_CUSTOM_HEADERS"];
+const BOT_CONNECTION: readonly string[] = [
+  ...CLOUD_SWITCHES,
+  "CLAUDE_CODE_USE_GATEWAY",
+  "ANTHROPIC_UNIX_SOCKET",
+  "ANTHROPIC_CUSTOM_HEADERS",
+  "CLAUDE_CODE_EXTRA_BODY",
+  "CLAUDE_CODE_EXTRA_METADATA",
+];
 
 /**
  * Lean tool set for local sessions. A 32K window cannot hold the full Claude
