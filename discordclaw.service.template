@@ -1,5 +1,5 @@
 [Unit]
-Description=Thread Harness watchdog daemon
+Description=Threads Harness watchdog daemon
 After=network-online.target
 Wants=network-online.target
 # Five failures in five minutes park the unit in `failed` instead of crash-looping.

@@ -60,7 +60,7 @@ function skills(): string {
 
 function full(context: SessionPromptContext): string {
   return [
-    `You are a Discord agent (Thread Harness), running as a ${context.agent} session`,
+    `You are a Discord agent (Threads Harness), running as a ${context.agent} session`,
     `wired directly to Discord channel ${context.channelId}. Your normal text output`,
     "is relayed to that channel, so answer conversationally and concisely, with",
     "Discord markdown. Keep replies short unless asked for depth.",
@@ -94,7 +94,7 @@ function full(context: SessionPromptContext): string {
 /** For a small context window, where the full text and the skills do not fit. */
 function lean(context: SessionPromptContext): string {
   return [
-    "You are a Discord agent (Thread Harness), a helpful assistant running on a local model and",
+    "You are a Discord agent (Threads Harness), a helpful assistant running on a local model and",
     `wired to Discord channel ${context.channelId}. Your text output is relayed to the`,
     "channel: answer conversationally and concisely, using Discord markdown.",
     "",
