@@ -81,6 +81,14 @@ describe("checkChannel and deliverText", () => {
     expect(posted).toEqual([]);
   });
 
+  it("can be tried again when a login page answers in place of Discord", async () => {
+    // Such a network often answers on the HTTPS port without a valid handshake.
+    client.rest.options.api = client.rest.options.api.replace("http:", "https:");
+    const err = await attempt();
+    expect((err as { code?: string }).code).toMatch(/SSL|EPROTO/);
+    expect(isTemporaryError(err)).toBe(true);
+  });
+
   it.each([
     ["a 5xx answer", json(503, {})],
     ["a lost connection", hangUp],
@@ -143,6 +151,10 @@ describe("isTemporaryError", () => {
     ["a connect timeout", coded("UND_ERR_CONNECT_TIMEOUT")],
     ["a request discord.js gave up on", Object.assign(new Error("aborted"), { name: "AbortError" })],
     ["a failed fetch()", new TypeError("fetch failed", { cause: coded("ECONNRESET") })],
+    ["the certificate of a login page", coded("DEPTH_ZERO_SELF_SIGNED_CERT")],
+    ["a certificate for another host", coded("ERR_TLS_CERT_ALTNAME_INVALID")],
+    ["a certificate that looks expired, as with a wrong clock", coded("CERT_HAS_EXPIRED")],
+    ["a failed TLS handshake", coded("ERR_SSL_WRONG_VERSION_NUMBER")],
     ["a host whose addresses all failed", new AggregateError([coded("ENETUNREACH"), coded("ETIMEDOUT")])],
   ])("is true for %s", (_name, err) => {
     expect(isTemporaryError(err)).toBe(true);
