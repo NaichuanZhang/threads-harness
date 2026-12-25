@@ -87,7 +87,7 @@ describe("a session honours a model override", () => {
   });
 
   it("is supplied by the cron route instead of being warned about", () => {
-    expect(indexSrc).toContain("modelOverride: model");
+    expect(indexSrc).toMatch(/modelOverride:\s*model \?\?/);
   });
 });
 

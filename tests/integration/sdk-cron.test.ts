@@ -118,7 +118,7 @@ describe("cron agent-turn router", () => {
   it("forwards a per-job model override to the session", () => {
     // A fresh thread means a fresh session, so the job's model is honoured for
     // real rather than logged and dropped.
-    expect(routerBody).toContain("modelOverride: model");
+    expect(routerBody).toMatch(/modelOverride:\s*model \?\?\s*pinnedModel\(/);
   });
 });
 
