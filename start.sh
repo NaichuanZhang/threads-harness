@@ -4,7 +4,7 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 # Thread Harness startup script — deploy + launch watchdog daemon
 #
-# 1. Kill existing daemon/bot processes
+# 1. Stop the daemon and bot already running from this checkout
 # 2. Run deployment pipeline (deploy.sh)
 # 3. Start the watchdog daemon (which manages the bot process)
 # ---------------------------------------------------------------------------
@@ -33,29 +33,10 @@ notify() {
 }
 
 # ---------------------------------------------------------------------------
-# 0. Kill any existing daemon/bot instances
+# 0. Stop the daemon and bot already running from this checkout
 # ---------------------------------------------------------------------------
-MY_PID=$$
 echo "[start] Checking for existing instances..."
-PIDS=$(ps aux | grep -E 'tsx.*src/(index|daemon/index)\.ts|node.*dist/index\.js' | grep -v grep | awk '{print $2}' || true)
-
-if [ -n "$PIDS" ]; then
-  for PID in $PIDS; do
-    if [ "$PID" != "$MY_PID" ]; then
-      echo "[start] Killing existing instance (PID $PID)..."
-      kill "$PID" 2>/dev/null || true
-    fi
-  done
-  # Give them a moment to shut down gracefully
-  sleep 2
-  # Force kill any that survived
-  for PID in $PIDS; do
-    if [ "$PID" != "$MY_PID" ] && kill -0 "$PID" 2>/dev/null; then
-      echo "[start] Force killing PID $PID..."
-      kill -9 "$PID" 2>/dev/null || true
-    fi
-  done
-fi
+bash "$SCRIPT_DIR/scripts/stop-existing.sh" "$SCRIPT_DIR"
 
 # ---------------------------------------------------------------------------
 # 1. Deploy (git pull, deps, build)
