@@ -262,6 +262,33 @@ describe("Anthropic access", () => {
     expect(output).not.toMatch(/cannot answer until|fake-plan/);
   });
 
+  it.each([
+    ["a key", `ANTHROPIC_API_KEY=${KEY}`],
+    ["a proxy", "ANTHROPIC_BASE_URL=https://proxy.example.com\nANTHROPIC_AUTH_TOKEN=old"],
+    ["a proxy without a token", "ANTHROPIC_BASE_URL=https://proxy.example.com"],
+  ])("offers a subscription that %s comes before, and removes that only on a yes", async (_name, lines) => {
+    writeFileSync(paths.env, `${lines}\nCLAUDE_CODE_OAUTH_TOKEN=fake-plan\n`);
+    const { env, output } = await setup([[/bot token/i, TOKEN], [/sam/, true], [/use the subscription instead/i, true]]);
+    expect(env).toEqual({ DISCORD_BOT_TOKEN: TOKEN, CLAUDE_CODE_OAUTH_TOKEN: "fake-plan" });
+    expect(output).toMatch(/comes first and is billed/);
+    expect(output).not.toContain(KEY);
+  });
+
+  it("keeps the key when the subscription next to it is not wanted", async () => {
+    writeFileSync(paths.env, `ANTHROPIC_API_KEY=${KEY}\nCLAUDE_CODE_OAUTH_TOKEN=fake-plan\n`);
+    const { env } = await setup([[/bot token/i, TOKEN], [/sam/, true], [/use the subscription instead/i, false], [/keep.*key/i, true]]);
+    expect(env).toMatchObject({ ANTHROPIC_API_KEY: KEY, CLAUDE_CODE_OAUTH_TOKEN: "fake-plan" });
+  });
+
+  it("does not say a subscription in the terminal wins when a saved key does", async () => {
+    const shell = { CLAUDE_CODE_OAUTH_TOKEN: "other-plan" };
+    const withKey = await setup([[/bot token/i, TOKEN], [/sam/, true], [/api key/i, KEY]], shell);
+    expect(withKey.output).not.toMatch(/This terminal also sets/);
+    writeFileSync(paths.env, `DISCORD_BOT_TOKEN=${TOKEN}\nCLAUDE_CODE_OAUTH_TOKEN=fake-plan\n`);
+    const withPlan = await setup([[/keep.*bot token/i, true], [/keep.*222222222222222222/i, true], [/keep using/i, true]], shell);
+    expect(withPlan.output).toMatch(/This terminal also sets CLAUDE_CODE_OAUTH_TOKEN/);
+  });
+
   it("knows the bot can answer when a new key is skipped but a subscription is there", async () => {
     writeFileSync(paths.env, "CLAUDE_CODE_OAUTH_TOKEN=fake-plan\n");
     const { output } = await setup([[/bot token/i, TOKEN], [/sam/, true], [/subscription/i, false], [/api key/i, "skip"]]);

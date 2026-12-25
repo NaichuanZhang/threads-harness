@@ -148,8 +148,9 @@ Set one of these in `.env`. If several are set, the first one listed wins.
    CLAUDE_CODE_OAUTH_TOKEN=<the token>
    ```
 
-   Leave `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` empty, or they are used and
-   billed instead. The token lasts a year. Treat it like a password.
+   Leave `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` empty, or
+   they are used and billed instead. `npm run setup` can remove them for you once the
+   token is there. The token lasts a year. Treat it like a password.
 
 **Before you use a subscription:** Anthropic
 [recommends API keys](https://code.claude.com/docs/en/legal-and-compliance) for tools
