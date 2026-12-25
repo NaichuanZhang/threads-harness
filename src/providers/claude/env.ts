@@ -41,9 +41,9 @@ export interface ClaudeEnvOptions {
 /**
  * Build the environment for an SDK child process.
  *
- * The full source environment is forwarded, then the marker and the compaction
- * window are set, then the SDK_* model overrides are applied, then explicit
- * `overrides` win. No variable is withheld — including DISCORD_BOT_TOKEN,
+ * The full source environment is forwarded, then the marker, the memory switch and
+ * the compaction window are set, then the SDK_* model overrides are applied, then
+ * explicit `overrides` win. No variable is withheld — including DISCORD_BOT_TOKEN,
  * GH_TOKEN and every provider key.
  */
 export function buildClaudeEnv(
@@ -56,6 +56,11 @@ export function buildClaudeEnv(
 
   // Marker so a session child is identifiable from inside the workspace.
   env.DISCORDCLAW_SDK = "1";
+
+  // Off: Claude Code's own memory of this checkout, which belongs to the person
+  // hosting the bot. The bot has its own. Not the `autoMemoryEnabled` setting,
+  // because a 0 for this variable in the shell outranks that.
+  env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1";
 
   env.CLAUDE_CODE_AUTO_COMPACT_WINDOW ||= DEFAULT_AUTO_COMPACT_WINDOW;
 

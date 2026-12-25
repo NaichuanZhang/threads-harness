@@ -1,5 +1,6 @@
 // Which notes reach a conversation. The person hosting the bot often uses Claude
-// Code too, and their private notes sit in folders above the session's own.
+// Code too, with private notes in the folders above the session's own and a
+// memory it keeps for them.
 // The real CLI, started by the real session code. Only the Messages API and the
 // Discord channel are stand-ins.
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -8,6 +9,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { claudeProjectKey } from "../../src/providers/claude/transcripts.js";
 
 // The CLI inherits this environment. Nothing from the developer's own may send it
 // to a real service or change what it loads.
@@ -145,4 +147,19 @@ it("a session folder that cannot be made is reported in the channel", async () =
   symlinkSync(path.join(base, "disk that is not there"), link);
 
   await say(base, path.join(base, "data"), /SDK session error.*working directory does not exist/);
+}, 90_000);
+
+it.each([
+  ["as it is by default", undefined],
+  ["with CLAUDE_CODE_DISABLE_AUTO_MEMORY=0 in the shell, which turns it on", "0"],
+])("a conversation does not get Claude Code's own memory of the project: %s", async (_name, exported) => {
+  vi.stubEnv("CLAUDE_CODE_DISABLE_AUTO_MEMORY", exported);
+  const dataDir = path.join(base, "data");
+  notes(path.join(dataDir, SESSION), "session");
+  const memory = `projects/${claudeProjectKey(path.join(dataDir, SESSION))}/memory`;
+  write(path.join(base, ".claude", memory, "MEMORY.md"), "[note:auto-memory]");
+
+  expect(await converse(base, dataDir)).toEqual(OWN.map((name) => `session/${name}`).sort());
+  // Nor is it told to keep notes there.
+  expect(requests.join()).not.toContain(memory);
 }, 90_000);
