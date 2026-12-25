@@ -8,6 +8,7 @@ import { ConversationGoneError, type StartOptions } from "../../src/providers/ty
 import { initDb } from "../../src/db/index.js";
 import { clearSelectedModel, resolveSessionModel, setSelectedModel } from "../../src/shared/models.js";
 import { PROJECT_ROOT } from "../../src/shared/paths.js";
+import { compactAtPercent } from "../../src/sdk/env.js";
 import { buildSessionPrompt } from "../../src/sdk/session-prompt.js";
 import { SdkSession } from "../../src/sdk/session.js";
 import { relayTo } from "../helpers/relay.js";
@@ -40,7 +41,17 @@ describe("what Claude's CLI is started with", () => {
       fallbackModel: "claude-sonnet-5-5",
       resume: "abc",
     });
-    expect(options.env).toMatchObject({ ANTHROPIC_MODEL: "claude-opus-5-5", CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "80" });
+    expect(options.env).toMatchObject({
+      ANTHROPIC_MODEL: "claude-opus-5-5",
+      CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "80",
+      CLAUDE_CODE_AUTO_COMPACT_WINDOW: "400000",
+    });
+  });
+
+  it("summarises when it would by itself once both variables are 0", () => {
+    const off = { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "0", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "0" };
+    for (const [name, value] of Object.entries(off)) vi.stubEnv(name, value);
+    expect(claudeOptions(start({ compactAtPercent: compactAtPercent() })).env).toMatchObject(off);
   });
 
   it("keeps a lean local model small, and never falls back to the cloud", () => {

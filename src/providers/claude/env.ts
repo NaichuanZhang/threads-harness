@@ -16,6 +16,21 @@
 
 import { pickSdkEnv } from "../../sdk/env.js";
 
+/**
+ * The window that `StartOptions.compactAtPercent` counts from, in tokens. The CLI
+ * takes the model's own window when that is smaller, and keeps 20,000 tokens free
+ * for a reply: with 80%, a 1M model is summarised at 304,000 tokens and a 200K
+ * one at 144,000.
+ *
+ * Set the two together. A percentage alone makes the CLI drop the 400,000 window
+ * it uses by itself behind a proxy, so it summarises later than without one, and
+ * it does nothing on a 200K model. The CLI ignores "0" for both.
+ *
+ * Its getContextUsage() shows the window but not the percentage, so do not check
+ * the percentage with that.
+ */
+const DEFAULT_AUTO_COMPACT_WINDOW = "400000";
+
 export interface ClaudeEnvOptions {
   /** Source environment. Defaults to process.env. */
   source?: NodeJS.ProcessEnv;
@@ -26,8 +41,9 @@ export interface ClaudeEnvOptions {
 /**
  * Build the environment for an SDK child process.
  *
- * The full source environment is forwarded, then the marker is set, then the
- * SDK_* model overrides are applied, then explicit `overrides` win. No variable is withheld — including DISCORD_BOT_TOKEN,
+ * The full source environment is forwarded, then the marker and the compaction
+ * window are set, then the SDK_* model overrides are applied, then explicit
+ * `overrides` win. No variable is withheld — including DISCORD_BOT_TOKEN,
  * GH_TOKEN and every provider key.
  */
 export function buildClaudeEnv(
@@ -40,6 +56,8 @@ export function buildClaudeEnv(
 
   // Marker so a session child is identifiable from inside the workspace.
   env.DISCORDCLAW_SDK = "1";
+
+  env.CLAUDE_CODE_AUTO_COMPACT_WINDOW ||= DEFAULT_AUTO_COMPACT_WINDOW;
 
   // Session-only overrides, so an operator can point sessions at a separate
   // key/endpoint (or a cheaper model) than the rest of the bot uses.

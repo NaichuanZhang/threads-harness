@@ -235,14 +235,24 @@ export class SkillService {
     }
   }
 
+  /**
+   * Install an uploaded SKILL.md. Of a skill that is already there it replaces
+   * that one file: an upload cannot bring the others back, and whoever switched
+   * the skill off did not ask for it to be on again.
+   */
   async installFromUpload(opts: SkillInstallUpload): Promise<Skill> {
+    if (!opts.content.trim()) throw new Error("The file is empty");
     const { frontmatter } = parseFrontmatter(opts.content);
     const name = SkillStore.sanitizeName(
       opts.name || frontmatter.name || "unnamed-skill",
     );
     if (!SkillStore.validateName(name))
       throw new Error(`Invalid skill name: ${name}`);
-    this.removeIfExists(name);
+    const existing = this.getByName(name);
+    // The list does not notice a folder that was moved away by hand.
+    if (existing && !this.store.skillDirExists(name)) this.remove(existing.id);
+    const updated = existing && this.getByName(name) && (await this.update(existing.id, { content: opts.content }));
+    if (updated) return updated;
 
     const source: SkillSource = { type: "upload" };
     const meta = this.store.addSkill(name, opts.content, source);

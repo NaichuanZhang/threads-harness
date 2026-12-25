@@ -25,6 +25,35 @@ What `npm run setup` does, step by step:
 5. In `.env`, set `DISCORD_BOT_TOKEN` and `ANTHROPIC_API_KEY`. For a proxy, remove the `ANTHROPIC_API_KEY` line and set `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`.
 6. In `data/config.json`, replace the example `discord.operatorUserId` with your own Discord user id, in quotes. To find it, turn on Developer Mode in Discord, right-click your name and choose **Copy User ID**.
 
+## If you used the web dashboard
+
+It is gone, and so is its HTTP API. In Discord, use:
+
+- `/logs` for the logs, `/ping` for the status
+- `/soul` for the personality, `/config` for the settings of a channel
+- `/skills` for skills, `/cron` for scheduled tasks
+
+Memory files are in `data/`. The list of past sessions has no replacement.
+
+Its settings in `.env` have a new name or no use:
+
+| Old | New |
+|---|---|
+| `GATEWAY_PORT` | `BROWSER_VIEW_PORT` |
+| `GATEWAY_HOST` | `BROWSER_VIEW_HOST` |
+| `GATEWAY_PUBLIC_URL` | `BROWSER_VIEW_URL` |
+| `GATEWAY_TOKEN` | None, remove it. Each live-view link has a token of its own |
+
+The first three old names still work until you set the new one, but only for the
+browser's live view: if you do not use the browser tools, remove them all. Then
+restart the service. `/restart` is not enough, it still sees what you removed.
+
+While any of the four is set, the bot logs a warning at every start. It also
+tells the operator once, in a direct message.
+
+A script or monitor that called `/api/...` on the dashboard's port can use the
+[control socket](#scripts-and-monitors-the-control-socket) instead.
+
 ## `data/config.json`
 
 | Field | Description |
@@ -149,6 +178,25 @@ switch at once. Local models are not affected.
 
 Changing either makes an open session reload its conversation once.
 
+## Long conversations
+
+When a conversation gets long, the session replaces it with a summary. That keeps
+it inside the model's window and keeps messages cheap. Two variables in `.env`
+decide when: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` is a number of tokens, and
+`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` is how much of it to fill, in percent. The
+percentage does not count the 20,000 tokens that are kept free for a reply.
+
+To get the Claude Code CLI's own defaults back, set both to `0`. Set both, not
+one: with only the window at `0`, a 1M model waits until 784,000 tokens.
+
+| Summarised at, in tokens | Default | Both `0` |
+|---|---|---|
+| 1M model, Anthropic API key | 304,000 | 967,000 |
+| 1M model, behind a proxy | 304,000 | 367,000 |
+| 200K model | 144,000 | 200,000, when the API refuses the message |
+
+Sessions on a local model (`/local`) use the window in `LOCAL_LLM_CONTEXT` instead.
+
 ## Environment variables
 
 | Variable | Required | Description |
@@ -167,7 +215,8 @@ Changing either makes an open session reload its conversation once.
 | `DISCORDCLAW_DATA_DIR` | No | Where all runtime state lives (default: `data/` in the checkout) |
 | `DISCORDCLAW_CONFIG` | No | Path to the deployment config (default: `config.json` in the data directory) |
 | `OPERATOR_USER_ID`, `ALLOWED_USER_IDS`, `MENTION_ONLY_GUILD_IDS` | No | Override the matching fields in `data/config.json` |
-| `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` | No | Summarise a conversation once it fills this percentage of the context window (default: `80`) |
+| `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` | No | Summarise a conversation once it fills this percentage of the window below (default: `80`). See [Long conversations](#long-conversations) |
+| `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | No | That window, in tokens (default: `400000`, minimum `100000`). A model with a smaller window uses its own |
 | `SDK_IDLE_MS` | No | Session idle timeout before teardown (default: `1800000` = 30 min) |
 | `SDK_TURN_TIMEOUT_MS` | No | Interrupt a turn that runs longer than this (default: `900000` = 15 min) |
 | `SDK_TURN_MAX_COST_USD` | No | Soft cost cap per turn — over it, the usage footer says so. `0` (default) disables the warning |
@@ -178,3 +227,28 @@ Changing either makes an open session reload its conversation once.
 | `SDK_ANTHROPIC_BASE_URL` | No | Alternate Anthropic-compatible endpoint for sessions (e.g. a local gateway) |
 
 *Either `ANTHROPIC_API_KEY` or `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN` required.
+
+## Scripts and monitors: the control socket
+
+While it runs, the bot listens on `data/control.sock` (in `DISCORDCLAW_DATA_DIR`,
+if that is set). It is plain HTTP over a unix socket: no port and no password,
+because only the user the bot runs as can open the file.
+
+A health check, which fails when the bot is not running or not connected:
+
+```bash
+curl -sf --unix-socket data/control.sock http://bot/health
+```
+
+Changing a scheduled task in place: find its id, then send what should change.
+
+```bash
+curl -s --unix-socket data/control.sock http://bot/cron
+curl -s --unix-socket data/control.sock -X PUT http://bot/cron/JOB_ID \
+  -d '{"schedule": {"type": "cron", "expression": "0 9 * * 1-5", "tz": "Europe/Paris"}}'
+```
+
+The other fields are `name`, `description`, `enabled`, `payload`, `delivery`,
+`deleteAfterRun` and `timeoutMs`. Each one you send replaces the old value as a
+whole, and the rest stays. The answer is the changed task, or an error that says
+what is wrong with it.
