@@ -69,6 +69,20 @@ describe("/soul", () => {
     await run("soul", upload("hijacked"), "100000000000000002");
     expect(getSoul()).toBe("old self");
   });
+
+  it("is closed to allowed users while there is no key, and the log says why", async () => {
+    vi.stubEnv("ALLOWED_USER_IDS", "100000000000000002");
+    resetAppConfigCache();
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      expect((await run("soul", {}, "100000000000000002")).content).toMatch(/don't have access/);
+      expect(log.mock.calls.flat().join("\n")).toContain("Denied interaction from allowed user 100000000000000002: without an API key");
+    } finally {
+      log.mockRestore();
+      vi.stubEnv("ALLOWED_USER_IDS", "");
+      resetAppConfigCache();
+    }
+  });
 });
 
 describe("/logs", () => {

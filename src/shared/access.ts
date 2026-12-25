@@ -36,6 +36,12 @@ type SignedIn = Pick<AgentProvider, "auth">;
 
 const servesOthers = (providers: readonly SignedIn[]) => providers.some((provider) => !isPersonal(provider.auth()));
 
+/** For the log: why isUserAllowed() refused someone who is on the list. Undefined for anyone else. */
+export function whyRefused(userId: string, config: AppConfig = getAppConfig()): string | undefined {
+  if (!config.discord.allowedUserIds.includes(userId)) return undefined;
+  return "without an API key, a proxy or a cloud account only the operator is answered";
+}
+
 /** What the sign-in means for who can use the bot, for the boot log. */
 export function accessWarnings(config: AppConfig, providers: readonly SignedIn[] = PROVIDERS): string[] {
   if (servesOthers(providers)) return [];

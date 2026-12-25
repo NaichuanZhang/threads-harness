@@ -63,7 +63,10 @@ npm run dev
 
 **If it stays silent:** look at the output. `Ignored message from non-allowlisted
 user` shows the id you wrote from: run `npm run setup` again to make it the
-operator. A `[config]` line means `data/config.json` has a mistake.
+operator. `Ignored allowed user` means the bot has no API key, proxy or cloud
+account, and answers only the operator until you
+[set one](docs/configuration.md#what-claude-runs-on). A `[config]` line means
+`data/config.json` has a mistake.
 
 ## Make it yours
 

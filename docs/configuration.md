@@ -177,7 +177,7 @@ The log says what is in use when the bot starts (`Claude: …`).
 
 With none of them, the log says what is missing and **the bot answers only the
 operator**. Everyone else in `allowedUserIds` is ignored, also in threads on a local
-model.
+model. The log then says `Ignored allowed user`.
 
 A personal Claude login saved on the machine is not a supported way to run the bot.
 Anthropic [does not allow](https://code.claude.com/docs/en/agent-sdk/overview) tools
