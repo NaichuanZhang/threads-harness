@@ -249,7 +249,9 @@ export class SkillService {
     if (!SkillStore.validateName(name))
       throw new Error(`Invalid skill name: ${name}`);
     const existing = this.getByName(name);
-    const updated = existing && (await this.update(existing.id, { content: opts.content }));
+    // The list does not notice a folder that was moved away by hand.
+    if (existing && !this.store.skillDirExists(name)) this.remove(existing.id);
+    const updated = existing && this.getByName(name) && (await this.update(existing.id, { content: opts.content }));
     if (updated) return updated;
 
     const source: SkillSource = { type: "upload" };

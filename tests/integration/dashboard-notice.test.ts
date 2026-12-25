@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 // What the owner of an updated install hears about the dashboard that is gone.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { noticeRemovedDashboard } from "../../src/bot/dashboard-notice.js";
@@ -73,4 +74,11 @@ it("an install without them hears nothing", async () => {
   await boot({ BROWSER_VIEW_PORT: "4000", GATEWAY_INTERFACE: "eth0" });
   expect(send).not.toHaveBeenCalled();
   expect(warnings()).toEqual([]);
+});
+
+// index.ts starts a real bot when it is imported, so this reads it instead (as daemon-wiring.test.ts does).
+it("the bot sends the notice at start without waiting for it, and says when the live view is not running", () => {
+  const index = readFileSync(new URL("../../src/index.ts", import.meta.url), "utf8");
+  expect(index).toMatch(/^\s*void noticeRemovedDashboard\(client\);/m);
+  expect(index).toMatch(/await browserView\.started/);
 });

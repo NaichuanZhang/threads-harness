@@ -241,6 +241,14 @@ describe("/skills add-file", () => {
     expect(service.getByName("keeper")).toMatchObject({ enabled: true, body: "New" });
   });
 
+  it("installs again when the skill's folder was moved away by hand", async () => {
+    await upload(skillMd("Old"));
+    rmSync(dir, { recursive: true });
+    expect((await upload(skillMd("New"))).content).toContain("keeper");
+    expect(readFileSync(join(dir, "SKILL.md"), "utf8")).toBe(skillMd("New"));
+    expect(service.getByName("keeper")).toMatchObject({ enabled: true, body: "New" });
+  });
+
   it.each([["empty", " \n", /empty/], ["too large", "x".repeat(300_000), /maximum size/]])("keeps the old skill when the file is %s", async (_name, body, reason) => {
     await upload(skillMd("Old"));
     expect((await upload(body)).content).toMatch(reason);
