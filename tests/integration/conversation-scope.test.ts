@@ -1,6 +1,6 @@
 // The history tools show a session its own server, or its own DM. Read through
 // the MCP server a session is given.
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const OPERATOR = "100000000000000001";
 const GUEST = "100000000000000002";
@@ -8,6 +8,7 @@ vi.stubEnv("OPERATOR_USER_ID", OPERATOR);
 vi.stubEnv("ALLOWED_USER_IDS", GUEST);
 
 const { addMessage, createSession, deleteSession, initDb } = await import("../../src/db/index.js");
+const { setDiscordClient } = await import("../../src/agent/tools.js");
 const { createBridgeMcpServer } = await import("../../src/sdk/bridge.js");
 
 /** The channels a session can live in, as the session describes them to the bridge. */
@@ -112,5 +113,87 @@ describe("get_conversation_stats", () => {
   it("counts everything for the operator on request", async () => {
     const stats = JSON.parse(await ask(OPERATOR_DM, "get_conversation_stats", { scope: "all" }));
     expect(stats.totalMessages).toBeGreaterThanOrEqual(Object.keys(SAID).length);
+  });
+});
+
+describe("get_channel_history", () => {
+  /** Every channel the bot can see. As in Discord, one in a server names its server and a DM does not. */
+  const CHANNELS: Record<string, { guildId?: string }> = {
+    "scope-home-thread": { guildId: "scope-home" },
+    "scope-home-channel": { guildId: "scope-home" },
+    "scope-away-thread": { guildId: "scope-away" },
+    "scope-away-channel": { guildId: "scope-away" },
+    "scope-dm-operator": {},
+    "scope-dm-guest": {},
+  };
+  /** Channels whose messages were asked for. */
+  let read: string[] = [];
+
+  beforeAll(() => {
+    setDiscordClient({
+      channels: {
+        fetch: async (id: string) => CHANNELS[id] && {
+          id, ...CHANNELS[id], isThread: () => false,
+          messages: {
+            fetch: async () => {
+              read.push(id);
+              return new Map([["1", { id: "1", content: `scrollback of ${id}`, createdTimestamp: Date.now() }]]);
+            },
+          },
+        },
+      },
+    });
+  });
+  afterAll(() => setDiscordClient(null));
+
+  /** Which channels a session gets the messages of, trying every one. A refusal must say why. */
+  async function reads(session: object, args: object = {}): Promise<string[]> {
+    const got: string[] = [];
+    read = [];
+    for (const id of Object.keys(CHANNELS)) {
+      const text = await ask(session, "get_channel_history", { channel_id: id, ...args });
+      if (text.includes(`scrollback of ${id}`)) got.push(id);
+      else expect(JSON.parse(text).error, id).toMatch(/operator.*direct message/i);
+    }
+    // A refused channel is not read at all.
+    expect(read).toEqual(got);
+    return got;
+  }
+
+  it("in a server reads the channels of that server", async () => {
+    expect(await reads(HOME)).toEqual(["scope-home-thread", "scope-home-channel"]);
+    expect(await reads(AWAY)).toEqual(["scope-away-thread", "scope-away-channel"]);
+  });
+
+  it("in a DM reads that DM, for the operator too", async () => {
+    expect(await reads(GUEST_DM)).toEqual(["scope-dm-guest"]);
+    expect(await reads(OPERATOR_DM)).toEqual(["scope-dm-operator"]);
+  });
+
+  it("lets a session that does not know its server read only its own channel", async () => {
+    expect(await reads({ channelId: "scope-home-thread" })).toEqual(["scope-home-thread"]);
+  });
+
+  it("reads the session's own channel when none is named", async () => {
+    for (const session of [HOME, GUEST_DM, { channelId: "scope-away-thread" }]) {
+      expect(await ask(session, "get_channel_history")).toContain(`scrollback of ${session.channelId}`);
+    }
+  });
+
+  it("reads every channel only when the operator's own DM asks for it", async () => {
+    expect(await reads(OPERATOR_DM, { scope: "all" })).toEqual(Object.keys(CHANNELS));
+  });
+
+  it("refuses scope all anywhere else, even for a channel it could read without", async () => {
+    const inServer = { ...HOME, getUserId: () => OPERATOR };
+    const inGuestDm = { ...GUEST_DM, getUserId: () => OPERATOR };
+    for (const session of [HOME, inServer, GUEST_DM, inGuestDm, { channelId: "scope-home-thread" }]) {
+      expect(await reads(session, { scope: "all" })).toEqual([]);
+    }
+  });
+
+  it("does not take the place from the model", async () => {
+    const claims = { guildId: "scope-away", guild_id: "scope-away", dmUserId: OPERATOR, place: AWAY };
+    expect(await reads(HOME, claims)).toEqual(["scope-home-thread", "scope-home-channel"]);
   });
 });
