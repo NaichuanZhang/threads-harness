@@ -8,7 +8,7 @@ How the pieces fit together. `CLAUDE.md` has the implementation-level notes.
 
 **Memory** — Hybrid search system. Local markdown files in `data/` indexed with SQLite FTS5 (BM25-ranked), plus optional mem9 cloud memory for semantic vector search. Both sources are queried in parallel on every `memory_search` call. Queries are sanitized for FTS5 compatibility (special characters like hyphens and colons are handled automatically).
 
-**Sessions** — Per-thread/DM/channel conversation tracking. The context the model reads lives inside its own SDK child process; our `messages` rows are the durable transcript, archived so `get_conversation_history` and `get_conversation_stats` can query across sessions. Those tools read the current server, or in a DM only that DM. The operator can search everything by asking for it (`scope: "all"`) in their own DM with the bot, and nowhere else. Ordering is handled by the session itself rather than a lock: a message arriving mid-turn is injected into the running turn (see Agent Runtime), so nothing has to wait for a mutex.
+**Sessions** — Per-thread/DM/channel conversation tracking. The context the model reads lives inside its own SDK child process; our `messages` rows are the durable transcript, archived so `get_conversation_history` and `get_conversation_stats` can query across sessions. Those tools, and `get_channel_history` for Discord scrollback, read the current server, or in a DM only that DM. The operator can read everything by asking for it (`scope: "all"`) in their own DM with the bot, and nowhere else. Ordering is handled by the session itself rather than a lock: a message arriving mid-turn is injected into the running turn (see Agent Runtime), so nothing has to wait for a mutex.
 
 **Cron** — Scheduled tasks with three schedule types: one-shot (`at`), interval (`every`), cron expression (`cron`). `agentTurn` jobs run the agent and deliver results inside threads (the agent handles all delivery via tools — no duplicate top-level messages). Each one gets a fresh session in a thread of its own, so a scheduled run starts with clean context and a per-job `/cron set-model` override actually applies. `systemEvent` jobs deliver results directly to the configured channel. Auto-disables after 3 consecutive failures. Hot-reloads `jobs.json` on each tick cycle (up to every 60s) so externally-added jobs are picked up without a restart.
 
@@ -277,7 +277,7 @@ threads-harness/
 │   │   ├── format.ts          # Token/duration formatting for the -# usage footer
 │   │   ├── prompt-fragments.ts # Memory-recall prompt text
 │   │   ├── discord-utils.ts   # Channel/guild helpers
-│   │   └── conversation-history.ts # Cross-session message loading + conversation history tools
+│   │   └── conversation-history.ts # Conversation history tools + the rule for what a session may read
 │   ├── cron/
 │   │   ├── types.ts           # Job, schedule, payload, delivery types
 │   │   ├── store.ts           # JSON persistence + JSONL run history + hot-reload
