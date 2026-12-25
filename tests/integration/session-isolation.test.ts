@@ -223,3 +223,29 @@ it("a conversation from before these notes were left out is resumed without them
   expect(attached).toContain("[note:session/CLAUDE.md]");
   expect(attached).not.toMatch(/\[note:(above|auto-memory)/);
 }, 90_000);
+
+it("/logs says in which conversation old private notes could not be taken out", async () => {
+  const dataDir = path.join(base, "data");
+  const cwd = path.join(dataDir, SESSION);
+  surroundings(base, dataDir);
+  mkdirSync(cwd, { recursive: true });
+  const id = "44444444-4444-4444-8444-444444444444";
+  const transcript = path.join(base, ".claude/projects", claudeProjectKey(cwd), `${id}.jsonl`);
+  const attachment = { type: "instructions", files: [{ path: path.join(base, "CLAUDE.md"), content: "[note:above]" }] };
+  write(transcript, JSON.stringify({ type: "attachment", attachment }));
+  mkdirSync(`${transcript}.tmp`); // where the cleaned one is written first
+
+  vi.resetModules();
+  const { initDb } = await import("../../src/db/index.js");
+  initDb();
+  const { startClaude } = await import("../../src/providers/claude/session.js");
+  const { getRecentLogs } = await import("../../src/logging/queries.js");
+  const { formatLogs } = await import("../../src/bot/logs-list.js");
+  const options = { messages: (async function* () {})(), cwd, workspace: path.join(dataDir, "sdk/workspace"), abort: new AbortController(), model: "stand-in", instructions: "", tools: {}, tuning: {} };
+  startClaude({ ...options, resume: id }, (() => (async function* () {})()) as never);
+
+  const logs = formatLogs(getRecentLogs({ sinceMs: 60_000, limit: 10 }));
+  expect(logs).toContain("**claude**");
+  expect(logs).toContain(id);
+  expect(logs).toContain("EISDIR");
+});

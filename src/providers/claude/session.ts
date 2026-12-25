@@ -2,6 +2,7 @@
 
 import path from "node:path";
 import { query, type McpServerConfig, type Options, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { createLogger } from "../../logging/logger.js";
 import { ConversationGoneError, type AgentEvent, type AgentSession, type StartOptions, type ToolServer } from "../types.js";
 import { buildClaudeEnv } from "./env.js";
 import { claudeEvents } from "./events.js";
@@ -9,6 +10,8 @@ import { buildLocalModelEnv, LOCAL_BUILTIN_TOOLS } from "./local.js";
 import { notesOutside } from "./notes.js";
 import { dropNotesOutside } from "./old-notes.js";
 import { claudeProjectDir, migrateTranscript } from "./transcripts.js";
+
+const log = createLogger("claude");
 
 /** The CLI says which messages survive an interrupt only when it lists this. */
 const INTERRUPT_RECEIPT = "interrupt_receipt_v1";
@@ -83,7 +86,7 @@ function prepareTranscript(sessionId: string, options: StartOptions): void {
   try {
     dropNotesOutside(notesFrom(options), result.to, sessionId);
   } catch (err) {
-    console.error(`[claude] could not take old notes out of transcript ${sessionId}:`, err);
+    log.error(`Could not take old private notes out of conversation ${sessionId}, which may still have them`, err);
   }
 }
 
