@@ -42,7 +42,8 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async (orig) => ({
 
 const { getChannelConfig, initDb, setChannelConfig } = await import("../../src/db/index.js");
 const { handleInteraction } = await import("../../src/bot/commands.js");
-const { claudeProjectDir, sdkSessionDir } = await import("../../src/sdk/session-dirs.js");
+const { claudeProjectDir } = await import("../../src/providers/claude/transcripts.js");
+const { sdkSessionDir } = await import("../../src/sdk/session-dirs.js");
 const sdk = await import("../../src/sdk/session.js");
 
 const until = async (ready: () => unknown) => {

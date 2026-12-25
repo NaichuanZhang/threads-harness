@@ -13,6 +13,7 @@ import {
   getProgressMode,
 } from "../../src/sdk/activity.js";
 import { SdkSession } from "../../src/sdk/session.js";
+import { relayTo } from "../helpers/relay.js";
 import type { SdkRelayQueue } from "../../src/sdk/relay-queue.js";
 import type { ChannelConfig } from "../../src/db/index.js";
 
@@ -117,7 +118,7 @@ function makeSession(id: string) {
     };
   };
   const session = new SdkSession({ id, send } as never);
-  return { sent, internals: session as unknown as Internals };
+  return { sent, internals: Object.assign(session as unknown as Internals, { relay: relayTo(session) }) };
 }
 
 const toolUse = (id: string, name: string, input: Record<string, unknown>) => ({

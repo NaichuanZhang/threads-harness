@@ -15,7 +15,6 @@ import { initDb, getConfig, setConfig, deleteConfig } from "../../src/db/index.j
 import {
   AUTOCOMPLETE_LIMIT,
   defaultModel,
-  builtinModelIds,
   parseModelFamily,
   pickByFamily,
   pickClosestModel,
@@ -28,12 +27,12 @@ import {
   getSelectedModel,
   invalidateModelCache,
   listModels,
-  parseModelsResponse,
   rankModelIds,
   resolveModel,
   selectableModelIds,
   setSelectedModel,
 } from "../../src/shared/models.js";
+import { builtinModelIds, parseModelsResponse } from "../../src/providers/claude/models.js";
 
 // ---------------------------------------------------------------------------
 // Environment isolation
@@ -541,6 +540,20 @@ describe("model families", () => {
   it("treats -1m as a context suffix and an 8-digit date as no minor version", () => {
     expect(parseModelFamily("bedrock-claude-opus-5-1m")).toEqual({ family: "opus", version: [5, 0] });
     expect(parseModelFamily("claude-sonnet-4-20250514")).toEqual({ family: "sonnet", version: [4, 0] });
+  });
+
+  it("never takes a date or a context size for the version", () => {
+    const sonnet35 = { family: "sonnet", version: [3, 5] };
+    for (const id of ["claude-3-5-sonnet-20241022", "us.anthropic.claude-3-5-sonnet-20241022-v2:0", "claude-3-5-sonnet-1m"]) {
+      expect(parseModelFamily(id), id).toEqual(sonnet35);
+    }
+    expect(parseModelFamily("claude-sonnet-20250514")).toEqual({ family: "sonnet", version: [0, 0] });
+    expect(pickByFamily("sonnet", ["claude-3-5-sonnet-20241022", "claude-sonnet-5-5"])).toBe("claude-sonnet-5-5");
+  });
+
+  it("reads a version written with a dot", () => {
+    expect(parseModelFamily("anthropic/claude-opus-5.5")).toEqual({ family: "opus", version: [5, 5] });
+    expect(parseModelFamily("claude-3.5-sonnet")).toEqual({ family: "sonnet", version: [3, 5] });
   });
 
   it("picks the highest version in a family and ignores the others", () => {

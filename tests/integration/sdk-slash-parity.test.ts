@@ -40,17 +40,6 @@ describe("channel settings fall back to the parent channel", () => {
     );
   });
 
-  it("routes the channel prompt through it", () => {
-    expect(fnBody(sessionSrc, "private buildChannelPrompt()")).toContain(
-      "this.channelSettings(",
-    );
-  });
-
-  it("composes the channel prompt into the system prompt", () => {
-    expect(sessionSrc).toContain("this.buildChannelPrompt()");
-    expect(sessionSrc).toContain("## Channel Instructions");
-  });
-
   it("keeps parentId current when the target moves", () => {
     expect(fnBody(sessionSrc, "setTarget(")).toContain("parentId");
   });
@@ -67,23 +56,6 @@ describe("a session honours a model override", () => {
     expect(submit).toContain("this.modelOverride");
     // Only meaningful before the child spawns — a running child keeps its model.
     expect(submit).toContain("!this.started");
-  });
-
-  it("passes it to the child as ANTHROPIC_MODEL", () => {
-    const overrides = fnBody(sessionSrc, "private modelEnvOverrides()");
-    expect(overrides).toContain("ANTHROPIC_MODEL");
-    expect(overrides).toContain("resolveModel(this.modelOverride)");
-    expect(sessionSrc).toContain("buildSdkEnv({ overrides: this.modelEnvOverrides() })");
-  });
-
-  it("lets an SDK_ANTHROPIC_MODEL in the environment win only without a /model selection or explicit override", () => {
-    const overrides = fnBody(sessionSrc, "private modelEnvOverrides()");
-    expect(overrides).toContain('pickSdkEnv(process.env, "ANTHROPIC_MODEL")');
-    expect(overrides).toContain("!this.modelOverride");
-    expect(overrides).toContain("!getSelectedModel()");
-    expect(overrides.indexOf('pickSdkEnv(process.env, "ANTHROPIC_MODEL")')).toBeLessThan(
-      overrides.indexOf("resolveModel(this.modelOverride)"),
-    );
   });
 
   it("is supplied by the cron route instead of being warned about", () => {

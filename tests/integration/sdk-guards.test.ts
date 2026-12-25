@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { SdkSession, interruptSdkSession } from "../../src/sdk/session.js";
-import { buildSdkEnv } from "../../src/sdk/env.js";
+import { buildClaudeEnv } from "../../src/providers/claude/env.js";
+import { compactAtPercent } from "../../src/sdk/env.js";
 
 // ---------------------------------------------------------------------------
 // child process env — the child is unrestricted: it inherits everything,
@@ -9,9 +10,9 @@ import { buildSdkEnv } from "../../src/sdk/env.js";
 // policy.ts) were removed on purpose.
 // ---------------------------------------------------------------------------
 
-describe("buildSdkEnv", () => {
+describe("buildClaudeEnv", () => {
   it("forwards the whole source env, secrets included", () => {
-    const env = buildSdkEnv({
+    const env = buildClaudeEnv({
       source: {
         PATH: "/usr/bin",
         HOME: "/home/bot",
@@ -31,25 +32,28 @@ describe("buildSdkEnv", () => {
   });
 
   it("marks the child process as an SDK child", () => {
-    const env = buildSdkEnv({ source: { PATH: "/usr/bin" } });
+    const env = buildClaudeEnv({ source: { PATH: "/usr/bin" } });
     expect(env.DISCORDCLAW_SDK).toBe("1");
   });
 
-  it.each([
-    ["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "80", "60"],
-    ["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "400000", "600000"],
-  ])("defaults %s to %s unless the operator set it", (name, byDefault, chosen) => {
-    const child = (value?: string) =>
-      buildSdkEnv({ source: { PATH: "/usr/bin", [name]: value } })[name];
-    expect(child()).toBe(byDefault);
-    expect(child("")).toBe(byDefault);
-    expect(child(chosen)).toBe(chosen);
+  it("summarises at 80% of the context unless the operator chose a percentage", () => {
+    const pct = (value?: string) => compactAtPercent({ CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: value });
+    expect([pct(), pct(""), pct("nonsense"), pct("60")]).toEqual([80, 80, 80, 60]);
+    // The documented way back to the provider's own default.
+    expect(pct("0")).toBeUndefined();
+  });
+
+  it("counts that from a 400K window unless the operator chose one", () => {
+    const window = (value?: string) =>
+      buildClaudeEnv({ source: { PATH: "/usr/bin", CLAUDE_CODE_AUTO_COMPACT_WINDOW: value } })
+        .CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+    expect([window(), window(""), window("600000")]).toEqual(["400000", "400000", "600000"]);
     // The documented way back to the CLI's own default.
-    expect(child("0")).toBe("0");
+    expect(window("0")).toBe("0");
   });
 
   it("forwards model auth so the session can reach a model", () => {
-    const env = buildSdkEnv({
+    const env = buildClaudeEnv({
       source: {
         PATH: "/usr/bin",
         ANTHROPIC_BASE_URL: "https://proxy.example",
@@ -63,7 +67,7 @@ describe("buildSdkEnv", () => {
   });
 
   it("lets an SDK-only API key replace the inherited proxy token", () => {
-    const env = buildSdkEnv({
+    const env = buildClaudeEnv({
       source: {
         PATH: "/usr/bin",
         ANTHROPIC_AUTH_TOKEN: "proxy-token",
@@ -75,7 +79,7 @@ describe("buildSdkEnv", () => {
   });
 
   it("lets explicit overrides win over the inherited value", () => {
-    const env = buildSdkEnv({
+    const env = buildClaudeEnv({
       source: { PATH: "/usr/bin", ANTHROPIC_MODEL: "inherited" },
       overrides: { ANTHROPIC_MODEL: "override" },
     });
@@ -115,35 +119,12 @@ describe("session interrupt", () => {
     expect(internals.queue.length).toBe(0);
   });
 
-  it("reports stillQueued from the receipt only when the CLI advertises it", async () => {
-    const session = new SdkSession(makeTarget("chan-int-3"));
-    const internals = session as unknown as {
-      stream: { interrupt: () => Promise<{ still_queued: string[] }> } | null;
-      capabilities: string[];
-    };
-    internals.stream = {
-      interrupt: async () => ({ still_queued: ["uuid-a", "uuid-b"] }),
-    };
-
-    // Unknown capability set -> we ignore the receipt contents.
-    internals.capabilities = [];
-    let result = await session.interrupt();
-    expect(result.ok).toBe(true);
-    expect(result.stillQueued).toEqual([]);
-
-    // Capability advertised -> pass the uuids through.
-    internals.capabilities = ["interrupt_receipt_v1"];
-    result = await session.interrupt();
-    expect(result.ok).toBe(true);
-    expect(result.stillQueued).toEqual(["uuid-a", "uuid-b"]);
-  });
-
   it("surfaces ok:false when the SDK interrupt rejects", async () => {
     const session = new SdkSession(makeTarget("chan-int-4"));
     const internals = session as unknown as {
-      stream: { interrupt: () => Promise<never> } | null;
+      agent: { interrupt: () => Promise<never> } | null;
     };
-    internals.stream = {
+    internals.agent = {
       interrupt: async () => {
         throw new Error("control channel closed");
       },

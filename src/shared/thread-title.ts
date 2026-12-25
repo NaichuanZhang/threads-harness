@@ -12,12 +12,12 @@
 // original name in place rather than retrying on every later turn.
 // ---------------------------------------------------------------------------
 
-import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { getChannelConfig, setChannelConfig } from "../db/index.js";
 import { createLogger } from "../logging/logger.js";
 import { isMentionOnlyGuild } from "./access.js";
-import { anthropicClient } from "./anthropic.js";
+import { claude } from "../providers/claude/index.js";
+import type { AgentProvider, Question } from "../providers/types.js";
 import { resolveLocalModelFlag } from "./local-model.js";
 import { getRouterModels } from "./model-router.js";
 
@@ -138,7 +138,7 @@ export function cleanTitle(raw: string): string {
 
 const TITLE_PROMPT =
   "You name chat threads so they are easy to find in a sidebar. Given the user's opening message " +
-  "and the assistant's first reply, call the title tool with a title for the thread.\n\n" +
+  "and the assistant's first reply, give the thread a title.\n\n" +
   "- 3 to 6 words (or up to about 15 characters in Chinese or Japanese).\n" +
   "- Same language as the user's message.\n" +
   "- Name the specific subject, not the act of asking. Sentence case, no quotes, emoji or final period.\n" +
@@ -147,43 +147,34 @@ const TITLE_PROMPT =
 
 const TitleOutput = z.object({ title: z.string().min(1) });
 
-/** One forced tool call on the judge-family model. Throws on anything unusable. */
+const TITLE: Question["answer"] = {
+  name: "title",
+  description: "Record the thread title.",
+  schema: {
+    type: "object",
+    properties: { title: { type: "string", description: "3 to 6 words." } },
+    required: ["title"],
+  },
+};
+
+/** One small question on the judge-family model. Throws on anything unusable. */
 export function createTitler(
-  client: Pick<Anthropic, "messages"> = anthropicClient,
+  ask: AgentProvider["ask"] = claude.ask,
   getModel: () => string = () => getRouterModels().judge,
 ): TitleFn {
-  return async (ask, reply) => {
-    const res = await client.messages.create(
-      {
-        model: getModel(),
-        max_tokens: 120,
-        system: TITLE_PROMPT,
-        tools: [
-          {
-            name: "title",
-            description: "Record the thread title.",
-            input_schema: {
-              type: "object",
-              properties: { title: { type: "string", description: "3 to 6 words." } },
-              required: ["title"],
-            },
-          },
-        ],
-        tool_choice: { type: "tool", name: "title" },
-        messages: [
-          {
-            role: "user",
-            content:
-              `<user_message>\n${ask.slice(0, ASK_CHARS)}\n</user_message>\n\n` +
-              `<assistant_reply>\n${reply.slice(0, REPLY_CHARS)}\n</assistant_reply>`,
-          },
-        ],
-      },
-      { timeout: TITLE_TIMEOUT_MS, maxRetries: TITLE_MAX_RETRIES },
-    );
-    const block = res.content.find((c) => c.type === "tool_use");
-    if (!block || block.type !== "tool_use") throw new Error("titler returned no tool call");
-    return TitleOutput.parse(block.input).title;
+  return async (request, reply) => {
+    const answer = await ask({
+      model: getModel(),
+      system: TITLE_PROMPT,
+      prompt:
+        `<user_message>\n${request.slice(0, ASK_CHARS)}\n</user_message>\n\n` +
+        `<assistant_reply>\n${reply.slice(0, REPLY_CHARS)}\n</assistant_reply>`,
+      answer: TITLE,
+      maxTokens: 120,
+      timeoutMs: TITLE_TIMEOUT_MS,
+      maxRetries: TITLE_MAX_RETRIES,
+    });
+    return TitleOutput.parse(answer).title;
   };
 }
 

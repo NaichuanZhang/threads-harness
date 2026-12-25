@@ -8,7 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { anthropicClient } from "../shared/anthropic.js";
+import { anthropicClient } from "../providers/claude/client.js";
 import type { GuestThread } from "../shared/config.js";
 import { runGuestTool, toolDefinition, type GuestToolContext, type GuestToolResult } from "./tools.js";
 

@@ -9,6 +9,7 @@
 import { describe, it, expect } from "vitest";
 import { SdkRelayQueue } from "../../src/sdk/relay-queue.js";
 import { SdkSession } from "../../src/sdk/session.js";
+import { relayTo } from "../helpers/relay.js";
 
 interface Log {
   events: Array<{ op: "text" | "send" | "edit"; value: unknown }>;
@@ -205,7 +206,7 @@ function makeSession(id: string) {
     },
   };
   const session = new SdkSession(target as never);
-  return { session, sent, edits, internals: session as unknown as SessionInternals };
+  return { session, sent, edits, internals: Object.assign(session as unknown as SessionInternals, { relay: relayTo(session) }) };
 }
 
 const started = (taskId: string, extra: Record<string, unknown> = {}) => ({

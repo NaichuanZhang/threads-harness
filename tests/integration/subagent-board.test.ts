@@ -3,6 +3,7 @@
 // ---------------------------------------------------------------------------
 
 import { describe, it, expect } from "vitest";
+import { taskEventFromSdk } from "../../src/providers/claude/events.js";
 import {
   MAX_BOARD_ROWS,
   MAX_SELECT_OPTIONS,
@@ -20,7 +21,6 @@ import {
   renderSteerModal,
   steerMessageText,
   summaryLine,
-  taskEventFromSdk,
   type BoardState,
   type TaskEvent,
 } from "../../src/sdk/subagent-board.js";

@@ -17,14 +17,14 @@
 // (see isSdkPinSuperseded()).
 // ---------------------------------------------------------------------------
 
-import { anthropicClient } from "./anthropic.js";
+import { claude } from "../providers/claude/index.js";
+import type { AgentProvider, Question } from "../providers/types.js";
 import { createLogger } from "../logging/logger.js";
 import { deleteConfig, getConfig, setConfig } from "../db/index.js";
 import { z } from "zod";
-import type Anthropic from "@anthropic-ai/sdk";
 import {
   AUTO_CONFIG_KEY,
-  builtinModelIds,
+  knownModelIds,
   clearSelectedModel,
   getCachedSelectableModelIds,
   getSelectedModel,
@@ -102,7 +102,7 @@ function warnOnce(key: string, message: string, fields: Record<string, unknown>)
 /**
  * Resolve one tier to a concrete model id. Sync and never throws (it sits on
  * the message hot path), so it reads the cached catalog only; a cold cache
- * resolves against builtinModelIds() until the boot-time warm lands.
+ * resolves against knownModelIds() until the boot-time warm lands.
  *
  * Order: an exact `ROUTER_MODEL_<TIER>` id if the catalog lists it → the
  * newest model of the tier's family → the closest family that exists.
@@ -123,13 +123,13 @@ function resolveTierModel(tier: RouterTierKey, ids: readonly string[], cold: boo
     warnOnce(`family:${tier}:${family}:${near}`, `no "${family}" model in the endpoint catalog for the ${tier} tier — using ${near}`, { tier, family });
     return near;
   }
-  return override ?? builtinModelIds()[0];
+  return override ?? knownModelIds()[0];
 }
 
 export function getRouterModels(): RouterModels {
   const live = getCachedSelectableModelIds();
   const cold = !live || live.length === 0;
-  const ids = cold ? builtinModelIds() : live;
+  const ids = cold ? knownModelIds() : live;
   return {
     coding: resolveTierModel("coding", ids, cold),
     common: resolveTierModel("common", ids, cold),
@@ -330,52 +330,44 @@ export function parseJudgeReply(reply: string): RouteTier | undefined {
   return m ? (m[1].toLowerCase() as RouteTier) : undefined;
 }
 
-const DECIDER_TOOL_NAME = "route";
-
 const DeciderOutput = z.object({
   tier: z.enum(["coding", "common"]),
   reason: z.string().max(200).default(""),
 });
 
+const DECISION: Question["answer"] = {
+  name: "route",
+  description: "Record which assistant tier should handle the message.",
+  schema: {
+    type: "object",
+    properties: {
+      tier: { type: "string", enum: ["coding", "common"] },
+      reason: { type: "string", description: "At most 12 words." },
+    },
+    required: ["tier", "reason"],
+  },
+};
+
 /**
- * Structured-output decider: one forced tool call on the judge-family model,
+ * Structured-output decider: one small question on the judge-family model,
  * validated with zod, so a verbose or off-format reply cannot be mis-parsed
  * into a tier. Throws on anything unusable — routeModel() owns the fallback.
  */
 export function createDecider(
-  client: Pick<Anthropic, "messages"> = anthropicClient,
+  ask: AgentProvider["ask"] = claude.ask,
   getModel: () => string = () => getRouterModels().judge,
 ): JudgeFn {
   return async (text) => {
-    const res = await client.messages.create(
-      {
-        model: getModel(),
-        max_tokens: 120,
-        system:
-          buildJudgePrompt(getRouterBias()) +
-          `\n\nCall the ${DECIDER_TOOL_NAME} tool with your decision and a reason of at most 12 words.`,
-        tools: [
-          {
-            name: DECIDER_TOOL_NAME,
-            description: "Record which assistant tier should handle the message.",
-            input_schema: {
-              type: "object",
-              properties: {
-                tier: { type: "string", enum: ["coding", "common"] },
-                reason: { type: "string", description: "At most 12 words." },
-              },
-              required: ["tier", "reason"],
-            },
-          },
-        ],
-        tool_choice: { type: "tool", name: DECIDER_TOOL_NAME },
-        messages: [{ role: "user", content: text.slice(0, JUDGE_INPUT_CHARS) }],
-      },
-      { timeout: JUDGE_TIMEOUT_MS, maxRetries: 0 },
-    );
-    const block = res.content.find((c) => c.type === "tool_use");
-    if (!block || block.type !== "tool_use") throw new Error("decider returned no tool call");
-    const parsed = DeciderOutput.safeParse(block.input);
+    const answer = await ask({
+      model: getModel(),
+      system: `${buildJudgePrompt(getRouterBias())}\n\nGive your decision and a reason of at most 12 words.`,
+      prompt: text.slice(0, JUDGE_INPUT_CHARS),
+      answer: DECISION,
+      maxTokens: 120,
+      timeoutMs: JUDGE_TIMEOUT_MS,
+      maxRetries: 0,
+    });
+    const parsed = DeciderOutput.safeParse(answer);
     if (!parsed.success) throw new Error(`decider output invalid: ${parsed.error.issues[0]?.message ?? "?"}`);
     return parsed.data;
   };

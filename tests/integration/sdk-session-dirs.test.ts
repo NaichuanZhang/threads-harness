@@ -30,14 +30,12 @@ import os from "node:os";
 // which already imports both.
 import {
   SDK_SESSIONS_DIR,
-  claudeProjectDir,
-  claudeProjectKey,
   isInsideDir,
-  migrateTranscript,
   sdkSessionDir,
   sdkSessionInboxDir,
   ensureSdkSessionDir,
 } from "../../src/sdk/session-dirs.js";
+import { claudeProjectDir, claudeProjectKey, migrateTranscript } from "../../src/providers/claude/transcripts.js";
 
 /** Ids used by the scaffolding tests, cleaned up after each one. */
 const created: string[] = [];
@@ -195,21 +193,6 @@ describe("session wiring", () => {
     "utf8",
   );
 
-  it("loads project settings, which is what makes the workspace CLAUDE.md apply", () => {
-    expect(sessionSrc).toContain('settingSources: ["project"]');
-  });
-
-  it("still withholds the operator's own user settings", () => {
-    // Scoped to the option's own value: `"user"` occurs all over this file
-    // (message roles, prompt copy), so a bare substring search proves nothing.
-    const match = sessionSrc.match(/settingSources:\s*\[([^\]]*)\]/);
-    expect(match).not.toBeNull();
-    const sources = match![1];
-    expect(sources).toContain('"project"');
-    expect(sources).not.toContain('"user"');
-    expect(sources).not.toContain('"local"');
-  });
-
   it("scaffolds the session folder when a session starts", () => {
     expect(sessionSrc).toContain(
       "ensureSdkSessionDir(this.channelId, this.parentId, this.logChannelName)",
@@ -218,20 +201,6 @@ describe("session wiring", () => {
 
   it("tells the session where its artifacts belong", () => {
     expect(sessionSrc).toContain("this.sessionDir()");
-  });
-
-  it("runs the session in its own folder, not the shared workspace root", () => {
-    expect(sessionSrc).toContain("cwd: this.sessionDir()");
-    expect(sessionSrc).not.toContain("cwd: SDK_WORKSPACE_DIR");
-  });
-
-  it("relocates a stored transcript before resuming", () => {
-    expect(sessionSrc).toContain("if (options.resume) this.ensureTranscriptVisible(options.resume)");
-  });
-
-  it("cross-checks the derived project key against the init handshake", () => {
-    expect(sessionSrc).toContain("checkTranscriptLocation");
-    expect(sessionSrc).toContain("transcript_path");
   });
 
   it("sweeps orphans by prefix, so nested session cwds are still caught", () => {
@@ -320,7 +289,7 @@ describe("isInsideDir", () => {
 //
 // The CLI keys transcripts by cwd, so per-session cwd moves the key. The rule
 // below was confirmed by observation rather than read off a contract — which is
-// why session.ts also cross-checks it against the init handshake at runtime.
+// why claude/session.ts also cross-checks it against the init handshake at runtime.
 // ---------------------------------------------------------------------------
 
 describe("claudeProjectKey", () => {

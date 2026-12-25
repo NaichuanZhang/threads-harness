@@ -36,7 +36,7 @@ The transcribed text is passed to the agent as the message content. If whisper.c
 
 **Tools** — an in-process MCP server (`createSdkMcpServer`) bridges `send_message`, `send_file`, `add_reaction`, `ask_user`, the memory tools, the context tools `get_channel_history` / `create_thread` / `get_conversation_history` / `get_conversation_stats`, the skill tools `read_skill` / `list_skill_files` (which refuse a disabled skill).
 
-**No sandbox, by operator choice** — `permissionMode: 'bypassPermissions'` with `allowDangerouslySkipPermissions: true`: no permission prompts, no `canUseTool` gate. cwd is the session's own folder under `data/sdk/workspace/sessions/` but nothing confines a session to it — paths and shell commands are unrestricted (a session can edit `src/**`, read `.env`, run `git push`) — and the child inherits the **full** environment (`src/sdk/env.ts`), so `DISCORD_BOT_TOKEN`, `GH_TOKEN` and every provider key are readable with one `Bash` call. Only convention holds: the system prompt says to change the bot's code on a branch, never in the running checkout — and since `settingSources: ['project']`, the workspace's own `CLAUDE.md` is loaded too, which is where the artifact-placement conventions live (`'user'` is still omitted, so the operator's `~/.claude` settings stay un-inherited). To restore a boundary, filter the child env in `env.ts` and set `permissionMode: 'default'` with a `canUseTool` gate or a `PreToolUse` hook.
+**No sandbox, by operator choice** — `permissionMode: 'bypassPermissions'` with `allowDangerouslySkipPermissions: true`: no permission prompts, no `canUseTool` gate. cwd is the session's own folder under `data/sdk/workspace/sessions/` but nothing confines a session to it — paths and shell commands are unrestricted (a session can edit `src/**`, read `.env`, run `git push`) — and the child inherits the **full** environment (`src/providers/claude/env.ts`), so `DISCORD_BOT_TOKEN`, `GH_TOKEN` and every provider key are readable with one `Bash` call. Only convention holds: the system prompt says to change the bot's code on a branch, never in the running checkout — and since `settingSources: ['project']`, the workspace's own `CLAUDE.md` is loaded too, which is where the artifact-placement conventions live (`'user'` is still omitted, so the operator's `~/.claude` settings stay un-inherited). To restore a boundary, filter the child env in `env.ts` and set `permissionMode: 'default'` with a `canUseTool` gate or a `PreToolUse` hook.
 
 **Identity and configuration** — `SOUL.md` and the memory-recall instructions are injected into the system prompt from `src/shared/prompt-fragments.ts`, and a channel prompt (`/config set-prompt`) goes in under a `## Channel Instructions` heading. Both are read at session start, so a change mid-session applies from the next one (the replies say so with a `-# 🧪` note) and both fall back to the parent channel, since the session lives on a thread while those commands write to the channel above it. `/model` (or a per-job cron model) sets the model a *new* session starts on; `SDK_ANTHROPIC_MODEL` still wins and a running child keeps the model it started with. Model auth arrives with the inherited environment — set `SDK_ANTHROPIC_API_KEY` / `SDK_ANTHROPIC_BASE_URL` to point sessions at a separate key or endpoint.
 
@@ -242,14 +242,19 @@ threads-harness/
 │   │   ├── transcribe.ts      # Voice-message transcription (whisper.cpp) + failure diagnostics
 │   │   └── whispercpp-transcribe.ts # Local whisper.cpp backend (native binary, no Python)
 │   │   └── README.md          # What live voice would still need
-│   ├── sdk/                   # The agent runtime: one Claude Agent SDK session per thread/DM/channel
-│   │   ├── session.ts         # Per-channel SDK session, streaming-input queue, relay, usage footer, resume self-heal, idle reap, orphan sweep
+│   ├── providers/             # The agents that can be behind a conversation, all with one interface
+│   │   ├── types.ts           # AgentProvider, AgentSession, AgentEvent: the contract
+│   │   ├── registry.ts        # The providers there are
+│   │   └── claude/            # Claude Agent SDK: session, events, transcripts, models, environment
+│   ├── sdk/                   # The Discord side: one session per thread/DM/channel
+│   │   ├── session.ts         # Message queue, relay, usage footer, resume self-heal, idle reap, orphan sweep
+│   │   ├── session-prompt.ts  # What an agent is told when a session starts
 │   │   ├── relay-queue.ts     # Batching send queue: debounced merge + 5-per-5s token bucket (no dropped lines)
 │   │   ├── attachments.ts     # Downloads Discord attachments into <session>/inbox and hands over paths
-│   │   ├── session-dirs.ts    # Per-session folders + cwd, CLAUDE.md scaffolding, transcript relocation
+│   │   ├── session-dirs.ts    # Per-session folders + cwd, CLAUDE.md scaffolding
 │   │   ├── bridge.ts          # In-process MCP server re-exporting Discord/memory/skill/history tools
 │   │   ├── cron-route.ts      # Routes a cron agentTurn to a session: fresh thread, the thread itself, or the DM
-│   │   ├── env.ts             # Child-process env: full inheritance, secrets included (no allowlist)
+│   │   ├── env.ts             # Session settings from the environment
 │   │   └── index.ts           # Public surface
 │   ├── logging/               # Structured logging system
 │   │   ├── logger.ts          # Core: appLog(), errorLog(), createLogger(category) factory
@@ -272,7 +277,6 @@ threads-harness/
 │   │   ├── mcp-servers.ts     # Extra MCP servers from data/config.json
 │   │   ├── format.ts          # Token/duration formatting for the -# usage footer
 │   │   ├── prompt-fragments.ts # Memory-recall prompt text
-│   │   ├── anthropic.ts       # Anthropic SDK client factory
 │   │   ├── discord-utils.ts   # Channel/guild helpers
 │   │   └── conversation-history.ts # Conversation history tools + the rule for what a session may read
 │   ├── cron/

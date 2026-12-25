@@ -1,0 +1,199 @@
+// One conversation with Claude: one CLI process, for as long as the session lasts.
+
+import path from "node:path";
+import { query, type McpServerConfig, type Options, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { PROJECT_ROOT } from "../../shared/paths.js";
+import { ConversationGoneError, type AgentEvent, type AgentSession, type StartOptions, type ToolServer } from "../types.js";
+import { buildClaudeEnv } from "./env.js";
+import { claudeEvents } from "./events.js";
+import { buildLocalModelEnv, LOCAL_BUILTIN_TOOLS } from "./local.js";
+import { claudeProjectDir, migrateTranscript } from "./transcripts.js";
+
+/** The bot's own developer docs, which sessions read only when they need them. */
+const REPO_AGENT_DOCS = ["CLAUDE.md", "AGENTS.md"].map((name) => path.join(PROJECT_ROOT, name));
+
+/** The CLI says which messages survive an interrupt only when it lists this. */
+const INTERRUPT_RECEIPT = "interrupt_receipt_v1";
+/** How long an interrupted turn may take to end. */
+const INTERRUPT_WAIT_MS = 10_000;
+
+function mcpServer(server: ToolServer): McpServerConfig {
+  return server.type === "in-process" ? server.create() : server;
+}
+
+/** Everything the CLI is started with. Exported for tests. */
+export function claudeOptions(options: StartOptions): Options {
+  const { local, model, instructions } = options;
+  const lean = local?.lean === true;
+  return {
+    // No cloud fallback for a local model: its address is the local server.
+    ...(options.fallbackModel && !local ? { fallbackModel: options.fallbackModel } : {}),
+    cwd: options.cwd,
+    env: buildClaudeEnv({
+      overrides: {
+        ...(local ? buildLocalModelEnv() : { ANTHROPIC_MODEL: model }),
+        // The CLI takes "0" as not set.
+        CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(options.compactAtPercent ?? 0),
+      },
+    }),
+    // Unguarded by operator choice: no permission prompts, no canUseTool.
+    permissionMode: "bypassPermissions",
+    allowDangerouslySkipPermissions: true,
+    abortController: options.abort,
+    includePartialMessages: false,
+    // 'project' loads the workspace CLAUDE.md and .claude/settings.json — the
+    // workspace conventions are written there, and without this the SDK never
+    // reads them. 'user' is still omitted, so the operator's own ~/.claude
+    // settings stay un-inherited. Lean has no room for either.
+    settingSources: lean ? [] : ["project"],
+    // Session folders sit inside the bot's checkout, so the CLI would also walk
+    // up to these. They are notes for people changing the bot, and at ~80 KB
+    // they cost every conversation far more than they tell it.
+    settings: {
+      claudeMdExcludes: REPO_AGENT_DOCS,
+      ...(options.tuning.cache ? { promptCacheTtl: options.tuning.cache } : {}),
+    },
+    ...(options.tuning.effort ? { effort: options.tuning.effort } : {}),
+    mcpServers: Object.fromEntries(Object.entries(options.tools).map(([name, server]) => [name, mcpServer(server)])),
+    ...(lean ? { tools: [...LOCAL_BUILTIN_TOOLS] } : {}),
+    systemPrompt: lean ? instructions : { type: "preset", preset: "claude_code", append: instructions },
+    ...(options.resume ? { resume: options.resume } : {}),
+    stderr: (data: string) => {
+      const trimmed = data.trim();
+      if (trimmed) console.error(`[claude:cli] ${trimmed.slice(0, 500)}`);
+    },
+  };
+}
+
+/**
+ * Make a stored transcript reachable from this session's folder. The CLI files
+ * transcripts by folder, so one from before sessions had their own is elsewhere.
+ * When it has been pruned, the resume fails and says so itself.
+ */
+function ensureTranscriptVisible(sessionId: string, cwd: string): void {
+  const result = migrateTranscript({ sessionId, toCwd: cwd });
+  if (result.status === "copied") {
+    console.log(`[claude] copied transcript ${sessionId} into ${result.to} (from ${result.from})`);
+  } else if (result.status === "failed") {
+    console.error(`[claude] could not relocate transcript ${sessionId}: ${result.detail}`);
+  }
+}
+
+/**
+ * Cross-check where the CLI actually put this session's transcript.
+ *
+ * `claudeProjectKey()` encodes a rule that is not a documented contract, so a
+ * CLI change could silently break the relocation above, and the symptom would be
+ * a session quietly losing its history. The handshake tells us the real path, so
+ * compare and complain loudly.
+ */
+function checkTranscriptLocation(actual: unknown, cwd: string): void {
+  if (typeof actual !== "string" || actual.length === 0) return;
+  const expected = claudeProjectDir(cwd);
+  if (path.resolve(path.dirname(actual)) === path.resolve(expected)) return;
+  console.error(
+    `[claude] transcript path mismatch: CLI wrote ${actual}, expected it under ${expected} — transcripts.ts#claudeProjectKey may be stale`,
+  );
+}
+
+export function startClaude(options: StartOptions, run: typeof query = query): AgentSession {
+  const { resume, cwd } = options;
+  if (resume) ensureTranscriptVisible(resume, cwd);
+  let sessionId = resume ?? "";
+  let capabilities: unknown[] = [];
+  let { tuning } = options;
+  let ready = false;
+  let refused = false;
+  let interrupted = false;
+  /** The running turn, and how to say that it is over. */
+  let turn: { over: Promise<void>; end: () => void } | undefined;
+
+  const beginTurn = () => {
+    let end = () => {};
+    const over = new Promise<void>((resolve) => (end = resolve));
+    turn ??= { over, end };
+  };
+  const endTurn = () => {
+    turn?.end();
+    turn = undefined;
+    interrupted = false;
+  };
+
+  async function* messages(): AsyncGenerator<SDKUserMessage> {
+    for await (const content of options.messages) {
+      beginTurn();
+      yield { type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: sessionId } as SDKUserMessage;
+    }
+  }
+
+  const stream = run({ prompt: messages(), options: claudeOptions(options) });
+
+  async function* events(): AsyncGenerator<AgentEvent> {
+    try {
+      for await (const message of stream) {
+        if (message.type === "system" && message.subtype === "init") {
+          ready = true;
+          // Sent at every turn, also at those no message started: a background
+          // subagent that finished, say.
+          beginTurn();
+          sessionId = message.session_id;
+          capabilities = (message as { capabilities?: unknown[] }).capabilities ?? [];
+          checkTranscriptLocation((message as { transcript_path?: unknown }).transcript_path, cwd);
+        }
+        if (!ready) {
+          // How the CLI refuses a conversation it no longer has. Then it exits.
+          refused ||= message.type === "result";
+          continue;
+        }
+        for (const event of claudeEvents(message)) {
+          if (event.type !== "turn-end") {
+            yield event;
+            continue;
+          }
+          // The CLI calls an interrupted turn an error.
+          const ended = interrupted ? { ...event, error: undefined } : event;
+          endTurn();
+          yield ended;
+        }
+      }
+    } catch (err) {
+      // Any other failure to start passes, and the conversation is still there then.
+      if (resume && refused) throw new ConversationGoneError(err instanceof Error ? err.message : String(err), { cause: err });
+      throw err;
+    } finally {
+      endTurn();
+    }
+  }
+
+  return {
+    [Symbol.asyncIterator]: events,
+    /**
+     * The CLI does not implement dropping what it was already given, so that may
+     * still run. It says so only when it knows how.
+     */
+    async interrupt() {
+      const running = turn;
+      interrupted = running !== undefined;
+      const receipt = await stream.interrupt();
+      if (running) {
+        await Promise.race([running.over, new Promise((resolve) => setTimeout(resolve, INTERRUPT_WAIT_MS).unref())]);
+      }
+      const queued = capabilities.includes(INTERRUPT_RECEIPT) ? receipt?.still_queued : undefined;
+      return { stillQueued: Array.isArray(queued) ? queued : [] };
+    },
+    stopSubagent: (id) => stream.stopTask(id),
+    /**
+     * A value can be replaced while the CLI runs, but not taken back: it then
+     * returns to what it was started with.
+     */
+    async retune(next) {
+      if ((tuning.cache && !next.cache) || (tuning.effort && !next.effort)) return false;
+      await stream.applyFlagSettings({
+        ...(next.cache ? { promptCacheTtl: next.cache } : {}),
+        ...(next.effort ? { effortLevel: next.effort } : {}),
+      });
+      tuning = next;
+      return true;
+    },
+  };
+}

@@ -69,6 +69,7 @@ installs. Use the new name in anything a user reads.
 ## Layout
 
 - `src/`: the bot (TypeScript, ESM, `.js` import extensions). `src/index.ts` boots it.
+- `src/providers/`: the agents behind a conversation. Only code in here knows which agent it is.
 - `src/shared/`: config, access control, models and other helpers.
 - `tests/integration/`: vitest. Schema changes go in `initDb()` in `src/db/index.ts`, and must be safe to run on every boot.
 - `data/`: all runtime state. Gitignored; never commit anything from it.

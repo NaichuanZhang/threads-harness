@@ -1,58 +1,50 @@
 // ---------------------------------------------------------------------------
-// Claude Agent SDK sessions bound to a Discord channel
+// One conversation in Discord: a channel, a thread or a DM
 //
-// This is the bot's only agent runtime: every channel, thread and DM is served
-// by one long-lived SDK session, as is every cron agent turn. The prompt is an
-// async
-// iterable (streaming input mode), which is what lets a new Discord message be
-// injected while a turn is already running — the thing our own agent loop
-// cannot do today.
+// Every one of them is served by a long-lived session, and so is every cron
+// agent turn. Messages go to the agent as a stream that stays open, which is what
+// lets a new one be injected while a turn is already running. The agent itself
+// comes from src/providers.
 //
-// Boundaries: effectively none, by operator choice.
-//   - cwd is data/sdk/workspace/, but nothing confines the session to it
-//   - the child inherits the full process environment, secrets included
-//     (see env.ts) — an SDK session can read DISCORD_BOT_TOKEN, GH_TOKEN and
-//     every provider key straight out of its own env
-//   - permissionMode is 'bypassPermissions' (allowDangerouslySkipPermissions):
-//     tool calls are NOT gated by permission prompts or a canUseTool hook, so
-//     an SDK session can reach the repo, git and credential files.
-//   To restore guard rails: filter the child env in env.ts, and set
-//   permissionMode 'default' with a canUseTool gate or a PreToolUse hook.
+// Boundaries: effectively none, by operator choice. Nothing confines an agent to
+// its folder, it inherits the whole process environment, secrets included, and
+// its tool calls are not gated. To restore guard rails, start with the provider's
+// environment and permission settings.
 // ---------------------------------------------------------------------------
 
 import { isMentionOnlyGuild } from "../shared/access.js";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import { query } from "@anthropic-ai/claude-agent-sdk";
-import type {
-  Options,
-  Query,
-  SDKMessage,
-  SDKUserMessage,
-} from "@anthropic-ai/claude-agent-sdk";
+import { claude } from "../providers/claude/index.js";
+import {
+  ConversationGoneError,
+  type AgentEvent,
+  type AgentSession,
+  type ToolServer,
+  type TurnUsage,
+} from "../providers/types.js";
 import { getAppConfig } from "../shared/config.js";
 import { resolveMcpServers } from "../shared/mcp-servers.js";
 import { connectMcpServers } from "./shared-mcp.js";
-import { DATA_DIR, PROJECT_ROOT } from "../shared/paths.js";
+import { DATA_DIR } from "../shared/paths.js";
 import { getChannelConfig, getThreadIds, setChannelConfig, addMessage } from "../db/index.js";
 import type { ChannelConfig } from "../db/index.js";
-import { getSelectedModel, resolveFallbackModel, resolveModel } from "../shared/models.js";
+import { resolveFallbackModel, resolveSessionModel } from "../shared/models.js";
 import { modelFamilyEmoji, shortModelName } from "../shared/model-router.js";
 import { maybeTitleThread } from "../shared/thread-title.js";
 import { decideTurnModel } from "./turn-model.js";
 import { sendChunked } from "../shared/discord-utils.js";
 import { fmtDuration, fmtTokens } from "../shared/format.js";
-import { buildSdkEnv, pickSdkEnv } from "./env.js";
+import { compactAtPercent, pickSdkEnv } from "./env.js";
+import { buildSessionPrompt } from "./session-prompt.js";
 import {
   SDK_SESSIONS_DIR,
-  claudeProjectDir,
   ensureSdkSessionDir,
-  migrateTranscript,
   sdkSessionDir,
 } from "./session-dirs.js";
-import { FORKED_FROM_SETTING, buildForkPrompt } from "./fork.js";
+import { FORKED_FROM_SETTING } from "./fork.js";
 import { findOrphans, linuxProcSource } from "./orphan-sweep.js";
-import { createBridgeMcpServer } from "./bridge.js";
+import { BRIDGE_MCP_SERVER_NAME, createBridgeMcpServer } from "./bridge.js";
 import { closeBrowserFor } from "../browser/manager.js";
 import { SdkRelayQueue } from "./relay-queue.js";
 import {
@@ -71,24 +63,15 @@ import {
   renderBoard,
   renderCompletionReport,
   steerMessageText,
-  taskEventFromSdk,
 } from "./subagent-board.js";
 import type { BoardState, SubagentTask, TaskEvent } from "./subagent-board.js";
-import { getSkillService } from "../skills/service.js";
-import { getSoul } from "../soul/soul.js";
 import { cancelQuestionsFor } from "../agent/questions.js";
 import { createLogger } from "../logging/logger.js";
-import {
-  MEMORY_RECALL_INSTRUCTIONS,
-} from "../shared/prompt-fragments.js";
 import { computeTurnCost } from "./turn-cost.js";
 import { sessionTuning, type SessionTuning } from "./tuning.js";
 import {
   LOCAL_BRIDGE_TOOLS,
-  LOCAL_BUILTIN_TOOLS,
-  LOCAL_MODEL_NOTE,
   isLeanLocal,
-  buildLocalModelEnv,
   getLocalModelConfig,
   resolveLocalModelFlag,
 } from "../shared/local-model.js";
@@ -104,9 +87,6 @@ export const SDK_DIR = path.join(DATA_DIR, "sdk");
 
 /** Sandboxed working directory handed to SDK sessions. */
 export const SDK_WORKSPACE_DIR = path.join(SDK_DIR, "workspace");
-
-/** The bot's own developer docs, which sessions read only when they need them. */
-const REPO_AGENT_DOCS = ["CLAUDE.md", "AGENTS.md"].map((name) => path.join(PROJECT_ROOT, name));
 
 // Per-session folders live in their own module (pure path helpers, no db
 // import); re-exported here so existing callers keep one import site.
@@ -138,9 +118,6 @@ const SDK_TURN_MAX_COST_USD = Number(pickSdkEnv(process.env, "TURN_MAX_COST_USD"
 
 /** Reaction dropped on a message that steered a turn already in flight. */
 const STEER_EMOJI = "↩️";
-
-/** Max characters of a failed tool result we echo into the channel. */
-const TOOL_ERROR_CHARS = 200;
 
 /** How many tool_use ids we keep around to label their results. */
 const TOOL_NAME_CACHE_LIMIT = 64;
@@ -277,47 +254,6 @@ export interface SdkInterruptResult {
 // Small relay helpers
 // ---------------------------------------------------------------------------
 
-/** Coerce an unknown JSON number to a finite number, defaulting to 0. */
-function num(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
-}
-
-/**
- * The model that did most of the talking in a turn, from the SDK's per-model
- * usage map. Subagents can add entries, so pick the busiest rather than the
- * first.
- */
-function primaryModel(modelUsage: unknown): string | null {
-  if (!modelUsage || typeof modelUsage !== "object") return null;
-  let best: string | null = null;
-  let bestTokens = -1;
-  for (const [model, usage] of Object.entries(modelUsage as Record<string, unknown>)) {
-    const tokens = num((usage as Record<string, unknown> | null)?.outputTokens);
-    if (tokens > bestTokens) {
-      bestTokens = tokens;
-      best = model;
-    }
-  }
-  return best;
-}
-
-/** One-line summary of a failed tool_result's content, for the channel. */
-function summariseToolResult(content: unknown): string {
-  let text = "";
-  if (typeof content === "string") {
-    text = content;
-  } else if (Array.isArray(content)) {
-    text = content
-      .map((part) => {
-        const p = part as Record<string, unknown>;
-        return p && p.type === "text" && typeof p.text === "string" ? p.text : "";
-      })
-      .filter(Boolean)
-      .join(" ");
-  }
-  return text.replace(/\s+/g, " ").trim().slice(0, TOOL_ERROR_CHARS);
-}
-
 /**
  * Send a structured payload through a channel target. Real targets are
  * discord.js channels whose `send` takes message options too; the interface
@@ -350,6 +286,8 @@ export function foldSubagentReport(footer: string | null, report: string | null)
 /** Outcome of stopping one subagent. */
 export type SdkSubagentStopResult = "stopped" | "not_running" | "failed";
 
+type ToolUse = Pick<Extract<AgentEvent, { type: "tool" }>, "name" | "input">;
+
 interface SubagentBoardMessage {
   handle: EditableHandle;
   taskIds: Set<string>;
@@ -369,11 +307,11 @@ export class SdkSession {
   private target: SdkChannelTarget;
   private abortController = new AbortController();
 
-  private queue: SDKUserMessage[] = [];
+  private queue: string[] = [];
   private wake: (() => void) | null = null;
   private closed = false;
   private started = false;
-  /** Decided once per child in buildOptions(): local-model lean mode. */
+  /** Runs on the local model server. Decided when the agent starts. */
   private local = false;
   /** Local and lean (short prompt, minimal tools) — below 64K context by default. */
   private lean = false;
@@ -398,16 +336,11 @@ export class SdkSession {
   /** Concise mode: the live status line for the current stretch of tool work. */
   private activity: { tracker: ActivityTracker; handle: EditableHandle } | null = null;
 
-  /** `/cache` and `/effort` as this child runs them. */
+  /** The running agent, to interrupt it or stop a subagent. */
+  private agent: AgentSession | null = null;
+  /** `/cache` and `/effort` as the running agent has them. */
   private tuning: SessionTuning = {};
 
-  /** Live SDK query handle — needed for native interrupt(). */
-  private stream: Query | null = null;
-  /** Capabilities advertised by the CLI in the system/init message. */
-  private capabilities: string[] = [];
-
-  /** True once the CLI has handshaked — tells a resume failure from a real one. */
-  private sawInit = false;
   /**
    * Model the child reports in its `system/init` handshake — what is actually
    * running, not what we asked for. Null until the handshake lands and reset
@@ -422,8 +355,8 @@ export class SdkSession {
    * model. Drained (and reacted) the moment `activeModel` is known.
    */
   private pendingModelReacts: Array<(emoji: string) => Promise<unknown>> = [];
-  /** Messages handed to the CLI but not yet answered, for resume replay. */
-  private pendingReplay: SDKUserMessage[] = [];
+  /** Messages handed to the agent but not yet answered, for resume replay. */
+  private pendingReplay: string[] = [];
   /** Conversation row + channel name for logging, from the latest message. */
   private logSessionId?: string;
   private logChannelName?: string;
@@ -476,30 +409,6 @@ export class SdkSession {
     return sdkSessionDir(this.channelId, this.parentId);
   }
 
-  /**
-   * Make the stored transcript reachable from this session's cwd.
-   *
-   * The CLI keys transcripts by cwd, so an id saved while every session shared
-   * the workspace root points at a directory the CLI no longer consults. Copy
-   * it across before resuming; if it has already been pruned, say nothing and
-   * let run()'s bad-resume path handle the failure as it always has.
-   */
-  private ensureTranscriptVisible(sessionId: string): void {
-    const result = migrateTranscript({
-      sessionId,
-      toCwd: this.sessionDir(),
-    });
-    if (result.status === "copied") {
-      console.log(
-        `[sdk] copied transcript ${sessionId} into ${result.to} (from ${result.from})`,
-      );
-    } else if (result.status === "failed") {
-      console.error(
-        `[sdk] could not relocate transcript ${sessionId}: ${result.detail}`,
-      );
-    }
-  }
-
   /** Wall-clock ms since the last message in either direction. */
   get idleMs(): number {
     return Date.now() - this.lastActivityAt;
@@ -520,27 +429,21 @@ export class SdkSession {
 
   /**
    * Switch to the current `/cache` and `/effort`. Null when nothing changes for
-   * this session. A value can be replaced mid-session, but not taken back: the
-   * CLI then returns to what the child was started with, so clearing one needs
-   * a new child.
+   * this session.
    */
   async applyTuning(): Promise<"updated" | "reopen" | "later" | null> {
-    if (this.local || this.closed || !this.stream) return null;
+    if (this.local || this.closed || !this.agent) return null;
     const want = sessionTuning(this.channelId, this.parentId);
-    const { cache, effort } = this.tuning;
-    if (want.cache === cache && want.effort === effort) return null;
-    if ((cache && !want.cache) || (effort && !want.effort)) return this.isBusy ? "later" : "reopen";
+    if (want.cache === this.tuning.cache && want.effort === this.tuning.effort) return null;
     try {
-      await this.stream.applyFlagSettings({
-        ...(want.cache ? { promptCacheTtl: want.cache } : {}),
-        ...(want.effort ? { effortLevel: want.effort } : {}),
-      });
-      this.tuning = want;
-      return "updated";
+      if (await this.agent.retune(want)) {
+        this.tuning = want;
+        return "updated";
+      }
     } catch (err) {
       log.warn("Could not change session settings while running", { channelId: this.channelId, error: String(err) });
-      return this.isBusy ? "later" : "reopen";
     }
+    return this.isBusy ? "later" : "reopen";
   }
 
   /** Refresh the channel object (it can be re-fetched between messages). */
@@ -569,13 +472,7 @@ export class SdkSession {
     // they are deliberately not marked.
     const steered = this.turnActive && this.sawTurnOutput;
 
-    const prefixed = `[${message.userName}]: ${message.text}`;
-    this.queue.push({
-      type: "user",
-      message: { role: "user", content: prefixed },
-      parent_tool_use_id: null,
-      session_id: this.sdkSessionId ?? "",
-    } as SDKUserMessage);
+    this.queue.push(`[${message.userName}]: ${message.text}`);
 
     this.beginTurn();
     this.markModel(message.react);
@@ -620,9 +517,9 @@ export class SdkSession {
    * `init` again at every turn, so the channel hears of a new child or a new
    * model only.
    */
-  private reportModel(model: unknown): void {
+  private reportModel(model: string | null): void {
     const before = this.activeModel;
-    this.activeModel = typeof model === "string" && model ? model : null;
+    this.activeModel = model;
     const label = this.activeModel ? `\`${shortModelName(this.activeModel)}\`` : "unknown";
     if (!before || before !== this.activeModel) {
       this.say(
@@ -663,13 +560,9 @@ export class SdkSession {
   /**
    * Interrupt the turn that is currently running, without killing the session.
    *
-   * Uses the SDK's native `Query.interrupt()` (streaming-input mode only,
-   * which is what we always use). The child process and its context survive —
-   * the session simply returns control and waits for the next message.
-   *
-   * Our own pending queue is dropped here, on our side: the shipped CLI does
-   * not implement `cancel_queued`, so anything we already handed over may
-   * still run and is reported back via `stillQueued`.
+   * The agent and its context survive: it simply returns control and waits for
+   * the next message. Our own pending queue is dropped here. What was already
+   * handed over may still run, and is reported back via `stillQueued`.
    */
   async interrupt(): Promise<SdkInterruptResult> {
     const dropped = this.queue.length;
@@ -678,19 +571,14 @@ export class SdkSession {
     this.lastActivityAt = Date.now();
     cancelQuestionsFor(this.channelId);
 
-    const stream = this.stream;
-    if (this.closed || !stream) {
+    const agent = this.agent;
+    if (this.closed || !agent) {
       this.endTurn();
       return { ok: false, dropped, stillQueued: [], lastTool };
     }
 
     try {
-      const receipt = await stream.interrupt();
-      const stillQueued =
-        this.capabilities.includes("interrupt_receipt_v1") &&
-        Array.isArray(receipt?.still_queued)
-          ? receipt.still_queued
-          : [];
+      const { stillQueued } = await agent.interrupt();
       this.endTurn();
       return { ok: true, dropped, stillQueued, lastTool };
     } catch (err) {
@@ -801,7 +689,7 @@ export class SdkSession {
   // Streaming input generator
   // -------------------------------------------------------------------------
 
-  private async *prompt(): AsyncGenerator<SDKUserMessage> {
+  private async *messages(): AsyncGenerator<string> {
     while (!this.closed) {
       while (this.queue.length > 0) {
         const next = this.queue.shift()!;
@@ -820,15 +708,6 @@ export class SdkSession {
   // Main loop
   // -------------------------------------------------------------------------
 
-  /**
-   * Model for the child process.
-   *
-   * The child used to take whatever `ANTHROPIC_MODEL` the bot happened to have,
-   * so `/model` (and a cron job's per-job model) applied to every runtime
-   * except this one. `SDK_ANTHROPIC_MODEL` is the operator's default pin: it
-   * applies only when there is no `/model` selection and no explicit override
-   * (a cron job's model), both of which outrank it.
-   */
   private modelEmoji(): string {
     return this.local && this.activeModel ? "🏠" : modelFamilyEmoji(this.activeModel);
   }
@@ -839,44 +718,6 @@ export class SdkSession {
       getChannelConfig(this.channelId)?.settings,
       this.parentId ? getChannelConfig(this.parentId)?.settings : undefined,
     );
-  }
-
-  /**
-   * Short system prompt for local sessions. The claude_code preset, the skill
-   * listing and the bridged tool schemas together exceed a 32K
-   * window, so a local child gets identity + channel prompt + the essentials.
-   */
-  private buildLocalSystemPrompt(): string {
-    return [
-      "You are a Discord agent (Threads Harness), a helpful assistant running on a local model and",
-      `wired to Discord channel ${this.channelId}. Your text output is relayed to the`,
-      "channel: answer conversationally and concisely, using Discord markdown.",
-      "",
-      "You have shell and file tools (Bash, Read, Write, Edit, Grep, Glob) plus",
-      "mcp__discordclaw__send_message, mcp__discordclaw__send_file and",
-      "mcp__discordclaw__memory_search. Use a tool only when it is needed.",
-      `Your working directory is ${this.sessionDir()}; write files there.`,
-      "Do not edit the bot's source code.",
-    ].join("\n") + this.buildIdentityPrompt() + this.buildChannelPrompt() + this.buildForkPrompt();
-  }
-
-  private modelEnvOverrides(): Record<string, string> {
-    if (pickSdkEnv(process.env, "ANTHROPIC_MODEL") && !this.modelOverride && !getSelectedModel()) return {};
-    const model = resolveModel(this.modelOverride);
-    return model ? { ANTHROPIC_MODEL: model } : {};
-  }
-
-  /**
-   * SOUL.md and the memory-recall rules — the bot's identity and habits.
-   * Without them a channel answered as a
-   * generic Claude Code session and never searched memory unasked.
-   */
-  private buildIdentityPrompt(): string {
-    const parts: string[] = [];
-    const soul = getSoul();
-    if (soul) parts.push(`## Soul\n\n${soul}`);
-    parts.push(MEMORY_RECALL_INSTRUCTIONS);
-    return `\n\n${parts.join("\n\n")}`;
   }
 
   /**
@@ -894,60 +735,8 @@ export class SdkSession {
     return read(getChannelConfig(this.parentId));
   }
 
-  /**
-   * The channel's own system prompt from `/config set-prompt`, injected into
-   * every session.
-   */
-  private buildChannelPrompt(): string {
-    const prompt = this.channelSettings((config) => config?.systemPrompt);
-    if (!prompt || !prompt.trim()) return "";
-    return `\n\n## Channel Instructions\n\n${prompt.trim()}`;
-  }
-
-  /** Tells a thread opened by `/fork` that it is the copy. */
-  private buildForkPrompt(): string {
-    return buildForkPrompt(getChannelConfig(this.channelId)?.settings);
-  }
-
-  /**
-   * The skill library: the skill metadata listing, with full content loaded
-   * on demand through the bridged read_skill / list_skill_files tools. The SDK
-   * prefixes MCP tool names, so the prompt points at the prefixed forms.
-   */
-  private buildSkillsPrompt(): string {
-    const section = getSkillService()?.buildSkillsPromptSection();
-    if (!section) return "";
-    return [
-      "",
-      "",
-      section,
-      "",
-      "Here these skill tools are named `mcp__discordclaw__read_skill`",
-      "and `mcp__discordclaw__list_skill_files`. Skill instructions may refer to",
-      "the host bot's tool names (e.g. `bash`, `write_file`, `send_message`) —",
-      "use the closest equivalent available to you: the native Bash/Read/Write",
-      "tools for local work, and the mcp__discordclaw__ tools for Discord.",
-    ].join("\n");
-  }
-
-  /**
-   * Model the SDK should fail over to when the primary is overloaded or
-   * unavailable. The SDK retries the primary at the start of each user turn,
-   * so an outage does not permanently demote the session.
-   */
-  private fallbackModelOption(): string | undefined {
-    const primary =
-      pickSdkEnv(process.env, "ANTHROPIC_MODEL") || resolveModel(this.modelOverride);
-    return resolveFallbackModel(
-      primary,
-      pickSdkEnv(process.env, "FALLBACK_MODEL"),
-      undefined,
-      process.env.ANTHROPIC_MODEL,
-    );
-  }
-
   /** The operator's own MCP servers, from `mcpServers` in data/config.json. */
-  private configuredMcpServers(): NonNullable<Options["mcpServers"]> {
+  private configuredTools(): Record<string, ToolServer> {
     const { servers, skipped } = resolveMcpServers(getAppConfig().mcpServers, process.env);
     for (const { server, variable } of skipped) {
       log.warn(`MCP server "${server}" skipped: ${variable} is not set`);
@@ -955,42 +744,12 @@ export class SdkSession {
     return connectMcpServers(servers);
   }
 
-  private buildOptions(): Options {
-    const resume = loadSdkSessionId(this.channelId);
-    // A resumed child's cumulative cost includes the transcript it resumes.
-    this.lastCostUsd = resume ? loadSdkCostBaseline(this.channelId) : 0;
-    this.local = this.isLocalModel();
-    const local = this.local;
-    this.lean = local && isLeanLocal();
-    const lean = this.lean;
-    // No cloud fallback for a local child: its base URL is the local server.
-    const fallbackModel = local ? undefined : this.fallbackModelOption();
-    // Both are Anthropic features; a local server knows neither.
-    this.tuning = local ? {} : sessionTuning(this.channelId, this.parentId);
-    const options: Options = {
-      ...(fallbackModel ? { fallbackModel } : {}),
-      cwd: this.sessionDir(),
-      env: buildSdkEnv({ overrides: this.modelEnvOverrides() }),
-      // Unguarded by operator choice: no permission prompts, no canUseTool.
-      permissionMode: "bypassPermissions",
-      allowDangerouslySkipPermissions: true,
-      abortController: this.abortController,
-      includePartialMessages: false,
-      // 'project' loads the workspace CLAUDE.md and .claude/settings.json — the
-      // workspace conventions are written there, and without this the SDK never
-      // reads them. 'user' is still omitted, so the operator's own ~/.claude
-      // settings stay un-inherited.
-      settingSources: ["project"],
-      // Session folders sit inside the bot's checkout, so the CLI would also walk
-      // up to these. They are notes for people changing the bot, and at ~80 KB
-      // they cost every conversation far more than they tell it.
-      settings: {
-        claudeMdExcludes: REPO_AGENT_DOCS,
-        ...(this.tuning.cache ? { promptCacheTtl: this.tuning.cache } : {}),
-      },
-      ...(this.tuning.effort ? { effort: this.tuning.effort } : {}),
-      mcpServers: {
-        discordclaw: createBridgeMcpServer({
+  /** The bot's own tools. */
+  private bridgeTools(lean: boolean): ToolServer {
+    return {
+      type: "in-process",
+      create: () =>
+        createBridgeMcpServer({
           channelId: this.channelId,
           guildId: this.target.guildId,
           dmUserId: this.target.recipientId,
@@ -1002,80 +761,51 @@ export class SdkSession {
           submitChat: (text, userId, userName) => this.submit({ text, userId, userName }),
           ...(lean ? { onlyTools: LOCAL_BRIDGE_TOOLS } : {}),
         }),
-        ...(lean ? {} : this.configuredMcpServers()),
-      },
-      systemPrompt: lean ? this.buildLocalSystemPrompt() : {
-        type: "preset",
-        preset: "claude_code",
-        append: [
-          "You are a Discord agent (Threads Harness), running as a Claude Agent SDK session",
-          `wired directly to Discord channel ${this.channelId}. Your normal text output`,
-          "is relayed to that channel, so answer conversationally and concisely, with",
-          "Discord markdown. Keep replies short unless asked for depth.",
-          "",
-          `Your working directory is this session's own folder:`,
-          `  ${this.sessionDir()}`,
-          "Everything you produce belongs in there — notes, reports, generated files,",
-          "checkouts, scratch files. Relative paths already land in it, so",
-          "`findings.md` is correct as written; you only need a full path to reach",
-          "outside. Uploads arrive in `inbox/<message-id>/` inside the same folder.",
-          "Its CLAUDE.md is the durable record of this conversation: keep Status",
-          "current and log decisions as you go.",
-          "",
-          `Above you sit the shared workspace root (${SDK_WORKSPACE_DIR}, with every`,
-          `other session's folder under ${SDK_SESSIONS_DIR}) and the bot's own source`,
-          `checkout (${PROJECT_ROOT}; read its CLAUDE.md before you work on it). Tool`,
-          "calls are not gated, so treat anything outside your own folder with care,",
-          "and don't write into another session's.",
-          "",
-          "That checkout is the bot that is running right now: never edit it in place.",
-          "To change the bot, make a git worktree or a clone inside your own folder, work",
-          "on a branch there, and open a pull request for the user to review.",
-          "Use the mcp__discordclaw__ tools for Discord actions (send_message,",
-          "send_file, ask_user) and memory.",
-          "",
-          "New user messages can arrive while you are still working. Treat them as",
-          "additional instructions from the same person and adapt mid-task.",
-        ].join("\n") +
-          this.buildIdentityPrompt() +
-          this.buildChannelPrompt() +
-          this.buildForkPrompt() +
-          this.buildSkillsPrompt() +
-          (local ? LOCAL_MODEL_NOTE : ""),
-      },
-      ...(resume ? { resume } : {}),
-      stderr: (data: string) => {
-        const trimmed = data.trim();
-        if (trimmed) console.error(`[sdk:cli] ${trimmed.slice(0, 500)}`);
-      },
-    };
-    return local ? this.applyLocalOptions(options) : options;
-  }
-
-  /**
-   * Local-model lean mode on top of the normal options: the local server's env
-   * (cloud credentials replaced), the small built-in tool set, and no project
-   * settings — the repo CLAUDE.md alone would fill a 32K window.
-   */
-  private applyLocalOptions(options: Options): Options {
-    return {
-      ...options,
-      env: buildSdkEnv({ overrides: buildLocalModelEnv() }),
-      // Full mode (enough context) keeps the normal tools and project
-      // settings.
-      ...(this.lean ? { tools: [...LOCAL_BUILTIN_TOOLS], settingSources: [] } : {}),
     };
   }
 
+  /** Start the agent, on the stored conversation when there is one. */
+  private startAgent(resume: string | undefined): AgentSession {
+    // A resumed conversation's running total includes what it cost before.
+    this.lastCostUsd = resume ? loadSdkCostBaseline(this.channelId) : 0;
+    const local = this.isLocalModel() ? { lean: isLeanLocal() } : undefined;
+    this.local = local !== undefined;
+    this.lean = local?.lean === true;
+    // The local server knows neither.
+    this.tuning = local ? {} : sessionTuning(this.channelId, this.parentId);
+    const model = resolveSessionModel(this.modelOverride);
+    return claude.start({
+      messages: this.messages(),
+      cwd: this.sessionDir(),
+      abort: this.abortController,
+      model,
+      fallbackModel: resolveFallbackModel(model, pickSdkEnv(process.env, "FALLBACK_MODEL"), undefined, process.env.ANTHROPIC_MODEL),
+      resume,
+      instructions: buildSessionPrompt({
+        agent: "Claude Agent SDK",
+        channelId: this.channelId,
+        dir: this.sessionDir(),
+        channelPrompt: this.channelSettings((config) => config?.systemPrompt),
+        settings: getChannelConfig(this.channelId)?.settings,
+        local,
+      }),
+      tools: {
+        [BRIDGE_MCP_SERVER_NAME]: this.bridgeTools(this.lean),
+        ...(this.lean ? {} : this.configuredTools()),
+      },
+      compactAtPercent: compactAtPercent(),
+      tuning: this.tuning,
+      local,
+    });
+  }
+
   /**
-   * Run the SDK session until it ends.
+   * Run the agent until the session ends.
    *
-   * A stored session id can go stale (the CLI prunes its own transcripts, or a
-   * restart lands on a different machine). Resuming it then fails immediately —
-   * before the `system/init` handshake — and every later turn in that thread
-   * hits the same wall. So a failure with no handshake is treated as a bad
-   * resume exactly once: forget the id, replay whatever the CLI never answered,
-   * and start fresh.
+   * A stored session id can go stale (agents prune their own records, or a
+   * restart lands on a different machine). Resuming it then fails, and every
+   * later turn in that thread hits the same wall. So once, forget the id, replay
+   * whatever was never answered, and start fresh.
    */
   private async run(): Promise<void> {
     ensureSdkDirs();
@@ -1083,11 +813,8 @@ export class SdkSession {
 
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
-        const options = this.buildOptions();
-        const resumed = Boolean(options.resume);
-        this.sawInit = false;
+        const resume = loadSdkSessionId(this.channelId);
         this.activeModel = null;
-        if (options.resume) this.ensureTranscriptVisible(options.resume);
 
         // A retry inherits a queue that the previous attempt's endTurn() just
         // marked idle, so re-arm the turn state before handing it over.
@@ -1096,15 +823,15 @@ export class SdkSession {
         }
 
         console.log(
-          `[sdk] starting SDK session for channel ${this.channelId} (cwd=${options.cwd}${options.resume ? `, resume=${options.resume}` : ""})`,
+          `[sdk] starting SDK session for channel ${this.channelId} (cwd=${this.sessionDir()}${resume ? `, resume=${resume}` : ""})`,
         );
 
         try {
-          const stream = query({ prompt: this.prompt(), options });
-          this.stream = stream;
-          for await (const message of stream) {
+          const agent = this.startAgent(resume);
+          this.agent = agent;
+          for await (const event of agent) {
             this.lastActivityAt = Date.now();
-            await this.relay(message);
+            this.handle(event);
           }
           return;
         } catch (err) {
@@ -1113,11 +840,11 @@ export class SdkSession {
           log.error("SDK session error", err, {
             channelId: this.channelId,
             sdkSessionId: this.sdkSessionId,
-            resumed,
+            resumed: resume !== undefined,
             attempt,
           });
 
-          if (resumed && !this.sawInit && attempt === 0) {
+          if (err instanceof ConversationGoneError && attempt === 0) {
             console.log(
               `[sdk] resume failed for ${this.channelId} — clearing stored session id and starting fresh`,
             );
@@ -1136,180 +863,101 @@ export class SdkSession {
           this.say(`⚠️ SDK session error: ${detail.slice(0, 500)}`);
           return;
         } finally {
-          this.stream = null;
+          this.agent = null;
           if (!this.closed) cancelQuestionsFor(this.channelId); // crashed: nobody is waiting for an answer
           this.endTurn();
         }
       }
     } finally {
       removeSession(this.channelId, this);
+      // However it ended, nobody listens to the agent any more.
+      this.abortController.abort();
     }
   }
 
   /**
-   * Cross-check where the CLI actually put this session's transcript.
-   *
-   * `claudeProjectKey()` encodes a rule that is not a documented contract, so a
-   * CLI change could silently break the transcript relocation above — and the
-   * symptom would be a session quietly losing its history, which is exactly the
-   * failure that is hardest to notice. The handshake tells us the real path, so
-   * compare and complain loudly.
-   */
-  private checkTranscriptLocation(message: { transcript_path?: unknown }): void {
-    const actual = message.transcript_path;
-    if (typeof actual !== "string" || actual.length === 0) return;
-    const expected = claudeProjectDir(this.sessionDir());
-    if (path.resolve(path.dirname(actual)) === path.resolve(expected)) return;
-    console.error(
-      `[sdk] transcript path mismatch for ${this.channelId}: CLI wrote ${actual}, expected it under ${expected} — session-dirs.ts#claudeProjectKey may be stale`,
-    );
-  }
-
-  /**
-   * Put messages the CLI never answered back at the front of the queue, so a
+   * Put messages that were never answered back at the front of the queue, so a
    * fresh session after a failed resume still does the work that was asked for.
-   * The stored session_id is dropped — the new session assigns its own.
    */
   private requeueForReplay(): void {
-    if (this.pendingReplay.length === 0) return;
-    const replay = this.pendingReplay.map(
-      (message) => ({ ...message, session_id: "" }) as SDKUserMessage,
-    );
+    this.queue = [...this.pendingReplay, ...this.queue];
     this.pendingReplay = [];
-    this.queue = [...replay, ...this.queue];
   }
 
   // -------------------------------------------------------------------------
-  // Relay SDK messages to Discord
+  // What the agent reports, to Discord
   // -------------------------------------------------------------------------
 
-  private async relay(message: SDKMessage): Promise<void> {
-    if (message.type === "system") {
-      const subtype = (message as { subtype?: string }).subtype;
-      const sessionId = (message as { session_id?: string }).session_id;
-      if (subtype === "init") {
-        this.sawInit = true;
-        this.reportModel((message as { model?: unknown }).model);
-        // Feature-detect from the init handshake rather than sniffing versions.
-        const caps = (message as { capabilities?: unknown }).capabilities;
-        this.capabilities = Array.isArray(caps)
-          ? caps.filter((c): c is string => typeof c === "string")
-          : [];
+  private handle(event: AgentEvent): void {
+    switch (event.type) {
+      case "ready":
+        this.reportModel(event.model);
         // Once stopped, never: /clear has just dropped the id.
-        if (sessionId && !this.closed) {
-          this.sdkSessionId = sessionId;
-          saveSdkSessionId(this.channelId, this.parentId, sessionId);
-          console.log(`[sdk] session id ${sessionId} for ${this.channelId}`);
+        if (event.sessionId && !this.closed) {
+          this.sdkSessionId = event.sessionId;
+          saveSdkSessionId(this.channelId, this.parentId, event.sessionId);
+          console.log(`[sdk] session id ${event.sessionId} for ${this.channelId}`);
         }
-        this.checkTranscriptLocation(message as { transcript_path?: unknown });
-      }
-      const event = taskEventFromSdk(message);
-      if (event) this.onTaskEvent(event);
-      return;
-    }
-
-    if (message.type === "assistant") {
-      const blocks = (message as { message?: { content?: unknown } }).message
-        ?.content;
-      if (!Array.isArray(blocks)) return;
-      const parentToolUseId = (message as { parent_tool_use_id?: unknown }).parent_tool_use_id;
-      const replyModel = (message as { message?: { model?: unknown } }).message?.model;
-      if (parentToolUseId == null && typeof replyModel === "string" && replyModel) {
-        this.turnModels.push(replyModel);
-      }
-
-      for (const block of blocks) {
-        const b = block as Record<string, unknown>;
-        // A subagent blocked on ask_user is the one reliable "needs you" signal.
-        if (
-          b.type === "tool_use" &&
-          typeof parentToolUseId === "string" &&
-          typeof b.id === "string" &&
-          typeof b.name === "string" &&
-          /(^|__)ask_user$/.test(b.name)
-        ) {
-          this.onTaskEvent({ kind: "ask_started", parentToolUseId, askToolUseId: b.id });
-        }
-        if (b.type === "text" && typeof b.text === "string") {
-          const text = b.text.trim();
-          if (text) {
-            this.sawTurnOutput = true;
-            this.turnText.push(text);
-            // Close the status line first, so it reads as "what led up to this".
-            this.closeActivity();
-            this.say(text);
-          }
-        } else if (b.type === "tool_use") {
-          this.sawTurnOutput = true;
-          this.lastToolName =
-            typeof b.name === "string"
-              ? b.name.replace(/^mcp__discordclaw__/, "")
-              : "tool";
-          if (typeof b.id === "string") this.rememberToolName(b.id, this.lastToolName);
-          this.relayToolUse(b);
-        }
-      }
-      return;
-    }
-
-    // A tool that fails mid-turn is otherwise invisible: the model sees the
-    // error and may quietly work around it, leaving the channel with a gap.
-    if (message.type === "user") {
-      const blocks = (message as { message?: { content?: unknown } }).message
-        ?.content;
-      if (!Array.isArray(blocks)) return;
-      for (const block of blocks) {
-        const b = block as Record<string, unknown>;
-        if (b.type === "tool_result" && typeof b.tool_use_id === "string") {
-          this.onTaskEvent({ kind: "ask_answered", askToolUseId: b.tool_use_id });
-        }
-        if (b.type !== "tool_result" || b.is_error !== true) continue;
-        const name =
-          (typeof b.tool_use_id === "string" && this.toolNames.get(b.tool_use_id)) ||
-          "tool";
-        const detail = summariseToolResult(b.content);
+        return;
+      case "model":
+        this.turnModels.push(event.model);
+        return;
+      case "text": {
+        const text = event.text.trim();
+        if (!text) return;
         this.sawTurnOutput = true;
-        const mode = this.progressMode();
-        if (mode === "off") continue;
-        if (mode === "concise" && this.activity) {
-          // Folded into the tally rather than a line of its own.
-          this.activity.tracker.fail();
-          this.activity.handle.update(statusPayload(this.activity.tracker.renderLive()));
-          continue;
-        }
-        this.sayProgress(
-          detail
-            ? `-# ⚠️ **${name}** failed · ${detail}`
-            : `-# ⚠️ **${name}** failed`,
-        );
+        this.turnText.push(text);
+        // Close the status line first, so it reads as "what led up to this".
+        this.closeActivity();
+        this.say(text);
+        return;
       }
-      return;
+      case "tool":
+        this.sawTurnOutput = true;
+        this.lastToolName = event.name.replace(/^mcp__discordclaw__/, "");
+        if (event.id) this.rememberToolName(event.id, this.lastToolName);
+        this.relayToolUse(event);
+        return;
+      case "tool-failed":
+        this.relayToolFailure(event);
+        return;
+      case "subagent":
+        this.onTaskEvent(event.event);
+        return;
+      case "turn-end":
+        this.finishTurn(event);
+        return;
     }
+  }
 
-    if (message.type === "result") {
-      const subagents = this.subagentReport();
-      this.endTurn();
-      // The CLI answered, so nothing is left to replay — unless it never
-      // started: a dead resume also ends in a `result`, before any init.
-      if (this.sawInit) this.pendingReplay = [];
-      const result = message as {
-        subtype?: string;
-        is_error?: boolean;
-        result?: string;
-      };
-      if (result.is_error) {
-        const detail =
-          typeof result.result === "string" && result.result
-            ? result.result
-            : (result.subtype ?? "unknown error");
-        this.say(`⚠️ Turn ended with an error: ${detail.slice(0, 500)}`);
-      }
-      const usageLine = this.formatUsage(message as Record<string, unknown>);
-      const footer = foldSubagentReport(usageLine, subagents);
-      if (footer) this.say(footer);
-      void this.outbound.flush();
+  /**
+   * A tool that fails mid-turn is otherwise invisible: the model sees the error
+   * and may quietly work around it, leaving the channel with a gap.
+   */
+  private relayToolFailure(event: { id?: string; detail: string }): void {
+    this.sawTurnOutput = true;
+    const mode = this.progressMode();
+    if (mode === "off") return;
+    if (mode === "concise" && this.activity) {
+      // Folded into the tally rather than a line of its own.
+      this.activity.tracker.fail();
+      this.activity.handle.update(statusPayload(this.activity.tracker.renderLive()));
       return;
     }
+    const name = (event.id && this.toolNames.get(event.id)) || "tool";
+    this.sayProgress(`-# ⚠️ **${name}** failed${event.detail ? ` · ${event.detail}` : ""}`);
+  }
+
+  private finishTurn(event: { error?: string; usage?: TurnUsage }): void {
+    const subagents = this.subagentReport();
+    const models = this.turnModels;
+    this.endTurn();
+    // Answered, so nothing is left to replay.
+    this.pendingReplay = [];
+    if (event.error) this.say(`⚠️ Turn ended with an error: ${event.error.slice(0, 500)}`);
+    const footer = foldSubagentReport(event.usage ? this.formatUsage(event.usage, models) : null, subagents);
+    if (footer) this.say(footer);
+    void this.outbound.flush();
   }
 
   // -------------------------------------------------------------------------
@@ -1382,14 +1030,14 @@ export class SdkSession {
     return findTask(this.tasks, taskId);
   }
 
-  /** Stop one running subagent via the SDK's native `Query.stopTask()`. */
+  /** Stop one running subagent. */
   async stopSubagent(taskId: string): Promise<SdkSubagentStopResult> {
     const task = findTask(this.tasks, taskId);
-    const stream = this.stream;
+    const agent = this.agent;
     if (!task || (task.status !== "running" && task.status !== "needs_you")) return "not_running";
-    if (this.closed || !stream) return "not_running";
+    if (this.closed || !agent) return "not_running";
     try {
-      await stream.stopTask(taskId);
+      await agent.stopSubagent(taskId);
       return "stopped";
     } catch (err) {
       console.error(
@@ -1444,57 +1092,46 @@ export class SdkSession {
   }
 
   /**
-   * Per-turn usage footer, matching the main path's `-# 📊` line.
-   *
-   * `usage` is per-turn for the main loop, but `total_cost_usd` is cumulative
-   * across a streaming-input session, so the cost shown is the delta since the
-   * previous result.
+   * The `-# 📊` line at the end of a turn. The provider's cost is a running total,
+   * so the one shown is the difference to the previous turn's.
    */
-  private formatUsage(result: Record<string, unknown>): string | null {
-    const usage = result.usage as Record<string, unknown> | undefined;
-    if (!usage) return null;
+  private formatUsage(usage: TurnUsage, turnModels: readonly string[]): string | null {
+    const read = usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
+    if (read + usage.outputTokens === 0) return null;
 
-    const inTokens = num(usage.input_tokens);
-    const outTokens = num(usage.output_tokens);
-    const cacheRead = num(usage.cache_read_input_tokens);
-    const cacheCreate = num(usage.cache_creation_input_tokens);
-    if (inTokens + outTokens + cacheRead + cacheCreate === 0) return null;
-
-    const totalCost = num(result.total_cost_usd);
-    const turnCost = computeTurnCost(totalCost, this.lastCostUsd);
-    if (totalCost > 0) {
-      this.lastCostUsd = totalCost;
+    const total = usage.totalCostUsd ?? 0;
+    const turnCost = computeTurnCost(total, this.lastCostUsd);
+    if (total > 0) {
+      this.lastCostUsd = total;
       try {
-        saveSdkCostBaseline(this.channelId, totalCost);
+        saveSdkCostBaseline(this.channelId, total);
       } catch (err) {
         console.warn(`[sdk] could not persist cost baseline for ${this.channelId}:`, err);
       }
     }
 
-    const decided = decideTurnModel({
+    const { model, failoverFrom } = decideTurnModel({
       activeModel: this.activeModel,
-      turnModels: this.turnModels,
-      usageModel: primaryModel(result.modelUsage),
+      turnModels,
+      usageModel: usage.model ?? null,
     });
-    const model = decided.model;
-    const durationMs = num(result.duration_ms);
-    const cached = cacheRead > 0 ? ` (${fmtTokens(cacheRead)} cached)` : "";
-    const durationPart = durationMs > 0 ? ` · ${fmtDuration(durationMs)}` : "";
-
-    const failedOver = decided.failoverFrom
-      ? ` (failover from ${shortModelName(decided.failoverFrom)})`
-      : "";
-    if (failedOver) console.log(`[sdk] ${this.channelId} turn ran on ${model}, started on ${decided.failoverFrom}`);
-    const footer = `-# 📊 ${model}${failedOver} · ${fmtTokens(inTokens + cacheRead + cacheCreate)} in${cached} / ${fmtTokens(outTokens)} out · ${this.local ? "local, $0" : `$${turnCost.toFixed(4)}`}${durationPart}`;
+    if (failoverFrom) console.log(`[sdk] ${this.channelId} turn ran on ${model}, started on ${failoverFrom}`);
+    const failover = failoverFrom ? ` (failover from ${shortModelName(failoverFrom)})` : "";
+    const cached = usage.cacheReadTokens > 0 ? ` (${fmtTokens(usage.cacheReadTokens)} cached)` : "";
+    const parts = [
+      `${model}${failover}`,
+      `${fmtTokens(read)} in${cached} / ${fmtTokens(usage.outputTokens)} out`,
+      this.local ? "local, $0" : `$${turnCost.toFixed(4)}`,
+      ...(usage.durationMs > 0 ? [fmtDuration(usage.durationMs)] : []),
+    ];
+    const footer = `-# 📊 ${parts.join(" · ")}`;
     if (!this.local && SDK_TURN_MAX_COST_USD > 0 && turnCost > SDK_TURN_MAX_COST_USD) {
       return `${footer}\n-# 💸 that turn cost $${turnCost.toFixed(4)}, over the $${SDK_TURN_MAX_COST_USD.toFixed(2)} soft cap`;
     }
     return footer;
   }
 
-  private formatToolUse(block: Record<string, unknown>): string {
-    const name = typeof block.name === "string" ? block.name : "tool";
-    const input = block.input as Record<string, unknown> | undefined;
+  private formatToolUse({ name, input }: ToolUse): string {
     let preview = "";
     if (input) {
       const candidate =
@@ -1532,23 +1169,23 @@ export class SdkSession {
   }
 
   /** Relay one tool call according to the channel's progress mode. */
-  private relayToolUse(block: Record<string, unknown>): void {
+  private relayToolUse(tool: ToolUse): void {
     const mode = this.progressMode();
     if (mode === "off") return;
     if (mode === "verbose") {
-      this.sayProgress(this.formatToolUse(block));
+      this.sayProgress(this.formatToolUse(tool));
       return;
     }
     if (!this.activity) {
       const tracker = new ActivityTracker();
-      tracker.record(block.name, block.input);
+      tracker.record(tool.name, tool.input);
       this.activity = {
         tracker,
         handle: this.outbound.pushEditable(statusPayload(tracker.renderLive())),
       };
       return;
     }
-    this.activity.tracker.record(block.name, block.input);
+    this.activity.tracker.record(tool.name, tool.input);
     this.activity.handle.update(statusPayload(this.activity.tracker.renderLive()));
   }
 
@@ -1699,12 +1336,11 @@ export function sdkSessionChannelIdsUnder(channelId: string): string[] {
 export async function interruptSdkSessionsUnder(
   channelId: string,
 ): Promise<Array<{ channelId: string; result: SdkInterruptResult }>> {
-  const out: Array<{ channelId: string; result: SdkInterruptResult }> = [];
-  for (const id of sdkSessionChannelIdsUnder(channelId)) {
-    const result = await interruptSdkSession(id);
-    if (result) out.push({ channelId: id, result });
-  }
-  return out;
+  // All at once: each turn takes a moment to end.
+  const interrupted = await Promise.all(
+    sdkSessionChannelIdsUnder(channelId).map(async (id) => ({ channelId: id, result: await interruptSdkSession(id) })),
+  );
+  return interrupted.flatMap(({ channelId: id, result }) => (result ? [{ channelId: id, result }] : []));
 }
 
 /** Stop every live session a channel owns. Returns how many were stopped. */
