@@ -19,7 +19,7 @@
 // ---------------------------------------------------------------------------
 
 import { pickByFamily } from "./models.js";
-import { LOCAL_MODEL_SETTING } from "./local-model.js";
+import { LOCAL_MODEL_SETTING, resolveLocalModelFlag } from "./local-model.js";
 
 export const THREAD_MODEL_SETTING = "threadModel";
 
@@ -108,6 +108,14 @@ export function resolveThreadModel(
     if (typeof v === "string" && v.trim()) return v.trim();
   }
   return undefined;
+}
+
+/** What a new child of the thread starts on: its pin, unless the thread is local. */
+export function pinnedModel(
+  own: Record<string, unknown> | undefined,
+  parent: Record<string, unknown> | undefined,
+): string | undefined {
+  return resolveLocalModelFlag(own, parent) ? undefined : resolveThreadModel(own, parent);
 }
 
 /** Human label for a choice, for confirmations. */
