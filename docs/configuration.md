@@ -205,8 +205,8 @@ Then choose it like any other model:
 list, which the bot asks for when it starts. Until it has the list, that prefix is plain
 text.
 
-While Codex is not set up, a message that starts with `[codex]` goes to nobody, and the
-bot says so.
+While Codex is not set up, a message that would start a thread with `[codex]` goes to
+nobody, and the bot says so. In a DM or an existing thread the prefix is plain text.
 
 `[claude] …` starts a Claude thread when Codex is the default. If neither a key nor a
 token for Claude is in `.env`, Codex is the default.
