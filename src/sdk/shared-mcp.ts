@@ -94,7 +94,7 @@ export class SharedMcpProcess {
   }
 
   private async connect(onGone: () => void): Promise<Client> {
-    const client = new Client({ name: "thread-harness", version: "1.0.0" });
+    const client = new Client({ name: "threads-harness", version: "1.0.0" });
     client.onclose = onGone;
     try {
       const { command, args, env } = this.config;

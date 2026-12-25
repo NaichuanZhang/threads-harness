@@ -1,6 +1,6 @@
 // The live view over a real local server: who gets in, and what a viewer can do.
 import { once } from "node:events";
-import { createServer } from "node:net";
+import { createConnection, createServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -104,6 +104,21 @@ describe("live view socket", () => {
   it("refuses a bad token and an unknown path", async () => {
     expect((await connect(path(session.id, "x".repeat(43)))).status).toBe(403);
     expect((await connect("/logs")).status).toBe(404);
+  });
+
+  it("survives a request with a malformed address or host", async () => {
+    const upgrade = async (target: string, host: string) => {
+      const socket = createConnection(Number(base.split(":")[1]), "127.0.0.1");
+      let reply = "";
+      socket.on("data", (chunk) => (reply += chunk));
+      socket.write(`GET ${target} HTTP/1.1\r\nHost: ${host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`);
+      await once(socket, "close");
+      return reply;
+    };
+    expect(await upgrade("//", "localhost")).toContain("404");
+    expect(await upgrade("/ws/browser/%", "localhost")).toContain("404");
+    expect(await upgrade(`/ws/browser/${session.id}`, "a b")).toContain("403");
+    expect((await get(path())).status).toBe(200);
   });
 });
 
