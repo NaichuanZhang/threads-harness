@@ -77,7 +77,7 @@ operator id), and check that Message Content Intent is on.
 - **More tools:** add MCP servers under `mcpServers` in `data/config.json`.
 - **Browser:** install Chromium and set `BROWSER_ENABLED=1` in `.env`. It is a plain headless browser and does not hide that from websites.
 - **Voice messages:** run `./scripts/setup-whispercpp.sh` once.
-- **Automatic model choice:** `/model name:auto` uses a cheaper model for everyday requests. It looks for English keywords.
+- **Automatic model choice:** `/model set name:auto` uses a cheaper model for everyday requests. It looks for English keywords.
 - **Code:** fork the repo and clone your fork instead, so `start.sh` pulls your version.
 
 ## Commands
@@ -86,11 +86,13 @@ operator id), and check that Message Content Intent is on.
 |---|---|
 | `/thread` | Start a thread on a model you choose |
 | `/fork` | Copy this thread's conversation into a new thread and carry on there |
-| `/model` | Show or change the model |
+| `/model show`, `/model set` | Show model, effort, cost and cache time (in a channel: the defaults), or change the model |
 | `/local` | Run this thread or channel on your local model |
 | `/interrupt` | Stop the current turn, keep the context |
 | `/stop`, `/stopall` | End the sessions here, or everywhere |
 | `/clear` | Forget this conversation; in a channel, its threads too |
+| `/cache` | Keep conversations cached for 5 minutes or 1 hour between messages |
+| `/effort` | How hard the model thinks |
 | `/progress` | How much tool activity to show |
 | `/skills`, `/cron` | Manage skills and scheduled tasks |
 | `/config`, `/soul` | Channel settings and personality |

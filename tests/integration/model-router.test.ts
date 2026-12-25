@@ -232,7 +232,7 @@ describe("configuration", () => {
     expect(plan.action).toBe("route");
   });
 
-  it("an explicit /model name:auto outranks the SDK_ANTHROPIC_MODEL env pin", async () => {
+  it("an explicit /model set name:auto outranks the SDK_ANTHROPIC_MODEL env pin", async () => {
     process.env.SDK_ANTHROPIC_MODEL = "bedrock-claude-sonnet-5-5";
     expect(isAutoMode()).toBe(false);
 
@@ -502,7 +502,7 @@ describe("SDK_ANTHROPIC_MODEL pin disclosure", () => {
   it("names the pin and says /model outranks it when no selection is saved", () => {
     const text = describeSdkPinOverride("sonnet-x", null);
     expect(text).toContain("sonnet-x");
-    expect(text).toContain("/model name:<id>");
+    expect(text).toContain("/model set name:<id>");
   });
 
   it("says nothing once a /model selection is saved, since it outranks the pin", () => {
