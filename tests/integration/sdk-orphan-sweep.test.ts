@@ -420,10 +420,13 @@ describe("sweepOrphanSdkProcesses", () => {
 // no bash and this test has nothing to stand in for the SDK's claude with.
 const HAS_BASH = spawnSync("bash", ["-c", "exec -a x true"]).status === 0;
 
-/** False in a sandbox on macOS, which does not let `ps` run. */
+/**
+ * False in a sandbox on macOS, which does not let `ps` run, and on a system the
+ * sweep does not support. On the two it does, no list is a failure, not a skip.
+ */
 const HAS_PROCESS_LIST = (() => {
   try {
-    return systemProcSource() !== null;
+    return systemProcSource() !== null || ["darwin", "linux"].includes(process.platform);
   } catch {
     return false;
   }
