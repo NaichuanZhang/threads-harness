@@ -880,6 +880,7 @@ export class SdkSession {
     return this.provider.start({
       messages: this.messages(),
       cwd: this.sessionDir(),
+      workspace: SDK_WORKSPACE_DIR,
       abort: this.abortController,
       model,
       fallbackModel: resolveFallbackModel(model, pickSdkEnv(process.env, "FALLBACK_MODEL"), undefined, process.env.ANTHROPIC_MODEL),

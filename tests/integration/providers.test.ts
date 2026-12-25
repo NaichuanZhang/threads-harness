@@ -88,6 +88,7 @@ function open(rig: Rig, resume?: string) {
   const session = rig.start({
     messages: messages(),
     cwd: realpathSync(mkdtempSync(path.join(tmpdir(), "harness-provider-"))),
+    workspace: tmpdir(),
     abort,
     model: "codex/default",
     resume,

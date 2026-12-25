@@ -1,4 +1,3 @@
-import path from "node:path";
 import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { claudeEvents } from "../../src/providers/claude/events.js";
@@ -8,7 +7,6 @@ import { ConversationGoneError, type StartOptions } from "../../src/providers/ty
 import { initDb } from "../../src/db/index.js";
 import { getModelServer } from "../../src/shared/local-model.js";
 import { clearSelectedModel, resolveSessionModel, setSelectedModel } from "../../src/shared/models.js";
-import { PROJECT_ROOT } from "../../src/shared/paths.js";
 import { compactAtPercent } from "../../src/sdk/env.js";
 import { buildSessionPrompt } from "../../src/sdk/session-prompt.js";
 import { SdkSession } from "../../src/sdk/session.js";
@@ -19,6 +17,7 @@ const local = getModelServer("local");
 const start = (more: Partial<StartOptions> = {}): StartOptions => ({
   messages: (async function* () {})(),
   cwd: "/tmp/session",
+  workspace: "/tmp/workspace",
   abort: new AbortController(),
   model: "claude-opus-5-5",
   instructions: "You are a Discord agent",
@@ -39,7 +38,6 @@ describe("what Claude's CLI is started with", () => {
     expect(options).toMatchObject({
       cwd: "/tmp/session",
       settingSources: ["project"],
-      settings: { claudeMdExcludes: [path.join(PROJECT_ROOT, "CLAUDE.md"), path.join(PROJECT_ROOT, "AGENTS.md")] },
       systemPrompt: { type: "preset", preset: "claude_code", append: "You are a Discord agent" },
       fallbackModel: "claude-sonnet-5-5",
       resume: "abc",

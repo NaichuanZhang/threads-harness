@@ -4,7 +4,7 @@
 // Every session owns a folder under the workspace, and the layout mirrors
 // Discord's own channel -> thread hierarchy. That folder is also the session's
 // cwd, so artifacts land in it by default rather than by discipline, and the
-// CLI loads its CLAUDE.md along with the workspace and repo ones above it.
+// CLI loads its CLAUDE.md along with the workspace one above it.
 // It is the durable record of the conversation: the CLI prunes its own
 // transcripts and a failed resume silently starts a fresh session, at which
 // point this folder is all that is left.

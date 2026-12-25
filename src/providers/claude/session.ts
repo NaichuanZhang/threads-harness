@@ -2,15 +2,12 @@
 
 import path from "node:path";
 import { query, type McpServerConfig, type Options, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { PROJECT_ROOT } from "../../shared/paths.js";
 import { ConversationGoneError, type AgentEvent, type AgentSession, type StartOptions, type ToolServer } from "../types.js";
 import { buildClaudeEnv } from "./env.js";
 import { claudeEvents } from "./events.js";
 import { buildLocalModelEnv, LOCAL_BUILTIN_TOOLS } from "./local.js";
+import { notesOutside } from "./notes.js";
 import { claudeProjectDir, migrateTranscript } from "./transcripts.js";
-
-/** The bot's own developer docs, which sessions read only when they need them. */
-const REPO_AGENT_DOCS = ["CLAUDE.md", "AGENTS.md"].map((name) => path.join(PROJECT_ROOT, name));
 
 /** The CLI says which messages survive an interrupt only when it lists this. */
 const INTERRUPT_RECEIPT = "interrupt_receipt_v1";
@@ -46,11 +43,8 @@ export function claudeOptions(options: StartOptions): Options {
     // reads them. 'user' is still omitted, so the operator's own ~/.claude
     // settings stay un-inherited. Lean has no room for either.
     settingSources: lean ? [] : ["project"],
-    // Session folders sit inside the bot's checkout, so the CLI would also walk
-    // up to these. They are notes for people changing the bot, and at ~80 KB
-    // they cost every conversation far more than they tell it.
     settings: {
-      claudeMdExcludes: REPO_AGENT_DOCS,
+      claudeMdExcludes: [notesOutside([options.workspace, options.cwd])],
       ...(options.tuning.cache ? { promptCacheTtl: options.tuning.cache } : {}),
     },
     ...(options.tuning.effort ? { effort: options.tuning.effort } : {}),
