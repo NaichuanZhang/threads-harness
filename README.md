@@ -48,8 +48,9 @@ It walks you through creating a Discord bot, checks your bot token and Anthropic
 key, finds your Discord user id, gives you the link that adds the bot to your
 server, and writes the two config files. Stop and run it again at any time.
 
-To use your own Claude subscription instead of a key, type `skip` when it asks for
-the key, and see [Signing in to Claude](docs/configuration.md#signing-in-to-claude).
+Use an API key: that is what Anthropic asks of tools like this one. Your own Claude
+subscription can work, but it puts your Claude account at risk. Read
+[Signing in to Claude](docs/configuration.md#signing-in-to-claude) before you try it.
 
 Secrets go in `.env`; who and where go in `data/config.json`. Neither is tracked
 by git. All settings, and how to do this by hand:

@@ -22,7 +22,7 @@ What `npm run setup` does, step by step:
    mkdir -p data && cp config.example.json data/config.json
    ```
 
-5. In `.env`, set `DISCORD_BOT_TOKEN` and `ANTHROPIC_API_KEY`. For a proxy, remove the `ANTHROPIC_API_KEY` line and set `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`. For your own Claude subscription, see [Signing in to Claude](#signing-in-to-claude).
+5. In `.env`, set `DISCORD_BOT_TOKEN` and `ANTHROPIC_API_KEY`. For a proxy, remove the `ANTHROPIC_API_KEY` line and set `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`. Before you use your own Claude subscription instead, read [Signing in to Claude](#signing-in-to-claude).
 6. In `data/config.json`, replace the example `discord.operatorUserId` with your own Discord user id, in quotes. To find it, turn on Developer Mode in Discord, right-click your name and choose **Copy User ID**.
 
 ## `data/config.json`
@@ -133,12 +133,28 @@ get these servers.
 
 ## Signing in to Claude
 
+**Before you use a subscription** (checked 2026-12-25): Anthropic says tools built on
+its Agent SDK [should use API keys](https://code.claude.com/docs/en/legal-and-compliance).
+Without its approval, it [does not allow](https://code.claude.com/docs/en/agent-sdk/overview)
+developers to offer Claude.ai login or plan limits in their products. For now,
+third-party use [counts against your plan's limits](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan),
+but that can change: a change was announced and is on hold. Plan limits
+[assume one person's ordinary use](https://code.claude.com/docs/en/legal-and-compliance).
+The [consumer terms](https://www.anthropic.com/legal/consumer-terms) do not let you
+make your account available to anyone else, or use it through a bot or script unless
+Anthropic explicitly permits that or you use an API key. Anthropic can suspend an
+account without notice if it believes the terms were broken.
+
+So a bot that is always on, or runs many scheduled jobs, puts your Claude account at
+risk. An API key avoids this.
+
 Set one of these in `.env`. If several are set, the first one listed wins.
 
-1. **An API key or a proxy:** `ANTHROPIC_API_KEY`, or `ANTHROPIC_BASE_URL` with
-   `ANTHROPIC_AUTH_TOKEN`. Billed per token. Needed if anyone besides you uses the bot.
-2. **Your own Claude subscription:** run Anthropic's own sign-in and put the token
-   it prints in `.env`:
+1. **An API key or a proxy** (recommended): `ANTHROPIC_API_KEY`, or
+   `ANTHROPIC_BASE_URL` with `ANTHROPIC_AUTH_TOKEN`. Billed per token. Needed if
+   anyone besides you uses the bot.
+2. **Your own Claude subscription**, at the risk above: run Anthropic's own sign-in
+   and put the token it prints in `.env`:
 
    ```bash
    npx @anthropic-ai/claude-code setup-token
@@ -156,11 +172,6 @@ Set one of these in `.env`. If several are set, the first one listed wins.
 `sudo systemctl restart discordclaw`. `/restart` can keep the old key, and you go on
 paying for it: the watchdog stays running, and one started by an older version
 passes its old values on.
-
-**Before you use a subscription:** Anthropic
-[recommends API keys](https://code.claude.com/docs/en/legal-and-compliance) for tools
-built on its Agent SDK, and a plan is for one person's ordinary use. Whether a
-self-hosted bot counts is between you and Anthropic.
 
 On a subscription:
 
@@ -200,7 +211,7 @@ Changing either makes an open session reload its conversation once.
 |----------|----------|-------------|
 | `DISCORD_BOT_TOKEN` | Yes | Discord bot token |
 | `ANTHROPIC_API_KEY` | Yes* | Anthropic API key |
-| `CLAUDE_CODE_OAUTH_TOKEN` | Yes* | Token for your own Claude subscription, from `claude setup-token` |
+| `CLAUDE_CODE_OAUTH_TOKEN` | Yes* | Token for your own Claude subscription, from `claude setup-token`. Read [Signing in to Claude](#signing-in-to-claude) first |
 | `ANTHROPIC_BASE_URL` | No | Proxy URL (overrides default API endpoint) |
 | `ANTHROPIC_AUTH_TOKEN` | No | Auth token for proxy (used instead of API key) |
 | `ANTHROPIC_MODEL` | No | Fallback model name (default: `claude-opus-5-5`, or `anthropic.claude-opus-5-5` behind a proxy). A `/model` selection is stored in the DB and takes precedence. |
