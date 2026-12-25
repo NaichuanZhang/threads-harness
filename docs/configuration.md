@@ -163,7 +163,8 @@ On a subscription:
   The same goes when neither a key nor a token is set.
 - **Guest threads do not work.** They need an API key.
 - The usage footer shows how much of your plan is used instead of a price, and
-  `SDK_TURN_MAX_COST_USD` has no effect.
+  `SDK_TURN_MAX_COST_USD` has no effect. This needs the token in `.env`: with only a
+  login saved by the CLI, which can be billed per token, the footer shows a price.
 - `/model set` lists the models your plan offers.
 - When the plan runs out, the bot says when it resets. Scheduled jobs use the plan
   too, including ones other people added earlier.

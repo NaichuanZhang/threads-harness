@@ -5,7 +5,7 @@
 // the token on to the CLI. Nothing here returns or logs a credential.
 
 import type { TuningKind } from "../../sdk/tuning.js";
-import { isPersonal, type ProviderAuth, type ProviderStatus, type TuningDefault } from "../types.js";
+import type { ProviderAuth, ProviderStatus, TuningDefault } from "../types.js";
 
 type Env = NodeJS.ProcessEnv;
 
@@ -38,7 +38,10 @@ export function hasDirectApi(env: Env = process.env): boolean {
   return Boolean(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN);
 }
 
-/** "none" can still work: the CLI then uses the login saved on this machine, if there is one. */
+/**
+ * "none" can still work: the CLI then uses the login saved on this machine, if there is one.
+ * That can be a plan or a Console account billed per token, and there is no telling which.
+ */
 export function claudeAuth(env: Env = process.env): ProviderAuth {
   if (CLOUD_FLAGS.some((name) => isOn(env[name]))) return "cloud";
   if (env.SDK_ANTHROPIC_API_KEY || hasDirectApi(env)) return "api";
@@ -68,5 +71,5 @@ export function claudeStatus(env: Env = process.env): ProviderStatus {
 export function claudeTuningDefault(kind: TuningKind, env: Env = process.env): TuningDefault {
   if (kind === "effort") return {};
   if (isOn(env.ENABLE_PROMPT_CACHING_1H)) return { value: "1h", source: "`ENABLE_PROMPT_CACHING_1H` env" };
-  return isPersonal(claudeAuth(env)) ? { value: "1h", source: "automatic on a plan" } : { value: "5m" };
+  return claudeAuth(env) === "plan" ? { value: "1h", source: "automatic on a plan" } : { value: "5m" };
 }

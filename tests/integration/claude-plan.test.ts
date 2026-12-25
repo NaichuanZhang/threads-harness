@@ -1,12 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { query, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+
+// Read once, when session.ts loads.
+vi.hoisted(() => void (process.env.SDK_TURN_MAX_COST_USD = "0.10"));
+
 import { runGuestTurn } from "../../src/guest/turn.js";
 import { claudeAuth, claudeStatus, claudeTuningDefault, hasDirectApi } from "../../src/providers/claude/auth.js";
 import { askClaudeCli, listClaudeCliModels } from "../../src/providers/claude/cli.js";
 import { buildClaudeEnv } from "../../src/providers/claude/env.js";
 import { claudeEvents } from "../../src/providers/claude/events.js";
+import { claude } from "../../src/providers/claude/index.js";
 import { buildLocalModelEnv } from "../../src/providers/claude/local.js";
-import type { ProviderAuth, Question } from "../../src/providers/types.js";
+import type { AgentSession, ProviderAuth, Question } from "../../src/providers/types.js";
 import { formatPlanUsage } from "../../src/sdk/plan-usage.js";
 import { SdkSession } from "../../src/sdk/session.js";
 import { accessWarnings, isUserAllowed } from "../../src/shared/access.js";
@@ -18,7 +23,10 @@ const FRIEND = "100000000000000002";
 const TOKEN = "plan-token-for-tests";
 const config = parseAppConfig({ discord: { operatorUserId: OPERATOR, allowedUserIds: [FRIEND] } }, {});
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 
 describe("how the bot signs in to Claude", () => {
   it.each([
@@ -49,6 +57,7 @@ describe("how the bot signs in to Claude", () => {
     expect(ttl({ ANTHROPIC_API_KEY: "k", ENABLE_PROMPT_CACHING_1H: "1" })).toBe("1h");
     expect(ttl({ ANTHROPIC_API_KEY: "k", ENABLE_PROMPT_CACHING_1H: "0" })).toBe("5m");
     expect(ttl({ CLAUDE_CODE_OAUTH_TOKEN: TOKEN })).toBe("1h");
+    expect(ttl({})).toBe("5m");
   });
 
   it("says which credential wins, without printing it", () => {
@@ -112,6 +121,35 @@ describe("plan usage", () => {
     await relay({ type: "result", is_error: true, result: "something else" });
     await vi.waitFor(() => expect(sent.join("\n")).toContain("something else"));
     expect(sent.join("\n").split(limit)).toHaveLength(2);
+  });
+});
+
+describe("the footer of a turn that costs more than the soft cap", () => {
+  async function footer(env: Record<string, string>, id: string) {
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+    vi.spyOn(claude, "start").mockReturnValue({} as AgentSession);
+    const sent: string[] = [];
+    const session = new SdkSession({ id, send: async (text) => void sent.push(text) });
+    (session as unknown as { startAgent(resume?: string): void }).startAgent();
+    await relayTo(session)({
+      type: "result", subtype: "success", is_error: false, result: "ok", total_cost_usd: 0.5,
+      usage: { input_tokens: 10, output_tokens: 5 }, modelUsage: {},
+    });
+    await vi.waitFor(() => expect(sent.join("\n")).toContain("📊"));
+    return sent.join("\n");
+  }
+
+  it("shows the plan and no cost warning on a plan token", async () => {
+    const text = await footer({ CLAUDE_CODE_OAUTH_TOKEN: TOKEN }, "100000000000000032");
+    expect(text).toContain("· plan");
+    expect(text).not.toContain("$");
+  });
+
+  it("shows the price with nothing set: a login saved by the CLI can be billed per token", async () => {
+    const text = await footer({}, "100000000000000033");
+    expect(text).toContain("· $0.5000");
+    expect(text).toContain("over the $0.10 soft cap");
+    expect(text).not.toContain("plan");
   });
 });
 

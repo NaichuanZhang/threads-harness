@@ -57,7 +57,8 @@ export type ProviderAuth = "api" | "cloud" | "plan" | "none";
 /**
  * Is this one person's own sign-in? Neither Anthropic nor OpenAI lets a plan
  * serve other people. With nothing set up, all that can work is a login someone
- * left on the machine, which is personal too.
+ * left on the machine, which is personal too. It says who may use the bot, not
+ * what a turn costs: that login can be billed per token.
  */
 export function isPersonal(auth: ProviderAuth): boolean {
   return auth === "plan" || auth === "none";

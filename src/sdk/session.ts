@@ -18,7 +18,6 @@ import path from "node:path";
 import { claude } from "../providers/claude/index.js";
 import {
   ConversationGoneError,
-  isPersonal,
   type AgentEvent,
   type AgentSession,
   type ToolServer,
@@ -368,7 +367,7 @@ export class SdkSession {
   private toolNames = new Map<string, string>();
   /** Cost the last result reported — the SDK's total is cumulative. */
   private lastCostUsd = 0;
-  /** Paid for by a subscription, so dollar figures are not a bill. */
+  /** Paid for by a plan token, so dollar figures are not a bill. False for a login saved by the CLI: it can be billed per token. */
   private onPlan = false;
 
   /** Order-preserving, rate-limited outbound relay to the channel. */
@@ -775,7 +774,7 @@ export class SdkSession {
     const local = this.isLocalModel() ? { lean: isLeanLocal() } : undefined;
     this.local = local !== undefined;
     this.lean = local?.lean === true;
-    this.onPlan = !local && isPersonal(claude.auth());
+    this.onPlan = !local && claude.auth() === "plan";
     // The local server knows neither.
     this.tuning = local ? {} : sessionTuning(this.channelId, this.parentId);
     const model = resolveSessionModel(this.modelOverride);

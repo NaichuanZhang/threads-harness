@@ -136,11 +136,17 @@ describe("/model show in a thread", () => {
   });
 
   it("shows what a plan has left instead of a price, and its longer cache time", async () => {
-    const onPlan = { ANTHROPIC_BASE_URL: "", ANTHROPIC_AUTH_TOKEN: "", ANTHROPIC_API_KEY: "", CLAUDE_CODE_OAUTH_TOKEN: "test" };
-    const before = Object.fromEntries(Object.keys(onPlan).map((name) => [name, process.env[name] ?? ""]));
-    for (const [name, value] of Object.entries(onPlan)) vi.stubEnv(name, value);
+    const noKey = { ANTHROPIC_BASE_URL: "", ANTHROPIC_AUTH_TOKEN: "", ANTHROPIC_API_KEY: "", CLAUDE_CODE_OAUTH_TOKEN: "" };
+    const before = Object.fromEntries(Object.keys(noKey).map((name) => [name, process.env[name] ?? ""]));
+    for (const [name, value] of Object.entries(noKey)) vi.stubEnv(name, value);
     try {
       setChannelConfig(threadId, { settings: { sdkCostUsd: 1.234 } });
+      // A login saved by the CLI: it can be a Console account, billed per token.
+      const saved = (await show()).fields;
+      expect(saved.Cost).toContain("$1.23");
+      expect(saved["Cache time"]).toBe("**5 minutes**\nnothing set");
+
+      vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "test");
       expect((await show()).fields.Cost).toBe("**on your plan**\nusage shows after the next reply");
       rememberPlanUsage("claude", { windows: [{ label: "5h", percent: 42 }], extra: false });
       const { fields } = await show();
