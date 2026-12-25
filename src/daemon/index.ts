@@ -23,6 +23,7 @@ import {
   startHealthMonitor as createHealthMonitor,
   type HealthMonitor,
 } from "./health-monitor.js";
+import { keepAwake } from "./keep-awake.js";
 import { reapGroup, signalGroup, terminateGroup } from "./process-group.js";
 import { botEnvReader } from "./bot-env.js";
 import { crashAlert } from "./crash-alert.js";
@@ -557,6 +558,7 @@ function main(): void {
   process.on("SIGTERM", () => shutdown("SIGTERM"));
   process.on("SIGHUP", () => shutdown("SIGHUP")); // the terminal was closed
 
+  keepAwake(log);
   spawnBot();
 }
 

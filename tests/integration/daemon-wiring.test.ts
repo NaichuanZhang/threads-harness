@@ -103,8 +103,12 @@ describe("daemon wiring", () => {
     expect(fn("notifyDiscord")).toMatch(/statusCode[^\n]*>= 400\) logError\(/);
   });
 
+  it("keeps a Mac awake from the start", () => {
+    expect(fn("main")).toContain("keepAwake(log)");
+  });
+
   it("the helpers it imports exist beside it, and import nothing from the bot", () => {
-    for (const file of ["bot-env.ts", "crash-alert.ts", "health-monitor.ts", "process-group.ts"]) {
+    for (const file of ["bot-env.ts", "crash-alert.ts", "health-monitor.ts", "keep-awake.ts", "process-group.ts"]) {
       const text = readFileSync(new URL(`../../src/daemon/${file}`, import.meta.url), "utf8");
       const imports = [...text.matchAll(/^import .* from "([^"]+)"/gm)].map((m) => m[1]);
       for (const spec of imports) {
