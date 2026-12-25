@@ -20,7 +20,7 @@
 // ---------------------------------------------------------------------------
 
 import { getAppConfig, type AppConfig } from "./config.js";
-import { fillVariables, missingVariable } from "./config-variables.js";
+import { fillVariables, mapStrings, missingVariable } from "./config-variables.js";
 
 export const DEFAULT_LOCAL_LLM_BASE_URL = "http://localhost:8080";
 /** llama-server ignores the name; llama-swap needs the real one in config. */
@@ -164,6 +164,33 @@ export function resolveLocalModelFlag(
 /** Where a server is, for people. Only the host, because the rest of an address can hold a key. */
 export function serverHost({ baseUrl }: Pick<ModelServer, "baseUrl">): string {
   return (URL.canParse(baseUrl) && new URL(baseUrl).host) || "invalid address";
+}
+
+const literally = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * What a server's address has besides the host, in case it holds a key: the path, the
+ * query and the user part, and whatever in them could be a key by itself.
+ */
+function privateParts({ host, pathname, search, searchParams, username, password }: URL): string[] {
+  // Plain words are no key. Without this, a path like /api/anthropic blanks "anthropic" in every reply.
+  const keys = [...pathname.split("/"), ...searchParams.values(), username, password].filter(
+    (part) => part.length >= 8 && /[^a-z]/.test(part),
+  );
+  return [
+    // Not in the middle of another path, such as src/api/anthropic.
+    ...(pathname === "/" ? [] : [`(?<=^|[^\\w.@-]|${literally(host)})${literally(pathname)}(?![\\w-])`]),
+    ...(password ? [literally(`${username}:${password}`)] : username ? [`(?<![\\w.-])${literally(username)}(?=@)`] : []),
+    ...[search, ...keys].filter(Boolean).map(literally),
+  ];
+}
+
+/** A copy of what an agent said, without the private parts of its server's address: the server's errors can quote them. */
+export function hideAddress<T>(said: T, { baseUrl }: Pick<ModelServer, "baseUrl">): T {
+  const parts = URL.canParse(baseUrl) ? privateParts(new URL(baseUrl)) : [];
+  if (parts.length === 0) return said;
+  const pattern = new RegExp(parts.join("|"), "g");
+  return mapStrings(said, (text) => text.replace(pattern, "…"));
 }
 
 /** What a turn cost. Only the local server is known to be free, and the CLI counts with Claude's prices. */

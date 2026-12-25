@@ -11,13 +11,16 @@ export function missingVariable(value: unknown, env: ConfigEnv): string | undefi
 
 /** Fill `${NAME}` in every string of a config entry. */
 export function fillVariables<T>(value: T, env: ConfigEnv): T {
-  if (typeof value === "string") {
-    return value.replace(VARIABLE, (_, name: string) => env[name] ?? "") as T;
-  }
-  if (Array.isArray(value)) return value.map((item) => fillVariables(item, env)) as T;
+  return mapStrings(value, (text) => text.replace(VARIABLE, (_, name: string) => env[name] ?? ""));
+}
+
+/** A copy of plain data with every string in it changed. */
+export function mapStrings<T>(value: T, change: (text: string) => string): T {
+  if (typeof value === "string") return change(value) as T;
+  if (Array.isArray(value)) return value.map((item) => mapStrings(item, change)) as T;
   if (typeof value === "object" && value !== null) {
     return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, fillVariables(item, env)]),
+      Object.entries(value).map(([key, item]) => [key, mapStrings(item, change)]),
     ) as T;
   }
   return value;

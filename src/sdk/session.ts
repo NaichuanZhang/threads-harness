@@ -76,6 +76,7 @@ import {
   LOCAL_BRIDGE_TOOLS,
   LOCAL_SERVER,
   getModelServer,
+  hideAddress,
   resolveServerName,
   serverCost,
   serverHost,
@@ -934,13 +935,15 @@ export class SdkSession {
           this.agent = agent;
           for await (const event of agent) {
             this.lastActivityAt = Date.now();
-            this.handle(event);
+            this.handle(this.withoutAddress(event));
           }
           return;
         } catch (err) {
           if (this.closed) return;
-          const detail = err instanceof Error ? err.message : String(err);
-          log.error("SDK session error", err, {
+          const detail = this.withoutAddress(err instanceof Error ? err.message : String(err));
+          // The log too: /logs shows it in Discord.
+          const logged = this.local ? this.withoutAddress(String((err as Error)?.stack ?? err)) : err;
+          log.error("SDK session error", logged, {
             channelId: this.channelId,
             sdkSessionId: this.sdkSessionId,
             resumed: resume !== undefined,
@@ -976,6 +979,11 @@ export class SdkSession {
       // However it ended, nobody listens to the agent any more.
       this.abortController.abort();
     }
+  }
+
+  /** What comes from the agent, fit for the channel and the database. */
+  private withoutAddress<T>(said: T): T {
+    return this.local ? hideAddress(said, this.local) : said;
   }
 
   /**

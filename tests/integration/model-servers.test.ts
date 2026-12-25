@@ -19,6 +19,8 @@ for (const name of ["BASE_URL", "MODEL", "CONTEXT", "MAX_OUTPUT", "LEAN"]) vi.st
 const started: Array<{ env: Record<string, string>; tools?: unknown; systemPrompt?: unknown }> = [];
 /** What they were told. */
 const prompts: string[] = [];
+/** What a child does with a message before its turn ends, and the error that turn ends with. */
+let script: { says?: unknown[]; error?: string; dies?: string } = {};
 vi.mock("@anthropic-ai/claude-agent-sdk", async (orig) => ({
   ...((await orig()) as object),
   query: ({ prompt, options }: { prompt: AsyncIterable<{ message: { content: string } }>; options: (typeof started)[number] }) => {
@@ -28,8 +30,10 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async (orig) => ({
       for await (const { message } of prompt) {
         prompts.push(message.content);
         yield { type: "system", subtype: "init", ...base, model: options.env.ANTHROPIC_MODEL, tools: [], capabilities: [] };
+        for (const said of script.says ?? []) yield { ...base, ...(said as object) };
+        if (script.dies) throw new Error(script.dies);
         yield {
-          type: "result", subtype: "success", is_error: false, ...base, result: "ok",
+          type: "result", subtype: "success", is_error: script.error !== undefined, ...base, result: script.error ?? "ok",
           usage: { input_tokens: 10, output_tokens: 1 }, total_cost_usd: 5,
         };
       }
@@ -46,7 +50,7 @@ const { handleMessage, setMessageClient } = await import("../../src/bot/messages
 const { buildConversationView } = await import("../../src/bot/model-show.js");
 const { PROVIDERS } = await import("../../src/providers/registry.js");
 const { parseAppConfig, resetAppConfigCache } = await import("../../src/shared/config.js");
-const { getModelServer, listModelServers, resolveServerName, serverCost, serverHost, serverProblem } = await import(
+const { getModelServer, hideAddress, listModelServers, resolveServerName, serverCost, serverHost, serverProblem } = await import(
   "../../src/shared/local-model.js"
 );
 const { parseCronJobCreate, parseCronJobPatch } = await import("../../src/cron/validate.js");
@@ -71,6 +75,7 @@ beforeAll(() => {
 beforeEach(() => {
   started.length = 0;
   prompts.length = 0;
+  script = {};
   vi.stubEnv("MY_KEY", "gateway-key");
   useServers({ gateway, "big-box": bigBox });
 });
@@ -499,6 +504,48 @@ describe("what Discord gets to see", () => {
     }
     expect(serverHost({ baseUrl: "url-secret:3001" })).not.toContain("url-secret");
     expect(serverHost({ baseUrl: "url-secret" })).not.toContain("url-secret");
+  });
+
+  // What the CLI really says for a server that answers 400 with the path it was asked for.
+  const REFUSED = "API Error: 400 Cannot POST /url-secret/v1/messages?beta=true";
+  const text = (content: string) => ({ type: "assistant", message: { content: [{ type: "text", text: content }] } });
+  const failedTool = (content: string) => ({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t", is_error: true, content }] } });
+
+  it.each([
+    ["a reply", { says: [text(REFUSED)] }, "API Error: 400 Cannot POST …/v1/messages?beta=true"],
+    ["an error at the end of a turn", { error: `${"x".repeat(470)} ${REFUSED}` }, "Cannot POST …"],
+    ["a failed tool", { says: [failedTool("no answer from http://box:3001/url-secret/v1")] }, "no answer from http://box:3001…/v1"],
+    ["an agent that stops", { dies: "bad address http://user:url-secret@box:3001/url-secret" }, "bad address http://…@box:3001…"],
+  ])("is not the address when %s quotes it", async (_, what, shown) => {
+    useServers({ box: { ...bigBox, baseUrl: "http://user:url-secret@box:3001/url-secret/v1" } });
+    script = what;
+    const there = place({ localModel: "box", toolProgress: "verbose" });
+    const said = await there.say();
+    await vi.waitFor(() => expect(there.said.join("\n")).toContain(shown), { timeout: 5_000 });
+    expect(said + there.said.join("\n")).not.toContain("url-sec");
+    const logs = await slash("logs", there.target, {});
+    expect(JSON.stringify(logs)).not.toContain("url-sec");
+  });
+
+  it("is a changed text only for the address of the server it runs on", async () => {
+    script = { says: [text(REFUSED)] };
+    expect(await place().say()).toContain(REFUSED);
+    expect(await place({ localModel: "gateway" }).say()).toContain(REFUSED);
+  });
+
+  it("is a key from the address on its own too, but not every word of the address", () => {
+    const hide = (baseUrl: string, value: string) => hideAddress(value, { baseUrl });
+    expect(hide("http://box:3001/v2/Key12345", "unknown key Key12345, see /v2/models")).toBe("unknown key …, see /v2/models");
+    expect(hide("http://box:3001?key=Key12345", "GET /?key=Key12345%2Fv1, key%3DKey12345")).toBe("GET /…%2Fv1, key%3D…");
+    expect(hide("http://Key12345@box", "http://Key12345@box/v1 refused")).toBe("http://…@box/v1 refused");
+    expect(hide("http://me@box", "tell me@box, or some@example.com")).toBe("tell …@box, or some@example.com");
+
+    const hosted = "https://models.example.com/api/anthropic";
+    expect(hide(hosted, `404 for ${hosted}/v1/messages, no route /api/anthropic`)).toBe("404 for https://models.example.com…/v1/messages, no route …");
+    for (const reply of ["import x from 'src/api/anthropic/client'", "github.com/api/anthropics", "the anthropic api"]) {
+      expect(hide(hosted, reply)).toBe(reply);
+    }
+    for (const plain of ["http://box:3001", "not an address"]) expect(hide(plain, "a / b ? c : d @ e")).toBe("a / b ? c : d @ e");
   });
 
   it("is in /model show which server a conversation is on, and what is missing", () => {

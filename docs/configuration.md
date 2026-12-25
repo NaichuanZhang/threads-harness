@@ -195,7 +195,9 @@ The name is yours: 2 to 32 lowercase letters, digits or `-`. To use the server:
   connection stays there: `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_EXTRA_BODY`,
   `CLAUDE_CODE_EXTRA_METADATA`, `ANTHROPIC_UNIX_SOCKET` and switches such as
   `CLAUDE_CODE_USE_BEDROCK`. This is also true for `/local`.
-- Discord shows the host of `baseUrl` and nothing else of it.
+- **Discord shows the host of `baseUrl` and nothing else of it.** Where a reply or an error
+  quotes the rest, you see `…`. This can miss a key that is quoted in another form, so
+  keep keys in `apiKey` wherever the server allows it.
 - The footer shows no price, because the bot does not know it.
 - A version of the bot from before this setting refuses a config that has it, and then
   answers nobody. Remove `modelServers` before you go back to one.
