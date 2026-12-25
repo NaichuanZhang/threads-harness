@@ -29,7 +29,9 @@ things and runs scheduled tasks.
 
 You need **Node.js 20+**, **git**, an **Anthropic API key** (or
 [a proxy or a cloud account](docs/configuration.md#what-claude-runs-on), or
-[Codex](docs/configuration.md#using-codex)), and Linux. Other systems are untested.
+[Codex](docs/configuration.md#using-codex)), and Linux or macOS.
+[Run it permanently](#run-it-permanently) says what is different on a Mac. Other systems
+are untested.
 
 ### 1. Get the code
 
