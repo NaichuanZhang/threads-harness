@@ -5,21 +5,29 @@
  * carries the transcript it resumed — so its "busiest" model can be one the
  * child never called this turn (e.g. after a `/model` switch, the old model
  * still has far more output tokens). The per-message `model` on main-agent
- * assistant replies is the only per-turn signal, so the footer uses that, and
- * the provider prefix is stripped before comparing (`anthropic.claude-x` and
- * `claude-x` are the same model).
- *
- * Pure: kept out of `session.ts` so a test can import it without the db graph.
+ * assistant replies is the only per-turn signal, so the footer uses that.
  */
-export function normalizeModelId(id: string): string {
-  return id.trim().replace(/^(anthropic|bedrock|vertex)[./]/i, "");
-}
+import { parseModelFamily } from "../shared/models.js";
 
 export interface TurnModelDecision {
   /** Model to print in the footer. */
   model: string;
   /** Set only when a main-agent reply this turn came from another model. */
   failoverFrom: string | null;
+}
+
+/**
+ * Whether two ids are certain to name different models. The id on a reply is
+ * often spelled differently from the one asked for (a region prefix, a date, a
+ * context suffix, a proxy alias), so family and version are compared. An id
+ * that cannot be read, or an alias without a version, proves nothing.
+ */
+function areDifferentModels(a: string, b: string): boolean {
+  const [one, other] = [parseModelFamily(a), parseModelFamily(b)];
+  if (!one || !other) return false;
+  if (one.family !== other.family) return true;
+  if (one.version[0] === 0 || other.version[0] === 0) return false;
+  return one.version.join(".") !== other.version.join(".");
 }
 
 export function decideTurnModel(args: {
@@ -34,8 +42,7 @@ export function decideTurnModel(args: {
   if (!activeModel || turnModels.length === 0) {
     return { model: fallback, failoverFrom: null };
   }
-  const started = normalizeModelId(activeModel);
-  const different = turnModels.filter((m) => normalizeModelId(m) !== started);
+  const different = turnModels.filter((m) => areDifferentModels(m, activeModel));
   if (different.length === 0) return { model: activeModel, failoverFrom: null };
   return { model: different[different.length - 1], failoverFrom: activeModel };
 }

@@ -1106,6 +1106,14 @@ function describeAnswers(interaction: import("discord.js").ChatInputCommandInter
   return getChannelConfig(settingsChannelId(interaction))?.settings?.monitor === true ? "Every message" : "Mentions";
 }
 
+/** Discord refuses an embed field over 1024 characters, and a prompt can have 6000. */
+function fitEmbedField(text: string): string {
+  if (text.length <= 1024) return text;
+  const note = `…\n_(shortened: ${text.length.toLocaleString("en-US")} characters in all)_`;
+  // Do not end on the first half of an emoji.
+  return text.slice(0, 1024 - note.length).replace(/[\uD800-\uDBFF]$/, "") + note;
+}
+
 async function handleConfig(
   interaction: import("discord.js").ChatInputCommandInteraction,
 ): Promise<void> {
@@ -1136,7 +1144,7 @@ async function handleConfig(
           },
           {
             name: "System Prompt",
-            value: config?.systemPrompt || "_Not set_",
+            value: fitEmbedField(config?.systemPrompt || "_Not set_"),
           },
         )
         .setColor(0x5865f2);
@@ -1163,7 +1171,13 @@ async function handleConfig(
 
     case "clear-prompt": {
       if (getChannelConfig(channelId)?.systemPrompt) setChannelConfig(channelId, { systemPrompt: "" });
-      await interaction.reply({ content: "This channel has no system prompt now." + sessionPromptNote(), ephemeral: true });
+      // A thread without a prompt of its own gets the one of its channel.
+      const parentId = settingsChannelId(interaction);
+      const inherited = parentId !== channelId && getChannelConfig(parentId)?.systemPrompt?.trim();
+      const content = inherited
+        ? `This thread has no system prompt of its own now. The one of <#${parentId}> still applies: use \`/config clear-prompt\` there to remove it.`
+        : "This channel has no system prompt now.";
+      await interaction.reply({ content: content + sessionPromptNote(), ephemeral: true });
       break;
     }
 
@@ -1513,7 +1527,10 @@ async function handleSkills(
 
         const skill = await skillService.installFromUpload({ content, name });
         await interaction.editReply({
-          content: `Skill **${skill.name}** installed from upload.` + sessionSkillsNote(),
+          content:
+            `Skill **${skill.name}** installed from upload.` +
+            (skill.enabled ? "" : " It is still disabled: `/skills enable` turns it on.") +
+            sessionSkillsNote(),
         });
         console.log(`[bot] Skill installed via /skills add-file: ${skill.name}`);
       } catch (err) {

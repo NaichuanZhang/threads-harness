@@ -16,6 +16,7 @@ import { CronService, type CronAgentTurnContext } from "./cron/service.js";
 import { SkillService } from "./skills/service.js";
 import { createClient, startBot, stopBot } from "./bot/client.js";
 import { setCommandsSkillService, setCommandsCronService } from "./bot/commands.js";
+import { noticeRemovedDashboard } from "./bot/dashboard-notice.js";
 import { startControlServer } from "./control/server.js";
 import { browserFeatureEnabled, browserRequested } from "./browser/launch.js";
 import { stopSharedMcpServers } from "./sdk/shared-mcp.js";
@@ -226,6 +227,9 @@ async function main(): Promise<void> {
     console.warn("[discordclaw] Could not set up admin DM fallback for cron:", err);
   }
 
+  // Not awaited: a slow or refused message must not hold up the start
+  void noticeRemovedDashboard(client);
+
   // Set health check references
   setHealthDiscordClient(client);
 
@@ -260,6 +264,11 @@ async function main(): Promise<void> {
   const guilds = client.guilds.cache;
   const cronJobs = cronService.list();
   const mem9Ready = isMem9Enabled();
+  const browserStatus = !browserView
+    ? "off"
+    : (await browserView.started)
+      ? "on"
+      : "on, but the live view is not running (see /logs)";
   const config = getAppConfig();
   const warnings = [
     ...PROVIDERS.flatMap((provider) => provider.status().warnings),
@@ -274,7 +283,7 @@ async function main(): Promise<void> {
   console.log(`[discordclaw] Cron jobs: ${cronJobs.length}`);
   console.log(`[discordclaw] Skills: ${skillService.list().length}`);
   console.log(`[discordclaw] mem9: ${mem9Ready ? "enabled (cloud memory)" : "disabled (local only)"}`);
-  console.log(`[discordclaw] Browser: ${browserView ? "on" : "off"}`);
+  console.log(`[discordclaw] Browser: ${browserStatus}`);
   console.log("[discordclaw] ========================================");
 
   // ---------------------------------------------------------------------------

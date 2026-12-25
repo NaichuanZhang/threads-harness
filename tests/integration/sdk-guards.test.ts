@@ -36,9 +36,20 @@ describe("buildClaudeEnv", () => {
     expect(env.DISCORDCLAW_SDK).toBe("1");
   });
 
-  it("compacts at 80% of the context unless the operator chose a percentage", () => {
+  it("summarises at 80% of the context unless the operator chose a percentage", () => {
     const pct = (value?: string) => compactAtPercent({ CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: value });
     expect([pct(), pct(""), pct("nonsense"), pct("60")]).toEqual([80, 80, 80, 60]);
+    // The documented way back to the provider's own default.
+    expect(pct("0")).toBeUndefined();
+  });
+
+  it("counts that from a 400K window unless the operator chose one", () => {
+    const window = (value?: string) =>
+      buildClaudeEnv({ source: { PATH: "/usr/bin", CLAUDE_CODE_AUTO_COMPACT_WINDOW: value } })
+        .CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+    expect([window(), window(""), window("600000")]).toEqual(["400000", "400000", "600000"]);
+    // The documented way back to the CLI's own default.
+    expect(window("0")).toBe("0");
   });
 
   it("forwards model auth so the session can reach a model", () => {

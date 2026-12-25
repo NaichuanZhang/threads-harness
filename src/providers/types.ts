@@ -108,8 +108,8 @@ export interface StartOptions {
   /** Who the agent is here and how to behave, on top of the provider's own instructions. */
   instructions: string;
   tools: Record<string, ToolServer>;
-  /** Shrink the conversation once it fills this share of the context window. */
-  compactAtPercent: number;
+  /** Shrink the conversation once it fills this share of the context window. Absent: when the provider sees fit. */
+  compactAtPercent?: number;
   /** `/cache` and `/effort`. What is not set is up to the provider. */
   tuning: SessionTuning;
   /** Run on the local model server. `lean`: only the basics, for a small context window. */

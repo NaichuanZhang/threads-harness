@@ -8,6 +8,7 @@ import { ConversationGoneError, type StartOptions } from "../../src/providers/ty
 import { initDb } from "../../src/db/index.js";
 import { clearSelectedModel, resolveSessionModel, setSelectedModel } from "../../src/shared/models.js";
 import { PROJECT_ROOT } from "../../src/shared/paths.js";
+import { compactAtPercent } from "../../src/sdk/env.js";
 import { buildSessionPrompt } from "../../src/sdk/session-prompt.js";
 import { SdkSession } from "../../src/sdk/session.js";
 import { relayTo } from "../helpers/relay.js";
@@ -40,7 +41,17 @@ describe("what Claude's CLI is started with", () => {
       fallbackModel: "claude-sonnet-5-5",
       resume: "abc",
     });
-    expect(options.env).toMatchObject({ ANTHROPIC_MODEL: "claude-opus-5-5", CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "80" });
+    expect(options.env).toMatchObject({
+      ANTHROPIC_MODEL: "claude-opus-5-5",
+      CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "80",
+      CLAUDE_CODE_AUTO_COMPACT_WINDOW: "400000",
+    });
+  });
+
+  it("summarises when it would by itself once both variables are 0", () => {
+    const off = { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "0", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "0" };
+    for (const [name, value] of Object.entries(off)) vi.stubEnv(name, value);
+    expect(claudeOptions(start({ compactAtPercent: compactAtPercent() })).env).toMatchObject(off);
   });
 
   it("keeps a lean local model small, and never falls back to the cloud", () => {
@@ -161,13 +172,26 @@ describe("the session's side", () => {
     expect(lean).toContain("Answer in French.");
   });
 
-  it("says in the footer when another model had to answer", async () => {
+  /** The footer of one turn that started on `started` and was answered by `answered`. */
+  async function footerOf(id: string, started: string, answered: string): Promise<string> {
     const sent: string[] = [];
-    const session = new SdkSession({ id: "100000000000000021", send: async (text) => void sent.push(text) });
+    const session = new SdkSession({ id, send: async (text) => void sent.push(text) });
     const relay = relayTo(session);
-    await relay({ type: "system", subtype: "init", model: "claude-opus-5-5" });
-    await relay({ type: "assistant", parent_tool_use_id: null, message: { model: "claude-sonnet-5-5", content: [{ type: "text", text: "hi" }] } });
+    await relay({ type: "system", subtype: "init", model: started });
+    await relay({ type: "assistant", parent_tool_use_id: null, message: { model: answered, content: [{ type: "text", text: "hi" }] } });
     await relay({ type: "result", usage: { input_tokens: 5, output_tokens: 5 }, total_cost_usd: 0.01 });
-    await vi.waitFor(() => expect(sent.join("\n")).toContain("claude-sonnet-5-5 (failover from opus-5-5)"));
+    await vi.waitFor(() => expect(sent.join("\n")).toContain("📊"));
+    return sent.join("\n");
+  }
+
+  it("says in the footer when another model had to answer", async () => {
+    const footer = await footerOf("100000000000000021", "claude-opus-5-5", "claude-sonnet-5-5");
+    expect(footer).toContain("claude-sonnet-5-5 (failover from opus-5-5)");
+  });
+
+  it("does not call another spelling of the same model a failover", async () => {
+    const footer = await footerOf("100000000000000022", "claude-opus-5-5", "global.anthropic.claude-opus-5-5-20250929-v1:0");
+    expect(footer).toContain("📊 claude-opus-5-5 ·");
+    expect(footer).not.toContain("failover");
   });
 });

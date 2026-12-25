@@ -58,6 +58,14 @@ describe("local model sessions", () => {
     expect(env.ENABLE_TOOL_SEARCH).toBe("false");
   });
 
+  it("compacts by the local window, not by the operator's cloud one", () => {
+    const env = buildClaudeEnv({
+      source: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "600000" },
+      overrides: buildLocalModelEnv(getLocalModelConfig({ LOCAL_LLM_CONTEXT: "131072" })),
+    });
+    expect(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("131072");
+  });
+
   it("keeps the lean tool set small", () => {
     expect(LOCAL_BUILTIN_TOOLS).toContain("Bash");
     expect(LOCAL_BRIDGE_TOOLS).toEqual(["send_message", "send_file", "memory_search"]);
