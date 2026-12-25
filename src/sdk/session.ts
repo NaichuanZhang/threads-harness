@@ -13,7 +13,7 @@
 // ---------------------------------------------------------------------------
 
 import { isMentionOnlyGuild, mayUse, refusalNote } from "../shared/access.js";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { getProvider, LOCAL_PROVIDER, plainModelId, PROVIDERS, providerOf } from "../providers/registry.js";
 import {
@@ -44,7 +44,7 @@ import {
   sdkSessionDir,
 } from "./session-dirs.js";
 import { FORKED_FROM_SETTING } from "./fork.js";
-import { findOrphans, linuxProcSource } from "./orphan-sweep.js";
+import { findOrphans, systemProcSource, type SweepPlan } from "./orphan-sweep.js";
 import { BRIDGE_MCP_SERVER_NAME, createBridgeMcpServer } from "./bridge.js";
 import { closeBrowserFor } from "../browser/manager.js";
 import { SdkRelayQueue } from "./relay-queue.js";
@@ -1650,13 +1650,23 @@ function startIdleReaper(): void {
  * Kill leftover SDK child processes from a previous run. Processes that belong
  * to another live bot instance are left alone.
  */
-export function sweepOrphanSdkProcesses(): number {
-  if (process.platform !== "linux" || !existsSync("/proc")) return 0;
-
-  const plan = findOrphans(linuxProcSource, {
-    workspaceDir: SDK_WORKSPACE_DIR,
-    selfPid: process.pid,
-  });
+export function sweepOrphanSdkProcesses(openSource = systemProcSource): number {
+  let plan: SweepPlan;
+  try {
+    const source = openSource();
+    if (!source) return 0;
+    plan = findOrphans(source, {
+      // The path the system reports for a process: symlinks resolved, and on
+      // macOS the letter case as it is on disk.
+      workspaceDir: realpathSync.native(SDK_WORKSPACE_DIR),
+      selfPid: process.pid,
+    });
+  } catch (err) {
+    console.warn(
+      `[sdk] boot sweep skipped, commands of an earlier run may still be running: ${err instanceof Error ? err.message : err}`,
+    );
+    return 0;
+  }
 
   if (plan.kept.length > 0) {
     // Not an error, but never silent: it means two bot instances are running.

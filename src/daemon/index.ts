@@ -24,7 +24,7 @@ import {
   type HealthMonitor,
 } from "./health-monitor.js";
 import { keepAwake } from "./keep-awake.js";
-import { reapGroup, signalGroup, terminateGroup } from "./process-group.js";
+import { reapGroup, signalGroup, terminateGroup, waitForGroupExit } from "./process-group.js";
 import { botEnvReader } from "./bot-env.js";
 import { crashAlert } from "./crash-alert.js";
 
@@ -43,6 +43,7 @@ const HEALTH_INTERVAL_MS = 60_000; // Check every 60s
 const HEALTH_MAX_FAILURES = 3; // Kill after 3 consecutive failures
 const HEALTH_TIMEOUT_MS = 5_000; // Per-request timeout
 const SHUTDOWN_GRACE_MS = 10_000; // Time the bot gets to exit on SIGTERM before SIGKILL
+const LEFTOVER_GRACE_MS = 5_000; // The same for what an exited bot leaves behind
 
 const LOG_BUFFER_SIZE = 100; // Rolling buffer line count
 const CRASH_WINDOW_MS = 5 * 60_000; // 5 min sliding window for backoff
@@ -71,6 +72,7 @@ const WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL || "";
 // ---------------------------------------------------------------------------
 
 let botProcess: ChildProcess | null = null;
+let leftoverGroup: number | null = null; // Group of an exited bot that is still emptying
 let logBuffer: string[] = [];
 // One monitor per bot process; it owns its timers and its failure count.
 let healthMonitor: HealthMonitor | null = null;
@@ -343,7 +345,7 @@ function spawnBot(): void {
     }
   });
 
-  child.on("exit", (code, signal) => {
+  child.on("exit", async (code, signal) => {
     const uptime = Date.now() - botStartedAt;
     botProcess = null;
     stopHealthMonitor();
@@ -361,7 +363,8 @@ function spawnBot(): void {
     // The wrapper is gone; nothing it started may outlive it. A bot left running
     // here is invisible to us yet still holds the control socket and the Discord
     // session, so every replacement we spawn would die on EADDRINUSE.
-    reapBotGroup(child.pid);
+    await reapBotGroup(child.pid);
+    if (shuttingDown) return;
 
     handleBotExit(code, signal, uptime);
   });
@@ -370,9 +373,17 @@ function spawnBot(): void {
   startStableTimer();
 }
 
-function reapBotGroup(pgid: number | undefined): void {
+/**
+ * Asks first: what is left is mostly the CLI of each session, which stops the
+ * commands it started when it gets SIGTERM. Those have groups of their own, so
+ * a SIGKILL here would leave them running with nobody to stop them.
+ */
+async function reapBotGroup(pgid: number | undefined): Promise<void> {
   if (!pgid) return;
+  leftoverGroup = pgid;
   try {
+    signalGroup(pgid, "SIGTERM");
+    await waitForGroupExit(pgid, LEFTOVER_GRACE_MS);
     if (reapGroup(pgid)) {
       logError(
         `Bot wrapper exited but its process group (${pgid}) was still occupied — killed the leftovers`,
@@ -381,6 +392,7 @@ function reapBotGroup(pgid: number | undefined): void {
   } catch (err) {
     logError(`Could not reap bot process group ${pgid}: ${err}`);
   }
+  leftoverGroup = null;
 }
 
 async function handleBotExit(
@@ -514,7 +526,7 @@ function shutdown(signal: string): void {
 
   log(`Received ${signal} — shutting down`);
 
-  const pgid = botProcess?.pid;
+  const pgid = botProcess?.pid ?? leftoverGroup;
   if (!pgid) {
     cleanup();
     process.exit(0);

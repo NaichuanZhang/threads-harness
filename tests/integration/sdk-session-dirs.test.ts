@@ -211,7 +211,7 @@ describe("session wiring", () => {
       new URL("../../src/sdk/orphan-sweep.ts", import.meta.url),
       "utf8",
     );
-    expect(sessionSrc).toContain("workspaceDir: SDK_WORKSPACE_DIR");
+    expect(sessionSrc).toContain("workspaceDir: realpathSync.native(SDK_WORKSPACE_DIR)");
     expect(sweepSrc).toContain("isInsideDir(opts.workspaceDir, info.cwd)");
     for (const src of [sessionSrc, sweepSrc]) {
       expect(src).not.toMatch(/path\.resolve\(cwd\) !== path\.resolve\(SDK_WORKSPACE_DIR\)/);
@@ -221,7 +221,8 @@ describe("session wiring", () => {
   it("only sweeps what has no live bot above it (the exit-143 regression)", () => {
     // A boot sweep that SIGTERMs every workspace claude kills the live sessions
     // of a bot that is still running. session.ts must go through findOrphans().
-    expect(sessionSrc).toContain("findOrphans(linuxProcSource");
+    expect(sessionSrc).toContain("openSource = systemProcSource");
+    expect(sessionSrc).toContain("findOrphans(source,");
     expect(sessionSrc).not.toMatch(/readdirSync\("\/proc"\)/);
   });
 });

@@ -17,12 +17,21 @@
 // Bash-tool shells and anything else beneath a session, which is why the whole
 // parent chain is walked rather than just the immediate parent.
 //
+// A session's process is recognised by its working folder and "claude" in its
+// command line. When the bot's claude is killed with it, only the shell of the
+// running command is left (its command line sources a file in ~/.claude), and
+// SIGTERM ends a shell but not what it started. So the processes below a
+// session's process are swept too, if they are in the workspace as well. A
+// command whose shell is gone cannot be told from a job that was detached on
+// purpose, and is left alone.
+//
 // This module is pure over a `ProcSource` so the decision can be tested without
-// touching /proc, and it imports session-dirs.ts only (never session.ts — that
-// pulls the database module graph into whatever imports it).
+// touching the system, and it imports session-dirs.ts only (never session.ts —
+// that pulls the database module graph into whatever imports it).
 // ---------------------------------------------------------------------------
 
-import { readFileSync, readdirSync, readlinkSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
 import { isInsideDir } from "./session-dirs.js";
 
 /** What the sweep needs to know about one process. */
@@ -83,24 +92,33 @@ export function findOrphans(
     return cache.get(pid) ?? null;
   };
 
-  /** The live bot (or ourselves) above `info`, or null if there is none. */
-  const owner = (info: ProcInfo): number | null => {
+  const inWorkspace = (info: ProcInfo): boolean =>
+    info.cwd !== null && isInsideDir(opts.workspaceDir, info.cwd);
+  const isSession = (info: ProcInfo): boolean => SDK_PROCESS.test(info.cmdline) && inWorkspace(info);
+
+  /**
+   * What is above `info`: the live bot (or ourselves) that owns it, or null,
+   * and whether it was started by a session's process.
+   */
+  const above = (info: ProcInfo): { ownerPid: number | null; inSession: boolean } => {
     const seen = new Set<number>();
+    let inSession = false;
     let ppid = info.ppid;
     for (let hop = 0; hop < MAX_ANCESTOR_HOPS && ppid > 0 && !seen.has(ppid); hop++) {
       seen.add(ppid);
       // Ourselves — checked before the init test: in a container we may *be*
       // PID 1, and our own children are then reparented-looking `ppid 1`.
-      if (ppid === opts.selfPid) return ppid;
+      if (ppid === opts.selfPid) return { ownerPid: ppid, inSession };
       // init, or a container's PID 1 that is not us: nothing above it, so
       // whatever hangs from it is an orphan.
-      if (ppid === 1) return null;
+      if (ppid === 1) break;
       const parent = read(ppid);
-      if (!parent) return null;
-      if (BOT_ENTRYPOINT.test(parent.cmdline)) return ppid;
+      if (!parent) break;
+      if (BOT_ENTRYPOINT.test(parent.cmdline)) return { ownerPid: ppid, inSession };
+      inSession ||= isSession(parent);
       ppid = parent.ppid;
     }
-    return null;
+    return { ownerPid: null, inSession };
   };
 
   const plan: SweepPlan = { sweep: [], kept: [] };
@@ -108,10 +126,10 @@ export function findOrphans(
   for (const pid of source.pids()) {
     if (pid === opts.selfPid) continue;
     const info = read(pid);
-    if (!info?.cwd || !isInsideDir(opts.workspaceDir, info.cwd)) continue;
-    if (!SDK_PROCESS.test(info.cmdline)) continue;
+    if (!info || !inWorkspace(info)) continue;
+    const { ownerPid, inSession } = above(info);
+    if (!inSession && !isSession(info)) continue;
 
-    const ownerPid = owner(info);
     if (ownerPid !== null) {
       plan.kept.push({ pid, cmdline: info.cmdline, ownerPid });
     } else {
@@ -173,3 +191,71 @@ export const linuxProcSource: ProcSource = {
     }
   },
 };
+
+/** Runs a program and returns what it printed. Throws when it could not run. */
+type RunTool = (file: string, args: string[]) => string;
+
+const runTool: RunTool = (file, args) => {
+  const { error, stdout } = spawnSync(file, args, {
+    encoding: "utf8",
+    env: { LC_ALL: "en_US.UTF-8" }, // else lsof escapes anything but ASCII
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: 5_000,
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  if (error) throw error;
+  return stdout;
+};
+
+/**
+ * macOS has no /proc: `ps` lists the processes, and `lsof` the working folders
+ * of the few the sweep could pick. Both run once, right here.
+ *
+ * Throws when either is missing or refused (a sandbox stops `ps`, which is
+ * setuid). Half a list is no use: a live bot missing from it would look dead.
+ */
+export function macProcSource(run: RunTool = runTool): ProcSource {
+  const processes = new Map<number, Omit<ProcInfo, "cwd">>();
+  for (const line of run("/bin/ps", ["-axww", "-o", "pid=,ppid=,args="]).split("\n")) {
+    const row = /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(line);
+    if (row) processes.set(Number(row[1]), { ppid: Number(row[2]), cmdline: row[3] });
+  }
+  if (!processes.has(process.pid)) throw new Error("ps did not list the running processes");
+
+  const namesSession = (pid: number): boolean => {
+    const seen = new Set<number>();
+    for (let info = processes.get(pid); info && !seen.has(pid); info = processes.get(pid)) {
+      if (SDK_PROCESS.test(info.cmdline)) return true;
+      seen.add(pid);
+      pid = info.ppid;
+    }
+    return false;
+  };
+  const candidates = [...processes.keys()].filter(namesSession);
+
+  // One "p<pid>" line per process, then "n<folder>".
+  const folders = new Map<number, string>();
+  if (candidates.length > 0) {
+    let pid = 0;
+    const listing = run("/usr/sbin/lsof", ["-bw", "-a", "-d", "cwd", "-Fpn", "-p", candidates.join(",")]);
+    for (const line of listing.split("\n")) {
+      if (line.startsWith("p")) pid = Number(line.slice(1));
+      else if (line.startsWith("n")) folders.set(pid, line.slice(1));
+    }
+    if (folders.size === 0) throw new Error("lsof did not list any working folder");
+  }
+
+  return {
+    pids: () => [...processes.keys()],
+    read: (pid) => {
+      const info = processes.get(pid);
+      return info ? { ...info, cwd: folders.get(pid) ?? null } : null;
+    },
+  };
+}
+
+/** The processes of this machine, or null on a system we cannot ask. May throw, see above. */
+export function systemProcSource(): ProcSource | null {
+  if (process.platform === "darwin") return macProcSource();
+  return process.platform === "linux" && existsSync("/proc") ? linuxProcSource : null;
+}
