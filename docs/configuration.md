@@ -206,3 +206,28 @@ Changing either makes an open session reload its conversation once.
 | `SDK_ANTHROPIC_BASE_URL` | No | Alternate Anthropic-compatible endpoint for sessions (e.g. a local gateway) |
 
 *Either `ANTHROPIC_API_KEY` or `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN` required.
+
+## Scripts and monitors: the control socket
+
+While it runs, the bot listens on `data/control.sock` (in `DISCORDCLAW_DATA_DIR`,
+if that is set). It is plain HTTP over a unix socket: no port and no password,
+because only the user the bot runs as can open the file.
+
+A health check, which fails when the bot is not running or not connected:
+
+```bash
+curl -sf --unix-socket data/control.sock http://bot/health
+```
+
+Changing a scheduled task in place: find its id, then send what should change.
+
+```bash
+curl -s --unix-socket data/control.sock http://bot/cron
+curl -s --unix-socket data/control.sock -X PUT http://bot/cron/JOB_ID \
+  -d '{"schedule": {"type": "cron", "expression": "0 9 * * 1-5", "tz": "Europe/Paris"}}'
+```
+
+The other fields are `name`, `description`, `enabled`, `payload`, `delivery`,
+`deleteAfterRun` and `timeoutMs`. Each one you send replaces the old value as a
+whole, and the rest stays. The answer is the changed task, or an error that says
+what is wrong with it.
