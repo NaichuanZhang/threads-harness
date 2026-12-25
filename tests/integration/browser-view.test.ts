@@ -7,8 +7,11 @@ import { WebSocket } from "ws";
 import type { BrowserSession } from "../../src/browser/browser-session.js";
 import { openBrowser, setBrowserLauncher, stopAllBrowsers } from "../../src/browser/manager.js";
 import { mintViewerToken } from "../../src/browser/tokens.js";
+import { urlGateOptionsFromEnv } from "../../src/browser/url-gate.js";
 import { viewBaseUrl, viewHost, viewPort } from "../../src/browser/view-config.js";
 import { isBrowserViewRunning, startBrowserView, type BrowserViewServer } from "../../src/browser/view.js";
+import { initDb } from "../../src/db/index.js";
+import { getRecentLogs } from "../../src/logging/queries.js";
 
 const USER = "100000000000000001";
 let view: BrowserViewServer;
@@ -131,14 +134,31 @@ describe("live view settings", () => {
     expect(viewPort({ BROWSER_VIEW_PORT: "nope" })).toBe(3000);
   });
 
-  it("a port in use costs the live view, not the bot", async () => {
+  it("still go by the names they had with the dashboard, until the new one is set", () => {
+    const old = { GATEWAY_PORT: "4000", GATEWAY_HOST: "0.0.0.0", GATEWAY_PUBLIC_URL: "https://bot.example/" };
+    expect([viewPort(old), viewHost(old), viewBaseUrl(old)]).toEqual([4000, "0.0.0.0", "https://bot.example"]);
+    const both = { ...old, BROWSER_VIEW_PORT: "5000", BROWSER_VIEW_HOST: "127.0.0.1", BROWSER_VIEW_URL: "http://localhost:5000" };
+    expect([viewPort(both), viewHost(both), viewBaseUrl(both)]).toEqual([5000, "127.0.0.1", "http://localhost:5000"]);
+    expect([viewPort({ GATEWAY_PORT: "" }), viewHost({ GATEWAY_HOST: "" })]).toEqual([3000, "127.0.0.1"]);
+    // The agent's browser must stay away from that port too.
+    expect(urlGateOptionsFromEnv(old).viewPort).toBe(4000);
+  });
+
+  it("a port in use costs the live view, not the bot, and /logs says so", async () => {
+    initDb();
     const taken = createServer().listen(0, "127.0.0.1");
     await once(taken, "listening");
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     expect(isBrowserViewRunning()).toBe(true);
+    expect(await view.started).toBe(true);
     const second = startBrowserView({ port: (taken.address() as AddressInfo).port, host: "127.0.0.1" });
-    await vi.waitFor(() => expect(log).toHaveBeenCalledWith(expect.stringContaining("cannot listen")));
+    expect(await second.started).toBe(false);
     expect(isBrowserViewRunning()).toBe(false);
+    expect(getRecentLogs({ sinceMs: 60_000, limit: 1 })[0]).toMatchObject({
+      category: "browser",
+      message: expect.stringContaining("cannot listen"),
+      stack: expect.stringContaining("EADDRINUSE"),
+    });
     second.close();
     taken.close();
     log.mockRestore();

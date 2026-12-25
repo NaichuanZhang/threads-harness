@@ -1,5 +1,5 @@
 // Settings that used to be on the dashboard, run through the real interaction handler.
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleInteraction, setCommandsSkillService } from "../../src/bot/commands.js";
@@ -145,12 +145,47 @@ describe("/config answer-all", () => {
   });
 });
 
+describe("/config show", () => {
+  const shown = async (systemPrompt: string) => {
+    setChannelConfig("c1", { systemPrompt });
+    const embed = (await run("config", { subcommand: "show" })).embeds?.[0].data as unknown as { fields: Array<{ name: string; value: string }> };
+    return embed?.fields.find((field) => field.name === "System Prompt")?.value;
+  };
+
+  it("shortens a prompt that is longer than an embed field, and says so", async () => {
+    const value = await shown("Be kind. ".repeat(600));
+    expect(value).toMatch(/^Be kind\. Be kind\./);
+    expect(value).toMatch(/shortened.*5,400 characters/);
+    expect(value!.length).toBeLessThanOrEqual(1024);
+    for (const emoji of ["🙂".repeat(1000), `x${"🙂".repeat(1000)}`]) expect(await shown(emoji)).toMatch(/^x?(🙂)+…/u);
+  });
+
+  it("leaves one that fits alone", async () => {
+    expect(await shown("x".repeat(1024))).toBe("x".repeat(1024));
+  });
+});
+
 describe("/config clear-prompt", () => {
+  const clear = async (place?: object) => (await run("config", { subcommand: "clear-prompt" }, OPERATOR, place)).content;
+  const inThread = { guildId: "100000000000000003", channelId: "thread-5", channel: { isThread: () => true, parentId: "chan-5" } };
+
   it("removes the channel's prompt and nothing else", async () => {
     setChannelConfig("c1", { systemPrompt: "Talk like a pirate", settings: { monitor: true } });
-    await run("config", { subcommand: "clear-prompt" });
+    expect(await clear()).toContain("no system prompt now");
     expect(getChannelConfig("c1")).toMatchObject({ settings: { monitor: true } });
     expect(getChannelConfig("c1")?.systemPrompt || "").toBe("");
+  });
+
+  it("says when a thread still follows the prompt of its channel", async () => {
+    setChannelConfig("thread-5", { systemPrompt: "Talk like a pirate" });
+    expect(await clear(inThread)).toContain("no system prompt now");
+    setChannelConfig("chan-5", { systemPrompt: "Be formal" });
+    setChannelConfig("thread-5", { systemPrompt: "Talk like a pirate" });
+    const reply = await clear(inThread);
+    expect(reply).toMatch(/<#chan-5>.*still applies/);
+    expect(reply).not.toContain("no system prompt now");
+    expect(getChannelConfig("thread-5")?.systemPrompt || "").toBe("");
+    expect(getChannelConfig("chan-5")?.systemPrompt).toBe("Be formal");
   });
 });
 
@@ -166,5 +201,58 @@ describe("/skills enable and disable", () => {
     expect(service.getByName("demo")?.enabled).toBe(true);
     expect((await run("skills", { subcommand: "enable", name: "nope" })).content).toContain("not found");
     service.stop();
+  });
+});
+
+describe("/skills add-file", () => {
+  const skillMd = (body: string) => `---\nname: keeper\ndescription: A demo\n---\n${body}`;
+  const dir = join(DATA_DIR, "skills", "keeper");
+  const upload = (body: string) => {
+    vi.stubGlobal("fetch", async () => new Response(body));
+    return run("skills", { subcommand: "add-file", name: "keeper", file: { url: "https://cdn.example/SKILL.md" } });
+  };
+  let service: SkillService;
+  beforeEach(async () => {
+    rmSync(dir, { recursive: true, force: true });
+    service = new SkillService();
+    await service.init();
+    setCommandsSkillService(service);
+  });
+  afterEach(() => service.stop());
+
+  it("replaces only SKILL.md of a skill that is already there, and leaves it off", async () => {
+    await upload(skillMd("Old"));
+    const { id } = service.getByName("keeper")!;
+    writeFileSync(join(dir, "helper.sh"), "echo hi");
+    await service.update(id, { enabled: false });
+
+    const reply = await upload(skillMd("New"));
+    expect(reply.content).toMatch(/keeper.*still disabled/s);
+    expect(readFileSync(join(dir, "SKILL.md"), "utf8")).toBe(skillMd("New"));
+    expect(readFileSync(join(dir, "helper.sh"), "utf8")).toBe("echo hi");
+    expect(service.getByName("keeper")).toMatchObject({ id, enabled: false, body: "New" });
+  });
+
+  it("keeps files that were put in the folder before SKILL.md", async () => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "helper.sh"), "echo hi");
+    expect((await upload(skillMd("New"))).content).not.toContain("disabled");
+    expect(readFileSync(join(dir, "helper.sh"), "utf8")).toBe("echo hi");
+    expect(service.getByName("keeper")).toMatchObject({ enabled: true, body: "New" });
+  });
+
+  it("installs again when the skill's folder was moved away by hand", async () => {
+    await upload(skillMd("Old"));
+    rmSync(dir, { recursive: true });
+    expect((await upload(skillMd("New"))).content).toContain("keeper");
+    expect(readFileSync(join(dir, "SKILL.md"), "utf8")).toBe(skillMd("New"));
+    expect(service.getByName("keeper")).toMatchObject({ enabled: true, body: "New" });
+  });
+
+  it.each([["empty", " \n", /empty/], ["too large", "x".repeat(300_000), /maximum size/]])("keeps the old skill when the file is %s", async (_name, body, reason) => {
+    await upload(skillMd("Old"));
+    expect((await upload(body)).content).toMatch(reason);
+    expect(readFileSync(join(dir, "SKILL.md"), "utf8")).toBe(skillMd("Old"));
+    expect(service.getByName("keeper")).toMatchObject({ enabled: true, body: "Old" });
   });
 });
