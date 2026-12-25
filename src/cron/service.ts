@@ -38,6 +38,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
  */
 export interface CronAgentTurnContext {
   channelId?: string;
+  /** Who it runs as. Unset: the operator. */
+  userId?: string;
   jobId: string;
   jobName: string;
 }
@@ -299,7 +301,7 @@ export class CronService {
    * Resolve the delivery channel for a job.
    * Falls back to admin DM if no delivery is configured.
    */
-  private resolveDelivery(job: CronJob): { channelId: string; mentionUser?: string } | null {
+  resolveDelivery(job: CronJob): { channelId: string; mentionUser?: string } | null {
     if (job.delivery) {
       return job.delivery;
     }
@@ -345,6 +347,7 @@ export class CronService {
               // lookup with the caller, which is the only place that has a
               // Discord client.
               channelId: this.resolveDelivery(job)?.channelId,
+              userId: this.resolveDelivery(job)?.mentionUser,
               jobId: job.id,
               jobName: job.name,
             },

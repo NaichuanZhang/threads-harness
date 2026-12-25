@@ -10,13 +10,19 @@
 import { EmbedBuilder } from "discord.js";
 import { getChannelConfig } from "../db/index.js";
 import { claude } from "../providers/claude/index.js";
-import { activeSdkSessions } from "../sdk/index.js";
+import { isAgentsChoice, providerOf } from "../providers/registry.js";
+import type { AgentProvider } from "../providers/types.js";
+import { activeSdkSessions, plannedProvider } from "../sdk/index.js";
+import { formatPlanUsage, latestPlanUsage } from "../sdk/plan-usage.js";
 import { resolveTuning, type TuningKind, type TuningValue } from "../sdk/tuning.js";
 import { getLocalModelConfig, resolveLocalModelFlag } from "../shared/local-model.js";
 import {
   describeModelResolution,
   isModelOffered,
+  resolveSessionModel,
+  resolveSessionModelFor,
   selectableModelIds,
+  sessionPinFor,
   type listModels,
 } from "../shared/models.js";
 import {
@@ -24,7 +30,6 @@ import {
   getEffectiveSdkModelPin,
   getRouterBias,
   getRouterModels,
-  getSdkModelPin,
   isAutoMode,
   modelFamilyEmoji,
   shortModelName,
@@ -58,9 +63,15 @@ const TUNING_SOURCE: Record<TuningValue["source"], string> = {
 
 const CACHE_WORDS: Record<string, string> = { "5m": "5 minutes", "1h": "1 hour" };
 
-/** What applies and why, for `/model show`, `/cache` and `/effort`. */
-export function describeTuning(kind: TuningKind, now: TuningValue): { words: string; source: string } {
-  const unset = now.value === undefined ? claude.tuningDefault(kind) : undefined;
+/** What applies and why, for `/model show`, `/cache` and `/effort`. Undefined when the agent has no such setting. */
+export function describeTuning(
+  kind: TuningKind,
+  now: TuningValue,
+  provider: AgentProvider,
+): { words: string; source: string } | undefined {
+  const usual = provider.tuningDefault(kind);
+  if (!usual) return undefined;
+  const unset = now.value === undefined ? usual : undefined;
   const value = now.value ?? unset?.value;
   return {
     words: value === undefined ? "the model's own default" : (CACHE_WORDS[value] ?? value),
@@ -91,11 +102,13 @@ export function resolveStartModel(channelId: string, parentId?: string | null): 
   if (pinned) {
     return { model: pinned, source: own?.[THREAD_MODEL_SETTING] ? "pinned here" : "from the parent channel" };
   }
-  if (isAutoMode()) return { source: "picked by the router" };
-  const resolution = describeModelResolution();
-  const envPin = resolution.saved ? undefined : getEffectiveSdkModelPin();
-  if (envPin) return { model: envPin, source: "`SDK_ANTHROPIC_MODEL` env" };
-  return { model: resolution.model, source: describeSource(resolution.source) };
+  const provider = plannedProvider(channelId, parentId);
+  // The router only knows Claude's models.
+  if (isAutoMode() && provider === claude) return { source: "picked by the router" };
+  const model = resolveSessionModelFor(provider, []);
+  if (sessionPinFor(provider)) return { model, source: "`SDK_ANTHROPIC_MODEL` env" };
+  if (providerOf(resolveSessionModel()) !== provider) return { model, source: `this conversation is with ${provider.label}` };
+  return { model, source: describeSource(describeModelResolution().source) };
 }
 
 function formatCost(usd: unknown): string {
@@ -103,9 +116,26 @@ function formatCost(usd: unknown): string {
   return usd < 0.01 ? "under $0.01" : `$${usd.toFixed(2)}`;
 }
 
+/** Dollars where tokens are, or may be, paid for. A plan has no price per conversation, only limits. */
+function costText(channelId: string, provider: AgentProvider): string {
+  if (provider.auth() !== "plan") {
+    if (!provider.reportsCost) return `${provider.label} does not report it`;
+    return `**${formatCost(getChannelConfig(channelId)?.settings?.sdkCostUsd)}**\nsince the start or the last \`/clear\``;
+  }
+  const usage = latestPlanUsage(provider.id);
+  return usage ? `**${formatPlanUsage(usage)}**\nused by the whole account` : "**on your plan**\nusage shows after the next reply";
+}
+
 function tuningLine(kind: TuningKind, channelId: string, parentId?: string | null): string {
-  const { words, source } = describeTuning(kind, resolveTuning(kind, channelId, parentId));
-  return `**${words}**\n${source}`;
+  const provider = plannedProvider(channelId, parentId);
+  const now = describeTuning(kind, resolveTuning(kind, channelId, parentId), provider);
+  return now ? `**${now.words}**\n${now.source}` : `not used by ${provider.label}`;
+}
+
+/** Would a restart change the model? `codex/default` can be any of Codex's. */
+function isSameModel(running: string, next: string): boolean {
+  if (isAgentsChoice(next)) return providerOf(running) === providerOf(next);
+  return shortModelName(running) === shortModelName(next);
 }
 
 /** One conversation: a thread or a DM. */
@@ -118,7 +148,7 @@ export function buildConversationView(channelId: string, parentId?: string | nul
   if (live?.model) {
     model = `${next.local ? "🏠" : modelFamilyEmoji(live.model)} \`${live.model}\`\nrunning now`;
     // With the router in charge there is no fixed model to differ from.
-    if (next.model && shortModelName(next.model) !== shortModelName(live.model)) {
+    if (next.model && !isSameModel(live.model, next.model)) {
       model += `\nnext start: ${nextText} (${next.source})`;
     }
   } else {
@@ -126,7 +156,6 @@ export function buildConversationView(channelId: string, parentId?: string | nul
   }
 
   const localNote = "not used by local models";
-  const cost = getChannelConfig(channelId)?.settings?.sdkCostUsd;
   return new EmbedBuilder()
     .setTitle("🧠 This conversation")
     .setColor(BLUE)
@@ -134,11 +163,7 @@ export function buildConversationView(channelId: string, parentId?: string | nul
       { name: "Model", value: model, inline: false },
       { name: "Effort", value: next.local ? localNote : tuningLine("effort", channelId, parentId), inline: true },
       { name: "Cache time", value: next.local ? localNote : tuningLine("cache", channelId, parentId), inline: true },
-      {
-        name: "Cost",
-        value: next.local ? "local, $0" : `**${formatCost(cost)}**\nsince the start or the last \`/clear\``,
-        inline: true,
-      },
+      { name: "Cost", value: next.local ? "local, $0" : costText(channelId, plannedProvider(channelId, parentId)), inline: true },
     )
     .setFooter({ text: "Change with /effort, /cache, /local · run /model show in a channel for the defaults" });
 }
@@ -147,6 +172,8 @@ export function buildConversationView(channelId: string, parentId?: string | nul
 export function buildDefaultsView(channelId: string, list: ModelList): EmbedBuilder {
   const start = resolveStartModel(channelId);
   const resolution = describeModelResolution();
+  // A cron job without its own model never routes, but does follow the env pin.
+  const cronModel = resolveSessionModelFor(providerOf(resolveSessionModel()), []);
   const envPin = getEffectiveSdkModelPin();
   const envUnknown =
     resolution.env !== undefined &&
@@ -155,7 +182,7 @@ export function buildDefaultsView(channelId: string, list: ModelList): EmbedBuil
 
   const warnings: string[] = [];
   if (resolution.healed) {
-    warnings.push(`⚠️ The configured model is not offered by this endpoint, so \`${resolution.model}\` is used instead.`);
+    warnings.push(`⚠️ The configured model is not offered by this endpoint, so \`${cronModel}\` is used instead.`);
   }
   if (envUnknown) warnings.push(`⚠️ \`ANTHROPIC_MODEL\` is \`${resolution.env}\`, which this endpoint does not offer.`);
   const pinNote = describeSdkPinOverride(envPin, resolution.saved);
@@ -165,13 +192,12 @@ export function buildDefaultsView(channelId: string, list: ModelList): EmbedBuil
   const tuning = (kind: TuningKind): string => {
     const line = tuningLine(kind, channelId);
     if (resolveTuning(kind, channelId).source !== "here") return line;
-    return `${line} (elsewhere: ${describeTuning(kind, resolveTuning(kind, "")).words})`;
+    const elsewhere = describeTuning(kind, resolveTuning(kind, ""), plannedProvider(channelId));
+    return elsewhere ? `${line} (elsewhere: ${elsewhere.words})` : line;
   };
 
   const info = list.models.find((m) => m.id === start.model);
   const context = info?.maxInputTokens ? `\n${info.maxInputTokens.toLocaleString("en-US")} tokens of context` : "";
-  // A cron job without its own model never routes, but does follow the env pin.
-  const cronModel = resolution.saved ?? getSdkModelPin() ?? resolution.model;
 
   const embed = new EmbedBuilder()
     .setTitle("🧠 Defaults for new threads here")

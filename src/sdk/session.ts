@@ -12,13 +12,14 @@
 // environment and permission settings.
 // ---------------------------------------------------------------------------
 
-import { isMentionOnlyGuild } from "../shared/access.js";
+import { isMentionOnlyGuild, mayUse, refusalNote } from "../shared/access.js";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import { claude } from "../providers/claude/index.js";
+import { getProvider, LOCAL_PROVIDER, plainModelId, PROVIDERS, providerOf } from "../providers/registry.js";
 import {
   ConversationGoneError,
   type AgentEvent,
+  type AgentProvider,
   type AgentSession,
   type ToolServer,
   type TurnUsage,
@@ -29,9 +30,9 @@ import { connectMcpServers } from "./shared-mcp.js";
 import { DATA_DIR } from "../shared/paths.js";
 import { getChannelConfig, getThreadIds, setChannelConfig, addMessage } from "../db/index.js";
 import type { ChannelConfig } from "../db/index.js";
-import { resolveFallbackModel, resolveSessionModel } from "../shared/models.js";
-import { modelFamilyEmoji, shortModelName } from "../shared/model-router.js";
-import { maybeTitleThread } from "../shared/thread-title.js";
+import { resolveFallbackModel, resolveSessionModel, resolveSessionModelFor } from "../shared/models.js";
+import { modelFamilyEmoji, shortModelName, smallModelFor } from "../shared/model-router.js";
+import { createTitler, maybeTitleThread } from "../shared/thread-title.js";
 import { decideTurnModel } from "./turn-model.js";
 import { sendChunked } from "../shared/discord-utils.js";
 import { fmtDuration, fmtTokens } from "../shared/format.js";
@@ -67,7 +68,9 @@ import {
 import type { BoardState, SubagentTask, TaskEvent } from "./subagent-board.js";
 import { cancelQuestionsFor } from "../agent/questions.js";
 import { createLogger } from "../logging/logger.js";
+import { formatPlanUsage, latestPlanUsage, rememberPlanUsage } from "./plan-usage.js";
 import { computeTurnCost } from "./turn-cost.js";
+import { resolveThreadModel } from "../shared/thread-model.js";
 import { sessionTuning, type SessionTuning } from "./tuning.js";
 import {
   LOCAL_BRIDGE_TOOLS,
@@ -128,6 +131,9 @@ const TOOL_NAME_CACHE_LIMIT = 64;
  */
 const REPLAY_LIMIT = 20;
 
+/** Setting beside the session id: whose conversation that is. */
+const PROVIDER_SETTING = "provider";
+
 /** Earlier boards kept editable so background subagents can still report in. */
 const MAX_LIVE_BOARDS = 4;
 
@@ -140,11 +146,17 @@ const MAX_LIVE_BOARDS = 4;
  * with it: that is how a reset in the channel finds this thread once its session
  * is no longer running.
  */
-function saveSdkSessionId(channelId: string, parentId: string | null, sdkSessionId: string): void {
+function saveSdkSessionId(
+  channelId: string,
+  parentId: string | null,
+  sdkSessionId: string,
+  provider: AgentProvider,
+): void {
   const config = getChannelConfig(channelId);
   const settings: Record<string, unknown> = {
     ...(config?.settings ?? {}),
     sdkSessionId,
+    [PROVIDER_SETTING]: provider.id,
   };
   setChannelConfig(channelId, { settings, ...(parentId ? { parentId } : {}) });
 }
@@ -158,6 +170,7 @@ function clearSdkSessionId(channelId: string): void {
   const config = getChannelConfig(channelId);
   const settings: Record<string, unknown> = { ...(config?.settings ?? {}) };
   delete settings.sdkSessionId;
+  delete settings[PROVIDER_SETTING];
   // The cost baseline belongs to that session; a fresh one counts from 0.
   delete settings.sdkCostUsd;
   // A fork that lost its copied conversation is an ordinary thread.
@@ -180,6 +193,56 @@ function saveSdkCostBaseline(channelId: string, costUsd: number): void {
 function loadSdkCostBaseline(channelId: string): number {
   const value = getChannelConfig(channelId)?.settings?.sdkCostUsd;
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/** Whose conversation is stored for a channel. Undefined when there is none. */
+export function storedProvider(channelId: string): AgentProvider | undefined {
+  const settings = getChannelConfig(channelId)?.settings;
+  return settings?.sdkSessionId ? getProvider(settings[PROVIDER_SETTING]) : undefined;
+}
+
+/**
+ * Who answers the next message in a channel. A conversation stays with the agent
+ * it started with, unless the thread itself was set to a model of another.
+ * `override` (a scheduled job's model, say) only counts where there is no
+ * conversation yet: one job must not cost a thread its history.
+ */
+export function plannedProvider(channelId: string, parentId?: string | null, override?: string): AgentProvider {
+  if (isLocalChannel(channelId, parentId)) return LOCAL_PROVIDER;
+  const pinned = pinnedModel(channelId, parentId);
+  // As written, even while that provider cannot run: it comes back, and so should
+  // the conversation.
+  if (pinned) return providerOf(pinned);
+  return storedProvider(channelId) ?? providerOf(resolveSessionModel(override));
+}
+
+/** The model a thread was set to with `/thread` or a `[model]` prefix. */
+function pinnedModel(channelId: string, parentId?: string | null): string | undefined {
+  return resolveThreadModel(
+    getChannelConfig(channelId)?.settings,
+    parentId ? getChannelConfig(parentId)?.settings : undefined,
+  );
+}
+
+/** The provider this user's next message here would go to, if they may not use it. */
+export function refusedProvider(
+  userId: string,
+  channelId: string,
+  parentId?: string | null,
+  override?: string,
+): AgentProvider | undefined {
+  // The local server is nobody's subscription.
+  if (isLocalChannel(channelId, parentId)) return undefined;
+  const provider = plannedProvider(channelId, parentId, override);
+  return mayUse(userId, provider) ? undefined : provider;
+}
+
+/** The `/local` flag: the thread's own row first, then the parent channel's. Default off. */
+function isLocalChannel(channelId: string, parentId?: string | null): boolean {
+  return resolveLocalModelFlag(
+    getChannelConfig(channelId)?.settings,
+    parentId ? getChannelConfig(parentId)?.settings : undefined,
+  );
 }
 
 /** Read a previously stored SDK session id for this channel. */
@@ -366,6 +429,10 @@ export class SdkSession {
   private toolNames = new Map<string, string>();
   /** Cost the last result reported — the SDK's total is cumulative. */
   private lastCostUsd = 0;
+  /** Who answers in this session. Decided when it starts. */
+  private provider: AgentProvider = PROVIDERS[0];
+  /** Runs on a subscription, so dollar figures are not a bill. */
+  private onPlan = false;
 
   /** Order-preserving, rate-limited outbound relay to the channel. */
   private outbound: SdkRelayQueue;
@@ -427,13 +494,25 @@ export class SdkSession {
     return this.target.guildId ?? null;
   }
 
+  /** The current `/cache` and `/effort`, without what this agent has no setting for. */
+  private wantedTuning(): SessionTuning {
+    // The local server knows neither.
+    if (this.local) return {};
+    const { cache, effort } = sessionTuning(this.channelId, this.parentId);
+    const { provider } = this;
+    return {
+      cache: provider.tuningDefault("cache") && cache,
+      effort: provider.tuningDefault("effort") && effort,
+    };
+  }
+
   /**
    * Switch to the current `/cache` and `/effort`. Null when nothing changes for
    * this session.
    */
   async applyTuning(): Promise<"updated" | "reopen" | "later" | null> {
     if (this.local || this.closed || !this.agent) return null;
-    const want = sessionTuning(this.channelId, this.parentId);
+    const want = this.wantedTuning();
     if (want.cache === this.tuning.cache && want.effort === this.tuning.effort) return null;
     try {
       if (await this.agent.retune(want)) {
@@ -458,6 +537,13 @@ export class SdkSession {
    */
   submit(message: SdkIncomingMessage): void {
     if (this.closed) return;
+    // Here, because subagent steers, browser notes and jobs do not pass messages.ts.
+    const refused = this.refuses(message);
+    if (refused) {
+      this.say(`-# ${refusalNote(refused)}`);
+      if (!this.started) removeSession(this.channelId, this);
+      return;
+    }
     this.lastActivityAt = Date.now();
     this.lastUserId = message.userId;
     // Only meaningful before the child spawns — its model is fixed after that.
@@ -647,7 +733,7 @@ export class SdkSession {
     // sits in the buffer until the next message arrives.
     void this.outbound.flush();
     // Names a new thread after its first reply; a no-op on every later turn.
-    void maybeTitleThread(this.target, reply);
+    void maybeTitleThread(this.target, reply, createTitler(this.provider, () => smallModelFor(this.provider)));
   }
 
   /**
@@ -712,14 +798,6 @@ export class SdkSession {
     return this.local && this.activeModel ? "🏠" : modelFamilyEmoji(this.activeModel);
   }
 
-  /** `/local` flag, thread row first, then the parent channel. Default off. */
-  private isLocalModel(): boolean {
-    return resolveLocalModelFlag(
-      getChannelConfig(this.channelId)?.settings,
-      this.parentId ? getChannelConfig(this.parentId)?.settings : undefined,
-    );
-  }
-
   /**
    * Channel settings for this session, thread row first and then the parent.
    *
@@ -759,22 +837,41 @@ export class SdkSession {
           sessionDir: this.sessionDir(),
           openEditable: (payload) => this.outbound.pushEditable(payload),
           submitChat: (text, userId, userName) => this.submit({ text, userId, userName }),
+          mayRunIn: (id) => !refusedProvider(this.lastUserId ?? "", id, getChannelConfig(id)?.parentId),
           ...(lean ? { onlyTools: LOCAL_BRIDGE_TOOLS } : {}),
         }),
     };
+  }
+
+  private refuses(message: SdkIncomingMessage): AgentProvider | undefined {
+    if (!this.started) return refusedProvider(message.userId, this.channelId, this.parentId, message.modelOverride);
+    return this.local || mayUse(message.userId, this.provider) ? undefined : this.provider;
+  }
+
+  /**
+   * Settle who answers in this session. Returns the conversation to continue, if
+   * that agent has one here.
+   */
+  private chooseProvider(): string | undefined {
+    this.provider = plannedProvider(this.channelId, this.parentId, this.modelOverride);
+    const stored = storedProvider(this.channelId);
+    if (!stored || stored === this.provider) return loadSdkSessionId(this.channelId);
+    clearSdkSessionId(this.channelId);
+    this.say(`-# ⚠️ this thread moved to ${this.provider.label}, which starts without the earlier conversation`);
+    return undefined;
   }
 
   /** Start the agent, on the stored conversation when there is one. */
   private startAgent(resume: string | undefined): AgentSession {
     // A resumed conversation's running total includes what it cost before.
     this.lastCostUsd = resume ? loadSdkCostBaseline(this.channelId) : 0;
-    const local = this.isLocalModel() ? { lean: isLeanLocal() } : undefined;
+    const local = isLocalChannel(this.channelId, this.parentId) ? { lean: isLeanLocal() } : undefined;
     this.local = local !== undefined;
     this.lean = local?.lean === true;
-    // The local server knows neither.
-    this.tuning = local ? {} : sessionTuning(this.channelId, this.parentId);
-    const model = resolveSessionModel(this.modelOverride);
-    return claude.start({
+    this.onPlan = !local && this.provider.auth() === "plan";
+    this.tuning = this.wantedTuning();
+    const model = resolveSessionModelFor(this.provider, [this.modelOverride, pinnedModel(this.channelId, this.parentId)]);
+    return this.provider.start({
       messages: this.messages(),
       cwd: this.sessionDir(),
       abort: this.abortController,
@@ -782,7 +879,7 @@ export class SdkSession {
       fallbackModel: resolveFallbackModel(model, pickSdkEnv(process.env, "FALLBACK_MODEL"), undefined, process.env.ANTHROPIC_MODEL),
       resume,
       instructions: buildSessionPrompt({
-        agent: "Claude Agent SDK",
+        agent: this.provider.label,
         channelId: this.channelId,
         dir: this.sessionDir(),
         channelPrompt: this.channelSettings((config) => config?.systemPrompt),
@@ -813,7 +910,8 @@ export class SdkSession {
 
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
-        const resume = loadSdkSessionId(this.channelId);
+        // The second attempt is for a lost conversation, with the same agent.
+        const resume = attempt === 0 ? this.chooseProvider() : undefined;
         this.activeModel = null;
 
         // A retry inherits a queue that the previous attempt's endTurn() just
@@ -823,7 +921,7 @@ export class SdkSession {
         }
 
         console.log(
-          `[sdk] starting SDK session for channel ${this.channelId} (cwd=${this.sessionDir()}${resume ? `, resume=${resume}` : ""})`,
+          `[sdk] starting ${this.provider.label} session for channel ${this.channelId} (cwd=${this.sessionDir()}${resume ? `, resume=${resume}` : ""})`,
         );
 
         try {
@@ -895,7 +993,7 @@ export class SdkSession {
         // Once stopped, never: /clear has just dropped the id.
         if (event.sessionId && !this.closed) {
           this.sdkSessionId = event.sessionId;
-          saveSdkSessionId(this.channelId, this.parentId, event.sessionId);
+          saveSdkSessionId(this.channelId, this.parentId, event.sessionId, this.provider);
           console.log(`[sdk] session id ${event.sessionId} for ${this.channelId}`);
         }
         return;
@@ -923,6 +1021,9 @@ export class SdkSession {
         return;
       case "subagent":
         this.onTaskEvent(event.event);
+        return;
+      case "plan-usage":
+        rememberPlanUsage(this.provider.id, event.usage);
         return;
       case "turn-end":
         this.finishTurn(event);
@@ -1121,16 +1222,23 @@ export class SdkSession {
     const failover = failoverFrom ? ` (failover from ${shortModelName(failoverFrom)})` : "";
     const cached = usage.cacheReadTokens > 0 ? ` (${fmtTokens(usage.cacheReadTokens)} cached)` : "";
     const parts = [
-      `${model}${failover}`,
+      `${plainModelId(model)}${failover}`,
       `${fmtTokens(read)} in${cached} / ${fmtTokens(usage.outputTokens)} out`,
-      this.local ? "local, $0" : `$${turnCost.toFixed(4)}`,
+      ...this.spent(usage.totalCostUsd === undefined ? undefined : turnCost),
       ...(usage.durationMs > 0 ? [fmtDuration(usage.durationMs)] : []),
     ];
     const footer = `-# 📊 ${parts.join(" · ")}`;
-    if (!this.local && SDK_TURN_MAX_COST_USD > 0 && turnCost > SDK_TURN_MAX_COST_USD) {
+    if (!this.local && !this.onPlan && SDK_TURN_MAX_COST_USD > 0 && turnCost > SDK_TURN_MAX_COST_USD) {
       return `${footer}\n-# 💸 that turn cost $${turnCost.toFixed(4)}, over the $${SDK_TURN_MAX_COST_USD.toFixed(2)} soft cap`;
     }
     return footer;
+  }
+
+  /** What the turn used up: money, a share of a subscription, or nothing we were told. */
+  private spent(turnCost: number | undefined): string[] {
+    if (this.local) return ["local, $0"];
+    if (this.onPlan) return [formatPlanUsage(latestPlanUsage(this.provider.id))];
+    return turnCost === undefined ? [] : [`$${turnCost.toFixed(4)}`];
   }
 
   private formatToolUse({ name, input }: ToolUse): string {

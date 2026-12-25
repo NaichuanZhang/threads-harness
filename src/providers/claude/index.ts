@@ -10,11 +10,16 @@ import { forkTranscript } from "./transcripts.js";
 export const claude: AgentProvider = {
   id: "claude",
   label: "Claude",
+  modelPrefix: "",
+  runsLocalModels: true,
   auth: () => claudeAuth(),
   status: () => claudeStatus(),
+  // The CLI comes with the bot, and a session says what is missing.
+  isReady: () => true,
   builtinModels: builtinModelIds,
   listModels: listClaudeModels,
   tuningDefault: (kind) => claudeTuningDefault(kind),
+  reportsCost: true,
   start: startClaude,
   fork: forkTranscript,
   ask: (question) => askClaude(question),

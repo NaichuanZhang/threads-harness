@@ -18,17 +18,30 @@ import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-
 import type { TaskEvent } from "../sdk/subagent-board.js";
 import type { SessionTuning, TuningKind } from "../sdk/tuning.js";
 
-export type ProviderId = "claude";
+export type ProviderId = "claude" | "codex";
 
 export interface AgentProvider {
   readonly id: ProviderId;
   /** For people: "Claude". */
   readonly label: string;
+  /** Put on messages it answers. Without one, the model's family decides. */
+  readonly mark?: string;
+  /**
+   * What its model ids start with in this bot, which is how a model names its
+   * provider. Claude's have nothing, because people already use them that way.
+   */
+  readonly modelPrefix: string;
+  /** Does `StartOptions.local` work with it? */
+  readonly runsLocalModels: boolean;
 
   /** How it is signed in. Asked for every message, so it must be cheap. */
   auth(): ProviderAuth;
-  /** For the boot log. */
+  /** For the boot log. May start the agent's program to ask its version, so call it once. */
   status(): ProviderStatus;
+  /** False when it cannot run at all: not installed, or nobody signed in. */
+  isReady(): boolean;
+  /** The command that sets it up. Absent when there is none, as with a provider that is always ready. */
+  readonly setupCommand?: string;
 
   /** Models that can be named without asking anyone, the default first. */
   builtinModels(): string[];
@@ -37,6 +50,9 @@ export interface AgentProvider {
 
   /** What applies while `/cache` or `/effort` is not set. Undefined when it has no such setting. */
   tuningDefault(kind: TuningKind): TuningDefault | undefined;
+
+  /** False when it does not say what its work costs. */
+  readonly reportsCost: boolean;
 
   /** Start or resume a conversation. */
   start(options: StartOptions): AgentSession;
@@ -49,14 +65,27 @@ export interface AgentProvider {
 /**
  * "api"   a key, or a proxy with its own token
  * "cloud" an account at a cloud provider
+ * "plan"  one person's subscription. Not for Claude: Anthropic does not let tools
+ *         like this one offer it
  * "none"  nothing was set up for the bot
  */
-export type ProviderAuth = "api" | "cloud" | "none";
+export type ProviderAuth = "api" | "cloud" | "plan" | "none";
+
+/**
+ * Is this one person's own sign-in, which may not serve other people? With
+ * nothing set up, all that can work is a login someone left on the machine, and
+ * that is personal too. It says who may use the bot, not what a turn costs.
+ */
+export function isPersonal(auth: ProviderAuth): boolean {
+  return auth === "plan" || auth === "none";
+}
 
 /** In words, never with a credential. */
 export interface ProviderStatus {
   summary: string;
   warnings: string[];
+  /** What it needs before it can answer. No problem while another provider is set up. */
+  missing?: string;
 }
 
 export interface TuningDefault {
@@ -140,10 +169,18 @@ export type AgentEvent =
   | { type: "tool"; id?: string; name: string; input?: Record<string, unknown> }
   | { type: "tool-failed"; id?: string; detail: string }
   | { type: "subagent"; event: TaskEvent }
+  | { type: "plan-usage"; usage: PlanUsage }
   /** `error` is for the channel, in words. */
   | { type: "turn-end"; error?: string; usage?: TurnUsage }
   /** Still working, with nothing to show. */
   | { type: "activity" };
+
+export interface PlanUsage {
+  /** Used share per limit, in percent: `{ label: "5h", percent: 42 }`. */
+  windows: { label: string; percent: number }[];
+  /** Past the plan's limits, spending paid credits. */
+  extra: boolean;
+}
 
 /** One turn of the main agent. */
 export interface TurnUsage {

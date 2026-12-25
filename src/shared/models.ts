@@ -1,7 +1,7 @@
 import { getConfig, setConfig, deleteConfig } from "../db/index.js";
 import { createLogger } from "../logging/logger.js";
-import { claude } from "../providers/claude/index.js";
-import type { ProviderModel } from "../providers/types.js";
+import { providerOf, setUpProviders } from "../providers/registry.js";
+import type { AgentProvider, ProviderId, ProviderModel } from "../providers/types.js";
 import { pickSdkEnv } from "../sdk/env.js";
 
 // ---------------------------------------------------------------------------
@@ -28,7 +28,7 @@ const FAILURE_BACKOFF_MS = 30_000; // don't hammer a proxy that is down
 
 /** Built-in default when nothing else is configured. */
 export function defaultModel(): string {
-  return claude.builtinModels()[0];
+  return setUpProviders()[0].builtinModels()[0];
 }
 
 /** Order tried when a model (or its whole family) is gone from the catalog. */
@@ -150,9 +150,10 @@ export interface ModelResolution {
 // State
 // ---------------------------------------------------------------------------
 
-let cache: ModelList | null = null;
-let inflight: Promise<ModelList> | null = null;
-let lastFailureAt = 0;
+/** The last list each provider gave. One that fails must not cost the others theirs. */
+const catalogs = new Map<ProviderId, { models: ProviderModel[]; fetchedAt: number }>();
+const failedAt = new Map<ProviderId, number>();
+const inflight = new Map<ProviderId, Promise<ProviderModel[] | undefined>>();
 
 /** Ids already warned about, so a bad selection logs once rather than per turn. */
 const warnedIds = new Set<string>();
@@ -174,11 +175,9 @@ function candidate(raw: string | undefined): string | undefined {
   return cleaned.length > 0 ? cleaned : undefined;
 }
 
-function fallbackList(): ModelList {
-  return {
-    models: claude.builtinModels().map((id) => ({ id, mode: "chat" })),
-    source: "fallback",
-  };
+/** What is known without asking anyone. */
+function builtinList(provider: AgentProvider): ProviderModel[] {
+  return provider.builtinModels().map((id) => ({ id, mode: "chat" }));
 }
 
 function isChatCapable(model: ProviderModel): boolean {
@@ -190,62 +189,76 @@ function isChatCapable(model: ProviderModel): boolean {
 // Catalog
 // ---------------------------------------------------------------------------
 
-async function fetchModels(): Promise<ModelList> {
+async function fetchFrom(provider: AgentProvider): Promise<ProviderModel[] | undefined> {
   try {
-    const models = await claude.listModels();
+    const models = await provider.listModels();
     // Nobody to ask is not a failure, so there is nothing to wait for either.
-    if (!models) return fallbackList();
+    if (!models) return undefined;
     if (models.length === 0) throw new Error("the list came back empty");
-    lastFailureAt = 0;
-    log.info(`Fetched ${models.length} models`);
-    return { models, source: "proxy", fetchedAt: Date.now() };
+    log.info(`Fetched ${models.length} models from ${provider.label}`);
+    catalogs.set(provider.id, { models, fetchedAt: Date.now() });
+    failedAt.delete(provider.id);
+    return models;
   } catch (err: unknown) {
-    log.warn(`Model list fetch failed: ${err instanceof Error ? err.message : String(err)}`);
-    lastFailureAt = Date.now();
-    return fallbackList();
+    log.warn(`${provider.label} model list fetch failed: ${err instanceof Error ? err.message : String(err)}`);
+    failedAt.set(provider.id, Date.now());
+    return undefined;
   }
+}
+
+/** What the provider said, while that is recent enough. Sync. */
+function listed(provider: AgentProvider): ProviderModel[] | undefined {
+  const catalog = catalogs.get(provider.id);
+  return catalog && Date.now() - catalog.fetchedAt < CACHE_TTL_MS ? catalog.models : undefined;
+}
+
+/** Chat-capable ids a provider has listed. Undefined when it has not, so nothing can be said to be missing. */
+export function listedModelIds(provider: AgentProvider): string[] | undefined {
+  const models = listed(provider);
+  return models && selectableModelIds({ models, source: "cache" });
+}
+
+function listFrom(provider: AgentProvider, force: boolean): Promise<ProviderModel[] | undefined> {
+  if (!force) {
+    const known = listed(provider);
+    if (known) return Promise.resolve(known);
+    if (Date.now() - (failedAt.get(provider.id) ?? 0) < FAILURE_BACKOFF_MS) return Promise.resolve(undefined);
+  }
+  // Collapse concurrent callers (e.g. autocomplete keystrokes) into one request.
+  const running = inflight.get(provider.id);
+  if (running) return running;
+  const request = fetchFrom(provider).finally(() => inflight.delete(provider.id));
+  inflight.set(provider.id, request);
+  return request;
 }
 
 /**
- * Fetch the model catalog, or return the TTL-cached copy.
- *
- * Never throws. Falls back to claude.builtinModels() when the endpoint is
- * unreachable. Failures are not cached, but are rate-limited by
- * FAILURE_BACKOFF_MS so a down proxy is not hammered.
+ * The models of every provider somebody signed in for, from the cache while it is
+ * fresh. Never throws: a provider that cannot be read contributes its built-in
+ * models, and the whole list then counts as "fallback". Failures are not cached,
+ * but are rate-limited by FAILURE_BACKOFF_MS so a down proxy is not hammered.
  */
 export async function listModels(opts?: { force?: boolean }): Promise<ModelList> {
-  const now = Date.now();
-
-  if (!opts?.force && cache && now - (cache.fetchedAt ?? 0) < CACHE_TTL_MS) {
-    return { ...cache, source: "cache" };
-  }
-
-  if (!opts?.force && !cache && now - lastFailureAt < FAILURE_BACKOFF_MS) {
-    return fallbackList();
-  }
-
-  // Collapse concurrent callers (e.g. autocomplete keystrokes) into one request.
-  if (!inflight) {
-    inflight = fetchModels().finally(() => {
-      inflight = null;
-    });
-  }
-
-  const result = await inflight;
-  if (result.source === "proxy") cache = result;
-  return result;
+  const providers = setUpProviders();
+  const force = opts?.force === true;
+  const cached = !force && providers.every((provider) => listed(provider) !== undefined);
+  const lists = await Promise.all(providers.map((provider) => listFrom(provider, force)));
+  const models = lists.flatMap((list, index) => list ?? builtinList(providers[index]));
+  if (lists.some((list) => list === undefined)) return { models, source: "fallback" };
+  const fetchedAt = Math.min(...providers.map(({ id }) => catalogs.get(id)?.fetchedAt ?? Date.now()));
+  return { models, source: cached ? "cache" : "proxy", fetchedAt };
 }
 
-/** Cached catalog only — undefined when cold. Sync; safe on latency-critical paths. */
+/** Cached catalog only — undefined while no provider has been read. Sync; safe on latency-critical paths. */
 export function getCachedModelList(): ModelList | undefined {
-  if (!cache) return undefined;
-  if (Date.now() - (cache.fetchedAt ?? 0) >= CACHE_TTL_MS) return undefined;
-  return { ...cache, source: "cache" };
+  const providers = setUpProviders();
+  if (!providers.some(listed)) return undefined;
+  return { models: providers.flatMap((provider) => listed(provider) ?? builtinList(provider)), source: "cache" };
 }
 
 export function invalidateModelCache(): void {
-  cache = null;
-  lastFailureAt = 0;
+  catalogs.clear();
+  failedAt.clear();
 }
 
 /**
@@ -272,9 +285,13 @@ export function getCachedSelectableModelIds(): string[] | undefined {
   return list ? selectableModelIds(list) : undefined;
 }
 
-/** Ids to choose from right now: the cached list, or the built-in one. Sync. */
+/**
+ * Ids somebody can name right now: the last list each provider gave, however old,
+ * or its built-in one. Sync.
+ */
 export function knownModelIds(): string[] {
-  return getCachedSelectableModelIds() ?? claude.builtinModels();
+  const models = setUpProviders().flatMap((provider) => catalogs.get(provider.id)?.models ?? builtinList(provider));
+  return selectableModelIds({ models, source: "cache" });
 }
 
 /**
@@ -356,35 +373,28 @@ export function describeModelResolution(override?: string): ModelResolution {
 
   const resolution: ModelResolution = { model, source, saved, env };
 
-  // Self-heal a model the proxy no longer advertises. Only acts on a warm
-  // catalog — a cold cache must never block a message.
-  const cached = getCachedModelIdSet();
-  if (cached && !isModelOffered(model, cached)) {
-    const ids = getCachedSelectableModelIds() ?? [];
-    const sameFamily = (() => {
-      const fam = parseModelFamily(model)?.family;
-      return fam ? pickByFamily(fam, ids) : undefined;
-    })();
-    const replacement =
-      sameFamily ?? (cached.has(defaultModel()) ? defaultModel() : pickClosestModel(undefined, ids));
-    if (replacement && replacement !== model) {
-      if (!warnedIds.has(model)) {
-        warnedIds.add(model);
-        log.warn(
-          `Model "${model}" (from ${source}) is not offered by the model endpoint — using "${replacement}"`,
-        );
-      }
-      resolution.model = replacement;
-      resolution.healed = true;
-    }
+  const replacement = replacementFor(model);
+  if (!replacement || replacement === model) return resolution;
+  if (!warnedIds.has(model)) {
+    warnedIds.add(model);
+    log.warn(`Model "${model}" (from ${source}) is not offered — using "${replacement}"`);
   }
-
-  return resolution;
+  return { ...resolution, model: replacement, healed: true };
 }
 
-function getCachedModelIdSet(): Set<string> | undefined {
-  const list = getCachedModelList();
-  return list ? new Set(list.models.map((m) => m.id)) : undefined;
+/**
+ * Another model for one that is gone, from the same provider. Only acts on a warm
+ * catalog — a cold cache must never block a message — or when the provider
+ * itself cannot run.
+ */
+function replacementFor(model: string): string | undefined {
+  const provider = providerOf(model);
+  if (!provider.isReady()) return defaultModel();
+  const own = listedModelIds(provider);
+  if (!own || own.length === 0 || isModelOffered(model, listed(provider)!.map(({ id }) => id))) return undefined;
+  const family = parseModelFamily(model)?.family;
+  const [preferred] = provider.builtinModels();
+  return (family && pickByFamily(family, own)) ?? (own.includes(preferred) ? preferred : pickClosestModel(undefined, own));
 }
 
 /**
@@ -398,6 +408,19 @@ export function resolveModel(override?: string): string {
   }
 }
 
+/** The first of these that is the provider's own, or a stand-in for one it no longer has. */
+function firstOf(provider: AgentProvider, choices: readonly (string | undefined)[]): string {
+  const [preferred] = provider.builtinModels();
+  const id = [...choices, preferred].find((choice): choice is string => choice !== undefined && providerOf(choice) === provider);
+  // A provider that cannot run keeps the choice: it will say what is wrong itself.
+  return id === undefined ? preferred : provider.isReady() ? (replacementFor(id) ?? id) : id;
+}
+
+/** A model for one provider, when the bot-wide choice may belong to another. */
+export function resolveModelFor(provider: AgentProvider): string {
+  return firstOf(provider, [resolveModel(), candidate(process.env.ANTHROPIC_MODEL)]);
+}
+
 /**
  * The model for a session. `SDK_ANTHROPIC_MODEL` is the operator's default for
  * sessions: a `/model` selection and an explicit override (a thread's or a cron
@@ -406,6 +429,25 @@ export function resolveModel(override?: string): string {
 export function resolveSessionModel(override?: string): string {
   const pin = pickSdkEnv(process.env, "ANTHROPIC_MODEL");
   return pin && !override && !getSelectedModel() ? pin : resolveModel(override);
+}
+
+/**
+ * `SDK_ANTHROPIC_MODEL`, where it decides: it is this provider's, and no `/model`
+ * selection is. As written, also when the model list does not have it, because
+ * the operator may know a model the list leaves out.
+ */
+export function sessionPinFor(provider: AgentProvider): string | undefined {
+  const pin = pickSdkEnv(process.env, "ANTHROPIC_MODEL");
+  const saved = getSelectedModel();
+  if (!pin || providerOf(pin) !== provider || (saved && providerOf(saved) === provider)) return undefined;
+  return pin;
+}
+
+/** The same for one provider. `own` are the job's and the thread's models, which come first. */
+export function resolveSessionModelFor(provider: AgentProvider, own: readonly (string | undefined)[]): string {
+  const pin = sessionPinFor(provider);
+  if (pin && !own.some((model) => model && providerOf(model) === provider)) return pin;
+  return firstOf(provider, [...own, resolveSessionModel(), candidate(process.env.ANTHROPIC_MODEL)]);
 }
 
 /** Strongest to weakest; a fallback only ever steps down this list. */
@@ -434,11 +476,10 @@ export function resolveFallbackModel(
       if (/^(off|none|false|0)$/i.test(pinned)) return undefined;
       return pinned === primary ? undefined : pinned;
     }
+    const provider = providerOf(primary);
     const fromEnv = candidate(envModel);
-    if (fromEnv && fromEnv !== primary) return fromEnv;
-    const catalog = (ids ?? getCachedSelectableModelIds() ?? claude.builtinModels()).filter(
-      (id) => id !== primary,
-    );
+    if (fromEnv && fromEnv !== primary && providerOf(fromEnv) === provider) return fromEnv;
+    const catalog = (ids ?? listedModelIds(provider) ?? provider.builtinModels()).filter((id) => id !== primary);
     const own = parseModelFamily(primary)?.family;
     const idx = own ? DOWNGRADE_ORDER.indexOf(own) : -1;
     const lower = idx >= 0 ? DOWNGRADE_ORDER.slice(idx + 1) : FAMILY_FALLBACK_ORDER;

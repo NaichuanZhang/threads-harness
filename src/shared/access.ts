@@ -10,8 +10,8 @@
 // Discord, no network. `config` is injectable for tests.
 // ---------------------------------------------------------------------------
 
-import { PROVIDERS } from "../providers/registry.js";
-import type { AgentProvider } from "../providers/types.js";
+import { PROVIDERS, setUpProviders } from "../providers/registry.js";
+import { isPersonal, type AgentProvider } from "../providers/types.js";
 import { getAppConfig, type AppConfig, type GuestThread } from "./config.js";
 
 /**
@@ -34,13 +34,29 @@ export function isUserAllowed(
 
 type SignedIn = Pick<AgentProvider, "auth">;
 
-/** With nothing set up, an agent can only run on somebody's own login on the machine. That may not serve others. */
-const servesOthers = (providers: readonly SignedIn[]) => providers.some((provider) => provider.auth() !== "none");
+const servesOthers = (providers: readonly SignedIn[]) => providers.some((provider) => !isPersonal(provider.auth()));
 
 /** For the log: why isUserAllowed() refused someone who is on the list. Undefined for anyone else. */
 export function whyRefused(userId: string, config: AppConfig = getAppConfig()): string | undefined {
   if (!config.discord.allowedUserIds.includes(userId)) return undefined;
   return "without an API key, a proxy or a cloud account only the operator is answered";
+}
+
+/** May this user's message go to this provider? One person's subscription is only for them. */
+export function mayUse(userId: string, provider: SignedIn, config: AppConfig = getAppConfig()): boolean {
+  return !isPersonal(provider.auth()) || (userId !== "" && userId === config.discord.operatorUserId);
+}
+
+/** For somebody who may not use it. */
+export function refusalNote(provider: Pick<AgentProvider, "label" | "auth">): string {
+  return provider.auth() === "plan"
+    ? `${provider.label} runs on the operator's own subscription here, so only they can use it.`
+    : `${provider.label} is not set up on this bot.`;
+}
+
+/** May this user make scheduled jobs run? Only the operator while an agent runs on their plan. */
+export function mayScheduleJobs(userId: string, config: AppConfig = getAppConfig()): boolean {
+  return setUpProviders().every((provider) => mayUse(userId, provider, config));
 }
 
 /** What the sign-in means for who can use the bot, for the boot log. */

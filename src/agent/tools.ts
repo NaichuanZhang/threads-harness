@@ -529,7 +529,7 @@ export async function handleDiscordTool(
           deleteAfterRun: true,
           schedule: { type: "at", timestamp },
           payload: { kind: "agentTurn", message: instructions },
-          delivery: { channelId },
+          delivery: { channelId, mentionUser: input.user_id as string | undefined },
         });
 
         console.log(

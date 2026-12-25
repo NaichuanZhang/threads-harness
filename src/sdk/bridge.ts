@@ -41,6 +41,8 @@ export interface SdkBridgeOptions {
   openEditable?: (payload: unknown) => EditableHandle;
   /** Injects a message into this session (browser hand-back notes). */
   submitChat?: (text: string, userId: string, userName: string) => void;
+  /** May the person talking start work in this channel, on whatever answers there? */
+  mayRunIn?: (channelId: string) => boolean;
   /**
    * When set, only these bridged tools are exposed (local-model lean mode —
    * a small context window cannot hold every schema).
@@ -428,12 +430,18 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             .optional()
             .describe("Channel or thread ID to run in (defaults to the current channel)"),
         },
-        async (args) =>
-          runDiscordTool("schedule_followup", {
+        async (args) => {
+          // The session there would refuse it too, but only when it runs.
+          if (options.mayRunIn?.(args.channel_id ?? channelId) === false) {
+            return textResult("Not scheduled: only the operator can use the agent that answers in that channel.");
+          }
+          return runDiscordTool("schedule_followup", {
             delay_seconds: args.delay_seconds,
             instructions: args.instructions,
             channel_id: args.channel_id ?? channelId,
-          }),
+            user_id: options.getUserId?.(),
+          });
+        },
       ),
 
       tool(

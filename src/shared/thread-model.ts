@@ -18,7 +18,8 @@
 // Pure: no db, no network. Catalog ids are passed in.
 // ---------------------------------------------------------------------------
 
-import { pickByFamily } from "./models.js";
+import { plainModelId, PROVIDERS } from "../providers/registry.js";
+import { pickByFamily, resolveModelFor } from "./models.js";
 import { LOCAL_MODEL_SETTING, resolveLocalModelFlag } from "./local-model.js";
 
 export const THREAD_MODEL_SETTING = "threadModel";
@@ -31,13 +32,13 @@ export type ThreadModelChoice =
   | { kind: "model"; id: string };
 
 function short(id: string): string {
-  return id.replace(/^(?:bedrock|anthropic)[-.]claude-/, "").replace(/^claude-/, "").toLowerCase();
+  return plainModelId(id).replace(/^(?:bedrock|anthropic)[-.]claude-/, "").replace(/^claude-/, "").toLowerCase();
 }
 
 /**
- * Turn a user token (`local`, `auto`, `opus`, `opus-5-5`, an exact catalog id)
- * into a choice. Undefined when it names nothing we know — callers must then
- * leave the text alone (a `[urgent]` prefix is just text).
+ * Turn a user token (`local`, `auto`, `codex`, `codex/<model>`, `opus`, `opus-5-5`,
+ * an exact catalog id) into a choice. Undefined when it names nothing we know —
+ * callers must then leave the text alone (a `[urgent]` prefix is just text).
  */
 export function resolveThreadModelChoice(
   token: string,
@@ -48,8 +49,18 @@ export function resolveThreadModelChoice(
   if (t === "local") return { kind: "local" };
   if (t === "auto" || t === "router") return { kind: "auto" };
 
+  // "claude", "codex": that agent, on the model it would pick itself.
+  const provider = PROVIDERS.find(({ id, modelPrefix }) => t === id || t === modelPrefix);
+  if (provider) return provider.isReady() ? { kind: "model", id: resolveModelFor(provider) } : undefined;
+
   const exact = ids.find((id) => id.toLowerCase() === t);
   if (exact) return { kind: "model", id: exact };
+
+  // "codex/…" says who answers, also while that agent's list is missing or leaves the model out.
+  const owner = PROVIDERS.find(({ modelPrefix }) => modelPrefix && t.startsWith(modelPrefix));
+  if (owner?.isReady()) {
+    return { kind: "model", id: owner.modelPrefix + token.trim().slice(owner.modelPrefix.length) };
+  }
 
   const byShort = ids.find((id) => short(id) === t);
   if (byShort) return { kind: "model", id: byShort };
@@ -70,11 +81,23 @@ export function resolveThreadModelChoice(
 }
 
 /**
+ * What to tell someone whose `[codex]` or `[codex/…]` names an agent that is not
+ * set up. Undefined for every other token.
+ */
+export function notSetUpNote(token: string): string | undefined {
+  const t = token.toLowerCase();
+  const provider = PROVIDERS.find(({ id, modelPrefix }) => t === id || (modelPrefix && t.startsWith(modelPrefix)));
+  if (!provider || provider.isReady()) return undefined;
+  const setup = provider.setupCommand ? ` To set it up, run \`${provider.setupCommand}\` on the bot's machine.` : "";
+  return `⚠️ ${provider.label} is not set up on this bot, so I did not pass this message on.${setup} Without \`[${token}]\` the default agent answers.`;
+}
+
+/**
  * A leading `[token]` on a message. Returns the token and the remaining text,
  * or undefined when the message does not start with a bracketed token.
  */
 export function parseModelPrefix(text: string): { token: string; rest: string } | undefined {
-  const m = /^\s*\[([A-Za-z0-9._:-]{2,80})\]\s*/.exec(text);
+  const m = /^\s*\[([A-Za-z0-9._:/-]{2,80})\]\s*/.exec(text);
   if (!m) return undefined;
   return { token: m[1], rest: text.slice(m[0].length) };
 }

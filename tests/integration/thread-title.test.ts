@@ -160,14 +160,14 @@ describe("title text", () => {
 
   it("forces the title tool and rejects a reply without it", async () => {
     const create = vi.fn(async () => ({ content: [{ type: "tool_use", input: { title: "Cron fix" } }] }));
-    const titler = createTitler((question) => askClaude(question, { messages: { create } } as never), () => "judge");
+    const titler = createTitler({ ask: (question) => askClaude(question, { messages: { create } } as never) }, () => "judge");
     expect(await titler("ask", "reply")).toBe("Cron fix");
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({ model: "judge", tool_choice: { type: "tool", name: "title" } }),
       expect.objectContaining({ maxRetries: TITLE_MAX_RETRIES }),
     );
     const empty = { messages: { create: async () => ({ content: [] }) } } as never;
-    const bad = createTitler((question) => askClaude(question, empty), () => "judge");
+    const bad = createTitler({ ask: (question) => askClaude(question, empty) }, () => "judge");
     await expect(bad("a", "b")).rejects.toThrow("no tool call");
   });
 });

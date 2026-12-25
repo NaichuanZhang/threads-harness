@@ -257,7 +257,12 @@ function finish(
     );
   }
   if (!done.readsMessages) prompts.say("\nThe bot will not start until you turn on Message Content Intent.");
-  if (!done.hasModel) prompts.say("\nThe bot cannot answer until .env has an Anthropic key, a proxy and its token, or a cloud account.");
+  if (!done.hasModel) {
+    prompts.say(
+      "\nUnless you set up Codex (npm run codex:setup), the bot cannot answer until .env has\n" +
+        "an Anthropic key, a proxy and its token, or a cloud account.",
+    );
+  }
   prompts.say(
     [
       "\nDone. Start the bot:\n",

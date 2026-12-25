@@ -1,19 +1,27 @@
 // What every provider has to do, whichever agent is behind it. A new provider
 // adds a Rig: a stand-in for its agent that follows the script below.
 
-import { mkdtempSync, realpathSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { startClaude } from "../../src/providers/claude/session.js";
-import { PROVIDERS } from "../../src/providers/registry.js";
+import { CODEX_HOME } from "../../src/providers/codex/install.js";
+import { startCodex } from "../../src/providers/codex/session.js";
+import { PROVIDERS, providerOf } from "../../src/providers/registry.js";
 import {
   ConversationGoneError,
   type AgentEvent,
   type AgentSession,
   type StartOptions,
 } from "../../src/providers/types.js";
+
+// A data folder of its own: a Codex sign-in here must not be seen by other tests.
+vi.mock("../../src/shared/paths.js", async (original) => ({
+  ...((await original()) as object),
+  DATA_DIR: mkdtempSync(path.join(tmpdir(), "harness-providers-")),
+}));
 
 /**
  * The script the stand-in follows:
@@ -60,7 +68,10 @@ const claudeRig: Rig = {
     }) as never),
 };
 
-const RIGS: Record<string, Rig> = { claude: claudeRig };
+/** Follows the script in tests/fixtures/codex-app-server.mjs. */
+const codexRig: Rig = { start: startCodex };
+
+const RIGS: Record<string, Rig> = { claude: claudeRig, codex: codexRig };
 
 /** A conversation driven from the test: say something, read what is reported. */
 function open(rig: Rig, resume?: string) {
@@ -78,7 +89,7 @@ function open(rig: Rig, resume?: string) {
     messages: messages(),
     cwd: realpathSync(mkdtempSync(path.join(tmpdir(), "harness-provider-"))),
     abort,
-    model: "m-1",
+    model: "codex/default",
     resume,
     instructions: "be kind",
     tools: {},
@@ -107,6 +118,13 @@ function open(rig: Rig, resume?: string) {
   };
 }
 
+beforeAll(() => {
+  vi.stubEnv("CODEX_BIN", path.resolve("tests/fixtures/codex-app-server.mjs"));
+  mkdirSync(CODEX_HOME, { recursive: true });
+  writeFileSync(path.join(CODEX_HOME, "auth.json"), JSON.stringify({ OPENAI_API_KEY: "fake" }));
+});
+afterAll(() => vi.unstubAllEnvs());
+
 it("has a rig for every provider", () => {
   expect(PROVIDERS.map(({ id }) => id).sort()).toEqual(Object.keys(RIGS).sort());
 });
@@ -119,11 +137,12 @@ describe.each(PROVIDERS.map((provider) => [provider.id, provider] as const))("%s
   it("can name a default model without asking anyone", () => {
     expect(provider.label).not.toBe("");
     expect(provider.builtinModels().length).toBeGreaterThan(0);
+    for (const model of provider.builtinModels()) expect(providerOf(model)).toBe(provider);
   });
 
   it("says how it is signed in", () => {
-    expect(["api", "cloud", "none"]).toContain(provider.auth());
-    expect(provider.status()).toEqual({ summary: expect.any(String), warnings: expect.any(Array) });
+    expect(["api", "cloud", "plan", "none"]).toContain(provider.auth());
+    expect(provider.status()).toMatchObject({ summary: expect.any(String), warnings: expect.any(Array) });
   });
 
   it("is ready first, with the conversation's id and the model that runs", async () => {

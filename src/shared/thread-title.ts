@@ -16,10 +16,8 @@ import { z } from "zod";
 import { getChannelConfig, setChannelConfig } from "../db/index.js";
 import { createLogger } from "../logging/logger.js";
 import { isMentionOnlyGuild } from "./access.js";
-import { claude } from "../providers/claude/index.js";
 import type { AgentProvider, Question } from "../providers/types.js";
 import { resolveLocalModelFlag } from "./local-model.js";
-import { getRouterModels } from "./model-router.js";
 
 const log = createLogger("bot");
 
@@ -157,13 +155,10 @@ const TITLE: Question["answer"] = {
   },
 };
 
-/** One small question on the judge-family model. Throws on anything unusable. */
-export function createTitler(
-  ask: AgentProvider["ask"] = claude.ask,
-  getModel: () => string = () => getRouterModels().judge,
-): TitleFn {
+/** One small question, to whoever answers in the thread: its text stays with that provider. */
+export function createTitler(provider: Pick<AgentProvider, "ask">, getModel: () => string | undefined): TitleFn {
   return async (request, reply) => {
-    const answer = await ask({
+    const answer = await provider.ask({
       model: getModel(),
       system: TITLE_PROMPT,
       prompt:
@@ -187,7 +182,7 @@ export type TitleOutcome = "none" | "skipped" | "renamed" | "failed";
 export async function maybeTitleThread(
   target: TitleTarget,
   reply: string,
-  titler: TitleFn = createTitler(),
+  titler: TitleFn,
 ): Promise<TitleOutcome> {
   try {
     if (!reply.trim()) return "none";

@@ -3,7 +3,7 @@
 //
 // Two knobs that trade money for speed or depth. Each can be set for a thread,
 // for a channel (its threads inherit it) or for everything; the closest one
-// wins. With nothing set the CLI decides, which includes `.env` and a session
+// wins. With nothing set the agent decides; for Claude that includes `.env` and a session
 // folder's own .claude/settings.json.
 // ---------------------------------------------------------------------------
 

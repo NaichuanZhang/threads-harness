@@ -18,7 +18,8 @@
 // ---------------------------------------------------------------------------
 
 import { claude } from "../providers/claude/index.js";
-import type { AgentProvider, Question } from "../providers/types.js";
+import { isAgentsChoice, plainModelId, providerOf } from "../providers/registry.js";
+import type { AgentProvider, ProviderId, Question } from "../providers/types.js";
 import { createLogger } from "../logging/logger.js";
 import { deleteConfig, getConfig, setConfig } from "../db/index.js";
 import { z } from "zod";
@@ -26,7 +27,7 @@ import {
   AUTO_CONFIG_KEY,
   knownModelIds,
   clearSelectedModel,
-  getCachedSelectableModelIds,
+  listedModelIds,
   getSelectedModel,
   pickByFamily,
   pickClosestModel,
@@ -102,7 +103,7 @@ function warnOnce(key: string, message: string, fields: Record<string, unknown>)
 /**
  * Resolve one tier to a concrete model id. Sync and never throws (it sits on
  * the message hot path), so it reads the cached catalog only; a cold cache
- * resolves against knownModelIds() until the boot-time warm lands.
+ * resolves against the built-in ids until the boot-time warm lands.
  *
  * Order: an exact `ROUTER_MODEL_<TIER>` id if the catalog lists it → the
  * newest model of the tier's family → the closest family that exists.
@@ -123,18 +124,24 @@ function resolveTierModel(tier: RouterTierKey, ids: readonly string[], cold: boo
     warnOnce(`family:${tier}:${family}:${near}`, `no "${family}" model in the endpoint catalog for the ${tier} tier — using ${near}`, { tier, family });
     return near;
   }
-  return override ?? knownModelIds()[0];
+  return override ?? claude.builtinModels()[0];
 }
 
 export function getRouterModels(): RouterModels {
-  const live = getCachedSelectableModelIds();
+  const live = listedModelIds(claude);
   const cold = !live || live.length === 0;
-  const ids = cold ? knownModelIds() : live;
+  const ids = cold ? claude.builtinModels() : live;
   return {
     coding: resolveTierModel("coding", ids, cold),
     common: resolveTierModel("common", ids, cold),
     judge: resolveTierModel("judge", ids, cold),
   };
+}
+
+/** A small, quick model for a provider's `ask()`. Undefined where the provider picks one itself. */
+export function smallModelFor(provider: AgentProvider): string | undefined {
+  const { judge } = getRouterModels();
+  return providerOf(judge) === provider ? judge : undefined;
 }
 
 export function getRouterBias(): RouterBias {
@@ -355,7 +362,7 @@ const DECISION: Question["answer"] = {
  */
 export function createDecider(
   ask: AgentProvider["ask"] = claude.ask,
-  getModel: () => string = () => getRouterModels().judge,
+  getModel: () => string | undefined = () => smallModelFor(claude),
 ): JudgeFn {
   return async (text) => {
     const answer = await ask({
@@ -458,7 +465,7 @@ export async function routeModel(text: string, opts: RouteOptions = {}): Promise
 export type SessionModelPlan =
   | { action: "route"; decision: RouteDecision }
   | { action: "escalate_restart"; decision: RouteDecision }
-  | { action: "skip"; reason: "sdk_env_pin" | "model_pin" | "disabled" | "live_session" | "empty" | "local" | "thread_model" };
+  | { action: "skip"; reason: "sdk_env_pin" | "model_pin" | "disabled" | "live_session" | "empty" | "local" | "thread_model" | "other_provider" };
 
 export interface SessionModelInput {
   text: string;
@@ -466,6 +473,8 @@ export interface SessionModelInput {
   hasLiveSession: boolean;
   /** Thread/channel is on `/local`: the router never picks a cloud model for it. */
   local?: boolean;
+  /** Who answers in the thread. The router only knows Claude's families. */
+  provider?: ProviderId;
   /** Thread pinned to a model with /thread or a [model] prefix. */
   threadModel?: string;
   attachmentNames?: readonly string[];
@@ -492,6 +501,8 @@ export async function planSessionModel(input: SessionModelInput): Promise<Sessio
 
   if (input.local) return skip("local");
   if (input.threadModel) return skip("thread_model", { model: input.threadModel });
+
+  if (input.provider && input.provider !== claude.id) return skip("other_provider", { provider: input.provider });
 
   const pinned = getSelectedModel();
   if (pinned) return skip("model_pin", { model: pinned });
@@ -539,7 +550,8 @@ function decisionFields(d: RouteDecision): Record<string, unknown> {
 
 /** Short model label for the in-channel `-# 🧭` line. */
 export function shortModelName(id: string): string {
-  return id.replace(/^(?:bedrock|anthropic)[-.]claude-/, "").replace(/^claude-/, "");
+  if (isAgentsChoice(id)) return id;
+  return plainModelId(id).replace(/^(?:bedrock|anthropic)[-.]claude-/, "").replace(/^claude-/, "");
 }
 
 /**
@@ -550,6 +562,8 @@ export function shortModelName(id: string): string {
 export function modelFamilyEmoji(id: string | null | undefined): string {
   const s = (id ?? "").toLowerCase();
   if (!s) return "❔";
+  const { mark } = providerOf(s);
+  if (mark) return mark;
   if (s.includes("fable") || s.includes("mythos")) return "🟣";
   if (s.includes("opus")) return "🔵";
   if (s.includes("sonnet")) return "🟢";

@@ -18,7 +18,8 @@ import {
 import { dispatchToSdkSession, generateThreadName, registerBotThread } from "./messages.js";
 import { markThreadForTitle } from "../shared/thread-title.js";
 import { formatAttachmentBlock, saveSdkAttachments } from "../sdk/attachments.js";
-import { claude } from "../providers/claude/index.js";
+import { PROVIDERS, setUpProviders } from "../providers/registry.js";
+import type { AgentProvider } from "../providers/types.js";
 import { sdkSessionDir, sdkSessionInboxDir } from "../sdk/session-dirs.js";
 import type { SdkChannelTarget } from "../sdk/session.js";
 import { LOCAL_MODEL_SETTING, getLocalModelConfig, resolveLocalModelFlag } from "../shared/local-model.js";
@@ -36,7 +37,7 @@ import { getSoul, setSoul } from "../soul/soul.js";
 import { getRecentLogs } from "../logging/queries.js";
 import { formatLogs } from "./logs-list.js";
 import { triggerRestart } from "../restart.js";
-import { isMentionOnlyGuild, isUserAllowed, whyRefused } from "../shared/access.js";
+import { isMentionOnlyGuild, isUserAllowed, mayScheduleJobs, refusalNote, whyRefused } from "../shared/access.js";
 import { guestButtonThread, handleGuestButton } from "../guest/buttons.js";
 import {
   activeSdkChannelIds,
@@ -48,12 +49,15 @@ import {
   interruptSdkSessionsUnder,
   isSdkSessionBusy,
   loadSdkSessionId,
+  plannedProvider,
+  refusedProvider,
   seedForkNotes,
   type ForkOrigin,
   resetSdkSessionScope,
   stopAllSdkSessions,
   sdkSessionChannelIdsUnder,
   stopSdkSessionsUnder,
+  storedProvider,
 } from "../sdk/index.js";
 import { TUNING, resolveTuning, setTuning, type TuningKind, type TuningValue } from "../sdk/tuning.js";
 import { DEFAULT_PROGRESS_MODE, PROGRESS_MODES, getProgressMode } from "../sdk/activity.js";
@@ -819,7 +823,7 @@ async function respondWithThreadModelChoices(
   query: string,
 ): Promise<void> {
   const cached = getCachedSelectableModelIds();
-  if (!cached) warmModelCache();
+  warmModelCache();
   const q = query.trim().toLowerCase();
   const choices: { name: string; value: string }[] = [];
   const local = getLocalModelConfig();
@@ -850,7 +854,7 @@ async function respondWithModelChoices(
   opts: { offerAuto?: boolean } = {},
 ): Promise<void> {
   const cached = getCachedSelectableModelIds();
-  if (!cached) warmModelCache();
+  warmModelCache();
 
   // The ● marks what is *pinned*, not what resolveModel() falls back to —
   // when nothing is pinned the answer is "auto" (or the env/default chain),
@@ -975,7 +979,8 @@ async function setModel(name: string): Promise<string> {
       `${result.warning ? "⚠️" : "✅"} Model set to \`${result.model}\` everywhere` +
       `${result.warning ? `, but ${result.warning}` : ""}.` +
       (isModelRouterEnabled() ? " The router stands down until `/model set name:auto`." : "") +
-      running
+      running +
+      (setUpProviders().length > 1 ? "\n-# A thread that already has a conversation stays with the agent it started with." : "")
     );
   }
 
@@ -1638,8 +1643,8 @@ function formatJobModel(job: CronJob): string {
 }
 
 /**
- * True when this job's run is handed to a Claude Agent SDK session, in a thread
- * of its own. Every `agentTurn` job is; `systemEvent` jobs never run an agent at
+ * True when this job's run is handed to an agent's session, in a thread of its
+ * own. Every `agentTurn` job is; `systemEvent` jobs never run an agent at
  * all.
  */
 function isAgentJob(job: CronJob): boolean {
@@ -1666,6 +1671,30 @@ function parseScheduleInput(input: string, tz?: string): CronSchedule {
   return { type: "cron", expression: input.trim(), tz };
 }
 
+/** `/cron` subcommands that make a job run, or decide what it runs on. */
+const CRON_STARTS_WORK = new Set(["add", "run", "enable", "set-model"]);
+
+/** What to tell this person when the agent that would run the job, in that channel and on its model, is not for them. */
+function jobRefusal(userId: string, payload: CronPayload, channelId = ""): string | undefined {
+  if (payload.kind !== "agentTurn") return undefined;
+  const refused = refusedProvider(userId, channelId, getChannelConfig(channelId)?.parentId, payload.model);
+  return refused && refusalNote(refused);
+}
+
+/**
+ * The same for a job that is already there, before this person changes or starts
+ * it. It keeps running as whoever added it, so that person must be allowed too.
+ */
+function jobChangeRefusal(userId: string, job: CronJob, payload: CronPayload = job.payload): string | undefined {
+  const delivery = cronService?.resolveDelivery(job);
+  const refusal = jobRefusal(userId, payload, delivery?.channelId);
+  const runsAs = delivery?.mentionUser;
+  if (refusal || !runsAs || runsAs === userId || payload.kind !== "agentTurn") return refusal;
+  const channelId = delivery.channelId;
+  const refused = refusedProvider(runsAs, channelId, getChannelConfig(channelId)?.parentId, payload.model);
+  return refused && `This job runs as <@${runsAs}>, who may not use ${refused.label}. Add it again yourself to run it there.`;
+}
+
 async function handleCron(
   interaction: import("discord.js").ChatInputCommandInteraction,
 ): Promise<void> {
@@ -1678,6 +1707,13 @@ async function handleCron(
   }
 
   const subcommand = interaction.options.getSubcommand();
+  if (CRON_STARTS_WORK.has(subcommand) && !mayScheduleJobs(interaction.user.id)) {
+    await interaction.reply({
+      content: "An agent runs on the operator's own subscription here, so only they can add, change or run jobs.",
+      ephemeral: true,
+    });
+    return;
+  }
 
   switch (subcommand) {
     case "list": {
@@ -1770,6 +1806,12 @@ async function handleCron(
       }
 
       const payload: CronPayload = { kind: "agentTurn", message, model };
+      const refusal = jobRefusal(interaction.user.id, payload, deliveryChannelId);
+      if (refusal) {
+        await interaction.editReply({ content: refusal });
+        return;
+      }
+
       const delivery: CronDelivery = {
         channelId: deliveryChannelId,
         mentionUser: interaction.user.id,
@@ -1792,7 +1834,7 @@ async function handleCron(
         : "";
 
       const agentNote = isAgentJob(job)
-        ? "\n-# Runs on a Claude Agent SDK session — each run gets its own thread and session."
+        ? "\n-# Each run gets its own thread and session."
         : "";
 
       await interaction.editReply({
@@ -1830,9 +1872,14 @@ async function handleCron(
 
       // The store shallow-merges patches at the top level, so the whole
       // payload has to be spread — patching `payload` replaces it outright.
-      const updated = cronService.update(id, {
-        payload: { ...job.payload, model: result.model },
-      });
+      const payload = { ...job.payload, model: result.model };
+      const refusal = jobChangeRefusal(interaction.user.id, job, payload);
+      if (refusal) {
+        await interaction.editReply({ content: refusal });
+        return;
+      }
+
+      const updated = cronService.update(id, { payload });
 
       if (!updated) {
         await interaction.editReply({ content: `Failed to update job \`${id}\`.` });
@@ -1884,6 +1931,13 @@ async function handleCron(
 
     case "enable": {
       const id = interaction.options.getString("id", true);
+      const found = cronService.get(id);
+      const refusal = found && jobChangeRefusal(interaction.user.id, found);
+      if (refusal) {
+        await interaction.reply({ content: refusal, ephemeral: true });
+        return;
+      }
+
       const job = cronService.update(id, { enabled: true });
 
       if (!job) {
@@ -1935,6 +1989,12 @@ async function handleCron(
           content: `Job \`${id}\` not found.`,
           ephemeral: true,
         });
+        return;
+      }
+
+      const refusal = jobChangeRefusal(interaction.user.id, job);
+      if (refusal) {
+        await interaction.reply({ content: refusal, ephemeral: true });
         return;
       }
 
@@ -2075,7 +2135,7 @@ async function handleThread(
   }
 
   const ids = knownModelIds();
-  if (!getCachedSelectableModelIds()) warmModelCache();
+  warmModelCache();
   const choice = resolveThreadModelChoice(modelToken, ids);
   if (!choice) {
     await interaction.reply({
@@ -2190,7 +2250,8 @@ async function handleFork(
       midTurn: isSdkSessionBusy(source.id),
     };
     // First, so that a conversation that cannot be copied leaves no empty thread.
-    const sdkSessionId = await claude.fork(sourceSessionId, sdkSessionDir(source.id, parent.id));
+    const provider = storedProvider(source.id) ?? PROVIDERS[0];
+    const sdkSessionId = await provider.fork(sourceSessionId, sdkSessionDir(source.id, parent.id));
 
     // No starter message in the parent: a fork of a private thread is private
     // too, and its prompt must not show up in the channel.
@@ -2327,9 +2388,10 @@ const PROGRESS_DESCRIPTIONS: Record<ProgressMode, string> = {
 
 const TUNING_TITLE: Record<TuningKind, string> = { cache: "🧊 Cache time", effort: "🧠 Thinking effort" };
 
-function tuningReply(kind: TuningKind, now: TuningValue): string {
-  const { words, source } = describeTuning(kind, now);
-  return `${TUNING_TITLE[kind]} is **${words}** here (${source}).`;
+function tuningReply(kind: TuningKind, now: TuningValue, provider: AgentProvider): string {
+  const text = describeTuning(kind, now, provider);
+  if (!text) return `${TUNING_TITLE[kind]} has no effect here: ${provider.label} answers, and it has no such setting.`;
+  return `${TUNING_TITLE[kind]} is **${text.words}** here (${text.source}).`;
 }
 
 async function handleTuning(
@@ -2339,8 +2401,9 @@ async function handleTuning(
 ): Promise<void> {
   const { channelId, channel } = interaction;
   const parentId = channel && "isThread" in channel && channel.isThread() ? channel.parentId : null;
+  const provider = plannedProvider(channelId, parentId);
   if (!picked) {
-    await interaction.reply({ content: tuningReply(kind, resolveTuning(kind, channelId, parentId)), ephemeral: true });
+    await interaction.reply({ content: tuningReply(kind, resolveTuning(kind, channelId, parentId), provider), ephemeral: true });
     return;
   }
   if (picked !== "default" && !(TUNING[kind].values as readonly string[]).includes(picked)) {
@@ -2352,7 +2415,7 @@ async function handleTuning(
   setTuning(kind, picked === "default" ? undefined : picked, everywhere ? "everywhere" : { channelId, guildId: interaction.guildId });
   const { updated, reopened, later } = await applySdkTuning();
   const now = resolveTuning(kind, channelId, parentId);
-  const lines = [tuningReply(kind, now)];
+  const lines = [tuningReply(kind, now, provider)];
   if (everywhere && now.source !== "everywhere" && now.source !== "default") lines.push("-# This place has its own setting, which wins over the one you just changed.");
   if (updated + reopened > 0) lines.push(`-# Applied to ${updated + reopened} open session(s). Each reloads its conversation once, on the next message.`);
   if (later > 0) lines.push(`-# ${later} busy session(s) keep the old setting until they next close.`);

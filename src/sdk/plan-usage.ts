@@ -1,14 +1,7 @@
 // How much of a subscription is used. The limits belong to the account, not to a
 // thread, so the latest report from any session is the right one to show.
 
-import type { ProviderId } from "../providers/types.js";
-
-export interface PlanUsage {
-  /** Used share per limit, in percent: `{ label: "5h", percent: 42 }`. */
-  windows: { label: string; percent: number }[];
-  /** Past the plan's limits, spending paid credits. */
-  extra: boolean;
-}
+import type { PlanUsage, ProviderId } from "../providers/types.js";
 
 const latest = new Map<ProviderId, PlanUsage>();
 

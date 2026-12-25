@@ -115,6 +115,10 @@ describe("cron agent-turn router", () => {
     expect(indexSrc).toMatch(/setExecuteAgentTurn\(\(message, model, context\) =>\s*\n?\s*runCronAgentTurn\(message, model, context\)/);
   });
 
+  it("runs a job as the person who added it, and any other as the operator", () => {
+    expect(routerBody).toContain('userId: context?.userId || getAppConfig().discord.operatorUserId || "cron"');
+  });
+
   it("forwards a per-job model override to the session", () => {
     // A fresh thread means a fresh session, so the job's model is honoured for
     // real rather than logged and dropped.

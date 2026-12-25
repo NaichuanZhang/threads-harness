@@ -5,6 +5,8 @@ import type { TuningKind } from "../../sdk/tuning.js";
 import type { ProviderAuth, ProviderStatus, TuningDefault } from "../types.js";
 
 type Env = NodeJS.ProcessEnv;
+/** Never "plan": see types.ts. */
+type ClaudeAuth = Exclude<ProviderAuth, "plan">;
 
 /** The switches that send the CLI to a cloud provider, whatever key or proxy is set. */
 export const CLOUD_SWITCHES: readonly string[] = [
@@ -29,12 +31,12 @@ export function hasDirectApi(env: Env = process.env): boolean {
  * "none" the CLI can still find somebody's own login on the machine. That is not
  * a setup for a bot, so it counts as nothing.
  */
-export function claudeAuth(env: Env = process.env): ProviderAuth {
+export function claudeAuth(env: Env = process.env): ClaudeAuth {
   if (CLOUD_SWITCHES.some((name) => isOn(env[name]))) return "cloud";
   return env.SDK_ANTHROPIC_API_KEY || hasDirectApi(env) ? "api" : "none";
 }
 
-const SUMMARY: Record<ProviderAuth, string> = {
+const SUMMARY: Record<ClaudeAuth, string> = {
   api: "API key or proxy",
   cloud: "cloud account",
   none: "no API key, proxy or cloud account",
@@ -46,7 +48,7 @@ const NEEDS_ACCESS =
 
 export function claudeStatus(env: Env = process.env): ProviderStatus {
   const auth = claudeAuth(env);
-  return { summary: SUMMARY[auth], warnings: auth === "none" ? [NEEDS_ACCESS] : [] };
+  return { summary: SUMMARY[auth], warnings: [], ...(auth === "none" ? { missing: NEEDS_ACCESS } : {}) };
 }
 
 /** For the CLI's "Please run /login" and the like: the bot has no such command, and a login is not what it needs. */

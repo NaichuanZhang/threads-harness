@@ -163,7 +163,7 @@ get these servers.
 
 ## What Claude runs on
 
-Set one of these in `.env`:
+Set one of these in `.env`. If only [Codex](#using-codex) should answer, you need none.
 
 - **An API key:** `ANTHROPIC_API_KEY`.
 - **A proxy:** `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`. If the proxy asks for
@@ -175,9 +175,10 @@ Set one of these in `.env`:
 
 The log says what is in use when the bot starts (`Claude: …`).
 
-With none of them, the log says what is missing and **the bot answers only the
-operator**. Everyone else in `allowedUserIds` is ignored, also in threads on a local
-model. The log then says `Ignored allowed user`.
+With none of them, **the bot answers only the operator**. Everyone else in
+`allowedUserIds` is ignored, also in threads on a local model, and the log says
+`Ignored allowed user`. The exception is Codex on an API key: then they can use Codex
+and local threads. The log says what is missing, unless Codex is set up.
 
 A personal Claude login saved on the machine is not a supported way to run the bot.
 Anthropic [does not allow](https://code.claude.com/docs/en/agent-sdk/overview) tools
@@ -188,12 +189,77 @@ built on its Agent SDK to offer that without its approval.
 paying for it: the watchdog stays running, and one started by an older version
 passes its old values on.
 
+## Using Codex
+
+A thread can run on OpenAI's Codex instead of Claude. On the bot's machine:
+
+```bash
+npm run codex:setup
+```
+
+This installs a fixed Codex version (about 380 MB) under `data/codex` and starts
+OpenAI's own sign-in, which shows a code to enter in a browser on any device. It is
+separate from any Codex you use yourself. Restart the bot afterwards.
+
+- **ChatGPT plan:** the default. Only the operator can then use Codex threads, and add,
+  change or run scheduled jobs. Others on the allowlist can still use Claude threads, if
+  Claude has a key, a proxy or a cloud account. This keeps honest people out, not a
+  determined one: anyone with a session has a shell on the machine.
+- **API key:** `printenv OPENAI_API_KEY | npm run codex:setup -- --api-key`
+- **Sign in again:** `npm run codex:setup -- --login`
+
+**Before you use a ChatGPT plan**, know what OpenAI says about it (December 2026):
+
+- The sign-in used here has "[never been permitted for commercial or hosted
+  services](https://learn.chatgpt.com/docs/app-server#auth-endpoints)". Use an API key
+  for those.
+- Local and open-source apps that were built on it "can continue using it", says the same
+  page. OpenAI recommends that they move to its newer
+  [Sign in with ChatGPT](https://developers.openai.com/siwc). This bot has not done that yet.
+- You may not "[make your account available to anyone
+  else](https://openai.com/policies/terms-of-use/)". That is why only the operator can use
+  Codex threads then.
+- For automation, OpenAI [recommends an API key](https://learn.chatgpt.com/docs/auth/ci-cd-auth).
+  Scheduled jobs are automation.
+
+Choose Codex like any other model:
+
+| | |
+|---|---|
+| One thread | Start it with `[codex] …` or `[gpt-6.1-sol] …`, or use `/thread model:` |
+| Every new conversation | `/model set name:codex/default`, or a `codex/…` id from the list |
+| A scheduled job | `/cron set-model <id> codex/default` |
+
+`[codex/gpt-6.1-sol]` always goes to Codex. The short `[gpt-6.1-sol]` needs Codex's model
+list, which the bot asks for when it starts. Until it has the list, that prefix is plain
+text.
+
+While Codex is not set up, a message that would start a thread with `[codex]` goes to
+nobody, and the bot says so. In a DM or an existing thread the prefix is plain text.
+
+`[claude] …` starts a Claude thread when Codex is the default. While Claude has no key,
+proxy or cloud account, Codex is the default.
+
+A Codex thread has the same tools, skills, personality, `/fork`, `/interrupt`, `/stop`,
+subagent board and plan usage in the footer. The differences:
+
+- A conversation stays with the agent it started with. Moving it to the other one starts
+  over.
+- The model router does not pick Codex models.
+- `/effort` works, `/cache` does not: OpenAI decides itself how long it keeps a
+  conversation cached.
+- The apps connected to your ChatGPT account (Gmail and so on) are switched off, because
+  a session would use them without asking. Add tools with `mcpServers` instead.
+- `mcpServers` of type `sse` are left out, because Codex does not support them.
+- With an API key the footer shows tokens but no price, because Codex does not report one.
+- Codex's own settings go in a `config.toml` in `data/codex/home`.
+
 ## Cost and depth: `/cache` and `/effort`
 
 Both can be set for a thread, for a channel (its threads inherit it) or, with
 `where:everywhere`, for all sessions. The closest setting wins, `default` clears
 that level, and without a value the command shows what applies. Open sessions
-switch at once. Local models are not affected.
+switch at once. Local models are not affected, and Codex only knows `/effort`.
 
 - **`/cache time:5m|1h`**: how long the API remembers a conversation between two
   messages. After that the whole conversation is billed at the full input price
@@ -224,6 +290,8 @@ one: with only the window at `0`, a 1M model waits until 784,000 tokens.
 | 200K model | 144,000 | 200,000, when the API refuses the message |
 
 Sessions on a local model (`/local`) use the window in `LOCAL_LLM_CONTEXT` instead.
+Codex threads use the percentage too, but always of their model's own window. At `0`,
+Codex decides itself.
 
 ## Environment variables
 
@@ -234,6 +302,7 @@ Sessions on a local model (`/local`) use the window in `LOCAL_LLM_CONTEXT` inste
 | `ANTHROPIC_BASE_URL` | No | Proxy URL (overrides default API endpoint) |
 | `ANTHROPIC_AUTH_TOKEN` | No | Auth token for proxy (used instead of API key) |
 | `CLAUDE_CODE_USE_BEDROCK` and similar | No | Use a cloud account. See [What Claude runs on](#what-claude-runs-on) |
+| `CODEX_BIN` | No | Your own copy of Codex, instead of the one `npm run codex:setup` installs. The bot expects one version, and says at boot when your copy is another |
 | `ANTHROPIC_MODEL` | No | Fallback model name (default: `claude-opus-5-5`, or `anthropic.claude-opus-5-5` behind a proxy). A `/model` selection is stored in the DB and takes precedence. |
 | `BROWSER_ENABLED` | No | `1` gives sessions the `browser_*` tools (default: off). Needs Chromium; `BROWSER_BIN` sets its path |
 | `BROWSER_VIEW_HOST` | No | Address the browser's live view listens on (default: `127.0.0.1`, this machine only) |
@@ -252,10 +321,10 @@ Sessions on a local model (`/local`) use the window in `LOCAL_LLM_CONTEXT` inste
 | `SDK_ATTACHMENT_MAX_BYTES` | No | Per-file cap on attachments downloaded into the session inbox (default: `26214400` = 25 MB) |
 | `SDK_INBOX_MAX_AGE_MS` | No | How long downloaded attachments are kept before pruning (default: `86400000` = 24 h) |
 | `SDK_ANTHROPIC_API_KEY` | No | Opt into API-key auth for sessions (overrides inherited model auth) |
-| `SDK_ANTHROPIC_MODEL` | No | Override the model used by sessions |
+| `SDK_ANTHROPIC_MODEL` | No | Default model for sessions, used as written even if the model list does not have it. A `/model` selection takes precedence |
 | `SDK_ANTHROPIC_BASE_URL` | No | Alternate Anthropic-compatible endpoint for sessions (e.g. a local gateway) |
 
-*Or `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`, or a cloud account. See [What Claude runs on](#what-claude-runs-on).
+*Or `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`, or a cloud account, or none of them if you only use Codex. See [What Claude runs on](#what-claude-runs-on).
 
 ## Scripts and monitors: the control socket
 
