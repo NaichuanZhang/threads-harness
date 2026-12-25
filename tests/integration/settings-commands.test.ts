@@ -1,5 +1,5 @@
 // Settings that used to be on the dashboard, run through the real interaction handler.
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleInteraction, setCommandsSkillService } from "../../src/bot/commands.js";
@@ -201,5 +201,50 @@ describe("/skills enable and disable", () => {
     expect(service.getByName("demo")?.enabled).toBe(true);
     expect((await run("skills", { subcommand: "enable", name: "nope" })).content).toContain("not found");
     service.stop();
+  });
+});
+
+describe("/skills add-file", () => {
+  const skillMd = (body: string) => `---\nname: keeper\ndescription: A demo\n---\n${body}`;
+  const dir = join(DATA_DIR, "skills", "keeper");
+  const upload = (body: string) => {
+    vi.stubGlobal("fetch", async () => new Response(body));
+    return run("skills", { subcommand: "add-file", name: "keeper", file: { url: "https://cdn.example/SKILL.md" } });
+  };
+  let service: SkillService;
+  beforeEach(async () => {
+    rmSync(dir, { recursive: true, force: true });
+    service = new SkillService();
+    await service.init();
+    setCommandsSkillService(service);
+  });
+  afterEach(() => service.stop());
+
+  it("replaces only SKILL.md of a skill that is already there, and leaves it off", async () => {
+    await upload(skillMd("Old"));
+    const { id } = service.getByName("keeper")!;
+    writeFileSync(join(dir, "helper.sh"), "echo hi");
+    await service.update(id, { enabled: false });
+
+    const reply = await upload(skillMd("New"));
+    expect(reply.content).toMatch(/keeper.*still disabled/s);
+    expect(readFileSync(join(dir, "SKILL.md"), "utf8")).toBe(skillMd("New"));
+    expect(readFileSync(join(dir, "helper.sh"), "utf8")).toBe("echo hi");
+    expect(service.getByName("keeper")).toMatchObject({ id, enabled: false, body: "New" });
+  });
+
+  it("keeps files that were put in the folder before SKILL.md", async () => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "helper.sh"), "echo hi");
+    expect((await upload(skillMd("New"))).content).not.toContain("disabled");
+    expect(readFileSync(join(dir, "helper.sh"), "utf8")).toBe("echo hi");
+    expect(service.getByName("keeper")).toMatchObject({ enabled: true, body: "New" });
+  });
+
+  it.each([["empty", " \n", /empty/], ["too large", "x".repeat(300_000), /maximum size/]])("keeps the old skill when the file is %s", async (_name, body, reason) => {
+    await upload(skillMd("Old"));
+    expect((await upload(body)).content).toMatch(reason);
+    expect(readFileSync(join(dir, "SKILL.md"), "utf8")).toBe(skillMd("Old"));
+    expect(service.getByName("keeper")).toMatchObject({ enabled: true, body: "Old" });
   });
 });

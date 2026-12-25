@@ -1535,7 +1535,10 @@ async function handleSkills(
 
         const skill = await skillService.installFromUpload({ content, name });
         await interaction.editReply({
-          content: `Skill **${skill.name}** installed from upload.` + sessionSkillsNote(),
+          content:
+            `Skill **${skill.name}** installed from upload.` +
+            (skill.enabled ? "" : " It is still disabled: `/skills enable` turns it on.") +
+            sessionSkillsNote(),
         });
         console.log(`[bot] Skill installed via /skills add-file: ${skill.name}`);
       } catch (err) {
