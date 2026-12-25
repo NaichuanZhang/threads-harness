@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const { query } = vi.hoisted(() => {
@@ -51,7 +52,10 @@ describe("what Claude runs on", () => {
   it("is said in words, with what to do only when there is nothing", () => {
     const secret = "fake-secret";
     expect(claudeStatus({ ANTHROPIC_API_KEY: secret })).toEqual({ summary: "API key or proxy", warnings: [] });
-    expect(claudeStatus({ CLAUDE_CODE_USE_FOUNDRY: "1", ANTHROPIC_API_KEY: secret })).toEqual({ summary: "cloud account", warnings: [] });
+    expect(claudeStatus({ CLAUDE_CODE_USE_FOUNDRY: "1", ANTHROPIC_API_KEY: secret })).toEqual({
+      summary: "cloud account",
+      warnings: [expect.not.stringContaining(secret)],
+    });
     expect(claudeStatus({})).toEqual({
       summary: "no API key, proxy or cloud account",
       warnings: [],
@@ -65,6 +69,54 @@ describe("what Claude runs on", () => {
     expect(ttl({})).toBe("5m");
     expect(ttl({ ENABLE_PROMPT_CACHING_1H: "1" })).toBe("1h");
     expect(ttl({ ENABLE_PROMPT_CACHING_1H: "0" })).toBe("5m");
+  });
+});
+
+// People who use Claude Code at work often have such a switch in their shell, and
+// the bot inherits it.
+describe("a switch to a cloud account next to a key or proxy", () => {
+  const warnings = (env: NodeJS.ProcessEnv) => claudeStatus(env).warnings;
+
+  it.each([
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+    "CLAUDE_CODE_USE_MANTLE",
+  ])("is named: %s", (name) => {
+    expect(warnings({ ANTHROPIC_API_KEY: "k", [name]: "1" })).toEqual([expect.stringContaining(`With ${name} on,`)]);
+  });
+
+  it.each([{ ANTHROPIC_AUTH_TOKEN: "fake-token" }, { SDK_ANTHROPIC_API_KEY: "fake-key" }])(
+    "is named with %o, without showing a value",
+    (access) => {
+      const [warning] = warnings({ ...access, CLAUDE_CODE_USE_VERTEX: "true" });
+      expect(warning).toContain("CLAUDE_CODE_USE_VERTEX");
+      expect(warning).not.toContain(Object.values(access)[0]);
+    },
+  );
+
+  it("counts as on when the CLI takes it for on", () => {
+    for (const on of ["1", "true", "YES", " on "]) {
+      expect(warnings({ ANTHROPIC_API_KEY: "k", CLAUDE_CODE_USE_BEDROCK: on })).toHaveLength(1);
+    }
+    for (const off of ["", "0", "false", "no", "2"]) {
+      expect(warnings({ ANTHROPIC_API_KEY: "k", CLAUDE_CODE_USE_BEDROCK: off })).toEqual([]);
+    }
+  });
+
+  it("is fine when no key or proxy is passed by", () => {
+    expect(warnings({ CLAUDE_CODE_USE_BEDROCK: "1" })).toEqual([]);
+    // This one still goes to ANTHROPIC_BASE_URL.
+    expect(warnings({ ANTHROPIC_BASE_URL: PROXY, ANTHROPIC_AUTH_TOKEN: "t", CLAUDE_CODE_USE_GATEWAY: "1" })).toEqual([]);
+  });
+
+  it("is printed when the bot starts", () => {
+    // Against source: importing index.ts starts a bot.
+    const index = readFileSync(new URL("../../src/index.ts", import.meta.url), "utf-8");
+    expect(index).toMatch(/const providers = startupReport\(\);\s+const warnings = \[\s+\.\.\.providers\.warnings,/);
+    expect(index).toMatch(/for \(const warning of warnings\) console\.warn\(/);
   });
 });
 

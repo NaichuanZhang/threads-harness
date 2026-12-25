@@ -251,6 +251,15 @@ Set one of these in `.env`. If only [Codex](#using-codex) should answer, you nee
 
 The log says what is in use when the bot starts (`Claude: …`).
 
+**A switch in your shell counts too.** If you use Claude Code at work, your shell may turn
+a cloud account on, with `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`,
+`CLAUDE_CODE_USE_FOUNDRY`, `CLAUDE_CODE_USE_ANTHROPIC_AWS`,
+`CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD` or `CLAUDE_CODE_USE_MANTLE`. Claude
+conversations then go there. If you also set a key or a proxy, the bot says so when it
+starts, and `npm run setup` when it is done. If you do not want it, `unset` the variable
+in that shell. With `./start.sh`, a line such as `CLAUDE_CODE_USE_BEDROCK=0` in `.env`
+works too: there `.env` wins over the shell. With `npm run dev` the shell wins.
+
 With none of them, **the bot answers only the operator**. Everyone else in
 `allowedUserIds` is ignored, also in threads on a local model, and the log says
 `Ignored allowed user`. The exception is Codex on an API key: then they can use Codex

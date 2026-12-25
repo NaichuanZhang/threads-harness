@@ -452,6 +452,15 @@ describe("when something is in the way", () => {
     expect(output).toContain("This terminal also sets CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_FOUNDRY, which wins over");
     expect(output).toContain("unset CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_FOUNDRY");
   });
+
+  it("warns about a model in the terminal, without showing it", async () => {
+    const { output } = await setup([[/bot token/i, TOKEN], [/sam/, true], [/api key/i, KEY]], {
+      ANTHROPIC_MODEL: "some-model",
+      CLAUDE_CODE_USE_BEDROCK: "1",
+    });
+    expect(output).toMatch(/unset ANTHROPIC_MODEL CLAUDE_CODE_USE_BEDROCK$/m);
+    expect(output).not.toContain("some-model");
+  });
 });
 
 describe("the terminal", () => {

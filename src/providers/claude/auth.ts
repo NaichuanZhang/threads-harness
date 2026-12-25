@@ -21,10 +21,14 @@ export const CLOUD_SWITCHES: readonly string[] = [
 /** As the CLI reads a switch. Any other value, such as `0`, is off. */
 export const isOn = (value: string | undefined) => /^(1|true|yes|on)$/i.test(value?.trim() ?? "");
 
+const cloudSwitchesOn = (env: Env): string[] => CLOUD_SWITCHES.filter((name) => isOn(env[name]));
+
 /** Can the bot call the Messages API itself, without going through the CLI? */
 export function hasDirectApi(env: Env = process.env): boolean {
   return Boolean(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN);
 }
+
+const hasKey = (env: Env): boolean => Boolean(env.SDK_ANTHROPIC_API_KEY || hasDirectApi(env));
 
 /**
  * A proxy's URL without its token is "none": the CLI needs the token too. With
@@ -32,8 +36,8 @@ export function hasDirectApi(env: Env = process.env): boolean {
  * a setup for a bot, so it counts as nothing.
  */
 export function claudeAuth(env: Env = process.env): ClaudeAuth {
-  if (CLOUD_SWITCHES.some((name) => isOn(env[name]))) return "cloud";
-  return env.SDK_ANTHROPIC_API_KEY || hasDirectApi(env) ? "api" : "none";
+  if (cloudSwitchesOn(env).length > 0) return "cloud";
+  return hasKey(env) ? "api" : "none";
 }
 
 const SUMMARY: Record<ClaudeAuth, string> = {
@@ -46,9 +50,19 @@ const NEEDS_ACCESS =
   "Claude needs an API key, a proxy with its token, or a cloud account. " +
   'See "What Claude runs on" in docs/configuration.md.';
 
+/** People who use Claude Code at work often have a cloud switch in their shell, and the bot inherits it. */
+function passedByWarnings(env: Env): string[] {
+  const switches = cloudSwitchesOn(env);
+  if (switches.length === 0 || !hasKey(env)) return [];
+  return [
+    `With ${switches.join(" and ")} on, Claude conversations go to that provider, not to your Anthropic key or proxy. ` +
+      "If you do not want that, unset it in your shell, or remove it from .env. Then stop the bot and start it again.",
+  ];
+}
+
 export function claudeStatus(env: Env = process.env): ProviderStatus {
   const auth = claudeAuth(env);
-  return { summary: SUMMARY[auth], warnings: [], ...(auth === "none" ? { missing: NEEDS_ACCESS } : {}) };
+  return { summary: SUMMARY[auth], warnings: passedByWarnings(env), ...(auth === "none" ? { missing: NEEDS_ACCESS } : {}) };
 }
 
 /** For the CLI's "Please run /login" and the like: the bot has no such command, and a login is not what it needs. */
