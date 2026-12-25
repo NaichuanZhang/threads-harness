@@ -150,7 +150,7 @@ describe("what /clear hides from the history tools", () => {
     setDiscordClient({
       channels: {
         fetch: async (id: string) => ({
-          id, isThread: () => id === threadId, parentId: id === threadId ? channelId : "a-category",
+          id, guildId, isThread: () => id === threadId, parentId: id === threadId ? channelId : "a-category",
           messages: { fetch: async () => new Map(scrollback.map((m) => [m.id, m])) },
         }),
       },
