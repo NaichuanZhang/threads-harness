@@ -93,6 +93,8 @@ operator id), and check that Message Content Intent is on.
 | `/interrupt` | Stop the current turn, keep the context |
 | `/stop`, `/stopall` | End the sessions here, or everywhere |
 | `/clear` | Forget this conversation; in a channel, its threads too |
+| `/cache` | Keep conversations cached for 5 minutes or 1 hour between messages |
+| `/effort` | How hard the model thinks |
 | `/progress` | How much tool activity to show |
 | `/skills`, `/cron` | Manage skills and scheduled tasks |
 | `/config`, `/soul` | Channel settings and personality |

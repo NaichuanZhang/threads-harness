@@ -83,6 +83,7 @@ import {
   MEMORY_RECALL_INSTRUCTIONS,
 } from "../shared/prompt-fragments.js";
 import { computeTurnCost } from "./turn-cost.js";
+import { sessionTuning, type SessionTuning } from "./tuning.js";
 import {
   LOCAL_BRIDGE_TOOLS,
   LOCAL_BUILTIN_TOOLS,
@@ -398,6 +399,9 @@ export class SdkSession {
   /** Concise mode: the live status line for the current stretch of tool work. */
   private activity: { tracker: ActivityTracker; handle: EditableHandle } | null = null;
 
+  /** `/cache` and `/effort` as this child runs them. */
+  private tuning: SessionTuning = {};
+
   /** Live SDK query handle — needed for native interrupt(). */
   private stream: Query | null = null;
   /** Capabilities advertised by the CLI in the system/init message. */
@@ -513,6 +517,31 @@ export class SdkSession {
 
   get guildId(): string | null {
     return this.target.guildId ?? null;
+  }
+
+  /**
+   * Switch to the current `/cache` and `/effort`. Null when nothing changes for
+   * this session. A value can be replaced mid-session, but not taken back: the
+   * CLI then returns to what the child was started with, so clearing one needs
+   * a new child.
+   */
+  async applyTuning(): Promise<"updated" | "reopen" | "later" | null> {
+    if (this.local || this.closed || !this.stream) return null;
+    const want = sessionTuning(this.channelId, this.parentId);
+    const { cache, effort } = this.tuning;
+    if (want.cache === cache && want.effort === effort) return null;
+    if ((cache && !want.cache) || (effort && !want.effort)) return this.isBusy ? "later" : "reopen";
+    try {
+      await this.stream.applyFlagSettings({
+        ...(want.cache ? { promptCacheTtl: want.cache } : {}),
+        ...(want.effort ? { effortLevel: want.effort } : {}),
+      });
+      this.tuning = want;
+      return "updated";
+    } catch (err) {
+      log.warn("Could not change session settings while running", { channelId: this.channelId, error: String(err) });
+      return this.isBusy ? "later" : "reopen";
+    }
   }
 
   /** Refresh the channel object (it can be re-fetched between messages). */
@@ -937,6 +966,8 @@ export class SdkSession {
     const lean = this.lean;
     // No cloud fallback for a local child: its base URL is the local server.
     const fallbackModel = local ? undefined : this.fallbackModelOption();
+    // Both are Anthropic features; a local server knows neither.
+    this.tuning = local ? {} : sessionTuning(this.channelId, this.parentId);
     const options: Options = {
       ...(fallbackModel ? { fallbackModel } : {}),
       cwd: this.sessionDir(),
@@ -954,7 +985,11 @@ export class SdkSession {
       // Session folders sit inside the bot's checkout, so the CLI would also walk
       // up to these. They are notes for people changing the bot, and at ~80 KB
       // they cost every conversation far more than they tell it.
-      settings: { claudeMdExcludes: REPO_AGENT_DOCS },
+      settings: {
+        claudeMdExcludes: REPO_AGENT_DOCS,
+        ...(this.tuning.cache ? { promptCacheTtl: this.tuning.cache } : {}),
+      },
+      ...(this.tuning.effort ? { effort: this.tuning.effort } : {}),
       mcpServers: {
         discordclaw: createBridgeMcpServer({
           channelId: this.channelId,
@@ -1739,6 +1774,30 @@ export function steerSdkSubagent(
   const found = findSdkSubagent(channelId, taskId);
   if (!found) return false;
   return found.session.steerSubagent(taskId, text, userId, userName);
+}
+
+export interface TuningResult {
+  /** Switched while running. */
+  updated: number;
+  /** Idle ones that were closed; the next message resumes them with the new settings. */
+  reopened: number;
+  /** Busy ones that keep the old settings until they next close. */
+  later: number;
+}
+
+/** Bring every live session in line with `/cache` and `/effort`. */
+export async function applySdkTuning(): Promise<TuningResult> {
+  const result: TuningResult = { updated: 0, reopened: 0, later: 0 };
+  await Promise.all(
+    [...sessions.values()].map(async (session) => {
+      const outcome = await session.applyTuning();
+      if (outcome === "reopen") {
+        await stopSdkSession(session.channelId);
+        result.reopened += 1;
+      } else if (outcome) result[outcome] += 1;
+    }),
+  );
+  return result;
 }
 
 /** Stop the SDK session for one channel. Returns true if one was running. */
