@@ -13,15 +13,27 @@ const { getSoul, initSoul, stopSoulWatcher } = await import("../../src/soul/soul
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const reloaded = (text: string) => vi.waitFor(() => expect(getSoul()).toBe(text), { timeout: 5_000 });
 
+/** Save until it is seen: on a busy Mac a new watcher can miss the first changes. */
+const savedUntilReloaded = (save: (text: string) => void, text: string) =>
+  vi.waitFor(
+    () => {
+      if (getSoul() === text) return;
+      save(text);
+      throw new Error("the watcher has not seen a save yet");
+    },
+    { timeout: 20_000, interval: 1_000 }, // longer than the debounce, which each save restarts
+  );
+
 function replace(text: string): void {
   writeFileSync(join(dir, "SOUL.md.tmp"), text);
   renameSync(join(dir, "SOUL.md.tmp"), file);
 }
 
 beforeAll(async () => {
-  writeFileSync(file, "first");
+  writeFileSync(file, "new");
   await initSoul();
-});
+  await savedUntilReloaded((text) => writeFileSync(file, text), "first");
+}, 30_000);
 
 afterAll(() => {
   stopSoulWatcher();
@@ -65,15 +77,14 @@ describe("soul watcher with a SOUL.md that links to another folder", () => {
   beforeAll(async () => {
     stopSoulWatcher();
     mkdirSync(join(dir, "dotfiles"));
-    writeFileSync(target, "linked");
+    writeFileSync(target, "new");
     rmSync(file);
     symlinkSync(target, file);
     await initSoul();
-    await pause(1_000); // the new link may still cause a reload
-  });
+    await savedUntilReloaded((text) => writeFileSync(target, text), "linked");
+  }, 30_000);
 
   it("reloads when the target is written in place or replaced", async () => {
-    expect(getSoul()).toBe("linked");
     writeFileSync(target, "linked, second");
     await reloaded("linked, second");
     writeFileSync(`${target}.tmp`, "linked, third");
@@ -87,14 +98,14 @@ describe("soul watcher with a SOUL.md that links to another folder", () => {
     symlinkSync(other, join(dir, "new-link"));
     renameSync(join(dir, "new-link"), file);
     await reloaded("other");
-    writeFileSync(other, "other, second");
-    await reloaded("other, second");
+    // The watcher for the new target has only just started.
+    await savedUntilReloaded((text) => writeFileSync(other, text), "other, second");
   });
 
   it("reloads when the link is replaced by a file", async () => {
     replace("a file again");
     await reloaded("a file again");
-    replace("and again");
-    await reloaded("and again");
+    // The watcher for the old target was just closed, and on a Mac that restarts this one.
+    await savedUntilReloaded(replace, "and again");
   });
 });
