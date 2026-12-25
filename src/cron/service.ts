@@ -433,8 +433,9 @@ export class CronService {
     const problem = await this.findDeliveryProblem(job);
 
     // The check can take a while without a connection. The job may have been
-    // removed, disabled or run by hand in the meantime.
-    if (!isManual && !this.isDue(this.store.getJob(job.id), startedAt)) return;
+    // removed, disabled or run by hand in the meantime, or the bot is stopping.
+    // The run is still saved then, so the next start picks it up.
+    if (!isManual && !(this.running && this.isDue(this.store.getJob(job.id), startedAt))) return;
 
     this.busy.add(job.id);
     try {

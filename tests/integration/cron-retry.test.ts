@@ -320,6 +320,22 @@ describe("the channel check before a run", () => {
     expect(delivered).toBe(1);
   });
 
+  it("does not start the run when the bot stopped in the meantime, and keeps it for the next start", async () => {
+    let connect = () => {};
+    check = () => new Promise((resolve) => { connect = resolve; });
+    failure = undefined;
+    service.add(job({ payload: turn, deleteAfterRun: true }));
+    await wait(MINUTE + SECOND);
+    service.stop();
+    connect();
+    await wait(SECOND);
+    expect(tries).toEqual([]);
+
+    boot();
+    await wait(SECOND);
+    expect(delivered).toBe(1);
+  });
+
   it("lets a run go that was done by hand in the meantime", async () => {
     let connect = () => {};
     check = () => new Promise((resolve) => { connect = resolve; });
