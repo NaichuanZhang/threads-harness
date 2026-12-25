@@ -9,6 +9,9 @@
 // elsewhere. It wins over .env, as it always did, and is never changed.
 //
 // The price: a variable set to the same value in both places follows .env.
+//
+// If .env cannot be read later on, the last values that were read stay in use. An
+// error would end the daemon, and nothing would be left to start the bot.
 // ---------------------------------------------------------------------------
 
 import { existsSync, readFileSync } from "node:fs";
@@ -22,5 +25,13 @@ const readEnvFile = (path: string): Env => (existsSync(path) ? parse(readFileSyn
 export function botEnvReader(path: string, env: Env = process.env): () => Env {
   const atStart = readEnvFile(path);
   const setElsewhere = Object.fromEntries(Object.entries(env).filter(([name, value]) => value !== atStart[name]));
-  return () => ({ ...readEnvFile(path), ...setElsewhere });
+  let lastRead = atStart;
+  return () => {
+    try {
+      lastRead = readEnvFile(path);
+    } catch (err) {
+      console.error(`[daemon] Could not read ${path}, starting the bot with the values read before: ${err}`);
+    }
+    return { ...lastRead, ...setElsewhere };
+  };
 }

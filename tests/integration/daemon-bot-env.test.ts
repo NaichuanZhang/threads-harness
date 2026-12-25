@@ -1,7 +1,7 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { botEnvReader } from "../../src/daemon/bot-env.js";
 
 let dir: string;
@@ -39,6 +39,32 @@ describe("what the watchdog starts the bot with", () => {
     expect(botEnv()).toEqual({ ANTHROPIC_MODEL: "from-shell", TZ: "UTC" });
     write("");
     expect(botEnv()).toEqual({ ANTHROPIC_MODEL: "from-shell", TZ: "UTC" });
+  });
+
+  // An exception here would end the watchdog, and the bot would stay down.
+  it("keeps the last values it read when .env cannot be read, and says so without them", () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      write("ANTHROPIC_API_KEY=first");
+      const botEnv = botEnvReader(file, { PATH: "/bin" });
+      write("ANTHROPIC_API_KEY=second");
+      expect(botEnv()).toEqual({ PATH: "/bin", ANTHROPIC_API_KEY: "second" });
+      expect(logged).not.toHaveBeenCalled();
+
+      // A folder cannot be read as a file, not even by root. File modes do not stop root.
+      rmSync(file);
+      mkdirSync(file);
+      expect(botEnv()).toEqual({ PATH: "/bin", ANTHROPIC_API_KEY: "second" });
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(String(logged.mock.calls[0])).toContain(file);
+      expect(String(logged.mock.calls[0])).not.toContain("second");
+
+      rmSync(file, { recursive: true });
+      write("ANTHROPIC_API_KEY=third");
+      expect(botEnv()).toEqual({ PATH: "/bin", ANTHROPIC_API_KEY: "third" });
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it("works without a .env", () => {
