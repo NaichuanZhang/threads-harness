@@ -35,13 +35,17 @@ describe("buildSdkEnv", () => {
     expect(env.DISCORDCLAW_SDK).toBe("1");
   });
 
-  it("compacts at 80% of the context unless the operator chose a percentage", () => {
-    const pct = (value?: string) =>
-      buildSdkEnv({ source: { PATH: "/usr/bin", CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: value } })
-        .CLAUDE_AUTOCOMPACT_PCT_OVERRIDE;
-    expect(pct()).toBe("80");
-    expect(pct("")).toBe("80");
-    expect(pct("60")).toBe("60");
+  it.each([
+    ["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "80", "60"],
+    ["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "400000", "600000"],
+  ])("defaults %s to %s unless the operator set it", (name, byDefault, chosen) => {
+    const child = (value?: string) =>
+      buildSdkEnv({ source: { PATH: "/usr/bin", [name]: value } })[name];
+    expect(child()).toBe(byDefault);
+    expect(child("")).toBe(byDefault);
+    expect(child(chosen)).toBe(chosen);
+    // The documented way back to the CLI's own default.
+    expect(child("0")).toBe("0");
   });
 
   it("forwards model auth so the session can reach a model", () => {

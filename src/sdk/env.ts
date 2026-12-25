@@ -25,12 +25,19 @@ export function pickSdkEnv(
 const pick = pickSdkEnv;
 
 /**
- * How full the context may get before the CLI summarises the conversation, as a
- * percentage of the window left after the space it reserves for a reply. The
- * CLI's own default waits until about 97%. Its getContextUsage() does not
- * reflect this variable, so do not check it with that.
+ * When the CLI summarises a conversation: at this percentage of the window, not
+ * counting the 20,000 tokens it reserves for a reply. That is 304,000 tokens on
+ * a 1M model and 144,000 on a 200K one.
+ *
+ * Set the two together. A percentage alone makes the CLI drop the 400,000 window
+ * it uses by itself behind a proxy, so it summarises later than without one, and
+ * it does nothing on a 200K model. The CLI ignores "0" for both.
+ *
+ * Its getContextUsage() shows the window but not the percentage, so do not check
+ * the percentage with that.
  */
 const DEFAULT_AUTOCOMPACT_PCT = "80";
+const DEFAULT_AUTO_COMPACT_WINDOW = "400000";
 
 export interface BuildSdkEnvOptions {
   /** Source environment. Defaults to process.env. */
@@ -43,7 +50,7 @@ export interface BuildSdkEnvOptions {
  * Build the environment for an SDK child process.
  *
  * The full source environment is forwarded, then the marker and the compaction
- * default are set, then the SDK_* model overrides are applied, then explicit
+ * defaults are set, then the SDK_* model overrides are applied, then explicit
  * `overrides` win. No variable is withheld — including DISCORD_BOT_TOKEN,
  * GH_TOKEN and every provider key.
  */
@@ -59,6 +66,7 @@ export function buildSdkEnv(
   env.DISCORDCLAW_SDK = "1";
 
   env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE ||= DEFAULT_AUTOCOMPACT_PCT;
+  env.CLAUDE_CODE_AUTO_COMPACT_WINDOW ||= DEFAULT_AUTO_COMPACT_WINDOW;
 
   // Session-only overrides, so an operator can point sessions at a separate
   // key/endpoint (or a cheaper model) than the rest of the bot uses.
