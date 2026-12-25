@@ -1681,6 +1681,20 @@ function jobRefusal(userId: string, payload: CronPayload, channelId = ""): strin
   return refused && refusalNote(refused);
 }
 
+/**
+ * The same for a job that is already there, before this person changes or starts
+ * it. It keeps running as whoever added it, so that person must be allowed too.
+ */
+function jobChangeRefusal(userId: string, job: CronJob, payload: CronPayload = job.payload): string | undefined {
+  const delivery = cronService?.resolveDelivery(job);
+  const refusal = jobRefusal(userId, payload, delivery?.channelId);
+  const runsAs = delivery?.mentionUser;
+  if (refusal || !runsAs || runsAs === userId || payload.kind !== "agentTurn") return refusal;
+  const channelId = delivery.channelId;
+  const refused = refusedProvider(runsAs, channelId, getChannelConfig(channelId)?.parentId, payload.model);
+  return refused && `This job runs as <@${runsAs}>, who may not use ${refused.label}. Add it again yourself to run it there.`;
+}
+
 async function handleCron(
   interaction: import("discord.js").ChatInputCommandInteraction,
 ): Promise<void> {
@@ -1859,7 +1873,7 @@ async function handleCron(
       // The store shallow-merges patches at the top level, so the whole
       // payload has to be spread — patching `payload` replaces it outright.
       const payload = { ...job.payload, model: result.model };
-      const refusal = jobRefusal(interaction.user.id, payload, cronService.resolveDelivery(job)?.channelId);
+      const refusal = jobChangeRefusal(interaction.user.id, job, payload);
       if (refusal) {
         await interaction.editReply({ content: refusal });
         return;
@@ -1918,7 +1932,7 @@ async function handleCron(
     case "enable": {
       const id = interaction.options.getString("id", true);
       const found = cronService.get(id);
-      const refusal = found && jobRefusal(interaction.user.id, found.payload, cronService.resolveDelivery(found)?.channelId);
+      const refusal = found && jobChangeRefusal(interaction.user.id, found);
       if (refusal) {
         await interaction.reply({ content: refusal, ephemeral: true });
         return;
@@ -1978,7 +1992,7 @@ async function handleCron(
         return;
       }
 
-      const refusal = jobRefusal(interaction.user.id, job.payload, cronService.resolveDelivery(job)?.channelId);
+      const refusal = jobChangeRefusal(interaction.user.id, job);
       if (refusal) {
         await interaction.reply({ content: refusal, ephemeral: true });
         return;
