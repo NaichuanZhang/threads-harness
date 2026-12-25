@@ -136,8 +136,23 @@ const contentOf = (message: SDKMessage): Fields[] => {
   return Array.isArray(content) ? (content as Fields[]) : [];
 };
 
-/** The CLI's own words for an error, except where they tell people to run its /login. */
-const errorText = (text: string) => (/please run \/login/i.test(text) ? signInProblem() : text);
+/**
+ * The CLI's advice to sign in as a person, which is no way to run a bot. A web
+ * address that ends in /login is something else, and so is "your subscription" in
+ * a proxy's own words.
+ */
+const SIGN_IN_ADVICE =
+  /(?<!\S)\/login\b|claude auth login|setup-token|claude\.ai account|to use your subscription|\b(?:log|sign) in again\b/i;
+
+/** The CLI's own words for an error, with what the bot needs in place of that advice. */
+function errorText(text: string): string {
+  const parts = text.split(/(?<= · |\. )/);
+  const others = parts.filter((part) => !SIGN_IN_ADVICE.test(part));
+  if (others.length === parts.length) return text;
+  const problem = others.join("").replace(/[ ·.]+$/, "");
+  // It says this of a refused token as well.
+  return problem && problem !== "Not logged in" ? `${problem} · ${signInProblem()}` : signInProblem();
+}
 
 function fromAssistant(message: SDKMessage): AgentEvent[] {
   // Set when the CLI writes an error as if the model had said it.

@@ -51,9 +51,10 @@ export function claudeStatus(env: Env = process.env): ProviderStatus {
   return { summary: SUMMARY[auth], warnings: [], ...(auth === "none" ? { missing: NEEDS_ACCESS } : {}) };
 }
 
-/** For the CLI's "Please run /login": the bot has no such command, and a login is not what it needs. */
+/** For the CLI's "Please run /login" and the like: the bot has no such command, and a login is not what it needs. */
 export function signInProblem(env: Env = process.env): string {
-  return claudeAuth(env) === "none" ? NEEDS_ACCESS : "The key or token for Claude was refused.";
+  if (claudeAuth(env) === "none") return NEEDS_ACCESS;
+  return "The key or token for Claude was refused. Use another one, or a cloud account.";
 }
 
 export function claudeTuningDefault(kind: TuningKind, env: Env = process.env): TuningDefault {

@@ -36,6 +36,12 @@ type SignedIn = Pick<AgentProvider, "auth">;
 
 const servesOthers = (providers: readonly SignedIn[]) => providers.some((provider) => !isPersonal(provider.auth()));
 
+/** For the log: why isUserAllowed() refused someone who is on the list. Undefined for anyone else. */
+export function whyRefused(userId: string, config: AppConfig = getAppConfig()): string | undefined {
+  if (!config.discord.allowedUserIds.includes(userId)) return undefined;
+  return "without an API key, a proxy or a cloud account only the operator is answered";
+}
+
 /** May this user's message go to this provider? One person's subscription is only for them. */
 export function mayUse(userId: string, provider: SignedIn, config: AppConfig = getAppConfig()): boolean {
   return !isPersonal(provider.auth()) || (userId !== "" && userId === config.discord.operatorUserId);

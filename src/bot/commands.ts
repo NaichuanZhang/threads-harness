@@ -37,7 +37,7 @@ import { getSoul, setSoul } from "../soul/soul.js";
 import { getRecentLogs } from "../logging/queries.js";
 import { formatLogs } from "./logs-list.js";
 import { triggerRestart } from "../restart.js";
-import { isMentionOnlyGuild, isUserAllowed, mayScheduleJobs } from "../shared/access.js";
+import { isMentionOnlyGuild, isUserAllowed, mayScheduleJobs, whyRefused } from "../shared/access.js";
 import { guestButtonThread, handleGuestButton } from "../guest/buttons.js";
 import {
   activeSdkChannelIds,
@@ -623,12 +623,14 @@ export const slashCommands: ApplicationCommandData[] = [
 // ---------------------------------------------------------------------------
 
 /**
- * Answer an interaction from a user who is not on the allowlist. Discord shows
+ * Answer an interaction from a user who may not use the bot. Discord shows
  * "interaction failed" if we say nothing, so reply — ephemerally, so nothing is
  * posted in the channel — and never run the handler.
  */
 async function denyInteraction(interaction: Interaction): Promise<void> {
-  console.log(`[bot] Denied interaction from non-allowlisted user ${interaction.user?.id}`);
+  const id = interaction.user?.id;
+  const reason = whyRefused(id);
+  console.log(`[bot] Denied interaction from ${reason ? `allowed user ${id}: ${reason}` : `non-allowlisted user ${id}`}`);
   try {
     if (interaction.isAutocomplete()) {
       await interaction.respond([]);

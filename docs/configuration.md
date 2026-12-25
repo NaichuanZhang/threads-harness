@@ -176,9 +176,9 @@ Set one of these in `.env`. If only [Codex](#using-codex) should answer, you nee
 The log says what is in use when the bot starts (`Claude: …`).
 
 With none of them, **the bot answers only the operator**. Everyone else in
-`allowedUserIds` is ignored, also in threads on a local model. The exception is Codex on
-an API key: then they can use Codex and local threads. The log says what is missing,
-unless Codex is set up.
+`allowedUserIds` is ignored, also in threads on a local model, and the log says
+`Ignored allowed user`. The exception is Codex on an API key: then they can use Codex
+and local threads. The log says what is missing, unless Codex is set up.
 
 A personal Claude login saved on the machine is not a supported way to run the bot.
 Anthropic [does not allow](https://code.claude.com/docs/en/agent-sdk/overview) tools
