@@ -182,6 +182,9 @@ The name is yours: 2 to 32 lowercase letters, digits or `-`. To use the server:
   `[free]` says what is missing instead of answering. The same goes for a thread whose
   server you remove from the list. But a new message with a server name that is not in
   the list goes to your main model, with the name as plain text.
+- **A scheduled job runs on a server when the thread or channel it posts in does:** use
+  `/local server:free` there. A job cannot have a server as its `model:`. If one in
+  `jobs.json` does, it fails, and `/cron show` says why.
 - **The server is sent its own key, not your Anthropic one.** What you set for the main
   connection stays there: `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_EXTRA_BODY`,
   `CLAUDE_CODE_EXTRA_METADATA`, `ANTHROPIC_UNIX_SOCKET` and switches such as

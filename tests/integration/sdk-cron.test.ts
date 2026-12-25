@@ -111,6 +111,14 @@ describe("cron agent-turn router", () => {
     expect(routerBody).not.toContain("processAgentTurn");
   });
 
+  it("refuses a model server's name as a model before anything is started", () => {
+    // jobs.json can be edited by hand, so the check on the way in is not enough.
+    const check = routerBody.indexOf("serverNotModelNote(model)");
+    expect(check).toBeGreaterThan(0);
+    expect(routerBody.slice(check)).toMatch(/^[^\n]*\n\s*if \(\w+\) throw new Error\(/);
+    expect(check).toBeLessThan(routerBody.indexOf("ensureThread("));
+  });
+
   it("is what cron actually calls", () => {
     expect(indexSrc).toMatch(/setExecuteAgentTurn\(\(message, model, context\) =>\s*\n?\s*runCronAgentTurn\(message, model, context\)/);
   });

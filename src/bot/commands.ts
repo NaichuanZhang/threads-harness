@@ -28,9 +28,9 @@ import {
   getModelServer,
   hasOwnServer,
   listModelServers,
-  modelServerNames,
   resolveServerName,
   serverHost,
+  serverNotModelNote,
   serverProblem,
   serverSetting,
   type ModelServer,
@@ -951,13 +951,8 @@ async function validateModelOption(raw: string): Promise<ModelOptionResult> {
   if (!cleaned || INHERIT_MODEL_VALUES.has(cleaned.toLowerCase())) {
     return { ok: true, model: undefined };
   }
-  const server = cleaned.toLowerCase();
-  if (modelServerNames().includes(server)) {
-    return {
-      ok: false,
-      error: `❌ \`${server}\` is a model server. Use it with \`/thread model:${server}\` or \`/local server:${server}\`.`,
-    };
-  }
+  const serverNote = serverNotModelNote(cleaned);
+  if (serverNote) return { ok: false, error: `❌ ${serverNote}` };
 
   const offered = (l: { models: { id: string }[] }) => isModelOffered(cleaned, l.models.map((m) => m.id));
   let list = await listModels();

@@ -48,6 +48,7 @@ const { parseAppConfig, resetAppConfigCache } = await import("../../src/shared/c
 const { getModelServer, listModelServers, resolveServerName, serverCost, serverHost, serverProblem } = await import(
   "../../src/shared/local-model.js"
 );
+const { parseCronJobCreate, parseCronJobPatch } = await import("../../src/cron/validate.js");
 const { applyThreadModelChoice, pinnedModel, resolveThreadModelChoice } = await import("../../src/shared/thread-model.js");
 const { getSelectedModel } = await import("../../src/shared/models.js");
 const sdk = await import("../../src/sdk/session.js");
@@ -353,6 +354,19 @@ it("/model set does not take a server's name for a model of the main connection"
   const replies = await slash("model", { id, parentId: null, isThread: () => false }, { sub: "set", name: "Gateway" });
   expect(replies.at(-1)!.content).toContain("`/local server:gateway`");
   expect(getSelectedModel()).toBeFalsy();
+});
+
+it("a scheduled job does not either, however it is written down", () => {
+  const job = (model?: string) => ({
+    name: "daily", schedule: { type: "every", intervalMs: 60_000 }, payload: { kind: "agentTurn", message: "hi", ...(model ? { model } : {}) },
+  });
+  for (const name of ["gateway", " Gateway ", "local"]) {
+    const advice = new RegExp(`/local server:${name.trim().toLowerCase()}`);
+    expect(() => parseCronJobCreate(job(name)), name).toThrow(advice);
+    expect(() => parseCronJobPatch({ payload: job(name).payload }), name).toThrow(advice);
+  }
+  expect(parseCronJobCreate(job("claude-opus-5-5")).payload).toMatchObject({ model: "claude-opus-5-5" });
+  expect(parseCronJobPatch({ payload: job().payload })).toEqual({ payload: job().payload });
 });
 
 describe("/local", () => {

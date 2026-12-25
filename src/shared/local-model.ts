@@ -96,6 +96,13 @@ export function serverProblem(name: string): string | undefined {
   return variable && `Model server \`${name}\` needs \`${variable}\` in .env. Add it there, then restart the bot.`;
 }
 
+/** What to say when a server is given where a model of the main connection belongs. Undefined for any other name. */
+export function serverNotModelNote(model: string): string | undefined {
+  const name = model.trim().toLowerCase();
+  if (!modelServerNames().includes(name)) return undefined;
+  return `\`${name}\` is a model server. Use it with \`/thread model:${name}\` or \`/local server:${name}\`.`;
+}
+
 /** The server with this name. Throws its `serverProblem` when it cannot be used. */
 export function getModelServer(name: string): ModelServer {
   if (name === LOCAL_SERVER) {
