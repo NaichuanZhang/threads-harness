@@ -67,8 +67,3 @@ export function setTuning(kind: TuningKind, value: string | undefined, target: {
   else delete settings[setting];
   setChannelConfig(target.channelId, { guildId: target.guildId ?? undefined, settings });
 }
-
-/** The cache time the CLI falls back to when nothing is set here. */
-export function defaultCacheTtl(env: NodeJS.ProcessEnv = process.env): CacheTtl {
-  return /^(1|true|yes|on)$/i.test(env.ENABLE_PROMPT_CACHING_1H?.trim() ?? "") ? "1h" : "5m";
-}

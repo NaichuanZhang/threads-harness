@@ -27,8 +27,9 @@ things and runs scheduled tasks.
 
 ## Quick start
 
-You need **Node.js 20+**, **git**, an **Anthropic API key** (or a compatible
-proxy), and Linux. Other systems are untested.
+You need **Node.js 20+**, **git**, an **Anthropic API key** (or
+[a proxy or a cloud account](docs/configuration.md#what-claude-runs-on)), and
+Linux. Other systems are untested.
 
 ### 1. Get the code
 
@@ -62,7 +63,10 @@ npm run dev
 
 **If it stays silent:** look at the output. `Ignored message from non-allowlisted
 user` shows the id you wrote from: run `npm run setup` again to make it the
-operator. A `[config]` line means `data/config.json` has a mistake.
+operator. `Ignored allowed user` means the bot has no API key, proxy or cloud
+account, and answers only the operator until you
+[set one](docs/configuration.md#what-claude-runs-on). A `[config]` line means
+`data/config.json` has a mistake.
 
 ## Make it yours
 

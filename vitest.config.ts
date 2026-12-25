@@ -5,7 +5,7 @@ import { defineConfig } from "vitest/config";
 
 // Settings exported in a shell must not decide a test: it would pass here and fail in CI.
 for (const name of Object.keys(process.env)) {
-  if (/^(ANTHROPIC|SDK|ROUTER|BROWSER|WHISPER_CPP|LOCAL_LLM|GATEWAY|DISCORD|THREAD)_/.test(name)) delete process.env[name];
+  if (/^(ANTHROPIC|CLAUDE|SDK|ROUTER|BROWSER|WHISPER_CPP|LOCAL_LLM|GATEWAY|DISCORD|THREAD)_/.test(name)) delete process.env[name];
 }
 
 // Tests write to the database, so they never use the checkout's data/: it may

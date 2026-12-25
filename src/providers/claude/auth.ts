@@ -1,0 +1,61 @@
+// What Claude runs on: an API key or a proxy, a cloud account, or nothing.
+// Nothing here returns or logs a credential.
+
+import type { TuningKind } from "../../sdk/tuning.js";
+import type { ProviderAuth, ProviderStatus, TuningDefault } from "../types.js";
+
+type Env = NodeJS.ProcessEnv;
+
+/** The switches that send the CLI to a cloud provider, whatever key or proxy is set. */
+export const CLOUD_SWITCHES: readonly string[] = [
+  "CLAUDE_CODE_USE_BEDROCK",
+  "CLAUDE_CODE_USE_MANTLE",
+  "CLAUDE_CODE_USE_VERTEX",
+  "CLAUDE_CODE_USE_FOUNDRY",
+  "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+  "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+];
+
+/** As the CLI reads a switch. Any other value, such as `0`, is off. */
+export const isOn = (value: string | undefined) => /^(1|true|yes|on)$/i.test(value?.trim() ?? "");
+
+/** Can the bot call the Messages API itself, without going through the CLI? */
+export function hasDirectApi(env: Env = process.env): boolean {
+  return Boolean(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN);
+}
+
+/**
+ * A proxy's URL without its token is "none": the CLI needs the token too. With
+ * "none" the CLI can still find somebody's own login on the machine. That is not
+ * a setup for a bot, so it counts as nothing.
+ */
+export function claudeAuth(env: Env = process.env): ProviderAuth {
+  if (CLOUD_SWITCHES.some((name) => isOn(env[name]))) return "cloud";
+  return env.SDK_ANTHROPIC_API_KEY || hasDirectApi(env) ? "api" : "none";
+}
+
+const SUMMARY: Record<ProviderAuth, string> = {
+  api: "API key or proxy",
+  cloud: "cloud account",
+  none: "no API key, proxy or cloud account",
+};
+
+const NEEDS_ACCESS =
+  "Claude needs an API key, a proxy with its token, or a cloud account. " +
+  'See "What Claude runs on" in docs/configuration.md.';
+
+export function claudeStatus(env: Env = process.env): ProviderStatus {
+  const auth = claudeAuth(env);
+  return { summary: SUMMARY[auth], warnings: auth === "none" ? [NEEDS_ACCESS] : [] };
+}
+
+/** For the CLI's "Please run /login" and the like: the bot has no such command, and a login is not what it needs. */
+export function signInProblem(env: Env = process.env): string {
+  if (claudeAuth(env) === "none") return NEEDS_ACCESS;
+  return "The key or token for Claude was refused. Use another one, or a cloud account.";
+}
+
+export function claudeTuningDefault(kind: TuningKind, env: Env = process.env): TuningDefault {
+  if (kind === "effort") return {};
+  return isOn(env.ENABLE_PROMPT_CACHING_1H) ? { value: "1h", source: "`ENABLE_PROMPT_CACHING_1H` env" } : { value: "5m" };
+}

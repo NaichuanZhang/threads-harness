@@ -16,7 +16,7 @@
 
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import type { TaskEvent } from "../sdk/subagent-board.js";
-import type { SessionTuning } from "../sdk/tuning.js";
+import type { SessionTuning, TuningKind } from "../sdk/tuning.js";
 
 export type ProviderId = "claude";
 
@@ -25,10 +25,18 @@ export interface AgentProvider {
   /** For people: "Claude". */
   readonly label: string;
 
+  /** How it is signed in. Asked for every message, so it must be cheap. */
+  auth(): ProviderAuth;
+  /** For the boot log. */
+  status(): ProviderStatus;
+
   /** Models that can be named without asking anyone, the default first. */
   builtinModels(): string[];
   /** What the account offers. Undefined when there is no way to ask. Throws when asking fails. */
   listModels(): Promise<ProviderModel[] | undefined>;
+
+  /** What applies while `/cache` or `/effort` is not set. Undefined when it has no such setting. */
+  tuningDefault(kind: TuningKind): TuningDefault | undefined;
 
   /** Start or resume a conversation. */
   start(options: StartOptions): AgentSession;
@@ -36,6 +44,26 @@ export interface AgentProvider {
   fork(sessionId: string, cwd: string): Promise<string>;
   /** One small question outside any conversation, answered in a fixed shape. Throws without an answer. */
   ask(question: Question): Promise<unknown>;
+}
+
+/**
+ * "api"   a key, or a proxy with its own token
+ * "cloud" an account at a cloud provider
+ * "none"  nothing was set up for the bot
+ */
+export type ProviderAuth = "api" | "cloud" | "none";
+
+/** In words, never with a credential. */
+export interface ProviderStatus {
+  summary: string;
+  warnings: string[];
+}
+
+export interface TuningDefault {
+  /** Undefined: it depends on the model. */
+  value?: string;
+  /** Where the value comes from, when that is worth saying. */
+  source?: string;
 }
 
 export interface ProviderModel {

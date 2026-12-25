@@ -2,6 +2,7 @@
 
 import type Anthropic from "@anthropic-ai/sdk";
 import type { ProviderModel } from "../types.js";
+import { hasDirectApi } from "./auth.js";
 import { anthropicClient } from "./client.js";
 
 const REQUEST_TIMEOUT_MS = 5000; // 5s — matches mem9; never awaited on the autocomplete path
@@ -86,6 +87,5 @@ async function fetchProxyModels(baseUrl: string): Promise<ProviderModel[]> {
 export async function listClaudeModels(): Promise<ProviderModel[] | undefined> {
   const baseUrl = process.env.ANTHROPIC_BASE_URL;
   if (baseUrl && !isAnthropicApi()) return fetchProxyModels(baseUrl);
-  if (!process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_AUTH_TOKEN) return undefined;
-  return fetchAnthropicModels(anthropicClient);
+  return hasDirectApi() ? fetchAnthropicModels(anthropicClient) : undefined;
 }

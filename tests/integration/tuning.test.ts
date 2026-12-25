@@ -39,7 +39,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async (orig) => ({
 const { deleteConfig, getChannelConfig, initDb } = await import("../../src/db/index.js");
 const { handleInteraction, slashCommands } = await import("../../src/bot/commands.js");
 const sdk = await import("../../src/sdk/session.js");
-const { defaultCacheTtl, resolveTuning, sessionTuning, setTuning } = await import("../../src/sdk/tuning.js");
+const { resolveTuning, sessionTuning, setTuning } = await import("../../src/sdk/tuning.js");
 
 const until = async (ready: () => unknown) => {
   for (let i = 0; !ready(); i++) {
@@ -112,12 +112,6 @@ describe("which value wins", () => {
     setTuning("cache", "1h", { channelId: threadId });
     expect(getChannelConfig(threadId)?.settings).toMatchObject({ effort: "low", cacheTtl: "1h" });
     expect(() => setTuning("cache", "2h", "everywhere")).toThrow();
-  });
-
-  it("falls back to the environment for the cache", () => {
-    expect(defaultCacheTtl({})).toBe("5m");
-    expect(defaultCacheTtl({ ENABLE_PROMPT_CACHING_1H: "1" })).toBe("1h");
-    expect(defaultCacheTtl({ ENABLE_PROMPT_CACHING_1H: "0" })).toBe("5m");
   });
 });
 

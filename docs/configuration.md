@@ -22,7 +22,7 @@ What `npm run setup` does, step by step:
    mkdir -p data && cp config.example.json data/config.json
    ```
 
-5. In `.env`, set `DISCORD_BOT_TOKEN` and `ANTHROPIC_API_KEY`. For a proxy, remove the `ANTHROPIC_API_KEY` line and set `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`.
+5. In `.env`, set `DISCORD_BOT_TOKEN` and `ANTHROPIC_API_KEY`. For a proxy, remove the `ANTHROPIC_API_KEY` line and set `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`. For a cloud account, see [What Claude runs on](#what-claude-runs-on).
 6. In `data/config.json`, replace the example `discord.operatorUserId` with your own Discord user id, in quotes. To find it, turn on Developer Mode in Discord, right-click your name and choose **Copy User ID**.
 
 ## If you used the web dashboard
@@ -46,7 +46,8 @@ Its settings in `.env` have a new name or no use:
 
 The first three old names still work until you set the new one, but only for the
 browser's live view: if you do not use the browser tools, remove them all. Then
-restart the service. `/restart` is not enough, it still sees what you removed.
+restart the service. `/restart` can miss it: a watchdog started by an older version
+still passes on what you removed.
 
 While any of the four is set, the bot logs a warning at every start. It also
 tells the operator once, in a direct message.
@@ -125,7 +126,7 @@ or access to other conversations. Slash commands and other channels stay closed.
 - **Everyone is a guest in that thread, you included.** Guests can read what is
   said there, so your own @mention gets the limited assistant too.
 - It calls the Anthropic API directly, with `ANTHROPIC_API_KEY` or
-  `ANTHROPIC_AUTH_TOKEN` from `.env`.
+  `ANTHROPIC_AUTH_TOKEN` from `.env`. A cloud account is not enough.
 
 ### Extra tools (`mcpServers`)
 
@@ -159,6 +160,33 @@ environment (`PATH`, `HOME` and the like) plus its own `env`.
 
 A change applies to sessions started after it. Lean local-model sessions do not
 get these servers.
+
+## What Claude runs on
+
+Set one of these in `.env`:
+
+- **An API key:** `ANTHROPIC_API_KEY`.
+- **A proxy:** `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`. If the proxy asks for
+  no token, set any text: Claude does not start without one.
+- **A cloud account**, such as Amazon Bedrock, Google Cloud or Microsoft Foundry: the
+  [settings that Claude Code has for it](https://code.claude.com/docs/en/third-party-integrations),
+  for example `CLAUDE_CODE_USE_BEDROCK=1` and `AWS_REGION`. It is used even if a key
+  or a proxy is set too.
+
+The log says what is in use when the bot starts (`Claude: …`).
+
+With none of them, the log says what is missing and **the bot answers only the
+operator**. Everyone else in `allowedUserIds` is ignored, also in threads on a local
+model. The log then says `Ignored allowed user`.
+
+A personal Claude login saved on the machine is not a supported way to run the bot.
+Anthropic [does not allow](https://code.claude.com/docs/en/agent-sdk/overview) tools
+built on its Agent SDK to offer that without its approval.
+
+**After a change here, stop the bot and start it again** with `./start.sh` or
+`sudo systemctl restart discordclaw`. `/restart` can keep the old key, and you go on
+paying for it: the watchdog stays running, and one started by an older version
+passes its old values on.
 
 ## Cost and depth: `/cache` and `/effort`
 
@@ -205,6 +233,7 @@ Sessions on a local model (`/local`) use the window in `LOCAL_LLM_CONTEXT` inste
 | `ANTHROPIC_API_KEY` | Yes* | Anthropic API key |
 | `ANTHROPIC_BASE_URL` | No | Proxy URL (overrides default API endpoint) |
 | `ANTHROPIC_AUTH_TOKEN` | No | Auth token for proxy (used instead of API key) |
+| `CLAUDE_CODE_USE_BEDROCK` and similar | No | Use a cloud account. See [What Claude runs on](#what-claude-runs-on) |
 | `ANTHROPIC_MODEL` | No | Fallback model name (default: `claude-opus-5-5`, or `anthropic.claude-opus-5-5` behind a proxy). A `/model` selection is stored in the DB and takes precedence. |
 | `BROWSER_ENABLED` | No | `1` gives sessions the `browser_*` tools (default: off). Needs Chromium; `BROWSER_BIN` sets its path |
 | `BROWSER_VIEW_HOST` | No | Address the browser's live view listens on (default: `127.0.0.1`, this machine only) |
@@ -212,7 +241,7 @@ Sessions on a local model (`/local`) use the window in `LOCAL_LLM_CONTEXT` inste
 | `BROWSER_VIEW_URL` | No | Address to put in live-view links, when they are opened from another machine |
 | `SESSION_TTL_HOURS` | No | Session expiry (default: `24`) |
 | `DISCORD_WEBHOOK_URL` | No | Webhook for `start.sh` notifications (deploys, crashes) |
-| `DISCORDCLAW_DATA_DIR` | No | Where all runtime state lives (default: `data/` in the checkout) |
+| `DISCORDCLAW_DATA_DIR` | No | Where all runtime state lives (default: `data/` in the checkout). `/restart` does not apply a change; stop the bot and start it again |
 | `DISCORDCLAW_CONFIG` | No | Path to the deployment config (default: `config.json` in the data directory) |
 | `OPERATOR_USER_ID`, `ALLOWED_USER_IDS`, `MENTION_ONLY_GUILD_IDS` | No | Override the matching fields in `data/config.json` |
 | `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` | No | Summarise a conversation once it fills this percentage of the window below (default: `80`). See [Long conversations](#long-conversations) |
@@ -226,7 +255,7 @@ Sessions on a local model (`/local`) use the window in `LOCAL_LLM_CONTEXT` inste
 | `SDK_ANTHROPIC_MODEL` | No | Override the model used by sessions |
 | `SDK_ANTHROPIC_BASE_URL` | No | Alternate Anthropic-compatible endpoint for sessions (e.g. a local gateway) |
 
-*Either `ANTHROPIC_API_KEY` or `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN` required.
+*Or `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`, or a cloud account. See [What Claude runs on](#what-claude-runs-on).
 
 ## Scripts and monitors: the control socket
 

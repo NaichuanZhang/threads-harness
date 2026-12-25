@@ -10,20 +10,49 @@
 // Discord, no network. `config` is injectable for tests.
 // ---------------------------------------------------------------------------
 
+import { PROVIDERS } from "../providers/registry.js";
+import type { AgentProvider } from "../providers/types.js";
 import { getAppConfig, type AppConfig, type GuestThread } from "./config.js";
 
 /**
  * Is this Discord user allowed to trigger the bot? The operator always is, so a
  * bad allowlist can never lock them out. Unknown/empty ids never are, and with
  * no operator configured nobody is let in by default.
+ *
+ * While the bot has nothing of its own to run on, no key, proxy or cloud account,
+ * the operator is the only one let in.
  */
 export function isUserAllowed(
   userId: string | null | undefined,
   config: AppConfig = getAppConfig(),
+  providers: readonly SignedIn[] = PROVIDERS,
 ): boolean {
   if (!userId) return false;
   const { operatorUserId, allowedUserIds } = config.discord;
-  return userId === operatorUserId || allowedUserIds.includes(userId);
+  return userId === operatorUserId || (allowedUserIds.includes(userId) && servesOthers(providers));
+}
+
+type SignedIn = Pick<AgentProvider, "auth">;
+
+/** With nothing set up, an agent can only run on somebody's own login on the machine. That may not serve others. */
+const servesOthers = (providers: readonly SignedIn[]) => providers.some((provider) => provider.auth() !== "none");
+
+/** For the log: why isUserAllowed() refused someone who is on the list. Undefined for anyone else. */
+export function whyRefused(userId: string, config: AppConfig = getAppConfig()): string | undefined {
+  if (!config.discord.allowedUserIds.includes(userId)) return undefined;
+  return "without an API key, a proxy or a cloud account only the operator is answered";
+}
+
+/** What the sign-in means for who can use the bot, for the boot log. */
+export function accessWarnings(config: AppConfig, providers: readonly SignedIn[] = PROVIDERS): string[] {
+  if (servesOthers(providers)) return [];
+  const { operatorUserId, allowedUserIds } = config.discord;
+  const others = allowedUserIds.filter((id) => id !== operatorUserId).length;
+  const only = "Without an API key, a proxy or a cloud account, only the operator can use the bot";
+  return [
+    ...(operatorUserId ? [] : [`${only}, and discord.operatorUserId is not set.`]),
+    ...(others ? [`${only}: ${others} other allowed user(s) are ignored.`] : []),
+  ];
 }
 
 // ---------------------------------------------------------------------------

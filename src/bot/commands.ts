@@ -24,12 +24,11 @@ import type { SdkChannelTarget } from "../sdk/session.js";
 import { LOCAL_MODEL_SETTING, getLocalModelConfig, resolveLocalModelFlag } from "../shared/local-model.js";
 import { clearSession, resolveSession } from "../agent/sessions.js";
 import {
-  TUNING_SOURCE,
   buildConversationView,
   buildDefaultsView,
   describeSource,
+  describeTuning,
   routerTierSummary,
-  tuningWords,
 } from "./model-show.js";
 import { buildSkillListPages } from "./skills-list.js";
 import { getChannelConfig, setChannelConfig, getDb } from "../db/index.js";
@@ -37,7 +36,7 @@ import { getSoul, setSoul } from "../soul/soul.js";
 import { getRecentLogs } from "../logging/queries.js";
 import { formatLogs } from "./logs-list.js";
 import { triggerRestart } from "../restart.js";
-import { isMentionOnlyGuild, isUserAllowed } from "../shared/access.js";
+import { isMentionOnlyGuild, isUserAllowed, whyRefused } from "../shared/access.js";
 import { guestButtonThread, handleGuestButton } from "../guest/buttons.js";
 import {
   activeSdkChannelIds,
@@ -621,12 +620,14 @@ export const slashCommands: ApplicationCommandData[] = [
 // ---------------------------------------------------------------------------
 
 /**
- * Answer an interaction from a user who is not on the allowlist. Discord shows
+ * Answer an interaction from a user who may not use the bot. Discord shows
  * "interaction failed" if we say nothing, so reply — ephemerally, so nothing is
  * posted in the channel — and never run the handler.
  */
 async function denyInteraction(interaction: Interaction): Promise<void> {
-  console.log(`[bot] Denied interaction from non-allowlisted user ${interaction.user?.id}`);
+  const id = interaction.user?.id;
+  const reason = whyRefused(id);
+  console.log(`[bot] Denied interaction from ${reason ? `allowed user ${id}: ${reason}` : `non-allowlisted user ${id}`}`);
   try {
     if (interaction.isAutocomplete()) {
       await interaction.respond([]);
@@ -2326,8 +2327,9 @@ const PROGRESS_DESCRIPTIONS: Record<ProgressMode, string> = {
 
 const TUNING_TITLE: Record<TuningKind, string> = { cache: "🧊 Cache time", effort: "🧠 Thinking effort" };
 
-function describeTuning(kind: TuningKind, { value, source }: TuningValue): string {
-  return `${TUNING_TITLE[kind]} is **${tuningWords(kind, value)}** here (${TUNING_SOURCE[source]}).`;
+function tuningReply(kind: TuningKind, now: TuningValue): string {
+  const { words, source } = describeTuning(kind, now);
+  return `${TUNING_TITLE[kind]} is **${words}** here (${source}).`;
 }
 
 async function handleTuning(
@@ -2338,7 +2340,7 @@ async function handleTuning(
   const { channelId, channel } = interaction;
   const parentId = channel && "isThread" in channel && channel.isThread() ? channel.parentId : null;
   if (!picked) {
-    await interaction.reply({ content: describeTuning(kind, resolveTuning(kind, channelId, parentId)), ephemeral: true });
+    await interaction.reply({ content: tuningReply(kind, resolveTuning(kind, channelId, parentId)), ephemeral: true });
     return;
   }
   if (picked !== "default" && !(TUNING[kind].values as readonly string[]).includes(picked)) {
@@ -2350,7 +2352,7 @@ async function handleTuning(
   setTuning(kind, picked === "default" ? undefined : picked, everywhere ? "everywhere" : { channelId, guildId: interaction.guildId });
   const { updated, reopened, later } = await applySdkTuning();
   const now = resolveTuning(kind, channelId, parentId);
-  const lines = [describeTuning(kind, now)];
+  const lines = [tuningReply(kind, now)];
   if (everywhere && now.source !== "everywhere" && now.source !== "default") lines.push("-# This place has its own setting, which wins over the one you just changed.");
   if (updated + reopened > 0) lines.push(`-# Applied to ${updated + reopened} open session(s). Each reloads its conversation once, on the next message.`);
   if (later > 0) lines.push(`-# ${later} busy session(s) keep the old setting until they next close.`);

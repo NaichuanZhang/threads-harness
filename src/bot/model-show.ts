@@ -9,8 +9,9 @@
 
 import { EmbedBuilder } from "discord.js";
 import { getChannelConfig } from "../db/index.js";
+import { claude } from "../providers/claude/index.js";
 import { activeSdkSessions } from "../sdk/index.js";
-import { defaultCacheTtl, resolveTuning, type TuningKind, type TuningValue } from "../sdk/tuning.js";
+import { resolveTuning, type TuningKind, type TuningValue } from "../sdk/tuning.js";
 import { getLocalModelConfig, resolveLocalModelFlag } from "../shared/local-model.js";
 import {
   describeModelResolution,
@@ -48,17 +49,24 @@ export function describeSource(source: string): string {
   }
 }
 
-export function tuningWords(kind: TuningKind, value: string | undefined): string {
-  if (kind === "effort") return value ?? "the model's own default";
-  return (value ?? defaultCacheTtl()) === "1h" ? "1 hour" : "5 minutes";
-}
-
-export const TUNING_SOURCE: Record<TuningValue["source"], string> = {
+const TUNING_SOURCE: Record<TuningValue["source"], string> = {
   here: "set here",
   channel: "from the parent channel",
   everywhere: "set everywhere",
   default: "nothing set",
 };
+
+const CACHE_WORDS: Record<string, string> = { "5m": "5 minutes", "1h": "1 hour" };
+
+/** What applies and why, for `/model show`, `/cache` and `/effort`. */
+export function describeTuning(kind: TuningKind, now: TuningValue): { words: string; source: string } {
+  const unset = now.value === undefined ? claude.tuningDefault(kind) : undefined;
+  const value = now.value ?? unset?.value;
+  return {
+    words: value === undefined ? "the model's own default" : (CACHE_WORDS[value] ?? value),
+    source: unset?.source ?? TUNING_SOURCE[now.source],
+  };
+}
 
 export function routerTierSummary(): string {
   const m = getRouterModels();
@@ -96,9 +104,8 @@ function formatCost(usd: unknown): string {
 }
 
 function tuningLine(kind: TuningKind, channelId: string, parentId?: string | null): string {
-  const now = resolveTuning(kind, channelId, parentId);
-  const fromEnv = kind === "cache" && now.source === "default" && defaultCacheTtl() === "1h";
-  return `**${tuningWords(kind, now.value)}**\n${fromEnv ? "`ENABLE_PROMPT_CACHING_1H` env" : TUNING_SOURCE[now.source]}`;
+  const { words, source } = describeTuning(kind, resolveTuning(kind, channelId, parentId));
+  return `**${words}**\n${source}`;
 }
 
 /** One conversation: a thread or a DM. */
@@ -158,7 +165,7 @@ export function buildDefaultsView(channelId: string, list: ModelList): EmbedBuil
   const tuning = (kind: TuningKind): string => {
     const line = tuningLine(kind, channelId);
     if (resolveTuning(kind, channelId).source !== "here") return line;
-    return `${line} (elsewhere: ${tuningWords(kind, resolveTuning(kind, "").value)})`;
+    return `${line} (elsewhere: ${describeTuning(kind, resolveTuning(kind, "")).words})`;
   };
 
   const info = list.models.find((m) => m.id === start.model);

@@ -2,7 +2,7 @@ import { Client, GatewayIntentBits, Partials } from "discord.js";
 import { setDiscordClient } from "../agent/tools.js";
 import { handleMessage, setMessageClient } from "./messages.js";
 import { handleInteraction, slashCommands } from "./commands.js";
-import { guestThreadFor, isUserAllowed } from "../shared/access.js";
+import { guestThreadFor, isUserAllowed, whyRefused } from "../shared/access.js";
 import { handleGuestMessage } from "../guest/handler.js";
 
 // ---------------------------------------------------------------------------
@@ -90,7 +90,10 @@ export async function startBot(client: Client): Promise<void> {
     // silently — no reply, no reaction — so a stranger (or another server's
     // member) learns nothing and the bot never posts where it was not asked.
     if (!message.author.bot && !isUserAllowed(message.author.id)) {
-      console.log(`[bot] Ignored message from non-allowlisted user ${message.author.id} (channel ${message.channelId})`);
+      const { id } = message.author;
+      const reason = whyRefused(id);
+      const what = reason ? `allowed user ${id}: ${reason}` : `message from non-allowlisted user ${id}`;
+      console.log(`[bot] Ignored ${what} (channel ${message.channelId})`);
       return;
     }
 

@@ -951,10 +951,12 @@ export class SdkSession {
   private finishTurn(event: { error?: string; usage?: TurnUsage }): void {
     const subagents = this.subagentReport();
     const models = this.turnModels;
+    const lastText = this.turnText.at(-1);
     this.endTurn();
     // Answered, so nothing is left to replay.
     this.pendingReplay = [];
-    if (event.error) this.say(`⚠️ Turn ended with an error: ${event.error.slice(0, 500)}`);
+    // A refused request can arrive as a reply as well. Once is enough.
+    if (event.error && event.error.trim() !== lastText) this.say(`⚠️ Turn ended with an error: ${event.error.slice(0, 500)}`);
     const footer = foldSubagentReport(event.usage ? this.formatUsage(event.usage, models) : null, subagents);
     if (footer) this.say(footer);
     void this.outbound.flush();

@@ -8,6 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import type Anthropic from "@anthropic-ai/sdk";
+import { hasDirectApi } from "../providers/claude/auth.js";
 import { anthropicClient } from "../providers/claude/client.js";
 import type { GuestThread } from "../shared/config.js";
 import { runGuestTool, toolDefinition, type GuestToolContext, type GuestToolResult } from "./tools.js";
@@ -78,6 +79,8 @@ export interface GuestTurnResult {
 }
 
 export async function runGuestTurn(input: GuestTurnInput): Promise<GuestTurnResult> {
+  // Not through the CLI, which brings a shell. So a cloud account does not do.
+  if (!input.client && !hasDirectApi()) throw new Error("Guest threads need ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN");
   const client = input.client ?? anthropicClient;
   const runTool = input.runTool ?? runGuestTool;
   const { tools } = input.thread;

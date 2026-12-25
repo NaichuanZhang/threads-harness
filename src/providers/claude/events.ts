@@ -3,6 +3,7 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { TaskEvent } from "../../sdk/subagent-board.js";
 import type { AgentEvent, TurnUsage } from "../types.js";
+import { signInProblem } from "./auth.js";
 
 type Fields = Record<string, unknown>;
 
@@ -135,11 +136,34 @@ const contentOf = (message: SDKMessage): Fields[] => {
   return Array.isArray(content) ? (content as Fields[]) : [];
 };
 
+/**
+ * The CLI's advice to sign in as a person, which is no way to run a bot. A web
+ * address that ends in /login is something else, and so is "your subscription" in
+ * a proxy's own words.
+ */
+const SIGN_IN_ADVICE =
+  /(?<!\S)\/login\b|claude auth login|setup-token|claude\.ai account|to use your subscription|\b(?:log|sign) in again\b/i;
+
+/** The CLI's own words for an error, with what the bot needs in place of that advice. */
+function errorText(text: string): string {
+  const parts = text.split(/(?<= · |\. )/);
+  const others = parts.filter((part) => !SIGN_IN_ADVICE.test(part));
+  if (others.length === parts.length) return text;
+  const problem = others.join("").replace(/[ ·.]+$/, "");
+  // It says this of a refused token as well.
+  return problem && problem !== "Not logged in" ? `${problem} · ${signInProblem()}` : signInProblem();
+}
+
 function fromAssistant(message: SDKMessage): AgentEvent[] {
+  // Set when the CLI writes an error as if the model had said it.
+  const failed = str((message as { error?: unknown }).error) !== undefined;
   const parent = (message as { parent_tool_use_id?: unknown }).parent_tool_use_id;
   const model = str((message as { message?: { model?: unknown } }).message?.model);
   const said = contentOf(message).flatMap((block): AgentEvent[] => {
-    if (block.type === "text") return typeof block.text === "string" ? [{ type: "text", text: block.text }] : [];
+    if (block.type === "text") {
+      if (typeof block.text !== "string") return [];
+      return [{ type: "text", text: failed ? errorText(block.text) : block.text }];
+    }
     if (block.type !== "tool_use") return [];
     const id = str(block.id);
     const name = str(block.name) ?? "tool";
@@ -198,7 +222,7 @@ function translate(message: SDKMessage): AgentEvent[] {
       return fromToolResults(message);
     case "result": {
       const result = message as Fields;
-      const error = result.is_error ? (str(result.result) ?? str(result.subtype) ?? "unknown error") : undefined;
+      const error = result.is_error ? errorText(str(result.result) ?? str(result.subtype) ?? "unknown error") : undefined;
       return [{ type: "turn-end", error, usage: usageOf(result) }];
     }
     default:
