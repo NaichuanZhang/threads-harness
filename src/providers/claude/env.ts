@@ -15,7 +15,6 @@
 // ---------------------------------------------------------------------------
 
 import { pickSdkEnv } from "../../sdk/env.js";
-import { isAnthropicApi, PLAN_TOKEN } from "./auth.js";
 
 /**
  * The window that `StartOptions.compactAtPercent` counts from, in tokens. The CLI
@@ -44,7 +43,7 @@ export interface ClaudeEnvOptions {
  *
  * The full source environment is forwarded, then the marker and the compaction
  * window are set, then the SDK_* model overrides are applied, then explicit
- * `overrides` win. No other variable is withheld — including DISCORD_BOT_TOKEN,
+ * `overrides` win. No variable is withheld — including DISCORD_BOT_TOKEN,
  * GH_TOKEN and every provider key.
  */
 export function buildClaudeEnv(
@@ -81,9 +80,6 @@ export function buildClaudeEnv(
   for (const [key, value] of Object.entries(options.overrides ?? {})) {
     env[key] = value;
   }
-
-  // A plan token is for Anthropic alone, not for a proxy or a local server.
-  if (!isAnthropicApi(env.ANTHROPIC_BASE_URL ?? "")) delete env[PLAN_TOKEN];
 
   return env;
 }

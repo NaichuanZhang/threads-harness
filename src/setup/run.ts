@@ -7,6 +7,7 @@
 // and run again at any point, also on a configured install.
 // ---------------------------------------------------------------------------
 
+import { CLOUD_SWITCHES, isOn } from "../providers/claude/auth.js";
 import { parseAppConfig } from "../shared/config.js";
 import { checkAnthropicAccess, type AccessCheck } from "./anthropic-access.js";
 import {
@@ -34,10 +35,13 @@ export type SetupOptions = {
 
 type Context = SetupOptions & { env: EnvFile; config: ConfigFile };
 
-/** Any of these comes before a subscription, and is billed. */
-const KEY_OR_PROXY = ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"];
-const PLAN_TOKEN = "CLAUDE_CODE_OAUTH_TOKEN";
-const SETTINGS = ["DISCORD_BOT_TOKEN", "OPERATOR_USER_ID", ...KEY_OR_PROXY, PLAN_TOKEN];
+const SETTINGS = [
+  "DISCORD_BOT_TOKEN",
+  "OPERATOR_USER_ID",
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_AUTH_TOKEN",
+];
 
 /** What shared/config.ts accepts as a Discord id. */
 const USER_ID = /^\d{15,22}$/;
@@ -146,24 +150,10 @@ async function chooseOperator({ prompts, env, config }: Context, app: DiscordApp
   }
 }
 
-/** Offers the subscription whose token is in .env. A key or proxy would come before it, so that has to go. */
-async function choosesPlan({ prompts, env }: Context, keyOrProxy: string | undefined): Promise<boolean> {
-  if (!env.get(PLAN_TOKEN)) return false;
-  if (keyOrProxy) prompts.say(`.env has a Claude subscription's token, but ${keyOrProxy} comes first and is billed.`);
-  const chosen = keyOrProxy
-    ? await prompts.confirm(`Use the subscription instead, and remove ${keyOrProxy} from .env?`, false)
-    : await prompts.confirm("Keep using the Claude subscription whose token is in .env?");
-  // Without a key as well: even the example one would come first.
-  if (chosen) env.set(Object.fromEntries(KEY_OR_PROXY.map((name) => [name, undefined])));
-  return chosen;
-}
-
 /** False = skipped, so the bot has no way to reach Claude yet. */
-async function chooseModelAccess(ctx: Context): Promise<boolean> {
-  const { prompts, env, fetch } = ctx;
+async function chooseModelAccess({ prompts, env, fetch }: Context): Promise<boolean> {
   const baseUrl = env.get("ANTHROPIC_BASE_URL");
   const saved = env.get("ANTHROPIC_AUTH_TOKEN") ?? env.get("ANTHROPIC_API_KEY");
-  if (await choosesPlan(ctx, baseUrl ? `the proxy ${baseUrl}` : saved && "the Anthropic key")) return true;
   if (saved) {
     const what = baseUrl ? `the proxy ${baseUrl} and its token` : "the Anthropic key that is in .env";
     if (await prompts.confirm(`Keep ${what}?`)) {
@@ -172,13 +162,13 @@ async function chooseModelAccess(ctx: Context): Promise<boolean> {
       if (check.result !== "rejected") return true;
     }
   }
-  prompts.say('For your own Claude subscription, type skip and see "Signing in to Claude" in docs/configuration.md.');
+  prompts.say('For a cloud account such as Amazon Bedrock, type skip and see "What Claude runs on" in docs/configuration.md.');
   for (;;) {
     const key = await prompts.secret("Paste an Anthropic API key (Enter to use a proxy, or type skip):");
     if (key.toLowerCase() === "skip") {
       // The example key would look like a real one to a session.
       if (!saved) env.set({ ANTHROPIC_API_KEY: undefined });
-      return (saved ?? env.get(PLAN_TOKEN)) !== undefined;
+      return saved !== undefined || CLOUD_SWITCHES.some((name) => isOn(env.get(name)));
     }
     const access = key ? { key, baseUrl: undefined } : await askProxy(prompts);
     if (!isSafeEnvValue(access.key)) {
@@ -244,8 +234,7 @@ function finish(
   done: { readsMessages: boolean; hasModel: boolean; configuredBefore: boolean },
 ): void {
   const saved = (name: string) => env.get(name) ?? (name === "OPERATOR_USER_ID" ? config.operator() : undefined);
-  const unused = KEY_OR_PROXY.some((name) => env.get(name)) ? PLAN_TOKEN : undefined;
-  const overriding = SETTINGS.filter((name) => shellEnv[name] && shellEnv[name] !== saved(name) && name !== unused);
+  const overriding = SETTINGS.filter((name) => shellEnv[name] && shellEnv[name] !== saved(name));
   if (overriding.length > 0) {
     prompts.say(
       `\nThis terminal also sets ${overriding.join(", ")}, which wins over what is saved.\n` +
@@ -253,7 +242,7 @@ function finish(
     );
   }
   if (!done.readsMessages) prompts.say("\nThe bot will not start until you turn on Message Content Intent.");
-  if (!done.hasModel) prompts.say("\nThe bot cannot answer until .env has an Anthropic key, a proxy and its token, or a Claude subscription's token.");
+  if (!done.hasModel) prompts.say("\nThe bot cannot answer until .env has an Anthropic key, a proxy and its token, or a cloud account.");
   prompts.say(
     [
       "\nDone. Start the bot:\n",

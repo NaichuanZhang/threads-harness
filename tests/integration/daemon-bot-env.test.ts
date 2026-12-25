@@ -25,11 +25,11 @@ describe("what the watchdog starts the bot with", () => {
     const botEnv = botEnvReader(file, { PATH: "/bin", ...loaded });
     expect(botEnv()).toEqual({ PATH: "/bin", ANTHROPIC_API_KEY: "old-key", KEPT: "same" });
 
-    write("CLAUDE_CODE_OAUTH_TOKEN=plan", "KEPT=same");
-    expect(botEnv()).toEqual({ PATH: "/bin", CLAUDE_CODE_OAUTH_TOKEN: "plan", KEPT: "same" });
+    write("ANTHROPIC_AUTH_TOKEN=token", "KEPT=same");
+    expect(botEnv()).toEqual({ PATH: "/bin", ANTHROPIC_AUTH_TOKEN: "token", KEPT: "same" });
 
-    write("CLAUDE_CODE_OAUTH_TOKEN=newer-plan");
-    expect(botEnv()).toEqual({ PATH: "/bin", CLAUDE_CODE_OAUTH_TOKEN: "newer-plan" });
+    write("ANTHROPIC_AUTH_TOKEN=newer-token");
+    expect(botEnv()).toEqual({ PATH: "/bin", ANTHROPIC_AUTH_TOKEN: "newer-token" });
   });
 
   it("never touches a variable that was set elsewhere, which wins over .env", () => {

@@ -27,8 +27,9 @@ things and runs scheduled tasks.
 
 ## Quick start
 
-You need **Node.js 20+**, **git**, an **Anthropic API key** (or a compatible
-proxy), and Linux. Other systems are untested.
+You need **Node.js 20+**, **git**, an **Anthropic API key** (or
+[a proxy or a cloud account](docs/configuration.md#what-claude-runs-on)), and
+Linux. Other systems are untested.
 
 ### 1. Get the code
 
@@ -47,10 +48,6 @@ npm run setup
 It walks you through creating a Discord bot, checks your bot token and Anthropic
 key, finds your Discord user id, gives you the link that adds the bot to your
 server, and writes the two config files. Stop and run it again at any time.
-
-Use an API key: that is what Anthropic asks of tools like this one. Your own Claude
-subscription can work, but it puts your Claude account at risk. Read
-[Signing in to Claude](docs/configuration.md#signing-in-to-claude) before you try it.
 
 Secrets go in `.env`; who and where go in `data/config.json`. Neither is tracked
 by git. All settings, and how to do this by hand:

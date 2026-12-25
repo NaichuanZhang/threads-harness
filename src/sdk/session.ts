@@ -367,7 +367,7 @@ export class SdkSession {
   private toolNames = new Map<string, string>();
   /** Cost the last result reported — the SDK's total is cumulative. */
   private lastCostUsd = 0;
-  /** Paid for by a plan token, so dollar figures are not a bill. False for a login saved by the CLI: it can be billed per token. */
+  /** Runs on a subscription, so dollar figures are not a bill. */
   private onPlan = false;
 
   /** Order-preserving, rate-limited outbound relay to the channel. */
@@ -962,7 +962,7 @@ export class SdkSession {
     this.endTurn();
     // Answered, so nothing is left to replay.
     this.pendingReplay = [];
-    // "You've hit your limit" can arrive as a reply as well. Once is enough.
+    // A refused request can arrive as a reply as well. Once is enough.
     if (event.error && event.error.trim() !== lastText) this.say(`⚠️ Turn ended with an error: ${event.error.slice(0, 500)}`);
     const footer = foldSubagentReport(event.usage ? this.formatUsage(event.usage, models) : null, subagents);
     if (footer) this.say(footer);
