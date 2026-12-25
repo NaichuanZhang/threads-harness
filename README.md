@@ -51,7 +51,8 @@ server, and writes the two config files. Stop and run it again at any time.
 To use your own Claude subscription instead of a key, type `skip` when it asks for
 the key, and see [Signing in to Claude](docs/configuration.md#signing-in-to-claude).
 
-**Codex** is optional, on a ChatGPT plan or an OpenAI key: see [Using Codex](docs/configuration.md#using-codex).
+**Codex** works next to Claude or without it, on a ChatGPT plan or an OpenAI key: see
+[Using Codex](docs/configuration.md#using-codex). For Codex alone, type `skip` at the key too.
 
 Secrets go in `.env`; who and where go in `data/config.json`. Neither is tracked
 by git. All settings, and how to do this by hand:

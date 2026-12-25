@@ -255,8 +255,8 @@ function finish(
   if (!done.readsMessages) prompts.say("\nThe bot will not start until you turn on Message Content Intent.");
   if (!done.hasModel) {
     prompts.say(
-      "\nThe bot cannot answer until .env has an Anthropic key, a proxy and its token, or a Claude\n" +
-        "subscription's token, or until you set up Codex with npm run codex:setup.",
+      "\nUnless you set up Codex (npm run codex:setup), the bot cannot answer until .env has\n" +
+        "an Anthropic key, a proxy and its token, or a Claude subscription's token.",
     );
   }
   prompts.say(
