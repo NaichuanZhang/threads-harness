@@ -96,6 +96,47 @@ describe("who the bot answers", () => {
   });
 });
 
+/** What a thread gets to see of these messages from the CLI. */
+async function shown(id: string, ...messages: object[]): Promise<string> {
+  const sent: string[] = [];
+  const relay = relayTo(new SdkSession({ id, send: async (text) => void sent.push(text) }));
+  for (const message of messages) await relay(message);
+  await relay({ type: "result", is_error: true, result: "the end" });
+  await vi.waitFor(() => expect(sent.join("\n")).toContain("the end"));
+  return sent.join("\n");
+}
+
+/** The CLI reports a refused request as a reply and as the turn's error. */
+const refused = (text: string) => [
+  { type: "assistant", error: "authentication_failed", message: { content: [{ type: "text", text }] } },
+  { type: "result", is_error: true, result: text },
+];
+
+describe("a turn that Claude's CLI could not sign in for", () => {
+  const LOGIN = "Not logged in · Please run /login";
+
+  it("says once what is missing, instead of a command the bot does not have", async () => {
+    const text = await shown("100000000000000031", ...refused(LOGIN));
+    expect(text.split(NEEDS)).toHaveLength(2);
+    expect(text).not.toContain("/login");
+  });
+
+  it("says so when the token that is set was refused", async () => {
+    vi.stubEnv("ANTHROPIC_AUTH_TOKEN", "t");
+    const text = await shown("100000000000000032", ...refused(LOGIN));
+    expect(text).toContain("The key or token for Claude was refused.");
+    expect(text).not.toMatch(/\/login|needs an API key/);
+  });
+
+  it("leaves other errors and replies as they are, and shows an error once", async () => {
+    const error = "Invalid API key · Fix external API key";
+    const reply = { type: "assistant", message: { content: [{ type: "text", text: "Please run /login in that app" }] } };
+    const text = await shown("100000000000000033", reply, ...refused(error));
+    expect(text).toContain("Please run /login in that app");
+    expect(text.split(error)).toHaveLength(2);
+  });
+});
+
 describe("the footer of a turn that costs more than the soft cap", () => {
   async function footer(auth: ProviderAuth, id: string) {
     vi.spyOn(claude, "auth").mockReturnValue(auth);

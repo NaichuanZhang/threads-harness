@@ -51,6 +51,11 @@ export function claudeStatus(env: Env = process.env): ProviderStatus {
   return { summary: SUMMARY[auth], warnings: auth === "none" ? [NEEDS_ACCESS] : [] };
 }
 
+/** For the CLI's "Please run /login": the bot has no such command, and a login is not what it needs. */
+export function signInProblem(env: Env = process.env): string {
+  return claudeAuth(env) === "none" ? NEEDS_ACCESS : "The key or token for Claude was refused.";
+}
+
 export function claudeTuningDefault(kind: TuningKind, env: Env = process.env): TuningDefault {
   if (kind === "effort") return {};
   return isOn(env.ENABLE_PROMPT_CACHING_1H) ? { value: "1h", source: "`ENABLE_PROMPT_CACHING_1H` env" } : { value: "5m" };
