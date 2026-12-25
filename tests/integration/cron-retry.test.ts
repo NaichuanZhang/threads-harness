@@ -153,6 +153,92 @@ describe("limits", () => {
   });
 });
 
+describe("the schedule of a job that runs every so often", () => {
+  /** A job of this kind that ran one interval ago, so that it is due again at DUE. */
+  const every = (intervalMs: number) =>
+    bootWith([{ ...job({ schedule: { type: "every", intervalMs } }), id: "every", state: { lastRunAtMs: DUE - intervalMs } }]);
+  const until = (hour: number) => wait(DUE + hour * HOUR - Date.now());
+  const nextHour = () => (only().state.nextRunAtMs! - DUE) / HOUR;
+
+  /** Hours at which the job is delivered, when the connection returns after `down` hours. */
+  async function deliveries(intervalMs: number, down: number, hours: number): Promise<number[]> {
+    const at: number[] = [];
+    every(intervalMs);
+    service.setSendToDiscord(async () => {
+      await run();
+      at.push((Date.now() - DUE) / HOUR);
+    });
+    await until(down);
+    failure = undefined;
+    await until(hours);
+    return at;
+  }
+
+  it.each([
+    ["5 minutes", 5 * MINUTE, 220 / 3600],
+    ["hour", HOUR, 3500 / 3600],
+    ["day", 24 * HOUR, 23.997],
+  ])("still runs on time when the connection returns just before: every %s", async (_name, interval, down) => {
+    const next = interval / HOUR;
+    expect(await deliveries(interval, down, next + 0.01)).toEqual([next]);
+  });
+
+  it("does not move after a try that worked", async () => {
+    const [late, ...rest] = await deliveries(24 * HOUR, 5, 73);
+    expect(late).toBeCloseTo(5, 0);
+    expect(rest).toEqual([24, 48, 72]);
+  });
+
+  it("does not move after giving up", async () => {
+    expect(await deliveries(3 * 24 * HOUR, 26, 145)).toEqual([72, 144]);
+  });
+
+  it("does not move when the machine slept through the tries", async () => {
+    every(3 * 24 * HOUR);
+    await until(1);
+    vi.setSystemTime(DUE + 30 * HOUR); // asleep: the clock moves, the timers do not
+    failure = undefined;
+    await until(31);
+    expect(delivered).toBe(1);
+    expect(nextHour()).toBe(72);
+  });
+
+  it("does not move after a restart, also when that cut off a try", async () => {
+    every(24 * HOUR);
+    await until(2);
+    service.stop();
+    boot();
+    await until(4);
+    expect(only().state.retry!.attempts).toBeGreaterThan(20);
+    service.setSendToDiscord(() => new Promise(() => {}));
+    await until(5);
+    expect(only().state.nextRunAtMs).toBeUndefined();
+    service.stop();
+    boot();
+    expect(nextHour()).toBe(24);
+  });
+
+  it("starts from now with a new interval", async () => {
+    every(24 * HOUR);
+    await wait(MINUTE + SECOND);
+    service.update("every", { schedule: { type: "every", intervalMs: 2 * HOUR } });
+    expect(nextHour()).toBe(2);
+    expect(only().state.retry).toBeUndefined();
+  });
+
+  it("tries the next run without a gap when it fell due during a slow try", async () => {
+    every(5 * MINUTE);
+    service.setSendToDiscord(async () => {
+      tries.push((Date.now() - DUE) / SECOND);
+      await new Promise((resolve) => setTimeout(resolve, 2 * MINUTE)); // then the request times out
+      throw offline();
+    });
+    await wait(10 * MINUTE);
+    // The first try ends at 120 s, so the next run is due at 420 s, during the third.
+    expect(tries).toEqual([0, 150, 330, 480]);
+  });
+});
+
 describe("a restart of the bot", () => {
   it("keeps the retry of either kind of job, and its place in the backoff", async () => {
     service.add(job({ name: "one-shot" }));

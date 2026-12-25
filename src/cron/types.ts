@@ -21,6 +21,8 @@ export type CronRetry = {
   attempts: number;
   /** No more tries from this time on. */
   untilMs: number;
+  /** The next run by the schedule, which the tries do not move. Not set for a one-shot job. */
+  regularMs?: number;
 };
 
 export type CronJob = {

@@ -26,13 +26,13 @@ const RETRY_WINDOW_MS = 24 * 60 * 60_000;
 /** When to try a run again after a connection problem, or undefined to give up. */
 function planRetry(
   previous: CronRetry | undefined,
-  nextRegularMs: number | undefined,
+  regularMs: number | undefined,
 ): { atMs: number; retry: CronRetry } | undefined {
   const now = Date.now();
   const attempts = (previous?.attempts ?? 0) + 1;
-  const untilMs = previous?.untilMs ?? Math.min(now + RETRY_WINDOW_MS, nextRegularMs ?? Infinity);
+  const untilMs = previous?.untilMs ?? Math.min(now + RETRY_WINDOW_MS, regularMs ?? Infinity);
   const atMs = now + Math.min(RETRY_FIRST_DELAY_MS * 2 ** (attempts - 1), RETRY_MAX_DELAY_MS);
-  return atMs < untilMs ? { atMs, retry: { attempts, untilMs } } : undefined;
+  return atMs < untilMs ? { atMs, retry: { attempts, untilMs, regularMs } } : undefined;
 }
 
 /**
@@ -184,6 +184,9 @@ export class CronService {
     const job = this.store.updateJob(id, isRearmed ? { enabled: true, ...patch } : patch);
     if (!job) return undefined;
 
+    // The tries of a waiting run kept the time of the old schedule.
+    if (patch.schedule !== undefined) this.store.updateJobState(id, { retry: undefined });
+
     // Recompute next run if schedule or enabled changed
     if (patch.schedule !== undefined || job.enabled !== wasEnabled) {
       this.setNextRun(job, job.enabled ? this.computeNextRun(job) : undefined);
@@ -235,8 +238,8 @@ export class CronService {
       }
 
       case "every": {
-        const base = job.state.lastRunAtMs ?? Date.now();
-        return base + schedule.intervalMs;
+        const { lastRunAtMs, retry } = job.state;
+        return retry?.regularMs ?? (lastRunAtMs ?? Date.now()) + schedule.intervalMs;
       }
 
       case "cron": {
@@ -433,7 +436,7 @@ export class CronService {
 
       // Saved before anything is posted: if the bot stops in the middle, the
       // message may be out already, so the next start must not run it again.
-      this.store.updateJobState(job.id, { nextRunAtMs: undefined, retry: undefined });
+      this.store.updateJobState(job.id, { nextRunAtMs: undefined });
     }
 
     // Use per-job timeout if specified, otherwise fall back to global default
@@ -522,6 +525,7 @@ export class CronService {
           `Job "${job.name}" (${job.id}) disabled after ${consecutiveErrors} consecutive errors`,
         );
         this.store.updateJob(job.id, { enabled: false });
+        this.store.updateJobState(job.id, { retry: undefined });
       }
     }
 
@@ -550,8 +554,12 @@ export class CronService {
     // A manual run that failed does not change what was already waiting.
     if (isManual && status === "error") return;
 
+    // When the next regular run fell due during this one, tries count for that one now.
+    const isOvertaken = saved?.regularMs !== undefined && saved.regularMs <= completedAt;
+    if (isOvertaken) this.store.updateJobState(job.id, { retry: undefined });
+
     const next = this.computeNextRun(updatedJob);
-    const again = isTemporary && !isManual ? planRetry(previous, next) : undefined;
+    const again = isTemporary && !isManual ? planRetry(isOvertaken ? undefined : previous, next) : undefined;
     if (again) {
       log(`No connection for "${job.name}" (${job.id}), next try at ${new Date(again.atMs).toISOString()}`);
     }
