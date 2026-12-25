@@ -125,6 +125,8 @@ describe("first run", () => {
     ]);
     expect(env.DISCORD_BOT_TOKEN).toBe(TOKEN);
     expect(env.ANTHROPIC_API_KEY).toBe(KEY);
+    // Those belonged to the dashboard: a new install would be told to remove them.
+    expect(Object.keys(env).filter((name) => name.startsWith("GATEWAY_"))).toEqual([]);
     expect(config.discord.operatorUserId).toBe(OWNER_ID);
     // The rest of both templates is still there to edit later.
     expect(readFileSync(paths.env, "utf8")).toContain("# SESSION_TTL_HOURS=24");

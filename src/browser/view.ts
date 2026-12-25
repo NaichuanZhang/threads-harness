@@ -18,6 +18,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, WebSocket } from "ws";
+import { createLogger } from "../logging/logger.js";
 import { closeBrowser, getBrowser } from "./manager.js";
 import type { BrowserSession } from "./browser-session.js";
 import { VIEWPORT } from "./launch.js";
@@ -39,8 +40,12 @@ const PAGE_HEADERS: Record<string, string> = {
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' ws: wss:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 };
 
+const log = createLogger("browser");
+
 export interface BrowserViewServer {
   server: Server;
+  /** Settles once it is known whether the live view could take its port. */
+  started: Promise<boolean>;
   close: () => void;
 }
 
@@ -57,14 +62,19 @@ export function startBrowserView(opts: { port: number; host: string }): BrowserV
   const server = createServer(servePage);
   running = server;
   server.on("upgrade", (request, socket, head) => handleUpgrade(wss, request, socket, head));
-  server.on("error", (err) => {
-    console.error(`[browser] Live view cannot listen on ${opts.host}:${opts.port}: ${err.message}`);
-  });
-  server.listen(opts.port, opts.host, () => {
-    console.log(`[browser] Live view listening on ${opts.host}:${opts.port}`);
+  const started = new Promise<boolean>((resolve) => {
+    server.on("error", (err) => {
+      log.error(`Live view cannot listen on ${opts.host}:${opts.port}`, err);
+      resolve(false);
+    });
+    server.listen(opts.port, opts.host, () => {
+      console.log(`[browser] Live view listening on ${opts.host}:${opts.port}`);
+      resolve(true);
+    });
   });
   return {
     server,
+    started,
     close: () => {
       for (const ws of wss.clients) ws.close(1001, "Server shutting down");
       wss.close();

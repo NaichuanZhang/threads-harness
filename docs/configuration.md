@@ -25,6 +25,35 @@ What `npm run setup` does, step by step:
 5. In `.env`, set `DISCORD_BOT_TOKEN` and `ANTHROPIC_API_KEY`. For a proxy, remove the `ANTHROPIC_API_KEY` line and set `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`.
 6. In `data/config.json`, replace the example `discord.operatorUserId` with your own Discord user id, in quotes. To find it, turn on Developer Mode in Discord, right-click your name and choose **Copy User ID**.
 
+## If you used the web dashboard
+
+It is gone, and so is its HTTP API. In Discord, use:
+
+- `/logs` for the logs, `/ping` for the status
+- `/soul` for the personality, `/config` for the settings of a channel
+- `/skills` for skills, `/cron` for scheduled tasks
+
+Memory files are in `data/`. The list of past sessions has no replacement.
+
+Its settings in `.env` have a new name or no use:
+
+| Old | New |
+|---|---|
+| `GATEWAY_PORT` | `BROWSER_VIEW_PORT` |
+| `GATEWAY_HOST` | `BROWSER_VIEW_HOST` |
+| `GATEWAY_PUBLIC_URL` | `BROWSER_VIEW_URL` |
+| `GATEWAY_TOKEN` | None, remove it. Each live-view link has a token of its own |
+
+The first three old names still work until you set the new one, but only for the
+browser's live view: if you do not use the browser tools, remove them all. Then
+restart the service. `/restart` is not enough, it still sees what you removed.
+
+While any of the four is set, the bot logs a warning at every start. It also
+tells the operator once, in a direct message.
+
+A script or monitor that called `/api/...` on the dashboard's port can use the
+[control socket](#scripts-and-monitors-the-control-socket) instead.
+
 ## `data/config.json`
 
 | Field | Description |
