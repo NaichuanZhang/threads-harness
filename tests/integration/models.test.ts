@@ -542,6 +542,20 @@ describe("model families", () => {
     expect(parseModelFamily("claude-sonnet-4-20250514")).toEqual({ family: "sonnet", version: [4, 0] });
   });
 
+  it("never takes a date or a context size for the version", () => {
+    const sonnet35 = { family: "sonnet", version: [3, 5] };
+    for (const id of ["claude-3-5-sonnet-20241022", "us.anthropic.claude-3-5-sonnet-20241022-v2:0", "claude-3-5-sonnet-1m"]) {
+      expect(parseModelFamily(id), id).toEqual(sonnet35);
+    }
+    expect(parseModelFamily("claude-sonnet-20250514")).toEqual({ family: "sonnet", version: [0, 0] });
+    expect(pickByFamily("sonnet", ["claude-3-5-sonnet-20241022", "claude-sonnet-5-5"])).toBe("claude-sonnet-5-5");
+  });
+
+  it("reads a version written with a dot", () => {
+    expect(parseModelFamily("anthropic/claude-opus-5.5")).toEqual({ family: "opus", version: [5, 5] });
+    expect(parseModelFamily("claude-3.5-sonnet")).toEqual({ family: "sonnet", version: [3, 5] });
+  });
+
   it("picks the highest version in a family and ignores the others", () => {
     const ids = [
       "bedrock-claude-opus-4-8-1m",
