@@ -56,7 +56,7 @@ All logging functions (`appLog()`, `errorLog()`) are non-blocking and never thro
 
 **Watchdog Daemon** — Standalone process (`src/daemon/index.ts`) that spawns the bot, monitors health, handles crash recovery with backoff, and sends Discord webhook notifications. Exit code 100 from the bot triggers a deploy-restart (git pull + rebuild) rather than a simple respawn. Zero imports from the main bot.
 
-**Restart** — The bot can restart itself via the `/restart` command, which also deploys the latest `main`. On restart, stale instances are automatically detected and killed to prevent duplicate bots. An idempotent startup script (`start.sh`) handles deploy: `git pull` → install dependencies if needed → build → start. There is no automatic rollback.
+**Restart** — The bot can restart itself via the `/restart` command, which also deploys the latest `main`. On restart, a stale instance of the same checkout is automatically detected and killed to prevent duplicate bots. An idempotent startup script (`start.sh`) handles deploy: `git pull` → install dependencies if needed → build → start. There is no automatic rollback.
 
 ## Architecture
 
