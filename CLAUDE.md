@@ -7,6 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ```bash
+npm run setup        # Ask for the bot token and model key, write .env and data/config.json
 npm run dev          # Start the bot (tsx src/index.ts)
 npm run build        # TypeScript compile
 npm run typecheck    # tsc --noEmit
@@ -213,6 +214,10 @@ SQLite with WAL mode, FKs enabled. Key tables in `src/db/index.ts`:
 - `message_history` — archived messages from deleted/expired sessions (preserves conversation history across cleanup); carries `guild_id` so the history tools can stay inside one server
 - `application_log` — structured application log entries (level, category, message, metadata)
 - `error_log` — structured error log entries with stack traces
+
+### Setup command
+
+`npm run setup` (`src/setup/`) turns a fresh clone into a bot that can start. It is a separate program: nothing in the bot imports it, and it imports only `shared/config.ts` from the bot. `run.ts` holds the steps and takes its prompts, `fetch` and paths as arguments, so `setup.test.ts` drives the whole flow without a terminal or network. `discord-app.ts` asks Discord (`/applications/@me`) who owns the application (a team's owner for a team app), which becomes the proposed operator, and whether Message Content Intent is on; the user always confirms the operator. `OPERATOR_USER_ID` is only reported, never copied over a saved operator. The invite link's permissions are `BOT_PERMISSIONS` there and the list in `docs/configuration.md`: change both. Both files are read again before every write, and each answer is saved once it is checked, so stopping halfway and running it on a configured install are both safe. `env-file.ts` edits single lines of `.env` and refuses values that dotenv, bash and systemd would read differently; files are written with mode 0600. An existing `config.json` that does not validate stops setup before any question.
 
 ### Migrations
 
