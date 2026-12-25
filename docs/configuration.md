@@ -146,7 +146,7 @@ On a subscription:
 - **Guest threads do not work.** They need an API key.
 - The usage footer shows how much of your plan is used instead of a price, and
   `SDK_TURN_MAX_COST_USD` has no effect.
-- `/model` lists the models your plan offers.
+- `/model set` lists the models your plan offers.
 - When the plan runs out, the bot says when it resets. Scheduled jobs use the plan
   too, including ones other people added earlier.
 
@@ -179,7 +179,7 @@ Then choose it like any other model:
 | | |
 |---|---|
 | One thread | Start it with `[codex] …` or `[gpt-6.1-sol] …`, or use `/thread model:` |
-| Every new conversation | `/model name:codex/default`, or a `codex/…` id from the list |
+| Every new conversation | `/model set name:codex/default`, or a `codex/…` id from the list |
 | A scheduled job | `/cron set-model <id> codex/default` |
 
 `[claude] …` starts a Claude thread when Codex is the default. If neither a key nor a
@@ -191,9 +191,29 @@ subagent board and plan usage in the footer. The differences:
 - A conversation stays with the agent it started with. Moving it to the other one starts
   over.
 - The model router does not pick Codex models.
+- `/effort` works, `/cache` does not: OpenAI decides itself how long it keeps a
+  conversation cached.
 - `mcpServers` of type `sse` are left out, because Codex does not support them.
 - With an API key the footer shows tokens but no price, because Codex does not report one.
 - Codex's own settings go in a `config.toml` in `data/codex/home`.
+
+## Cost and depth: `/cache` and `/effort`
+
+Both can be set for a thread, for a channel (its threads inherit it) or, with
+`where:everywhere`, for all sessions. The closest setting wins, `default` clears
+that level, and without a value the command shows what applies. Open sessions
+switch at once. Local models are not affected, and Codex only knows `/effort`.
+
+- **`/cache time:5m|1h`**: how long the API remembers a conversation between two
+  messages. After that the whole conversation is billed at the full input price
+  again. Writing to the 1-hour cache costs 2x the input price instead of 1.25x,
+  so it pays off for conversations with pauses of 5 to 60 minutes, and costs
+  more for steady work or pauses longer than an hour. Default: 5 minutes, or 1
+  hour with `ENABLE_PROMPT_CACHING_1H=1` in `.env` or on a Claude subscription.
+- **`/effort level:low|medium|high|xhigh|max`**: how hard the model thinks. Not
+  every model has every level. Default: the model's own.
+
+Changing either makes an open session reload its conversation once.
 
 ## Environment variables
 

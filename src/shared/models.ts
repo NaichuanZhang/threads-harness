@@ -14,7 +14,7 @@ const log = createLogger("models");
 export const MODEL_CONFIG_KEY = "selected_model";
 
 /**
- * Key in the `config` table for an explicit `/model name:auto`. While set, the
+ * Key in the `config` table for an explicit `/model set name:auto`. While set, the
  * router outranks the `SDK_ANTHROPIC_MODEL` env pin. Any other explicit model
  * choice (a selection, a reset, router off) clears it.
  */

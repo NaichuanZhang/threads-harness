@@ -40,7 +40,7 @@ function main(options: string[]): void {
   }
   const auth = codexAuth();
   if (auth === "none") throw new Error("Codex is still not signed in.");
-  console.log(`\nCodex is ready, on your ${auth === "plan" ? "ChatGPT plan" : "OpenAI API key"}. Start a thread with [codex], or use /model.`);
+  console.log(`\nCodex is ready, on your ${auth === "plan" ? "ChatGPT plan" : "OpenAI API key"}. Start a thread with [codex], or use /model set.`);
 }
 
 try {

@@ -36,11 +36,13 @@ const { CODEX_HOME } = await import("../../src/providers/codex/install.js");
 const { claude } = await import("../../src/providers/claude/index.js");
 const { codex } = await import("../../src/providers/codex/index.js");
 const { createBridgeMcpServer } = await import("../../src/sdk/bridge.js");
-const { modelFamilyEmoji, planSessionModel, shortModelName } = await import("../../src/shared/model-router.js");
+const { enableAutoMode, modelFamilyEmoji, planSessionModel, setModelRouterEnabled, shortModelName } = await import("../../src/shared/model-router.js");
 const { parseModelPrefix, resolveThreadModelChoice } = await import("../../src/shared/thread-model.js");
 const { mayScheduleJobs } = await import("../../src/shared/access.js");
 const { getChannelConfig, initDb, setChannelConfig } = await import("../../src/db/index.js");
 const { dispatchToSdkSession } = await import("../../src/bot/messages.js");
+const { setTuning } = await import("../../src/sdk/tuning.js");
+const { buildConversationView } = await import("../../src/bot/model-show.js");
 const session = await import("../../src/sdk/session.js");
 const models = await import("../../src/shared/models.js");
 
@@ -171,6 +173,79 @@ describe("a Codex thread", () => {
     const lost = thread({ threadModel: "codex/gpt-test", sdkSessionId: "gone", provider: "codex" });
     await lost.say("still there?");
     await lost.until(/couldn't resume[\s\S]*answer to \[op\]: still there\?/);
+  });
+});
+
+describe("/effort and /cache with Codex", () => {
+  const efforts = () => askedFor("turn/start").map((params) => params.effort);
+  const turn = async (t: ReturnType<typeof thread>, text: string) => {
+    await t.say(text);
+    await t.until(new RegExp(`answer to \\[op\\]: ${text}[\\s\\S]*📊`));
+  };
+
+  it("changes the effort of an open conversation, and clearing it goes back to the model's own", async () => {
+    const t = thread();
+    await turn(t, "one");
+    setTuning("effort", "high", { channelId: t.id });
+    expect(await session.applySdkTuning()).toEqual({ updated: 1, reopened: 0, later: 0 });
+    await turn(t, "two");
+    setTuning("effort", undefined, { channelId: t.id });
+    expect(await session.applySdkTuning()).toMatchObject({ updated: 1 });
+    await turn(t, "three");
+    expect(efforts()).toEqual([undefined, "high", "low"]);
+    expect(askedFor("thread/start")).toHaveLength(1);
+  });
+
+  it("starts with the effort that is set", async () => {
+    const t = thread({ threadModel: "codex/gpt-test", effort: "max" });
+    await turn(t, "hello");
+    expect(efforts()).toEqual(["max"]);
+  });
+
+  it("does not bring back an effort that was cleared while the conversation was closed", async () => {
+    await turn(thread({ sdkSessionId: "deep", provider: "codex" }), "hello");
+    expect(efforts()).toEqual(["low"]);
+  });
+
+  it("leaves Codex alone when only the cache time changes", async () => {
+    const t = thread();
+    await turn(t, "hello");
+    setTuning("cache", "1h", { channelId: t.id });
+    expect(await session.applySdkTuning()).toEqual({ updated: 0, reopened: 0, later: 0 });
+  });
+});
+
+describe("/model show for a Codex conversation", () => {
+  const show = (id: string) => {
+    const { fields = [] } = buildConversationView(id, null).toJSON();
+    return Object.fromEntries(fields.map(({ name, value }) => [name, value]));
+  };
+
+  it("shows the running model, the plan, and what Codex has no setting for", async () => {
+    const t = thread({ threadModel: "codex/default" });
+    await t.say("hello");
+    await t.until(/📊/);
+    expect(show(t.id)).toEqual({
+      Model: "🟠 `codex/gpt-test`\nrunning now",
+      Effort: "**the model's own default**\nnothing set",
+      "Cache time": "not used by Codex",
+      Cost: "**plan 5h 7%**\nused by the whole account",
+    });
+    login({ OPENAI_API_KEY: "fake" });
+    expect(show(t.id).Cost).toBe("Codex does not report it");
+  });
+
+  it("knows the conversation stays with Codex, also while the router is on", () => {
+    const t = thread({ sdkSessionId: "a", provider: "codex" });
+    const stays = "`codex/default`\nnot running · this conversation is with Codex";
+    expect(show(t.id).Model).toBe(stays);
+    enableAutoMode();
+    try {
+      expect(show(t.id).Model).toBe(stays);
+      expect(show(thread({}).id).Model).toContain("picked by the router");
+    } finally {
+      setModelRouterEnabled(false);
+    }
   });
 });
 
@@ -326,6 +401,7 @@ describe("choosing a Codex model", () => {
   it("has its own mark and a short name", () => {
     expect(modelFamilyEmoji("codex/gpt-6.1-sol")).toBe("🟠");
     expect(shortModelName("codex/gpt-6.1-sol")).toBe("gpt-6.1-sol");
+    expect(shortModelName("codex/default")).toBe("codex/default");
   });
 
   it("is left alone by the router", async () => {

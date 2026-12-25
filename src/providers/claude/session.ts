@@ -48,7 +48,11 @@ export function claudeOptions(options: StartOptions): Options {
     // Session folders sit inside the bot's checkout, so the CLI would also walk
     // up to these. They are notes for people changing the bot, and at ~80 KB
     // they cost every conversation far more than they tell it.
-    settings: { claudeMdExcludes: REPO_AGENT_DOCS },
+    settings: {
+      claudeMdExcludes: REPO_AGENT_DOCS,
+      ...(options.tuning.cache ? { promptCacheTtl: options.tuning.cache } : {}),
+    },
+    ...(options.tuning.effort ? { effort: options.tuning.effort } : {}),
     mcpServers: Object.fromEntries(Object.entries(options.tools).map(([name, server]) => [name, mcpServer(server)])),
     ...(lean ? { tools: [...LOCAL_BUILTIN_TOOLS] } : {}),
     systemPrompt: lean ? instructions : { type: "preset", preset: "claude_code", append: instructions },
@@ -96,6 +100,7 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
   if (resume) ensureTranscriptVisible(resume, cwd);
   let sessionId = resume ?? "";
   let capabilities: unknown[] = [];
+  let { tuning } = options;
   let ready = false;
   let refused = false;
   let interrupted = false;
@@ -176,5 +181,18 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
       return { stillQueued: Array.isArray(queued) ? queued : [] };
     },
     stopSubagent: (id) => stream.stopTask(id),
+    /**
+     * A value can be replaced while the CLI runs, but not taken back: it then
+     * returns to what it was started with.
+     */
+    async retune(next) {
+      if ((tuning.cache && !next.cache) || (tuning.effort && !next.effort)) return false;
+      await stream.applyFlagSettings({
+        ...(next.cache ? { promptCacheTtl: next.cache } : {}),
+        ...(next.effort ? { effortLevel: next.effort } : {}),
+      });
+      tuning = next;
+      return true;
+    },
   };
 }

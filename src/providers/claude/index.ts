@@ -2,7 +2,7 @@
 
 import type { AgentProvider } from "../types.js";
 import { askClaude } from "./ask.js";
-import { claudeAuth, claudeStatus } from "./auth.js";
+import { claudeAuth, claudeStatus, claudeTuningDefault } from "./auth.js";
 import { builtinModelIds, listClaudeModels } from "./models.js";
 import { startClaude } from "./session.js";
 import { forkTranscript } from "./transcripts.js";
@@ -18,6 +18,8 @@ export const claude: AgentProvider = {
   isReady: () => true,
   builtinModels: builtinModelIds,
   listModels: listClaudeModels,
+  tuningDefault: (kind) => claudeTuningDefault(kind),
+  reportsCost: true,
   start: startClaude,
   fork: forkTranscript,
   ask: (question) => askClaude(question),

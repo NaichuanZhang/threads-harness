@@ -45,11 +45,14 @@ function say(text) {
 const handlers = {
   initialize: () => ({}),
   "account/rateLimits/read": () => ({ rateLimits: { primary: { usedPercent: 7, windowDurationMins: 300 }, secondary: null } }),
-  "thread/start": () => ({ thread: { id: threadId }, model: "gpt-test" }),
+  "config/read": () => ({ config: { model_reasoning_effort: null } }),
+  "model/list": () => ({ data: [{ model: "gpt-test", defaultReasoningEffort: "low" }] }),
+  "thread/start": () => ({ thread: { id: threadId }, model: "gpt-test", reasoningEffort: null }),
   "thread/resume": ({ threadId: id }) => {
     if (id === "gone") throw new Error("no rollout found");
     threadId = id;
-    return { thread: { id }, model: "gpt-test" };
+    // Codex stores the effort with the conversation.
+    return { thread: { id }, model: "gpt-test", reasoningEffort: id === "deep" ? "high" : null };
   },
   "thread/compact/start": () => {
     begin();

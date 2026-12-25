@@ -5,6 +5,7 @@
 import { ConversationGoneError, type AgentEvent, type AgentSession, type StartOptions, type ToolServer } from "../types.js";
 import { startAppServer, withAppServer, type AppServer } from "./app-server.js";
 import { codexAuth } from "./auth.js";
+import { usualEffort } from "./effort.js";
 import { CodexEvents, codexPlanUsage } from "./events.js";
 import { CODEX_PREFIX, codexModelId } from "./models.js";
 import { serveTools, type ToolSocket } from "./tool-socket.js";
@@ -92,6 +93,8 @@ async function threadParams(options: StartOptions, sockets: ToolSocket[]): Promi
 interface OpenedThread {
   thread: { id: string };
   model?: string;
+  /** The one stored with the conversation, or from Codex's own settings. */
+  reasoningEffort?: string | null;
 }
 
 async function openThread(codex: AppServer, params: object, resume: string | undefined): Promise<OpenedThread> {
@@ -123,6 +126,9 @@ export function startCodex(options: StartOptions): AgentSession {
   let onTurnEnd: (() => void)[] = [];
   /** Goes up with every interrupt, so a message still waiting for its turn is dropped. */
   let interrupts = 0;
+  let model = codexModelId(options.model);
+  /** Goes with every turn. Undefined: up to Codex. */
+  let effort: string | undefined = options.tuning.effort;
 
   const closeAll = () => {
     server?.close();
@@ -165,7 +171,11 @@ export function startCodex(options: StartOptions): AgentSession {
     }
     if (interrupts === before) await compactIfFull(codex, state);
     if (interrupts !== before) return;
-    const { turn } = await codex.request<{ turn: { id: string } }>("turn/start", { threadId, input });
+    const { turn } = await codex.request<{ turn: { id: string } }>("turn/start", {
+      threadId,
+      input,
+      ...(effort ? { effort } : {}),
+    });
     // Now rather than at `turn/started`, so a message right behind this one joins the turn.
     if (state.latestTurn !== turn.id) state.activeTurn = turn.id;
   };
@@ -186,6 +196,14 @@ export function startCodex(options: StartOptions): AgentSession {
     if (signal.aborted) return;
     const opened = await openThread(codex, params, options.resume);
     threadId = opened.thread.id;
+    model = opened.model ?? model;
+    if (options.resume && opened.reasoningEffort && !effort) {
+      // Possibly from an `/effort` that was cleared since.
+      effort = await usualEffort(codex, options.cwd, model).catch((err: unknown) => {
+        console.warn(`[codex] kept the conversation's effort: ${String(err)}`);
+        return undefined;
+      });
+    }
     const state = new CodexEvents(threadId);
     events = state;
     outbox.push({ type: "ready", sessionId: threadId, model: opened.model ? `${CODEX_PREFIX}${opened.model}` : options.model });
@@ -232,6 +250,11 @@ export function startCodex(options: StartOptions): AgentSession {
       const turnId = events?.agentTurn(id);
       if (!server || !turnId) throw new Error("that subagent is not running");
       await server.request("turn/interrupt", { threadId: id, turnId });
+    },
+    async retune(tuning) {
+      // Before the conversation is open there is nothing to undo.
+      effort = tuning.effort ?? (server && threadId ? await usualEffort(server, options.cwd, model) : undefined);
+      return true;
     },
   };
 }

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { query, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { runGuestTurn } from "../../src/guest/turn.js";
-import { claudeAuth, claudeStatus, hasDirectApi } from "../../src/providers/claude/auth.js";
+import { claudeAuth, claudeStatus, claudeTuningDefault, hasDirectApi } from "../../src/providers/claude/auth.js";
 import { askClaudeCli, listClaudeCliModels } from "../../src/providers/claude/cli.js";
 import { buildClaudeEnv } from "../../src/providers/claude/env.js";
 import { claudeEvents } from "../../src/providers/claude/events.js";
@@ -41,6 +41,14 @@ describe("how the bot signs in to Claude", () => {
     expect(buildClaudeEnv({ source: { ...source, SDK_ANTHROPIC_BASE_URL: "https://proxy.example" } })).not.toHaveProperty(
       "CLAUDE_CODE_OAUTH_TOKEN",
     );
+  });
+
+  it("decides how long the cache lasts while nothing is set", () => {
+    const ttl = (env: Record<string, string>) => claudeTuningDefault("cache", env).value;
+    expect(ttl({ ANTHROPIC_API_KEY: "k" })).toBe("5m");
+    expect(ttl({ ANTHROPIC_API_KEY: "k", ENABLE_PROMPT_CACHING_1H: "1" })).toBe("1h");
+    expect(ttl({ ANTHROPIC_API_KEY: "k", ENABLE_PROMPT_CACHING_1H: "0" })).toBe("5m");
+    expect(ttl({ CLAUDE_CODE_OAUTH_TOKEN: TOKEN })).toBe("1h");
   });
 
   it("says which credential wins, without printing it", () => {

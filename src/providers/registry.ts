@@ -26,6 +26,11 @@ export function setUpProviders(): readonly AgentProvider[] {
   return ready.length > 0 ? ready : PROVIDERS.slice(0, 1);
 }
 
+/** Does this leave the choice to the agent, as `codex/default` does? */
+export function isAgentsChoice(model: string): boolean {
+  return plainModelId(model) === "default";
+}
+
 /** A model's id the way its provider writes it. */
 export function plainModelId(model: string): string {
   return model.slice(providerOf(model).modelPrefix.length);
