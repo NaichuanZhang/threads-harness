@@ -281,6 +281,23 @@ describe("a restart of the bot", () => {
     expect(delivered).toBe(0);
     expect(only()).toMatchObject({ enabled: false, state: { lastRunStatus: "skipped" } });
   });
+
+  it.each([
+    ["the first try failed", async () => wait(MINUTE + SECOND)],
+    ["it was tested with /cron run", async (id: string) => {
+      failure = undefined;
+      await service.forceRun(id);
+    }],
+  ])("does not show an older result for a run that was cut off: %s", async (_name, before) => {
+    const { id } = service.add(job({}));
+    await before(id);
+    expect(only().state.lastRunStatus).toBeDefined();
+    service.setSendToDiscord(() => new Promise(() => {}));
+    await wait(2 * MINUTE);
+    service.stop();
+    boot();
+    expect(await cron("list")).toMatch(/^🔴[^]*Skipped: `its time passed.*may have arrived`$/);
+  });
 });
 
 describe("the channel check before a run", () => {

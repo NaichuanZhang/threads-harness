@@ -297,7 +297,7 @@ export class CronService {
     if (!lastRunStatus) {
       this.store.updateJobState(job.id, {
         lastRunStatus: "skipped",
-        lastError: "its time passed without a completed run",
+        lastError: "its time passed without a completed run; if one was cut off, its message may have arrived",
       });
     }
     this.store.updateJob(job.id, { enabled: false });
@@ -462,10 +462,17 @@ export class CronService {
 
     // Take the run that is due or waits for its next try, also when run by hand.
     // Saved before anything is posted: if the bot stops in the middle, the
-    // message may be out already, so the next start must not run it again.
+    // message may be out already, so the next start must not run it again. The
+    // result of an earlier run says nothing about this one.
     const { nextRunAtMs } = job.state;
     const isTaken = nextRunAtMs !== undefined && (saved !== undefined || nextRunAtMs <= Date.now());
-    if (isTaken) this.store.updateJobState(job.id, { nextRunAtMs: undefined });
+    if (isTaken) {
+      this.store.updateJobState(job.id, {
+        nextRunAtMs: undefined,
+        lastRunStatus: undefined,
+        lastError: undefined,
+      });
+    }
 
     // Use per-job timeout if specified, otherwise fall back to global default
     const timeoutMs = job.timeoutMs ?? CRON_JOB_TIMEOUT_MS;
