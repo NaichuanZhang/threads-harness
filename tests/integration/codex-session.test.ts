@@ -455,6 +455,25 @@ describe("model lists of several providers", () => {
     expect(models.resolveModel("codex/gpt-new")).toBe("codex/gpt-new");
   });
 
+  it.each(["initialize", "model/list"])("does not wait long for a Codex that hangs at %s", async (method) => {
+    vi.spyOn(claude, "listModels").mockResolvedValue([{ id: "claude-opus-9" }]);
+    vi.stubEnv("CODEX_HANGS_AT", method);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const listing = models.listModels({ force: true });
+      // Real time: the process has to start and get the question first.
+      while (askedFor(method).length === 0) await new Promise((resolve) => setImmediate(resolve));
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await Promise.race([listing, new Promise((resolve) => setImmediate(resolve, "still waiting"))])).toMatchObject({
+        source: "fallback",
+        models: [{ id: "claude-opus-9" }, { id: "codex/default" }],
+      });
+    } finally {
+      vi.useRealTimers();
+      vi.stubEnv("CODEX_HANGS_AT", "");
+    }
+  });
+
   it("keeps Codex's where Claude has nobody to ask, as at a cloud provider", async () => {
     vi.spyOn(claude, "listModels").mockResolvedValue(undefined);
     const listing = vi.spyOn(codex, "listModels").mockResolvedValue([{ id: "codex/default" }, { id: "codex/gpt-6.1-sol" }]);

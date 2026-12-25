@@ -111,7 +111,7 @@ const handlers = {
 function receive(line) {
   const { id, method, params } = JSON.parse(line);
   log({ method, params });
-  if (id === undefined) return;
+  if (id === undefined || method === process.env.CODEX_HANGS_AT) return;
   try {
     send({ id, result: handlers[method](params) });
   } catch (err) {

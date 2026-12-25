@@ -37,6 +37,8 @@ export interface AppServer {
 export interface AppServerOptions {
   cwd: string;
   signal?: AbortSignal;
+  /** How long an answer may take. Default: a minute. */
+  answerWithinMs?: number;
 }
 
 interface Incoming {
@@ -155,7 +157,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       const timer = setTimeout(() => {
         waiting.delete(id);
         reject(new Error(`Codex did not answer ${method}`));
-      }, REQUEST_TIMEOUT_MS);
+      }, options.answerWithinMs ?? REQUEST_TIMEOUT_MS);
       waiting.set(id, { resolve: resolve as (value: unknown) => void, reject, timer });
       send({ id, method, params });
     });
@@ -172,8 +174,12 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
 }
 
 /** Start an app-server for one errand. */
-export async function withAppServer<T>(cwd: string, work: (codex: AppServer) => Promise<T>): Promise<T> {
-  const codex = await startAppServer({ cwd });
+export async function withAppServer<T>(
+  cwd: string,
+  work: (codex: AppServer) => Promise<T>,
+  answerWithinMs?: number,
+): Promise<T> {
+  const codex = await startAppServer({ cwd, answerWithinMs });
   try {
     return await work(codex);
   } finally {
