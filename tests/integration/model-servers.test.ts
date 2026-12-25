@@ -40,6 +40,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async (orig) => ({
 vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ data: [] }), { status: 200 }));
 
 const { getChannelConfig, initDb, setChannelConfig } = await import("../../src/db/index.js");
+const { cancelQuestionsFor, createQuestion, findLiveQuestionForMessage, waitForAnswer } = await import("../../src/agent/questions.js");
 const { handleInteraction } = await import("../../src/bot/commands.js");
 const { handleMessage, setMessageClient } = await import("../../src/bot/messages.js");
 const { buildConversationView } = await import("../../src/bot/model-show.js");
@@ -240,22 +241,28 @@ describe("a session on a server", () => {
   });
 });
 
+/** A message as Discord hands it over. Returns what the bot replied to it. */
+async function write(channel: object, content: string, more: object = {}) {
+  const replies: string[] = [];
+  await handleMessage({
+    id: `m-${++n}`, type: MessageType.Default, system: false, content, embeds: [], guildId: "servers-guild",
+    channelId: (channel as { id: string }).id, channel: { isDMBased: () => false, ...channel },
+    author: { id: OPERATOR, bot: false, tag: "op", username: "op", displayName: "op" },
+    flags: { has: () => false }, attachments: new Collection(), mentions: { has: () => true },
+    react: async () => {}, reply: async (text: string) => void replies.push(text), ...more,
+  } as never);
+  return replies;
+}
+
 /** Post in a channel, where a message opens a thread. */
 async function post(content: string, opens = true) {
   const thread = place();
-  const replies: string[] = [];
-  const startThread = vi.fn(async ({ name }: { name: string }) => {
+  const channel = place();
+  const startThread = async ({ name }: { name: string }) => {
     if (!opens) throw new Error("Missing Permissions");
     return Object.assign(thread.target, { name });
-  });
-  const channel = place();
-  await handleMessage({
-    id: `m-${n}`, type: MessageType.Default, system: false, content, embeds: [], guildId: "servers-guild", channelId: channel.id,
-    channel: { ...channel.target, type: ChannelType.GuildText, isDMBased: () => false, isThread: () => false },
-    author: { id: OPERATOR, bot: false, tag: "op", username: "op", displayName: "op" },
-    flags: { has: () => false }, attachments: new Collection(), mentions: { has: () => true },
-    startThread, react: async () => {}, reply: async (text: string) => void replies.push(text),
-  } as never);
+  };
+  const replies = await write({ ...channel.target, type: ChannelType.GuildText }, content, { startThread });
   return { ...thread, channel, replies };
 }
 
@@ -306,6 +313,65 @@ describe("a [server] prefix", () => {
     expect(replies.join()).toMatch(/could not start a thread on `gateway`.*did not pass/);
     expect(sdk.hasLiveSdkSession(channel.id)).toBe(false);
     expect(started).toHaveLength(0);
+  });
+});
+
+describe("a [server] prefix where no thread is opened", () => {
+  const thread = ({ target }: ReturnType<typeof place>, parentId: string | null = null) => ({ ...target, parentId, type: ChannelType.PublicThread });
+  const dm = ({ target }: ReturnType<typeof place>) => ({ ...target, guildId: null, type: ChannelType.DM, isDMBased: () => true });
+
+  it.each([
+    ["a thread on the main model", thread, {}, "[gateway] secret", "gateway"],
+    ["a DM on the main model", dm, {}, "[Gateway] secret", "gateway"],
+    ["a thread called by role", thread, {}, "<@&42> [local] secret", "local"],
+    ["a thread on another server", thread, { localModel: "big-box" }, "[gateway] secret", "gateway"],
+    ["a thread taken off its channel's server", thread, { localModel: false }, "[gateway]", "gateway"],
+  ])("keeps the message back in %s", async (_, kind, settings, content, name) => {
+    const channel = place({ localModel: "gateway" });
+    const here = place(settings);
+    const replies = await write(kind(here, "localModel" in settings ? channel.id : null), content);
+    expect(replies).toEqual([expect.stringMatching(new RegExp(`did not pass.*\`/local server:${name}\``))]);
+    expect(sdk.hasLiveSdkSession(here.id)).toBe(false);
+    expect(started).toHaveLength(0);
+  });
+
+  it("only takes the prefix off where the conversation is on it", async () => {
+    const channel = place({ localModel: "gateway" });
+    for (const [here, kind] of [[place({ localModel: "gateway" }), dm], [place(), thread]] as const) {
+      expect(await write(kind(here, channel.id), "[gateway] hello")).toEqual([]);
+      await here.quiet();
+    }
+    expect(prompts).toEqual(["[op]: hello", "[op]: hello"]);
+    expect(started.map(({ env }) => env.ANTHROPIC_BASE_URL)).toEqual(["http://gateway:3001", "http://gateway:3001"]);
+  });
+
+  it("leaves a prefix that is alone, or names no server, as text", async () => {
+    const onServer = place({ localModel: "gateway" });
+    await write(thread(onServer), "[gateway]");
+    await onServer.quiet();
+    const onMain = place();
+    await write(thread(onMain), "[urgent] hello");
+    await onMain.quiet();
+    expect(prompts).toEqual(["[op]: [gateway]", "[op]: [urgent] hello"]);
+  });
+
+  it("does not answer a question of the agent there either", async () => {
+    const here = place();
+    const channel = place();
+    for (const { id } of [here, channel]) void waitForAnswer(createQuestion({ channelId: id, question: "Which one?" }), 60);
+    expect((await write(thread(here), "[gateway] secret")).join()).toContain("/local server:gateway");
+    expect(findLiveQuestionForMessage(here.id, OPERATOR)).not.toBeNull();
+
+    // In a channel the message still opens its thread.
+    const opened = place();
+    await write({ ...channel.target, type: ChannelType.GuildText }, "[gateway] secret", { startThread: async () => opened.target });
+    await opened.quiet();
+    expect(findLiveQuestionForMessage(channel.id, OPERATOR)).not.toBeNull();
+    expect(started.map(({ env }) => env.ANTHROPIC_BASE_URL)).toEqual(["http://gateway:3001"]);
+
+    expect(await write(thread(here), "that one")).toEqual([]);
+    expect(findLiveQuestionForMessage(here.id, OPERATOR)).toBeNull();
+    cancelQuestionsFor(channel.id);
   });
 });
 

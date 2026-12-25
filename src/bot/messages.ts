@@ -31,12 +31,13 @@ import {
   refusedProvider,
 } from "../sdk/index.js";
 import { describeDecision, planSessionModel, shortModelName } from "../shared/model-router.js";
-import { resolveLocalModelFlag } from "../shared/local-model.js";
+import { resolveLocalModelFlag, resolveServerName } from "../shared/local-model.js";
 import {
   type ThreadModelChoice,
   applyThreadModelChoice,
   notSetUpNote,
   parseModelPrefix,
+  parseServerPrefix,
   resolveThreadModel,
   resolveThreadModelChoice,
 } from "../shared/thread-model.js";
@@ -506,17 +507,36 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
   const channelConfig = getChannelConfig(configChannelId);
   if (channelConfig?.enabled === false) return;
 
+  // Strip bot mention from content before sending to the agent
+  let cleanContent = message.content.replace(/<@!?\d+>/g, "").trim();
+
+  // 3a. `[<server>] …` says who may read the message, so nobody else gets it. In a
+  // channel it opens a thread there (6c). Anywhere else only /local can switch, because
+  // that starts the conversation over.
+  const shouldCreateThread = !isDM && isGuildTextChannel(message);
+  const serverPrefix = parseServerPrefix(cleanContent);
+  if (serverPrefix && !shouldCreateThread) {
+    const { server, rest } = serverPrefix;
+    const own = getChannelConfig(message.channelId)?.settings;
+    if (resolveServerName(own, channelConfig?.settings) !== server) {
+      await message.reply(
+        `⚠️ This conversation is not on \`${server}\`, so I did not pass this message on. ` +
+          `\`/local server:${server}\` moves it there and starts it over.`,
+      );
+      return;
+    }
+    // On its own the name has nothing to send, so it stays text.
+    if (rest || message.attachments.size > 0) cleanContent = rest;
+  }
+
   // 3b. If a pending ask_user question is waiting in this channel, this
   // message IS the answer — hand it to the blocked agent turn instead of
-  // starting a new one.
-  const liveQuestion = findLiveQuestionForMessage(
-    message.channelId,
-    message.author.id,
-  );
+  // starting a new one. Unless it is meant for a thread on another server.
+  const liveQuestion =
+    serverPrefix && shouldCreateThread ? null : findLiveQuestionForMessage(message.channelId, message.author.id);
   if (liveQuestion) {
-    const answerText = message.content.replace(/<@!?\d+>/g, "").trim();
-    if (answerText) {
-      const recorded = resolveQuestion(liveQuestion.id, answerText, "message");
+    if (cleanContent) {
+      const recorded = resolveQuestion(liveQuestion.id, cleanContent, "message");
       if (recorded !== null) {
         console.log(
           `[bot] Routed message as answer to question ${liveQuestion.id}`,
@@ -526,10 +546,6 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
       }
     }
   }
-
-  // 4. Determine if we need to create a thread
-  // Create thread for guild text channel messages (not DMs, not already in threads)
-  const shouldCreateThread = !isDM && isGuildTextChannel(message);
 
   // 5. Session resolve — use thread ID for isolation
   const isThread = isThreadChannel(message);
@@ -544,9 +560,6 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
   // If shouldCreateThread, we'll set this after thread creation
 
   // 6. Build context
-  // Strip bot mention from content before sending to the agent
-  let cleanContent = message.content.replace(/<@!?\d+>/g, "").trim();
-
   // Forwarded messages carry their payload in messageSnapshots, not in
   // content/attachments (both empty on a bare forward).
   const forwardSnaps = snapshotsFromMessage(message);

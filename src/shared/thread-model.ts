@@ -113,6 +113,13 @@ export function parseModelPrefix(text: string): { token: string; rest: string } 
   return { token: m[1], rest: text.slice(m[0].length) };
 }
 
+/** A leading `[token]` that names a model server, usable or not. */
+export function parseServerPrefix(text: string): { server: string; rest: string } | undefined {
+  const prefix = parseModelPrefix(text);
+  const server = prefix?.token.toLowerCase() ?? "";
+  return prefix && modelServerNames().includes(server) ? { server, rest: prefix.rest.trim() } : undefined;
+}
+
 /** Settings with the choice applied. Never mutates the input. */
 export function applyThreadModelChoice(
   settings: Record<string, unknown> | undefined,

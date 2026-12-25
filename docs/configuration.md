@@ -165,8 +165,7 @@ Only add a server whose owner you would give a shell to.
 The name is yours: 2 to 32 lowercase letters, digits or `-`. To use the server:
 
 - **New thread:** `/thread model:free`, or start a message in a channel with `[free]`.
-  Inside a thread or a DM that prefix is plain text.
-- **The thread or channel you are in:** `/local server:free`. This starts the
+- **The thread, channel or DM you are in:** `/local server:free`. This starts the
   conversation over. `/local mode:off` goes back.
 
 | Field | Description |
@@ -177,11 +176,18 @@ The name is yours: 2 to 32 lowercase letters, digits or `-`. To use the server:
 | `lean` | `true` = short prompt and a few tools, `false` = everything. Default: `true` below 65536 tokens of context |
 | `emoji`, `description` | Shown in Discord. Say in the description when the server is not private |
 
-- **A name in this list never leads to your main model.** While its key is missing,
-  `/thread` and `/local` refuse and name the variable, and a thread started with
+- **A message that starts with a name in this list never goes to your main model.** In a
+  thread or DM that is not on that server, the bot does not pass it on, and tells you to
+  use `/local` first. But a name that is not in the list is plain text, and that message
+  goes wherever the others go. Only the start of a message counts, not the `prompt:` of a
+  command.
+- **A server that cannot be used is never replaced by your main model.** While its key is
+  missing, `/thread` and `/local` refuse and name the variable, and a thread started with
   `[free]` says what is missing instead of answering. The same goes for a thread whose
-  server you remove from the list. But a new message with a server name that is not in
-  the list goes to your main model, with the name as plain text.
+  server you remove from the list.
+- **This is no wall between conversations.** With the history tools, a conversation on
+  another model can read what was said elsewhere in the same Discord server, also what the
+  bot did not pass on.
 - **A scheduled job runs on a server when the thread or channel it posts in does:** use
   `/local server:free` there. A job cannot have a server as its `model:`. If one in
   `jobs.json` does, it fails, and `/cron show` says why.
