@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:live": "node tests/live/run.mjs",
     "daemon": "tsx src/daemon/index.ts",
     "codex:setup": "tsx scripts/setup-codex.ts"
   },

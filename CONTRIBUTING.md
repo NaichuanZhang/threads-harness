@@ -18,6 +18,8 @@ follow the [README](README.md) with a separate test bot and server.
 
 - `npm run typecheck` and `npm test` pass. CI runs both, plus a secret scan.
 - New behaviour has a test in `tests/integration/`.
+- For changes to sessions, messages or commands: say whether you ran the [live test](docs/live-test.md)
+  against real Discord. It is not required, a maintainer can do it.
 - Docs match: `README.md`, `docs/`, and `CLAUDE.md` for architecture notes.
 - **No personal data, anywhere.** No real Discord ids, hostnames, home paths,
   tokens or names, including in tests, commit messages and PR text. Use the
