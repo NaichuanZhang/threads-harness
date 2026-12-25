@@ -142,7 +142,7 @@ describe.each(PROVIDERS.map((provider) => [provider.id, provider] as const))("%s
 
   it("says how it is signed in", () => {
     expect(["api", "cloud", "plan", "none"]).toContain(provider.auth());
-    expect(provider.status()).toEqual({ summary: expect.any(String), warnings: expect.any(Array) });
+    expect(provider.status()).toMatchObject({ summary: expect.any(String), warnings: expect.any(Array) });
   });
 
   it("is ready first, with the conversation's id and the model that runs", async () => {

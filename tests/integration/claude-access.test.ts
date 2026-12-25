@@ -51,9 +51,11 @@ describe("what Claude runs on", () => {
     const secret = "fake-secret";
     expect(claudeStatus({ ANTHROPIC_API_KEY: secret })).toEqual({ summary: "API key or proxy", warnings: [] });
     expect(claudeStatus({ CLAUDE_CODE_USE_FOUNDRY: "1", ANTHROPIC_API_KEY: secret })).toEqual({ summary: "cloud account", warnings: [] });
-    const { summary, warnings } = claudeStatus({});
-    expect(summary).toBe("no API key, proxy or cloud account");
-    expect(warnings).toEqual([expect.stringContaining(NEEDS)]);
+    expect(claudeStatus({})).toEqual({
+      summary: "no API key, proxy or cloud account",
+      warnings: [],
+      missing: expect.stringContaining(NEEDS),
+    });
   });
 
   it("does not change how long the cache lasts, only ENABLE_PROMPT_CACHING_1H does", () => {

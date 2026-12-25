@@ -433,7 +433,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
         async (args) => {
           // It runs as the operator, so it must not reach what this user may not use.
           if (options.mayRunIn?.(args.channel_id ?? channelId) === false) {
-            return textResult("Not scheduled: that channel runs on the operator's own subscription, which only they can use.");
+            return textResult("Not scheduled: only the operator can use the agent that answers in that channel.");
           }
           return runDiscordTool("schedule_followup", {
             delay_seconds: args.delay_seconds,

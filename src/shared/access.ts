@@ -36,13 +36,16 @@ type SignedIn = Pick<AgentProvider, "auth">;
 
 const servesOthers = (providers: readonly SignedIn[]) => providers.some((provider) => !isPersonal(provider.auth()));
 
-/** May this user's message go to this provider? The operator's own subscription is only for them. */
+/** May this user's message go to this provider? One person's subscription is only for them. */
 export function mayUse(userId: string, provider: SignedIn, config: AppConfig = getAppConfig()): boolean {
   return !isPersonal(provider.auth()) || (userId !== "" && userId === config.discord.operatorUserId);
 }
 
-export function personalPlanNote(provider: Pick<AgentProvider, "label">): string {
-  return `${provider.label} runs on the operator's own subscription here, so only they can use it.`;
+/** For somebody who may not use it. */
+export function refusalNote(provider: Pick<AgentProvider, "label" | "auth">): string {
+  return provider.auth() === "plan"
+    ? `${provider.label} runs on the operator's own subscription here, so only they can use it.`
+    : `${provider.label} is not set up on this bot.`;
 }
 
 /** May this user make scheduled jobs run? Jobs run as the operator, on any provider that is set up. */

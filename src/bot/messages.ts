@@ -1,4 +1,4 @@
-import { isDirectMention, isMentionOnlyGuild, personalPlanNote } from "../shared/access.js";
+import { isDirectMention, isMentionOnlyGuild, refusalNote } from "../shared/access.js";
 import {
   type Client,
   type Message as DiscordMessage,
@@ -741,7 +741,7 @@ export async function dispatchToSdkSession(input: DispatchInput): Promise<void> 
   // The session checks this too. Here it comes before anything is saved.
   const refused = refusedProvider(input.userId, target.id, target.parentId);
   if (refused) {
-    note(`-# ${personalPlanNote(refused)}`);
+    note(`-# ${refusalNote(refused)}`);
     return;
   }
 

@@ -84,6 +84,8 @@ export function isPersonal(auth: ProviderAuth): boolean {
 export interface ProviderStatus {
   summary: string;
   warnings: string[];
+  /** What it needs before it can answer. No problem while another provider is set up. */
+  missing?: string;
 }
 
 export interface TuningDefault {

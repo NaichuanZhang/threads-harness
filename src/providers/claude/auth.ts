@@ -48,7 +48,7 @@ const NEEDS_ACCESS =
 
 export function claudeStatus(env: Env = process.env): ProviderStatus {
   const auth = claudeAuth(env);
-  return { summary: SUMMARY[auth], warnings: auth === "none" ? [NEEDS_ACCESS] : [] };
+  return { summary: SUMMARY[auth], warnings: [], ...(auth === "none" ? { missing: NEEDS_ACCESS } : {}) };
 }
 
 /** For the CLI's "Please run /login": the bot has no such command, and a login is not what it needs. */

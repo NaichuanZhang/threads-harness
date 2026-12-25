@@ -14,7 +14,7 @@ export const claude: AgentProvider = {
   runsLocalModels: true,
   auth: () => claudeAuth(),
   status: () => claudeStatus(),
-  // The CLI comes with the bot, and may find a login by itself.
+  // The CLI comes with the bot, and a session says what is missing.
   isReady: () => true,
   builtinModels: builtinModelIds,
   listModels: listClaudeModels,

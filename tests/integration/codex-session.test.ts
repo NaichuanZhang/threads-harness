@@ -36,6 +36,7 @@ const { codexAuth } = await import("../../src/providers/codex/auth.js");
 const { CODEX_HOME, CODEX_VERSION } = await import("../../src/providers/codex/install.js");
 const { claude } = await import("../../src/providers/claude/index.js");
 const { codex } = await import("../../src/providers/codex/index.js");
+const { startupReport } = await import("../../src/providers/registry.js");
 const { createBridgeMcpServer } = await import("../../src/sdk/bridge.js");
 const { enableAutoMode, modelFamilyEmoji, planSessionModel, setModelRouterEnabled, shortModelName } = await import("../../src/shared/model-router.js");
 const { parseModelPrefix, resolveThreadModelChoice } = await import("../../src/shared/thread-model.js");
@@ -317,6 +318,36 @@ describe("the version of a copy named in CODEX_BIN", () => {
   ])("%s", (_name, says, warnings) => {
     vi.stubEnv("CODEX_SAYS_VERSION", says);
     expect(codex.status()).toEqual({ summary: "your ChatGPT plan", warnings });
+  });
+});
+
+describe("the log at the start", () => {
+  beforeEach(() => vi.stubEnv("CODEX_SAYS_VERSION", `codex-cli ${CODEX_VERSION}`));
+  afterEach(() => {
+    vi.stubEnv("CODEX_SAYS_VERSION", "");
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+  });
+
+  it("does not ask for a Claude key on a bot that runs on Codex alone", () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "");
+    expect(startupReport()).toEqual({
+      summaries: ["Claude: no API key, proxy or cloud account", "Codex: your ChatGPT plan"],
+      warnings: [],
+    });
+  });
+
+  it("says what is missing while nothing can answer", () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "");
+    login({});
+    expect(startupReport().warnings).toEqual([
+      expect.stringContaining("Claude needs an API key"),
+      expect.stringContaining("Codex is installed but not signed in"),
+    ]);
+  });
+
+  it("mentions a Codex nobody signed in to, also next to Claude", () => {
+    login({});
+    expect(startupReport().warnings).toEqual([expect.stringContaining("Codex is installed but not signed in")]);
   });
 });
 
@@ -612,7 +643,10 @@ describe("a personal ChatGPT plan", () => {
     const client = new Client({ name: "t", version: "1" });
     await client.connect(ours);
     const result = await client.callTool({ name: "schedule_followup", arguments: { delay_seconds: 60, instructions: "x", channel_id: "2" } });
-    expect(JSON.stringify(result.content)).toContain("Not scheduled");
+    const answer = JSON.stringify(result.content);
+    expect(answer).toContain("Not scheduled");
+    // The other channel's agent may just as well not be set up.
+    expect(answer).not.toContain("subscription");
     await client.close();
   });
 
@@ -624,6 +658,19 @@ describe("a personal ChatGPT plan", () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "");
     expect(mayScheduleJobs(FRIEND)).toBe(true);
     vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+  });
+
+  it("is not what the others are told about Claude while that is not set up", async () => {
+    login({ OPENAI_API_KEY: "fake" });
+    vi.stubEnv("ANTHROPIC_API_KEY", "");
+    try {
+      const t = thread({ threadModel: "claude-opus-5-5" });
+      await t.say("hi", FRIEND);
+      await t.until(/Claude is not set up on this bot/);
+      expect(t.sent.join("\n")).not.toMatch(/subscription|plan/);
+    } finally {
+      vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+    }
   });
 
   it("does not apply to an API key", async () => {

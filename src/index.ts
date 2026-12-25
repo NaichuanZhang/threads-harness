@@ -30,7 +30,7 @@ import { pruneLogs } from "./logging/queries.js";
 import { ensureThread, sendChunked } from "./shared/discord-utils.js";
 import { warmModelCache } from "./shared/models.js";
 import { hasDirectApi } from "./providers/claude/auth.js";
-import { PROVIDERS } from "./providers/registry.js";
+import { startupReport } from "./providers/registry.js";
 import { accessWarnings } from "./shared/access.js";
 import { pinnedModel } from "./shared/thread-model.js";
 import { getAppConfig } from "./shared/config.js";
@@ -270,16 +270,16 @@ async function main(): Promise<void> {
       ? "on"
       : "on, but the live view is not running (see /logs)";
   const config = getAppConfig();
-  const providers = PROVIDERS.map((provider) => ({ label: provider.label, ...provider.status() }));
+  const providers = startupReport();
   const warnings = [
-    ...providers.flatMap((provider) => provider.warnings),
+    ...providers.warnings,
     ...accessWarnings(config),
     ...(config.discord.guestThreads.length && !hasDirectApi() ? ["Guest threads need a Claude API key. They answer with their error notice."] : []),
   ];
   for (const warning of warnings) console.warn(`[discordclaw] ${warning}`);
   console.log("[discordclaw] ========================================");
   console.log(`[discordclaw] Bot online as ${client.user?.tag}`);
-  for (const { label, summary } of providers) console.log(`[discordclaw] ${label}: ${summary}`);
+  for (const summary of providers.summaries) console.log(`[discordclaw] ${summary}`);
   console.log(`[discordclaw] Guilds: ${guilds.size}`);
   console.log(`[discordclaw] Cron jobs: ${cronJobs.length}`);
   console.log(`[discordclaw] Skills: ${skillService.list().length}`);

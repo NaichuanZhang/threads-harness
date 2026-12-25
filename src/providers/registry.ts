@@ -20,10 +20,20 @@ export function getProvider(id: unknown): AgentProvider {
   return PROVIDERS.find((provider) => provider.id === id) ?? claude;
 }
 
-/** Those somebody signed in for this bot. With none, the first: a login on the machine may do. */
+/** Those somebody signed in for this bot. With none, the first, whose sessions then say what is missing. */
 export function setUpProviders(): readonly AgentProvider[] {
   const ready = PROVIDERS.filter((provider) => provider.auth() !== "none");
   return ready.length > 0 ? ready : PROVIDERS.slice(0, 1);
+}
+
+/** For the boot log. What one provider lacks is only a problem while nobody else can answer. */
+export function startupReport(): { summaries: string[]; warnings: string[] } {
+  const nobodyCan = PROVIDERS.every((provider) => provider.auth() === "none");
+  const reports = PROVIDERS.map((provider) => ({ label: provider.label, ...provider.status() }));
+  return {
+    summaries: reports.map(({ label, summary }) => `${label}: ${summary}`),
+    warnings: reports.flatMap(({ warnings, missing }) => (nobodyCan && missing ? [missing, ...warnings] : warnings)),
+  };
 }
 
 /** Does this leave the choice to the agent, as `codex/default` does? */

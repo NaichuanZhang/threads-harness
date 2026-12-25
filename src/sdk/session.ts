@@ -12,7 +12,7 @@
 // environment and permission settings.
 // ---------------------------------------------------------------------------
 
-import { isMentionOnlyGuild, mayUse, personalPlanNote } from "../shared/access.js";
+import { isMentionOnlyGuild, mayUse, refusalNote } from "../shared/access.js";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { getProvider, LOCAL_PROVIDER, plainModelId, PROVIDERS, providerOf } from "../providers/registry.js";
@@ -540,7 +540,7 @@ export class SdkSession {
     // Here, because subagent steers, browser notes and jobs do not pass messages.ts.
     const refused = this.refuses(message);
     if (refused) {
-      this.say(`-# ${personalPlanNote(refused)}`);
+      this.say(`-# ${refusalNote(refused)}`);
       if (!this.started) removeSession(this.channelId, this);
       return;
     }
