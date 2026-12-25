@@ -261,7 +261,7 @@ Changing either makes an open session reload its conversation once.
 | `SDK_ATTACHMENT_MAX_BYTES` | No | Per-file cap on attachments downloaded into the session inbox (default: `26214400` = 25 MB) |
 | `SDK_INBOX_MAX_AGE_MS` | No | How long downloaded attachments are kept before pruning (default: `86400000` = 24 h) |
 | `SDK_ANTHROPIC_API_KEY` | No | Opt into API-key auth for sessions (overrides inherited model auth) |
-| `SDK_ANTHROPIC_MODEL` | No | Override the model used by sessions |
+| `SDK_ANTHROPIC_MODEL` | No | Default model for sessions, used as written even if the model list does not have it. A `/model` selection takes precedence |
 | `SDK_ANTHROPIC_BASE_URL` | No | Alternate Anthropic-compatible endpoint for sessions (e.g. a local gateway) |
 
 *One of `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`, or `CLAUDE_CODE_OAUTH_TOKEN` is required, unless you only use Codex.

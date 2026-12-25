@@ -42,7 +42,7 @@ const { mayScheduleJobs } = await import("../../src/shared/access.js");
 const { getChannelConfig, initDb, setChannelConfig } = await import("../../src/db/index.js");
 const { dispatchToSdkSession } = await import("../../src/bot/messages.js");
 const { setTuning } = await import("../../src/sdk/tuning.js");
-const { buildConversationView } = await import("../../src/bot/model-show.js");
+const { buildConversationView, buildDefaultsView } = await import("../../src/bot/model-show.js");
 const session = await import("../../src/sdk/session.js");
 const models = await import("../../src/shared/models.js");
 
@@ -347,6 +347,60 @@ describe("which model a session gets", () => {
     } finally {
       vi.stubEnv("SDK_ANTHROPIC_MODEL", "");
     }
+  });
+
+  describe("with an SDK_ANTHROPIC_MODEL the model list does not have", () => {
+    const PIN = "claude-opus-9-preview";
+    const fieldOf = (view: ReturnType<typeof buildConversationView>, name: string) =>
+      view.toJSON().fields?.find((field) => field.name === name)?.value;
+
+    beforeEach(async () => {
+      vi.stubEnv("SDK_ANTHROPIC_MODEL", PIN);
+      vi.spyOn(claude, "listModels").mockResolvedValue([{ id: "claude-opus-5-5" }]);
+      vi.spyOn(codex, "listModels").mockResolvedValue([{ id: "codex/default" }]);
+      await models.listModels({ force: true });
+    });
+    afterEach(() => {
+      vi.stubEnv("SDK_ANTHROPIC_MODEL", "");
+      vi.restoreAllMocks();
+      models.invalidateModelCache();
+    });
+
+    it.each([
+      ["nothing is chosen", undefined],
+      ["the bot-wide choice is a Codex model", "codex/default"],
+    ])("starts a Claude thread on it as written while %s, and /model show agrees", async (_name, botWide) => {
+      if (botWide) models.setSelectedModel(botWide);
+      const start = vi.spyOn(claude, "start").mockImplementation(() => {
+        throw new Error("no Claude in this test");
+      });
+      const t = thread({ sdkSessionId: "a", provider: "claude" });
+      expect(fieldOf(buildConversationView(t.id, null), "Model")).toContain("`opus-9-preview`");
+      await t.say("hello");
+      await t.until(/no Claude in this test/);
+      expect(start.mock.calls[0][0].model).toBe(PIN);
+    });
+
+    it("also while the bot-wide choice is Codex and Codex is signed out", async () => {
+      models.setSelectedModel("codex/default");
+      login({});
+      const t = thread({});
+      expect(session.plannedProvider(t.id)).toBe(claude);
+      expect(models.resolveSessionModelFor(claude, [undefined])).toBe(PIN);
+      expect(fieldOf(buildConversationView(t.id, null), "Model")).toContain("`opus-9-preview`");
+      const defaults = buildDefaultsView(t.id, await models.listModels());
+      expect(fieldOf(defaults, "Model")).toContain(`\`${PIN}\``);
+      expect(fieldOf(defaults, "Cron jobs")).toContain(`\`${PIN}\``);
+      expect(defaults.toJSON().description).not.toContain("claude-opus-5-5");
+    });
+
+    it("yields to a job's, a thread's and a saved Claude model", () => {
+      expect(models.resolveSessionModelFor(claude, ["claude-opus-5-5", undefined])).toBe("claude-opus-5-5");
+      expect(models.resolveSessionModelFor(claude, [undefined, "claude-opus-5-5"])).toBe("claude-opus-5-5");
+      expect(models.resolveSessionModelFor(claude, ["codex/gpt-test", undefined])).toBe(PIN);
+      models.setSelectedModel("claude-opus-5-5");
+      expect(models.resolveSessionModelFor(claude, [undefined])).toBe("claude-opus-5-5");
+    });
   });
 
   it("starts a job in a pinned thread on the thread's model", async () => {

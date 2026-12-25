@@ -430,10 +430,23 @@ export function resolveSessionModel(override?: string): string {
   return pin && !override && !getSelectedModel() ? pin : resolveModel(override);
 }
 
+/**
+ * `SDK_ANTHROPIC_MODEL`, where it decides: it is this provider's, and no `/model`
+ * selection is. As written, also when the model list does not have it, because
+ * the operator may know a model the list leaves out.
+ */
+export function sessionPinFor(provider: AgentProvider): string | undefined {
+  const pin = pickSdkEnv(process.env, "ANTHROPIC_MODEL");
+  const saved = getSelectedModel();
+  if (!pin || providerOf(pin) !== provider || (saved && providerOf(saved) === provider)) return undefined;
+  return pin;
+}
+
 /** The same for one provider. `own` are the job's and the thread's models, which come first. */
 export function resolveSessionModelFor(provider: AgentProvider, own: readonly (string | undefined)[]): string {
-  const pin = pickSdkEnv(process.env, "ANTHROPIC_MODEL");
-  return firstOf(provider, [...own, resolveSessionModel(), pin, candidate(process.env.ANTHROPIC_MODEL)]);
+  const pin = sessionPinFor(provider);
+  if (pin && !own.some((model) => model && providerOf(model) === provider)) return pin;
+  return firstOf(provider, [...own, resolveSessionModel(), candidate(process.env.ANTHROPIC_MODEL)]);
 }
 
 /** Strongest to weakest; a fallback only ever steps down this list. */

@@ -22,6 +22,7 @@ import {
   resolveSessionModel,
   resolveSessionModelFor,
   selectableModelIds,
+  sessionPinFor,
   type listModels,
 } from "../shared/models.js";
 import {
@@ -29,7 +30,6 @@ import {
   getEffectiveSdkModelPin,
   getRouterBias,
   getRouterModels,
-  getSdkModelPin,
   isAutoMode,
   modelFamilyEmoji,
   shortModelName,
@@ -105,13 +105,10 @@ export function resolveStartModel(channelId: string, parentId?: string | null): 
   const provider = plannedProvider(channelId, parentId);
   // The router only knows Claude's models.
   if (isAutoMode() && provider === claude) return { source: "picked by the router" };
-  if (providerOf(resolveSessionModel()) !== provider) {
-    return { model: resolveSessionModelFor(provider, []), source: `this conversation is with ${provider.label}` };
-  }
-  const resolution = describeModelResolution();
-  const envPin = resolution.saved ? undefined : getSdkModelPin();
-  if (envPin) return { model: envPin, source: "`SDK_ANTHROPIC_MODEL` env" };
-  return { model: resolution.model, source: describeSource(resolution.source) };
+  const model = resolveSessionModelFor(provider, []);
+  if (sessionPinFor(provider)) return { model, source: "`SDK_ANTHROPIC_MODEL` env" };
+  if (providerOf(resolveSessionModel()) !== provider) return { model, source: `this conversation is with ${provider.label}` };
+  return { model, source: describeSource(describeModelResolution().source) };
 }
 
 function formatCost(usd: unknown): string {
@@ -175,6 +172,8 @@ export function buildConversationView(channelId: string, parentId?: string | nul
 export function buildDefaultsView(channelId: string, list: ModelList): EmbedBuilder {
   const start = resolveStartModel(channelId);
   const resolution = describeModelResolution();
+  // A cron job without its own model never routes, but does follow the env pin.
+  const cronModel = resolveSessionModelFor(providerOf(resolveSessionModel()), []);
   const envPin = getEffectiveSdkModelPin();
   const envUnknown =
     resolution.env !== undefined &&
@@ -183,7 +182,7 @@ export function buildDefaultsView(channelId: string, list: ModelList): EmbedBuil
 
   const warnings: string[] = [];
   if (resolution.healed) {
-    warnings.push(`⚠️ The configured model is not offered by this endpoint, so \`${resolution.model}\` is used instead.`);
+    warnings.push(`⚠️ The configured model is not offered by this endpoint, so \`${cronModel}\` is used instead.`);
   }
   if (envUnknown) warnings.push(`⚠️ \`ANTHROPIC_MODEL\` is \`${resolution.env}\`, which this endpoint does not offer.`);
   const pinNote = describeSdkPinOverride(envPin, resolution.saved);
@@ -199,8 +198,6 @@ export function buildDefaultsView(channelId: string, list: ModelList): EmbedBuil
 
   const info = list.models.find((m) => m.id === start.model);
   const context = info?.maxInputTokens ? `\n${info.maxInputTokens.toLocaleString("en-US")} tokens of context` : "";
-  // A cron job without its own model never routes, but does follow the env pin.
-  const cronModel = resolution.saved ?? getSdkModelPin() ?? resolution.model;
 
   const embed = new EmbedBuilder()
     .setTitle("🧠 Defaults for new threads here")
