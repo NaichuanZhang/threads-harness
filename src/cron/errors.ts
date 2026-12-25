@@ -54,6 +54,12 @@ export function isTemporaryError(err: unknown): boolean {
   return isTemporaryError(cause) || (Array.isArray(errors) && errors.some(isTemporaryError));
 }
 
+/**
+ * A connection problem while a message was on its way. The message may have
+ * arrived, so the run is not tried again.
+ */
+export class MaybeDeliveredError extends Error {}
+
 /** The message of an error, or its code when it has none (as when every address of a host failed). */
 export function describeError(err: unknown): string {
   if (!(err instanceof Error)) return String(err);

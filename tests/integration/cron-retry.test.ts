@@ -13,6 +13,7 @@ vi.stubEnv("DISCORDCLAW_DATA_DIR", dir);
 vi.stubEnv("OPERATOR_USER_ID", OPERATOR);
 
 const { CronService } = await import("../../src/cron/service.js");
+const { deliverText } = await import("../../src/cron/deliver.js");
 const { handleInteraction, setCommandsCronService } = await import("../../src/bot/commands.js");
 
 const SECOND = 1_000;
@@ -150,6 +151,44 @@ describe("limits", () => {
     await wait(HOUR);
     expect(tries).toEqual([0]);
     expect(only()).toMatchObject({ enabled: false, state: { lastError: "Missing Permissions" } });
+  });
+});
+
+describe("Discord takes the channel check but answers 5xx to the message", () => {
+  const send = async () => {
+    tries.push((Date.now() - DUE) / SECOND);
+    throw Object.assign(new Error("Service Unavailable"), { status: 503 });
+  };
+  const client = { channels: { fetch: async () => ({ id: CHANNEL, type: 1, send }) } };
+  const post = (channelId: string, content: string) => deliverText(client, channelId, content);
+  beforeEach(() => service.setSendToDiscord(post));
+
+  it("does not try that run again, but keeps a recurring job on", async () => {
+    service.add(job({ schedule: { type: "every", intervalMs: 5 * MINUTE } }));
+    await wait(HOUR);
+    expect(tries.length).toBeGreaterThan(10);
+    expect(tries[1]! - tries[0]!).toBe(300);
+    expect(only()).toMatchObject({ enabled: true, state: { lastRunStatus: "error" } });
+    expect(only().state.consecutiveErrors ?? 0).toBe(0);
+  });
+
+  it("switches a one-shot job off, because its message may have arrived", async () => {
+    service.add(job({}));
+    await wait(HOUR);
+    expect(tries).toEqual([0]);
+    expect(await cron("list")).toMatch(/^🔴[^]*Failed.*may have arrived/);
+  });
+
+  it("does not try a waiting run again after /cron run ended this way", async () => {
+    service.setSendToDiscord(async () => { throw offline(); });
+    const { id } = service.add(job({}));
+    await wait(MINUTE + SECOND);
+    expect(only().state.retry).toBeDefined();
+    service.setSendToDiscord(post);
+    await service.forceRun(id);
+    await wait(HOUR);
+    expect(tries).toEqual([1]);
+    expect(only().enabled).toBe(false);
   });
 });
 

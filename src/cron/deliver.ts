@@ -2,7 +2,7 @@
 // starts the bot when imported, so that it can be tested.
 
 import { ensureThread, sendChunked } from "../shared/discord-utils.js";
-import { describeError, isTemporaryError } from "./errors.js";
+import { describeError, isTemporaryError, MaybeDeliveredError } from "./errors.js";
 
 /** Ask Discord for a job's channel, even when it is cached. Fails when it is gone or there is no connection. */
 export async function checkChannel(client: any, channelId: string): Promise<void> {
@@ -32,7 +32,7 @@ export async function deliverText(
   } catch (err) {
     if (!isTemporaryError(err)) throw err;
     // Discord may have the message, or its first part, although the answer got
-    // lost. A plain error, so that the run is not tried again and posted twice.
-    throw new Error(`${describeError(err)} while posting; the message may have arrived, so it is not sent again`);
+    // lost.
+    throw new MaybeDeliveredError(`${describeError(err)} while posting; the message may have arrived, so it is not sent again`);
   }
 }

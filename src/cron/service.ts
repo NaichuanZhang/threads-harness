@@ -1,5 +1,5 @@
 import { Cron } from "croner";
-import { describeError, isTemporaryError } from "./errors.js";
+import { describeError, isTemporaryError, MaybeDeliveredError } from "./errors.js";
 import { CronStore } from "./store.js";
 import type {
   CronJob,
@@ -455,6 +455,7 @@ export class CronService {
     let result: string | undefined;
     let error: string | undefined;
     let isTemporary = false;
+    let mayHaveArrived = false;
 
     // Tries that ended because the machine slept do not count for this one.
     const saved = job.state.retry;
@@ -542,10 +543,12 @@ export class CronService {
       status = "error";
       error = describeError(err);
       isTemporary = isTemporaryError(err);
+      mayHaveArrived = err instanceof MaybeDeliveredError;
       log(`Error executing job "${job.name}" (${job.id}):`, error);
 
       // A connection problem says nothing about the job.
-      const consecutiveErrors = (job.state?.consecutiveErrors ?? 0) + (isTemporary ? 0 : 1);
+      const isConnectionProblem = isTemporary || mayHaveArrived;
+      const consecutiveErrors = (job.state?.consecutiveErrors ?? 0) + (isConnectionProblem ? 0 : 1);
 
       this.store.updateJobState(job.id, {
         lastRunAtMs: Date.now(),
@@ -555,7 +558,7 @@ export class CronService {
       });
 
       // Auto-disable after too many consecutive failures
-      if (!isTemporary && consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+      if (!isConnectionProblem && consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
         log(
           `Job "${job.name}" (${job.id}) disabled after ${consecutiveErrors} consecutive errors`,
         );
@@ -587,8 +590,9 @@ export class CronService {
     if (!updatedJob?.enabled) return;
 
     // A manual run that failed does not change what was already waiting, unless
-    // the job got a new time during that run.
-    if (isManual && status === "error") {
+    // the job got a new time during that run. A run that it took along and that
+    // may have arrived is over.
+    if (isManual && status === "error" && !(isTaken && mayHaveArrived)) {
       if (isTaken && updatedJob.state.nextRunAtMs === undefined) {
         this.store.updateJobState(job.id, { nextRunAtMs });
       }
