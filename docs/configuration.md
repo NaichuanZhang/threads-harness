@@ -178,6 +178,25 @@ switch at once. Local models are not affected.
 
 Changing either makes an open session reload its conversation once.
 
+## Long conversations
+
+When a conversation gets long, the session replaces it with a summary. That keeps
+it inside the model's window and keeps messages cheap. Two variables in `.env`
+decide when: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` is a number of tokens, and
+`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` is how much of it to fill, in percent. The
+percentage does not count the 20,000 tokens that are kept free for a reply.
+
+To get the Claude Code CLI's own defaults back, set both to `0`. Set both, not
+one: with only the window at `0`, a 1M model waits until 784,000 tokens.
+
+| Summarised at, in tokens | Default | Both `0` |
+|---|---|---|
+| 1M model, Anthropic API key | 304,000 | 967,000 |
+| 1M model, behind a proxy | 304,000 | 367,000 |
+| 200K model | 144,000 | 200,000, when the API refuses the message |
+
+Sessions on a local model (`/local`) use the window in `LOCAL_LLM_CONTEXT` instead.
+
 ## Environment variables
 
 | Variable | Required | Description |
@@ -196,6 +215,8 @@ Changing either makes an open session reload its conversation once.
 | `DISCORDCLAW_DATA_DIR` | No | Where all runtime state lives (default: `data/` in the checkout) |
 | `DISCORDCLAW_CONFIG` | No | Path to the deployment config (default: `config.json` in the data directory) |
 | `OPERATOR_USER_ID`, `ALLOWED_USER_IDS`, `MENTION_ONLY_GUILD_IDS` | No | Override the matching fields in `data/config.json` |
+| `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` | No | Summarise a conversation once it fills this percentage of the window below (default: `80`). See [Long conversations](#long-conversations) |
+| `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | No | That window, in tokens (default: `400000`, minimum `100000`). A model with a smaller window uses its own |
 | `SDK_IDLE_MS` | No | Session idle timeout before teardown (default: `1800000` = 30 min) |
 | `SDK_TURN_TIMEOUT_MS` | No | Interrupt a turn that runs longer than this (default: `900000` = 15 min) |
 | `SDK_TURN_MAX_COST_USD` | No | Soft cost cap per turn — over it, the usage footer says so. `0` (default) disables the warning |
