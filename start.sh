@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ---------------------------------------------------------------------------
-# Thread Harness startup script — deploy + launch watchdog daemon
+# Threads Harness startup script — deploy + launch watchdog daemon
 #
 # 1. Stop the daemon and bot already running from this checkout
 # 2. Run deployment pipeline (deploy.sh)
@@ -43,7 +43,7 @@ bash "$SCRIPT_DIR/scripts/stop-existing.sh" "$SCRIPT_DIR"
 # ---------------------------------------------------------------------------
 echo "[start] Running deployment pipeline..."
 if ! bash "$SCRIPT_DIR/deploy.sh"; then
-  notify "❌ thread-harness: deployment pipeline failed on $(hostname)"
+  notify "❌ threads-harness: deployment pipeline failed on $(hostname)"
   echo "[start] ERROR: deployment pipeline failed"
   exit 1
 fi
@@ -53,5 +53,5 @@ fi
 # ---------------------------------------------------------------------------
 CURRENT_COMMIT=$(git log --oneline -1)
 echo "[start] Starting watchdog daemon ($CURRENT_COMMIT)..."
-notify "🚀 thread-harness deploying: $CURRENT_COMMIT"
+notify "🚀 threads-harness deploying: $CURRENT_COMMIT"
 exec npx tsx src/daemon/index.ts

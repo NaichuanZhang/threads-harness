@@ -1,6 +1,6 @@
 #!/usr/bin/env tsx
 // ---------------------------------------------------------------------------
-// Thread Harness watchdog Daemon
+// Threads Harness watchdog Daemon
 //
 // Manages the bot process lifecycle: spawning, health monitoring, crash
 // recovery (with backoff), and Discord crash notifications.
@@ -421,13 +421,13 @@ async function handleBotExit(
   if (exitCode === EXIT_DEPLOY_RESTART) {
     log("Bot requested deploy restart (exit 100)");
     notifyDiscord(
-      `🔄 thread-harness: Deploy restart requested. Running deployment pipeline...`,
+      `🔄 threads-harness: Deploy restart requested. Running deployment pipeline...`,
     );
 
     const success = runDeploy();
     if (!success) {
       notifyDiscord(
-        `❌ thread-harness: Deployment pipeline failed! Restarting with current code...`,
+        `❌ threads-harness: Deployment pipeline failed! Restarting with current code...`,
       );
     }
 
@@ -445,7 +445,7 @@ async function handleBotExit(
   const isEscalation = recentCrashes >= MAX_RAPID_CRASHES;
 
   const lines = [
-    `🔴 **thread-harness crashed**`,
+    `🔴 **threads-harness crashed**`,
     `Exit code: ${exitCode}${signal ? ` (${signal})` : ""}`,
     `Uptime: ${uptimeStr}`,
     `Recent crashes: ${recentCrashes} in last 5m`,
@@ -563,7 +563,7 @@ function shutdown(signal: string): void {
 // ---------------------------------------------------------------------------
 
 function main(): void {
-  log("Thread Harness watchdog daemon starting");
+  log("Threads Harness watchdog daemon starting");
   log(`Root: ${ROOT}`);
   log(`Control socket: ${CONTROL_SOCKET}`);
   log(`Webhook configured: ${WEBHOOK_URL ? "yes" : "no"}`);
