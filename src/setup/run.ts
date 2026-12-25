@@ -150,8 +150,16 @@ async function chooseOperator({ prompts, env, config }: Context, app: DiscordApp
   }
 }
 
+/** Claude uses a cloud account that is turned on, whatever else is set. */
+function warnAboutCloud({ prompts, env }: Context): void {
+  const on = CLOUD_SWITCHES.filter((name) => isOn(env.get(name)));
+  if (on.length === 0) return;
+  prompts.say(`But .env also turns on a cloud account (${on.join(", ")}), and Claude uses that instead. To use this, remove that from .env.`);
+}
+
 /** False = skipped, so the bot has no way to reach Claude yet. */
-async function chooseModelAccess({ prompts, env, fetch }: Context): Promise<boolean> {
+async function chooseModelAccess(ctx: Context): Promise<boolean> {
+  const { prompts, env, fetch } = ctx;
   const baseUrl = env.get("ANTHROPIC_BASE_URL");
   const saved = env.get("ANTHROPIC_AUTH_TOKEN") ?? env.get("ANTHROPIC_API_KEY");
   if (saved) {
@@ -159,7 +167,10 @@ async function chooseModelAccess({ prompts, env, fetch }: Context): Promise<bool
     if (await prompts.confirm(`Keep ${what}?`)) {
       const check = await checkAnthropicAccess({ key: saved, baseUrl }, fetch);
       prompts.say(describe(check, baseUrl));
-      if (check.result !== "rejected") return true;
+      if (check.result !== "rejected") {
+        warnAboutCloud(ctx);
+        return true;
+      }
     }
   }
   prompts.say('For a cloud account such as Amazon Bedrock, type skip and see "What Claude runs on" in docs/configuration.md.');
@@ -179,6 +190,7 @@ async function chooseModelAccess({ prompts, env, fetch }: Context): Promise<bool
         ANTHROPIC_BASE_URL: access.baseUrl,
         ANTHROPIC_AUTH_TOKEN: access.baseUrl ? access.key : undefined,
       });
+      warnAboutCloud(ctx);
       return true;
     }
   }
@@ -234,7 +246,10 @@ function finish(
   done: { readsMessages: boolean; hasModel: boolean; configuredBefore: boolean },
 ): void {
   const saved = (name: string) => env.get(name) ?? (name === "OPERATOR_USER_ID" ? config.operator() : undefined);
-  const overriding = SETTINGS.filter((name) => shellEnv[name] && shellEnv[name] !== saved(name));
+  const overriding = [
+    ...SETTINGS.filter((name) => shellEnv[name] && shellEnv[name] !== saved(name)),
+    ...CLOUD_SWITCHES.filter((name) => isOn(shellEnv[name]) && !isOn(env.get(name))),
+  ];
   if (overriding.length > 0) {
     prompts.say(
       `\nThis terminal also sets ${overriding.join(", ")}, which wins over what is saved.\n` +

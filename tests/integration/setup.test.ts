@@ -268,6 +268,21 @@ describe("Anthropic access", () => {
     expect((await setup([skip[0], [/keep/i, true], skip[2]])).output).toMatch(/cannot answer until .*cloud account/);
   });
 
+  it("says that a cloud account in .env wins over the key or proxy it just accepted", async () => {
+    world.keys = [KEY, "proxy-token"];
+    const wins = /accepts it\.\nBut \.env also turns on a cloud account \(CLAUDE_CODE_USE_BEDROCK\)/;
+    const start: [RegExp, Answer][] = [[/bot token/i, TOKEN], [/sam/, true]];
+    const again: [RegExp, Answer][] = [[/keep.*token/i, true], [/keep.*222222222222222222/i, true]];
+    writeFileSync(paths.env, "CLAUDE_CODE_USE_BEDROCK=1\nCLAUDE_CODE_USE_VERTEX=0\n");
+    expect((await setup([...start, [/api key/i, KEY]])).output).toMatch(wins);
+    expect((await setup([...again, [/keep.*key/i, true]])).output).toMatch(wins);
+    const proxy: [RegExp, Answer][] = [[/api key/i, ""], [/proxy url/i, "https://proxy.example.com"], [/proxy token/i, "proxy-token"]];
+    expect((await setup([...again, [/keep.*key/i, false], ...proxy])).output).toMatch(wins);
+
+    writeFileSync(paths.env, readFileSync(paths.env, "utf8").replace("BEDROCK=1", "BEDROCK=0"));
+    expect((await setup([...again, [/keep.*proxy/i, true]])).output).not.toMatch(/turns on a cloud account/);
+  });
+
   it("takes a proxy instead of a key", async () => {
     world.keys = ["proxy-token"];
     const { env } = await setup([
@@ -424,6 +439,18 @@ describe("when something is in the way", () => {
     expect(output).toMatch(/This terminal also sets ANTHROPIC_BASE_URL/);
     expect(output).not.toMatch(/also sets.*ANTHROPIC_API_KEY/);
     expect(output).not.toContain("https://proxy.example.com");
+  });
+
+  it("warns about a cloud account that only the terminal turns on: it wins over the saved key", async () => {
+    writeFileSync(paths.env, "CLAUDE_CODE_USE_VERTEX=1\nCLAUDE_CODE_USE_FOUNDRY=0\n");
+    const { output } = await setup([[/bot token/i, TOKEN], [/sam/, true], [/api key/i, KEY]], {
+      CLAUDE_CODE_USE_BEDROCK: "1",
+      CLAUDE_CODE_USE_VERTEX: "true",
+      CLAUDE_CODE_USE_FOUNDRY: "1",
+      CLAUDE_CODE_USE_MANTLE: "0",
+    });
+    expect(output).toContain("This terminal also sets CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_FOUNDRY, which wins over");
+    expect(output).toContain("unset CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_FOUNDRY");
   });
 });
 
