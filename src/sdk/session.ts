@@ -1150,11 +1150,11 @@ export class SdkSession {
   /**
    * Cross-check where the CLI actually put this session's transcript.
    *
-   * `claudeProjectKey()` encodes a rule confirmed by observation, not by any
-   * documented contract, so a CLI change could silently break the transcript
-   * relocation above — and the symptom would be a session quietly losing its
-   * history, which is exactly the failure that is hardest to notice. The
-   * handshake tells us the real path, so compare and complain loudly.
+   * `claudeProjectKey()` encodes a rule that is not a documented contract, so a
+   * CLI change could silently break the transcript relocation above — and the
+   * symptom would be a session quietly losing its history, which is exactly the
+   * failure that is hardest to notice. The handshake tells us the real path, so
+   * compare and complain loudly.
    */
   private checkTranscriptLocation(message: { transcript_path?: unknown }): void {
     const actual = message.transcript_path;
