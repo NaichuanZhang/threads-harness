@@ -165,7 +165,7 @@ export function getAppConfig(): AppConfig {
     if (!config.discord.operatorUserId) {
       console.error(
         `[config] No operator configured — only discord.allowedUserIds (possibly nobody) can use the bot. ` +
-          `Copy config.example.json to ${path} and set discord.operatorUserId.`,
+          `Run npm run setup, or set discord.operatorUserId in ${path}.`,
       );
     }
   } catch (err) {

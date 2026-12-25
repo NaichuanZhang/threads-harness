@@ -229,6 +229,7 @@ threads-harness/
 ├── src/
 │   ├── index.ts              # Entry point: start all systems, kill stale instances on restart
 │   ├── restart.ts            # Shared restart trigger — avoids circular deps
+│   ├── setup/                 # `npm run setup`: asks, checks and writes .env and data/config.json
 │   ├── bot/                   # Discord bot (discord.js v14)
 │   │   ├── client.ts          # Client setup, intents, event routing, DM raw fallback
 │   │   ├── messages.ts        # Message pipeline: filter → voice-message transcribe → thread create → session dispatch
