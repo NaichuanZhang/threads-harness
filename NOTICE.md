@@ -1,6 +1,6 @@
 # Third-party notices
 
-Thread Harness began as a simplified take on
+Threads Harness began as a simplified take on
 [openclaw](https://github.com/openclaw/openclaw), which is MIT licensed:
 
 > MIT License
