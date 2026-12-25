@@ -30,7 +30,7 @@ npm run test:live -- fork cron    # only the checks whose name contains one of t
 | `LIVE_BOT_ENV` | Extra variables for the bot, as `A=1 B=2` |
 | `LIVE_BROWSER=1` | Also test the browser. Needs `BROWSER_ENABLED=1` in `LIVE_BOT_ENV` or `.env` |
 | `LIVE_CODEX=1` | Also test Codex threads. Needs `npm run codex:setup` |
-| `LIVE_COMPACT=<folder>` | Also test compaction. The folder is the bot's `.claude/projects`; set a small `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, such as `60000`, in `LIVE_BOT_ENV` |
+| `LIVE_COMPACT=<folder>` | Also test compaction. The folder is the bot's `.claude/projects`; set `CLAUDE_CODE_AUTO_COMPACT_WINDOW=100000`, the smallest the CLI takes, in `LIVE_BOT_ENV` |
 | `LIVE_OLD_THREAD=<id>` | A thread from an earlier run, printed at its end, to prove that an update keeps conversations |
 
 Checks for something this version or setup does not have are skipped.
