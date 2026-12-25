@@ -3,11 +3,12 @@
 // memory it keeps for them.
 // The real CLI, started by the real session code. Only the Messages API and the
 // Discord channel are stand-ins.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { query } from "@anthropic-ai/claude-agent-sdk";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { claudeProjectKey } from "../../src/providers/claude/transcripts.js";
 
@@ -16,6 +17,10 @@ import { claudeProjectKey } from "../../src/providers/claude/transcripts.js";
 for (const name of Object.keys(process.env)) {
   if (/^(ANTHROPIC|AWS|CLAUDE|LOCAL_LLM|ROUTER|SDK)|_PROXY$/i.test(name)) delete process.env[name];
 }
+
+// A test runs in a worker thread, where homedir() does not follow HOME. Without
+// this, the bot would look for transcripts in the developer's own home.
+vi.mock("node:os", async (orig) => ({ ...((await orig()) as object), homedir: () => process.env.HOME }));
 
 const CHANNEL = "111111111111111111";
 const THREAD = "222222222222222222";
@@ -81,18 +86,22 @@ function notes(folder: string, label: string) {
   write(path.join(folder, ".claude/rules/b.md"), `---\npaths: "**/*"\n---\n[note:${label}/.claude/rules/b.md]`);
 }
 
-/** Send one message to a new session, and wait until it says `answer` in the channel. */
-async function say(home: string, dataDir: string, answer: string | RegExp): Promise<void> {
+/** What the bot and the CLI it starts find around them. */
+function surroundings(home: string, dataDir: string) {
   vi.stubEnv("HOME", home);
   vi.stubEnv("DISCORDCLAW_DATA_DIR", dataDir);
   vi.stubEnv("ANTHROPIC_BASE_URL", `http://127.0.0.1:${(api.address() as AddressInfo).port}`);
   vi.stubEnv("ANTHROPIC_API_KEY", "fake-key");
   vi.stubEnv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
   vi.stubEnv("IS_SANDBOX", "1"); // else the CLI refuses to run as root, as in a container
+}
 
+/** Send one message to the thread, and wait until the bot says `answer` there. */
+async function say(dataDir: string, answer: string | RegExp, sdkSessionId?: string): Promise<void> {
   vi.resetModules(); // the data folder is fixed when the modules load
-  const { initDb } = await import("../../src/db/index.js");
+  const { initDb, setChannelConfig } = await import("../../src/db/index.js");
   initDb();
+  if (sdkSessionId) setChannelConfig(THREAD, { parentId: CHANNEL, settings: { sdkSessionId } });
   sdk = await import("../../src/sdk/session.js");
   const said: string[] = [];
   sdk.submitToSdkSession(
@@ -102,12 +111,21 @@ async function say(home: string, dataDir: string, answer: string | RegExp): Prom
   await vi.waitFor(() => expect(said).toContainEqual(expect.stringMatching(answer)), { timeout: 60_000, interval: 50 });
 }
 
-/** The notes the model is shown in a new session. */
-async function converse(home: string, dataDir: string): Promise<string[]> {
+/** The file the model reads first. */
+function fileToRead(dataDir: string) {
   write(path.join(dataDir, SESSION, "file.txt"), "text");
   readFirst = realpathSync(path.join(dataDir, SESSION, "file.txt"));
-  await say(home, dataDir, /^done$/);
-  return [...new Set(requests.join().match(/\[note:[^\]]+\]/g))].map((note) => note.slice(6, -1)).sort();
+}
+
+/** The notes in what the model was sent. */
+const shown = () => [...new Set(requests.join().match(/\[note:[^\]]+\]/g))].map((note) => note.slice(6, -1)).sort();
+
+/** The notes the model is shown in a new session. */
+async function converse(home: string, dataDir: string): Promise<string[]> {
+  surroundings(home, dataDir);
+  fileToRead(dataDir);
+  await say(dataDir, /^done$/);
+  return shown();
 }
 
 const OWN = ["CLAUDE.md", ".claude/CLAUDE.md", ".claude/rules/topic/a.md", ".claude/rules/b.md"];
@@ -126,8 +144,7 @@ it.each([
   notes(path.join(dataDir, "sdk/workspace"), "workspace");
   notes(path.join(dataDir, SESSION), "session");
 
-  const shown = await converse(path.join(base, "home"), dataDir);
-  expect(shown).toEqual(["session", "workspace"].flatMap((folder) => OWN.map((name) => `${folder}/${name}`)).sort());
+  expect(await converse(path.join(base, "home"), dataDir)).toEqual(["session", "workspace"].flatMap((folder) => OWN.map((name) => `${folder}/${name}`)).sort());
 }, 90_000);
 
 it("a session folder that is a link to another place keeps its own notes", async () => {
@@ -146,7 +163,8 @@ it("a session folder that cannot be made is reported in the channel", async () =
   mkdirSync(path.dirname(link), { recursive: true });
   symlinkSync(path.join(base, "disk that is not there"), link);
 
-  await say(base, path.join(base, "data"), /SDK session error.*working directory does not exist/);
+  surroundings(base, path.join(base, "data"));
+  await say(path.join(base, "data"), /SDK session error.*working directory does not exist/);
 }, 90_000);
 
 it.each([
@@ -162,4 +180,41 @@ it.each([
   expect(await converse(base, dataDir)).toEqual(OWN.map((name) => `session/${name}`).sort());
   // Nor is it told to keep notes there.
   expect(requests.join()).not.toContain(memory);
+}, 90_000);
+
+it("a conversation from before these notes were left out is resumed without them", async () => {
+  const dataDir = path.join(base, "data");
+  const cwd = path.join(dataDir, SESSION);
+  notes(base, "above");
+  notes(path.join(dataDir, "sdk/workspace"), "workspace");
+  notes(cwd, "session");
+  const project = path.join(base, ".claude/projects", claudeProjectKey(cwd));
+  write(path.join(project, "memory/MEMORY.md"), "[note:auto-memory]");
+  surroundings(base, dataDir);
+  fileToRead(dataDir);
+
+  let id = "";
+  for await (const message of query({
+    prompt: "the word is marzipan",
+    options: { cwd, settingSources: ["project"], permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true },
+  })) if (message.type === "result") id = message.session_id;
+  expect(shown()).toEqual(expect.arrayContaining(["above/.claude/CLAUDE.md", "above/.claude/rules/b.md", "auto-memory"]));
+  // A subagent can be woken again too, and has a transcript of its own.
+  const transcript = path.join(project, `${id}.jsonl`);
+  const subagent = path.join(project, id, "subagents/agent-1.jsonl");
+  mkdirSync(path.dirname(subagent), { recursive: true });
+  // The stand-in model gets the CLI to do neither of these: recall one memory, and crash while it writes.
+  const recalled = { type: "relevant_memories", memories: [{ path: path.join(project, "memory/a.md"), content: "[note:auto-memory/a.md]" }] };
+  const cutOff = '{"type":"attachment","attachment":{"type":"instructions","files":[{';
+  writeFileSync(subagent, `${readFileSync(transcript, "utf-8")}${JSON.stringify({ type: "attachment", attachment: recalled })}\n${cutOff}`);
+
+  requests.length = 0;
+  await say(dataDir, /^done$/, id);
+  expect(shown()).toEqual(["session", "workspace"].flatMap((folder) => OWN.map((name) => `${folder}/${name}`)).sort());
+  expect(requests[0]).toContain("the word is marzipan");
+  const cleaned = readFileSync(subagent, "utf-8");
+  expect(cleaned.endsWith(`\n${cutOff}`)).toBe(true);
+  const attached = cleaned.split("\n").filter((line) => line.includes('"attachment"')).join();
+  expect(attached).toContain("[note:session/CLAUDE.md]");
+  expect(attached).not.toMatch(/\[note:(above|auto-memory)/);
 }, 90_000);

@@ -7,6 +7,7 @@ import { buildClaudeEnv } from "./env.js";
 import { claudeEvents } from "./events.js";
 import { buildLocalModelEnv, LOCAL_BUILTIN_TOOLS } from "./local.js";
 import { notesOutside } from "./notes.js";
+import { dropNotesOutside } from "./old-notes.js";
 import { claudeProjectDir, migrateTranscript } from "./transcripts.js";
 
 /** The CLI says which messages survive an interrupt only when it lists this. */
@@ -17,6 +18,9 @@ const INTERRUPT_WAIT_MS = 10_000;
 function mcpServer(server: ToolServer): McpServerConfig {
   return server.type === "in-process" ? server.create() : server;
 }
+
+/** Whose notes a conversation gets: the workspace's and the session's own. */
+const notesFrom = ({ workspace, cwd }: StartOptions): string[] => [workspace, cwd];
 
 /** Everything the CLI is started with. Exported for tests. */
 export function claudeOptions(options: StartOptions): Options {
@@ -44,7 +48,7 @@ export function claudeOptions(options: StartOptions): Options {
     // settings stay un-inherited. Lean has no room for either.
     settingSources: lean ? [] : ["project"],
     settings: {
-      claudeMdExcludes: [notesOutside([options.workspace, options.cwd])],
+      claudeMdExcludes: [notesOutside(notesFrom(options))],
       ...(options.tuning.cache ? { promptCacheTtl: options.tuning.cache } : {}),
     },
     ...(options.tuning.effort ? { effort: options.tuning.effort } : {}),
@@ -62,14 +66,21 @@ export function claudeOptions(options: StartOptions): Options {
 /**
  * Make a stored transcript reachable from this session's folder. The CLI files
  * transcripts by folder, so one from before sessions had their own is elsewhere.
- * When it has been pruned, the resume fails and says so itself.
+ * When it has been pruned, the resume fails and says so itself. One from an older
+ * version can also hold notes that a new conversation would not get.
  */
-function ensureTranscriptVisible(sessionId: string, cwd: string): void {
-  const result = migrateTranscript({ sessionId, toCwd: cwd });
+function prepareTranscript(sessionId: string, options: StartOptions): void {
+  const result = migrateTranscript({ sessionId, toCwd: options.cwd });
   if (result.status === "copied") {
     console.log(`[claude] copied transcript ${sessionId} into ${result.to} (from ${result.from})`);
   } else if (result.status === "failed") {
     console.error(`[claude] could not relocate transcript ${sessionId}: ${result.detail}`);
+  }
+  if (!result.to) return;
+  try {
+    dropNotesOutside(notesFrom(options), result.to, sessionId);
+  } catch (err) {
+    console.error(`[claude] could not take old notes out of transcript ${sessionId}:`, err);
   }
 }
 
@@ -92,7 +103,7 @@ function checkTranscriptLocation(actual: unknown, cwd: string): void {
 
 export function startClaude(options: StartOptions, run: typeof query = query): AgentSession {
   const { resume, cwd } = options;
-  if (resume) ensureTranscriptVisible(resume, cwd);
+  if (resume) prepareTranscript(resume, options);
   let sessionId = resume ?? "";
   let capabilities: unknown[] = [];
   let { tuning } = options;

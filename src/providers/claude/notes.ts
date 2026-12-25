@@ -7,7 +7,7 @@
 import { realpathSync } from "node:fs";
 
 /** The folder with links followed, or as written when it is not there: the SDK then says so. */
-function realFolder(folder: string): string {
+export function realFolder(folder: string): string {
   try {
     return realpathSync.native(folder);
   } catch {
