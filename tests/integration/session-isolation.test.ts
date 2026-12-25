@@ -167,11 +167,16 @@ it("a session folder that cannot be made is reported in the channel", async () =
   await say(path.join(base, "data"), /SDK session error.*working directory does not exist/);
 }, 90_000);
 
+const MEMORY_ON = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "0" };
+
 it.each([
-  ["as it is by default", undefined],
-  ["with CLAUDE_CODE_DISABLE_AUTO_MEMORY=0 in the shell, which turns it on", "0"],
-])("a conversation does not get Claude Code's own memory of the project: %s", async (_name, exported) => {
-  vi.stubEnv("CLAUDE_CODE_DISABLE_AUTO_MEMORY", exported);
+  ["as it is by default", {}, {}],
+  ["with CLAUDE_CODE_DISABLE_AUTO_MEMORY=0 in the shell, which turns it on", MEMORY_ON, {}],
+  // The CLI puts this over its environment.
+  ["with the same 0 in ~/.claude.json", {}, MEMORY_ON],
+])("a conversation does not get Claude Code's own memory of the project: %s", async (_name, shell, claudeJson) => {
+  for (const [name, value] of Object.entries(shell)) vi.stubEnv(name, value);
+  write(path.join(base, ".claude.json"), JSON.stringify({ env: claudeJson }));
   const dataDir = path.join(base, "data");
   notes(path.join(dataDir, SESSION), "session");
   const memory = `projects/${claudeProjectKey(path.join(dataDir, SESSION))}/memory`;

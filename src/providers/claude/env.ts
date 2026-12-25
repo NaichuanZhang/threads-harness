@@ -59,7 +59,8 @@ export function buildClaudeEnv(
 
   // Off: Claude Code's own memory of this checkout, which belongs to the person
   // hosting the bot. The bot has its own. Not the `autoMemoryEnabled` setting,
-  // because a 0 for this variable in the shell outranks that.
+  // because a 0 for this variable in the shell outranks that. A settings file
+  // outranks this in turn, so conversations also get it in session.ts.
   env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1";
 
   env.CLAUDE_CODE_AUTO_COMPACT_WINDOW ||= DEFAULT_AUTO_COMPACT_WINDOW;

@@ -49,6 +49,9 @@ export function claudeOptions(options: StartOptions): Options {
     settingSources: lean ? [] : ["project"],
     settings: {
       claudeMdExcludes: [notesOutside(notesFrom(options))],
+      // Also in the environment, see env.ts. The CLI puts the `env` of
+      // ~/.claude.json and of settings files over that, but not over this.
+      env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
       ...(options.tuning.cache ? { promptCacheTtl: options.tuning.cache } : {}),
     },
     ...(options.tuning.effort ? { effort: options.tuning.effort } : {}),
