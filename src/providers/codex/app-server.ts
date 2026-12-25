@@ -12,6 +12,12 @@ const KILL_AFTER_MS = 3_000;
 const STDERR_KEPT = 2_000;
 const METHOD_NOT_FOUND = -32601;
 
+/**
+ * On a ChatGPT plan Codex can also use the apps connected to that account (mail,
+ * files, calendars). Sessions never ask before they act, so those stay off.
+ */
+const ARGS = ["app-server", "--disable", "apps", "--listen", "stdio://"];
+
 /** How Codex names this app in OpenAI's logs. */
 const CLIENT_INFO = { name: "threads_harness", title: "Threads Harness", version: "0.1.0" };
 
@@ -53,7 +59,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   if (!bin) throw new Error("Codex is not installed. Run `npm run codex:setup` on the bot's machine.");
 
   // Its own process group, so closing it also ends the commands it started.
-  const child = spawn(bin, ["app-server", "--listen", "stdio://"], {
+  const child = spawn(bin, ARGS, {
     cwd: options.cwd,
     // The whole environment, like every session, but not the Claude plan token:
     // what Codex's commands print goes to OpenAI.

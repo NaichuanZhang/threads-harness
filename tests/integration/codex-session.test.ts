@@ -156,6 +156,17 @@ describe("a Codex thread", () => {
     await t.until(/token: none/);
   });
 
+  it("starts every Codex without the apps connected to the ChatGPT account", async () => {
+    const t = thread();
+    await t.say("hello");
+    await t.until(/📊/);
+    await codex.listModels();
+    await codex.fork("thread-1", DATA_DIR);
+    const started = askedFor("process/start");
+    expect(started).toHaveLength(3);
+    for (const args of started) expect(args).toEqual(["app-server", "--disable", "apps", "--listen", "stdio://"]);
+  });
+
   it("reports a failed turn and a crash", async () => {
     const t = thread();
     await t.say("fail");

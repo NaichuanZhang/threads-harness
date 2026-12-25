@@ -2,6 +2,9 @@
 // Stands in for `codex app-server`: the same messages, scripted by what the user says.
 import { appendFileSync } from "node:fs";
 
+const log = (entry) => process.env.CODEX_LOG && appendFileSync(process.env.CODEX_LOG, `${JSON.stringify(entry)}\n`);
+log({ method: "process/start", params: process.argv.slice(2) });
+
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 const note = (method, params) => send({ method, params });
 let threadId = "thread-1";
@@ -54,6 +57,7 @@ const handlers = {
     // Codex stores the effort with the conversation.
     return { thread: { id }, model: "gpt-test", reasoningEffort: id === "deep" ? "high" : null };
   },
+  "thread/fork": ({ threadId: id }) => ({ thread: { id: `${id}-copy` } }),
   "thread/compact/start": () => {
     begin();
     setTimeout(() => end(), 20);
@@ -101,7 +105,7 @@ const handlers = {
 
 function receive(line) {
   const { id, method, params } = JSON.parse(line);
-  if (process.env.CODEX_LOG) appendFileSync(process.env.CODEX_LOG, `${JSON.stringify({ method, params })}\n`);
+  log({ method, params });
   if (id === undefined) return;
   try {
     send({ id, result: handlers[method](params) });

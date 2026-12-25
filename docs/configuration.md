@@ -212,6 +212,8 @@ subagent board and plan usage in the footer. The differences:
 - The model router does not pick Codex models.
 - `/effort` works, `/cache` does not: OpenAI decides itself how long it keeps a
   conversation cached.
+- The apps connected to your ChatGPT account (Gmail and so on) are switched off, because
+  a session would use them without asking. Add tools with `mcpServers` instead.
 - `mcpServers` of type `sse` are left out, because Codex does not support them.
 - With an API key the footer shows tokens but no price, because Codex does not report one.
 - Codex's own settings go in a `config.toml` in `data/codex/home`.
