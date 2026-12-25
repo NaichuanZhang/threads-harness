@@ -47,7 +47,7 @@ const until = async (ready: () => unknown) => {
 };
 
 let n = 0;
-/** Ids no other test uses: every test file shares one database. */
+/** Ids no other test in this file uses. */
 let guildId: string, channelId: string, threadId: string;
 
 const target = (id: string, parentId: string | null = channelId) => ({

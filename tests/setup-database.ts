@@ -1,5 +1,5 @@
-// Runs once, before any test file. The test data dir starts empty, and when the
-// test files all create the database at the same moment one can fail with "database is locked".
+// Runs once, before any test file: creates the empty database that own-database.ts
+// copies for each of them, and removes everything at the end.
 import { rmSync } from "node:fs";
 import { getDb, initDb } from "../src/db/index.js";
 import { DATA_DIR } from "../src/shared/paths.js";
