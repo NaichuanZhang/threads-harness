@@ -19,8 +19,8 @@ import { getAppConfig, type AppConfig, type GuestThread } from "./config.js";
  * bad allowlist can never lock them out. Unknown/empty ids never are, and with
  * no operator configured nobody is let in by default.
  *
- * A subscription is personal, so while there is nothing else to run on, the
- * operator is the only one let in.
+ * While the bot has nothing of its own to run on, no key, proxy or cloud account,
+ * the operator is the only one let in.
  */
 export function isUserAllowed(
   userId: string | null | undefined,
@@ -55,9 +55,10 @@ export function accessWarnings(config: AppConfig, providers: readonly SignedIn[]
   if (servesOthers(providers)) return [];
   const { operatorUserId, allowedUserIds } = config.discord;
   const others = allowedUserIds.filter((id) => id !== operatorUserId).length;
+  const only = "Without an API key, a proxy or a cloud account, only the operator can use the bot";
   return [
-    ...(operatorUserId ? [] : ["On a subscription only the operator can use the bot, and discord.operatorUserId is not set."]),
-    ...(others ? [`On a subscription only the operator can use the bot: ${others} other allowed user(s) are ignored. Use an API key to serve them.`] : []),
+    ...(operatorUserId ? [] : [`${only}, and discord.operatorUserId is not set.`]),
+    ...(others ? [`${only}: ${others} other allowed user(s) are ignored.`] : []),
   ];
 }
 

@@ -34,6 +34,7 @@ const { getSelectedModel, invalidateModelCache, setSelectedModel } = await impor
 const { isAutoMode, isModelRouterEnabled } = await import("../../src/shared/model-router.js");
 const { setTuning } = await import("../../src/sdk/tuning.js");
 const { rememberPlanUsage } = await import("../../src/sdk/plan-usage.js");
+const { claude } = await import("../../src/providers/claude/index.js");
 const sdk = await import("../../src/sdk/session.js");
 
 let n = 0;
@@ -135,19 +136,16 @@ describe("/model show in a thread", () => {
     expect(fields.Cost).toBe("local, $0");
   });
 
-  it("shows what a plan has left instead of a price, and its longer cache time", async () => {
-    const onPlan = { ANTHROPIC_BASE_URL: "", ANTHROPIC_AUTH_TOKEN: "", ANTHROPIC_API_KEY: "", CLAUDE_CODE_OAUTH_TOKEN: "test" };
-    const before = Object.fromEntries(Object.keys(onPlan).map((name) => [name, process.env[name] ?? ""]));
-    for (const [name, value] of Object.entries(onPlan)) vi.stubEnv(name, value);
+  it("shows what is used of a plan instead of a price, for a provider that runs on one", async () => {
+    setChannelConfig(threadId, { settings: { sdkCostUsd: 1.234 } });
+    expect((await show()).fields.Cost).toContain("$1.23");
+    const auth = vi.spyOn(claude, "auth").mockReturnValue("plan");
     try {
-      setChannelConfig(threadId, { settings: { sdkCostUsd: 1.234 } });
       expect((await show()).fields.Cost).toBe("**on your plan**\nusage shows after the next reply");
       rememberPlanUsage("claude", { windows: [{ label: "5h", percent: 42 }], extra: false });
-      const { fields } = await show();
-      expect(fields.Cost).toBe("**plan 5h 42%**\nused by the whole account");
-      expect(fields["Cache time"]).toBe("**1 hour**\nautomatic on a plan");
+      expect((await show()).fields.Cost).toBe("**plan 5h 42%**\nused by the whole account");
     } finally {
-      for (const [name, value] of Object.entries(before)) vi.stubEnv(name, value);
+      auth.mockRestore();
     }
   });
 

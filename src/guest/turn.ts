@@ -79,7 +79,7 @@ export interface GuestTurnResult {
 }
 
 export async function runGuestTurn(input: GuestTurnInput): Promise<GuestTurnResult> {
-  // Not through the CLI: a plan belongs to one person and may not serve guests.
+  // Not through the CLI, which brings a shell. So a cloud account does not do.
   if (!input.client && !hasDirectApi()) throw new Error("Guest threads need ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN");
   const client = input.client ?? anthropicClient;
   const runTool = input.runTool ?? runGuestTool;

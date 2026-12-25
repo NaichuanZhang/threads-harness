@@ -2,8 +2,7 @@
 
 import type Anthropic from "@anthropic-ai/sdk";
 import type { ProviderModel } from "../types.js";
-import { hasDirectApi, isAnthropicApi, PLAN_TOKEN } from "./auth.js";
-import { listClaudeCliModels } from "./cli.js";
+import { hasDirectApi } from "./auth.js";
 import { anthropicClient } from "./client.js";
 
 const REQUEST_TIMEOUT_MS = 5000; // 5s — matches mem9; never awaited on the autocomplete path
@@ -13,6 +12,17 @@ const BUILTIN_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-
 
 /** Bedrock-style proxies list Claude models under this prefix. */
 const PROXY_MODEL_PREFIX = "anthropic.";
+
+/** True when requests go to Anthropic's own API rather than a proxy. */
+export function isAnthropicApi(): boolean {
+  const baseUrl = process.env.ANTHROPIC_BASE_URL;
+  if (!baseUrl) return true;
+  try {
+    return new URL(baseUrl).hostname === "api.anthropic.com";
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Model ids to fall back on, in the form the configured endpoint accepts.
@@ -77,7 +87,5 @@ async function fetchProxyModels(baseUrl: string): Promise<ProviderModel[]> {
 export async function listClaudeModels(): Promise<ProviderModel[] | undefined> {
   const baseUrl = process.env.ANTHROPIC_BASE_URL;
   if (baseUrl && !isAnthropicApi()) return fetchProxyModels(baseUrl);
-  if (hasDirectApi()) return fetchAnthropicModels(anthropicClient);
-  // The CLI knows which models the plan offers.
-  return process.env[PLAN_TOKEN] ? (await listClaudeCliModels()).map((id) => ({ id })) : undefined;
+  return hasDirectApi() ? fetchAnthropicModels(anthropicClient) : undefined;
 }

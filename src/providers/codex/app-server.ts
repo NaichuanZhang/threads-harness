@@ -3,7 +3,6 @@
 // ---------------------------------------------------------------------------
 
 import { spawn } from "node:child_process";
-import { PLAN_TOKEN } from "../claude/auth.js";
 import { CODEX_HOME, codexBinary } from "./install.js";
 import { onLine } from "./lines.js";
 
@@ -63,9 +62,8 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   // Its own process group, so closing it also ends the commands it started.
   const child = spawn(bin, ARGS, {
     cwd: options.cwd,
-    // The whole environment, like every session, but not the Claude plan token:
-    // what Codex's commands print goes to OpenAI.
-    env: { ...process.env, CODEX_HOME, DISCORDCLAW_SDK: "1", [PLAN_TOKEN]: undefined },
+    // The whole environment, like every session.
+    env: { ...process.env, CODEX_HOME, DISCORDCLAW_SDK: "1" },
     stdio: ["pipe", "pipe", "pipe"],
     detached: true,
   });

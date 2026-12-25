@@ -1,17 +1,17 @@
 // One small question to Claude: a Messages API call with one forced tool, so a
-// chatty or off-format reply cannot be mistaken for the answer. A plan's token
-// only works inside the CLI, which then asks in its own way.
+// chatty or off-format reply cannot be mistaken for the answer. On a cloud account
+// only the CLI can ask, in its own way.
 
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Question } from "../types.js";
-import { hasDirectApi } from "./auth.js";
+import { claudeAuth, hasDirectApi } from "./auth.js";
 import { askClaudeCli } from "./cli.js";
 import { anthropicClient } from "./client.js";
 
 export type MessagesClient = Pick<Anthropic, "messages">;
 
 export async function askClaude(question: Question, client?: MessagesClient): Promise<unknown> {
-  if (!client && !hasDirectApi()) return askClaudeCli(question);
+  if (!client && !hasDirectApi() && claudeAuth() === "cloud") return askClaudeCli(question);
   const { name, description, schema } = question.answer;
   const res = await (client ?? anthropicClient).messages.create(
     {

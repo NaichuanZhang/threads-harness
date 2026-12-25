@@ -27,8 +27,9 @@ things and runs scheduled tasks.
 
 ## Quick start
 
-You need **Node.js 20+**, **git**, an **Anthropic API key** (or a compatible
-proxy), and Linux. Other systems are untested.
+You need **Node.js 20+**, **git**, an **Anthropic API key** (or
+[a proxy or a cloud account](docs/configuration.md#what-claude-runs-on)), and
+Linux. Other systems are untested.
 
 ### 1. Get the code
 
@@ -48,11 +49,9 @@ It walks you through creating a Discord bot, checks your bot token and Anthropic
 key, finds your Discord user id, gives you the link that adds the bot to your
 server, and writes the two config files. Stop and run it again at any time.
 
-To use your own Claude subscription instead of a key, type `skip` when it asks for
-the key, and see [Signing in to Claude](docs/configuration.md#signing-in-to-claude).
-
 **Codex** works next to Claude or without it, on a ChatGPT plan or an OpenAI key: see
-[Using Codex](docs/configuration.md#using-codex). For Codex alone, type `skip` at the key too.
+[Using Codex](docs/configuration.md#using-codex). For Codex alone, type `skip` when it
+asks for the Anthropic key.
 
 Secrets go in `.env`; who and where go in `data/config.json`. Neither is tracked
 by git. All settings, and how to do this by hand:

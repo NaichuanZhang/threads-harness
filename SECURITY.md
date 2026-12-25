@@ -19,8 +19,8 @@ Threads Harness is an agent with a shell, not a sandboxed chatbot.
   prompt asks it to use a branch and a pull request, but nothing enforces that.
 - **A live-view link controls the browser.** With the browser switched on, anyone
   who has a link can watch it and take over for 15 minutes. The live view is
-  plain HTTP and listens on `127.0.0.1` unless you set `BROWSER_VIEW_HOST`. The
-  bot opens no other network port.
+  plain HTTP and listens on `127.0.0.1` unless you set `BROWSER_VIEW_HOST` (or
+  still have `GATEWAY_HOST`, its old name). The bot opens no other network port.
 
 ## Recommended setup
 

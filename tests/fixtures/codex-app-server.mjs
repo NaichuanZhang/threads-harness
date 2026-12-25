@@ -84,7 +84,7 @@ const handlers = {
         usage(turns * 1000, 130);
         return end();
       }
-      say(text.endsWith("env") ? `token: ${process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "none"}` : `answer to ${text}`);
+      say(`answer to ${text}`);
       usage(turns * 1000, text.includes("fill") ? 900 : 100);
       end();
     }, 20);

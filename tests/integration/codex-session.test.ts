@@ -82,7 +82,7 @@ beforeAll(async () => {
   mkdirSync(CODEX_HOME, { recursive: true });
 });
 beforeEach(() => {
-  vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "");
+  vi.stubEnv("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "");
   login({ tokens: { access_token: "fake" } });
   writeFileSync(LOG, "");
 });
@@ -144,17 +144,20 @@ describe("a Codex thread", () => {
     expect(t.sent.filter((line) => line.includes("📊"))).toHaveLength(2);
   });
 
+  it("leaves that to Codex when CLAUDE_AUTOCOMPACT_PCT_OVERRIDE is 0", async () => {
+    vi.stubEnv("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "0");
+    const t = thread();
+    await t.say("fill it");
+    await t.until(/fill it[\s\S]*📊/);
+    await t.say("go on");
+    await t.until(/answer to \[op\]: go on[\s\S]*📊/);
+    expect(askedFor("thread/compact/start")).toHaveLength(0);
+  });
+
   it("keeps text with unusual line separators in one piece", async () => {
     const t = thread();
     await t.say("one\u2028two\u2029three");
     await t.until(/answer to \[op\]: one\u2028two\u2029three[\s\S]*📊/);
-  });
-
-  it("never gives Codex the Claude plan token", async () => {
-    vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "plan-token");
-    const t = thread();
-    await t.say("env");
-    await t.until(/token: none/);
   });
 
   it("starts every Codex without the apps connected to the ChatGPT account", async () => {

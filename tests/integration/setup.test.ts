@@ -125,6 +125,8 @@ describe("first run", () => {
     ]);
     expect(env.DISCORD_BOT_TOKEN).toBe(TOKEN);
     expect(env.ANTHROPIC_API_KEY).toBe(KEY);
+    // Those belonged to the dashboard: a new install would be told to remove them.
+    expect(Object.keys(env).filter((name) => name.startsWith("GATEWAY_"))).toEqual([]);
     expect(config.discord.operatorUserId).toBe(OWNER_ID);
     // The rest of both templates is still there to edit later.
     expect(readFileSync(paths.env, "utf8")).toContain("# SESSION_TTL_HOURS=24");
@@ -253,46 +255,17 @@ describe("Anthropic access", () => {
     expect(output).toMatch(/cannot answer until/);
   });
 
-  it("keeps a Claude subscription, and removes the example key that would come before it", async () => {
-    const template = readFileSync(paths.envTemplate, "utf8");
-    writeFileSync(paths.env, `${template}\nANTHROPIC_API_KEY=your_anthropic_api_key_here\nCLAUDE_CODE_OAUTH_TOKEN=fake-plan\n`);
-    const { env, output } = await setup([[/bot token/i, TOKEN], [/sam/, true], [/keep using.*subscription/i, true]]);
-    expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe("fake-plan");
-    expect(env.ANTHROPIC_API_KEY).toBeUndefined();
-    expect(output).not.toMatch(/cannot answer until|fake-plan/);
-  });
-
-  it.each([
-    ["a key", `ANTHROPIC_API_KEY=${KEY}`],
-    ["a proxy", "ANTHROPIC_BASE_URL=https://proxy.example.com\nANTHROPIC_AUTH_TOKEN=old"],
-    ["a proxy without a token", "ANTHROPIC_BASE_URL=https://proxy.example.com"],
-  ])("offers a subscription that %s comes before, and removes that only on a yes", async (_name, lines) => {
-    writeFileSync(paths.env, `${lines}\nCLAUDE_CODE_OAUTH_TOKEN=fake-plan\n`);
-    const { env, output } = await setup([[/bot token/i, TOKEN], [/sam/, true], [/use the subscription instead/i, true]]);
-    expect(env).toEqual({ DISCORD_BOT_TOKEN: TOKEN, CLAUDE_CODE_OAUTH_TOKEN: "fake-plan" });
-    expect(output).toMatch(/comes first and is billed/);
-    expect(output).not.toContain(KEY);
-  });
-
-  it("keeps the key when the subscription next to it is not wanted", async () => {
-    writeFileSync(paths.env, `ANTHROPIC_API_KEY=${KEY}\nCLAUDE_CODE_OAUTH_TOKEN=fake-plan\n`);
-    const { env } = await setup([[/bot token/i, TOKEN], [/sam/, true], [/use the subscription instead/i, false], [/keep.*key/i, true]]);
-    expect(env).toMatchObject({ ANTHROPIC_API_KEY: KEY, CLAUDE_CODE_OAUTH_TOKEN: "fake-plan" });
-  });
-
-  it("does not say a subscription in the terminal wins when a saved key does", async () => {
-    const shell = { CLAUDE_CODE_OAUTH_TOKEN: "other-plan" };
-    const withKey = await setup([[/bot token/i, TOKEN], [/sam/, true], [/api key/i, KEY]], shell);
-    expect(withKey.output).not.toMatch(/This terminal also sets/);
-    writeFileSync(paths.env, `DISCORD_BOT_TOKEN=${TOKEN}\nCLAUDE_CODE_OAUTH_TOKEN=fake-plan\n`);
-    const withPlan = await setup([[/keep.*bot token/i, true], [/keep.*222222222222222222/i, true], [/keep using/i, true]], shell);
-    expect(withPlan.output).toMatch(/This terminal also sets CLAUDE_CODE_OAUTH_TOKEN/);
-  });
-
-  it("knows the bot can answer when a new key is skipped but a subscription is there", async () => {
-    writeFileSync(paths.env, "CLAUDE_CODE_OAUTH_TOKEN=fake-plan\n");
-    const { output } = await setup([[/bot token/i, TOKEN], [/sam/, true], [/subscription/i, false], [/api key/i, "skip"]]);
+  it("knows the bot can answer when a key is skipped but .env has a cloud account", async () => {
+    writeFileSync(paths.env, "CLAUDE_CODE_USE_BEDROCK=1\n");
+    const skip: [RegExp, Answer][] = [[/bot token/i, TOKEN], [/sam/, true], [/api key/i, "skip"]];
+    const { env, output } = await setup(skip);
+    expect(env.CLAUDE_CODE_USE_BEDROCK).toBe("1");
+    expect(output).toMatch(/cloud account.*type skip/);
     expect(output).not.toMatch(/cannot answer until/);
+
+    rmSync(paths.env);
+    writeFileSync(paths.env, "CLAUDE_CODE_USE_BEDROCK=0\n");
+    expect((await setup([skip[0], [/keep/i, true], skip[2]])).output).toMatch(/cannot answer until [\s\S]*cloud account/);
   });
 
   it("takes a proxy instead of a key", async () => {
@@ -378,7 +351,7 @@ describe("running it again", () => {
     const { config, output } = await setup([[/keep.*token/i, true], [/keep.*333333333333333333/i, true], [/keep.*key/i, true]]);
     expect(readFileSync(paths.env, "utf8")).toBe(before);
     expect(config).toEqual(own);
-    expect(output).toMatch(/already running, restart it/);
+    expect(output).toMatch(/already running, stop it and start it again.*\/restart can keep/);
   });
 
   it("does not reformat a line whose value stays the same", async () => {

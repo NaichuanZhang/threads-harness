@@ -12,7 +12,7 @@ How the pieces fit together. `CLAUDE.md` has the implementation-level notes.
 
 **Cron** — Scheduled tasks with three schedule types: one-shot (`at`), interval (`every`), cron expression (`cron`). `agentTurn` jobs run the agent and deliver results inside threads (the agent handles all delivery via tools — no duplicate top-level messages). Each one gets a fresh session in a thread of its own, so a scheduled run starts with clean context and a per-job `/cron set-model` override actually applies. `systemEvent` jobs deliver results directly to the configured channel. Auto-disables after 3 consecutive failures. Hot-reloads `jobs.json` on each tick cycle (up to every 60s) so externally-added jobs are picked up without a restart.
 
-**Skills** — Modular capabilities defined as SKILL.md files with YAML frontmatter. Install from GitHub URL or upload directly. Uses SDK progressive loading pattern: only skill metadata (name, description, path) is injected into the system prompt; the agent reads full skill content on demand via `read_skill` tool. Skills can include companion files (scripts, references). Managed with the `/skills` command.
+**Skills** — Modular capabilities defined as SKILL.md files with YAML frontmatter. Install from GitHub URL or upload a SKILL.md; for a skill that is already there, an upload replaces only that file. Uses SDK progressive loading pattern: only skill metadata (name, description, path) is injected into the system prompt; the agent reads full skill content on demand via `read_skill` tool. Skills can include companion files (scripts, references). Managed with the `/skills` command.
 
 **Browser** — Optional headless Chromium that a session can drive. A live view shows it and lets a person take over, through short-lived links on the only network port this bot opens.
 
@@ -54,7 +54,7 @@ The transcribed text is passed to the agent as the message content. If whisper.c
 
 All logging functions (`appLog()`, `errorLog()`) are non-blocking and never throw — errors during log persistence are silently caught. Use `createLogger(category)` for scoped module loggers. `/logs` shows recent entries; old ones are pruned hourly.
 
-**Watchdog Daemon** — Standalone process (`src/daemon/index.ts`) that spawns the bot, monitors health, handles crash recovery with backoff, and sends Discord webhook notifications. Exit code 100 from the bot triggers a deploy-restart (git pull + rebuild) rather than a simple respawn. Zero imports from the main bot.
+**Watchdog Daemon** — Standalone process (`src/daemon/index.ts`) that spawns the bot, monitors health, handles crash recovery with backoff, and sends Discord webhook notifications. Exit code 100 from the bot triggers a deploy-restart (git pull + rebuild) rather than a simple respawn. It reads `.env` again before each start; variables set elsewhere win over it. If `.env` cannot be read then, it logs that and uses the values it read last. Zero imports from the main bot.
 
 **Restart** — The bot can restart itself via the `/restart` command, which also deploys the latest `main`. On restart, a stale instance of the same checkout is automatically detected and killed to prevent duplicate bots. An idempotent startup script (`start.sh`) handles deploy: `git pull` → install dependencies if needed → build → start. There is no automatic rollback.
 

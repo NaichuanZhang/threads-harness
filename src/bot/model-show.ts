@@ -11,7 +11,7 @@ import { EmbedBuilder } from "discord.js";
 import { getChannelConfig } from "../db/index.js";
 import { claude } from "../providers/claude/index.js";
 import { isAgentsChoice, providerOf } from "../providers/registry.js";
-import { isPersonal, type AgentProvider } from "../providers/types.js";
+import type { AgentProvider } from "../providers/types.js";
 import { activeSdkSessions, plannedProvider } from "../sdk/index.js";
 import { formatPlanUsage, latestPlanUsage } from "../sdk/plan-usage.js";
 import { resolveTuning, type TuningKind, type TuningValue } from "../sdk/tuning.js";
@@ -116,9 +116,9 @@ function formatCost(usd: unknown): string {
   return usd < 0.01 ? "under $0.01" : `$${usd.toFixed(2)}`;
 }
 
-/** Dollars where tokens are paid for. A plan has no price per conversation, only limits. */
+/** Dollars where tokens are, or may be, paid for. A plan has no price per conversation, only limits. */
 function costText(channelId: string, provider: AgentProvider): string {
-  if (!isPersonal(provider.auth())) {
+  if (provider.auth() !== "plan") {
     if (!provider.reportsCost) return `${provider.label} does not report it`;
     return `**${formatCost(getChannelConfig(channelId)?.settings?.sdkCostUsd)}**\nsince the start or the last \`/clear\``;
   }

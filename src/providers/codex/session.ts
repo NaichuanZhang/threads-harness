@@ -143,7 +143,10 @@ export function startCodex(options: StartOptions): AgentSession {
 
   const compactIfFull = async (codex: AppServer, state: CodexEvents) => {
     const { context } = state;
-    if (!context?.window || (context.used / context.window) * 100 < options.compactAtPercent) return;
+    const { compactAtPercent } = options;
+    // Up to Codex, which has a limit of its own.
+    if (compactAtPercent === undefined) return;
+    if (!context?.window || (context.used / context.window) * 100 < compactAtPercent) return;
     // Measured again after the next turn.
     state.context = undefined;
     quiet = true;

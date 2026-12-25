@@ -1,28 +1,17 @@
 // ---------------------------------------------------------------------------
-// Small jobs for the Claude CLI, for when the bot has no API key of its own
+// One small question through the Claude CLI
 //
-// A subscription token only works inside the CLI. These helpers start it for
-// one question or one list, with no tools, no project files and no transcript.
+// Only the CLI knows how to sign in to a cloud provider. It is started for one
+// question, with no tools, no project files and no transcript.
 // ---------------------------------------------------------------------------
 
 import { tmpdir } from "node:os";
-import { query, type Options, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { query } from "@anthropic-ai/claude-agent-sdk";
 import type { Question } from "../types.js";
 import { buildClaudeEnv } from "./env.js";
 
 /** Starting the CLI takes a second or more on a small machine. */
 const START_ALLOWANCE_MS = 6000;
-
-function bareOptions(abortController: AbortController): Options {
-  return {
-    abortController,
-    cwd: tmpdir(),
-    env: buildClaudeEnv({ overrides: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } }),
-    tools: [],
-    settingSources: [],
-    persistSession: false,
-  };
-}
 
 async function withTimeout<T>(ms: number, work: (abort: AbortController) => Promise<T>): Promise<T> {
   const abort = new AbortController();
@@ -39,12 +28,17 @@ async function withTimeout<T>(ms: number, work: (abort: AbortController) => Prom
 }
 
 /** Ask one question and get an answer in the given shape. Throws on anything else. */
-export function askClaudeCli(question: Question, run: typeof query = query): Promise<unknown> {
+export function askClaudeCli(question: Question): Promise<unknown> {
   return withTimeout(question.timeoutMs + START_ALLOWANCE_MS, async (abort) => {
-    const stream = run({
+    const stream = query({
       prompt: question.prompt,
       options: {
-        ...bareOptions(abort),
+        abortController: abort,
+        cwd: tmpdir(),
+        env: buildClaudeEnv({ overrides: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } }),
+        tools: [],
+        settingSources: [],
+        persistSession: false,
         model: question.model,
         systemPrompt: question.system,
         effort: "low",
@@ -60,17 +54,5 @@ export function askClaudeCli(question: Question, run: typeof query = query): Pro
       throw new Error(`the Claude CLI gave no usable answer: ${detail.slice(0, 200) || message.subtype}`);
     }
     throw new Error("the Claude CLI ended without an answer");
-  });
-}
-
-/** Model ids the signed-in account is offered, best first. Sends no message. */
-export function listClaudeCliModels(run: typeof query = query): Promise<string[]> {
-  return withTimeout(START_ALLOWANCE_MS * 2, async (abort) => {
-    // A prompt that stays open and empty: the list comes with the handshake.
-    const prompt = (async function* (): AsyncGenerator<SDKUserMessage> {
-      await new Promise<void>((resolve) => abort.signal.addEventListener("abort", () => resolve(), { once: true }));
-    })();
-    const models = await run({ prompt, options: bareOptions(abort) }).supportedModels();
-    return [...new Set(models.map((model) => model.resolvedModel ?? model.value).filter((id) => id.startsWith("claude-")))];
   });
 }

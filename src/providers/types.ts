@@ -65,15 +65,16 @@ export interface AgentProvider {
 /**
  * "api"   a key, or a proxy with its own token
  * "cloud" an account at a cloud provider
- * "plan"  one person's subscription
+ * "plan"  one person's subscription. Not for Claude: Anthropic does not let tools
+ *         like this one offer it
  * "none"  nothing was set up for the bot
  */
 export type ProviderAuth = "api" | "cloud" | "plan" | "none";
 
 /**
- * Is this one person's own sign-in? Neither Anthropic nor OpenAI lets a plan
- * serve other people. With nothing set up, all that can work is a login someone
- * left on the machine, which is personal too.
+ * Is this one person's own sign-in, which may not serve other people? With
+ * nothing set up, all that can work is a login someone left on the machine, and
+ * that is personal too. It says who may use the bot, not what a turn costs.
  */
 export function isPersonal(auth: ProviderAuth): boolean {
   return auth === "plan" || auth === "none";
@@ -123,8 +124,8 @@ export interface StartOptions {
   /** Who the agent is here and how to behave, on top of the provider's own instructions. */
   instructions: string;
   tools: Record<string, ToolServer>;
-  /** Shrink the conversation once it fills this share of the context window. */
-  compactAtPercent: number;
+  /** Shrink the conversation once it fills this share of the context window. Absent: when the provider sees fit. */
+  compactAtPercent?: number;
   /** `/cache` and `/effort`. What is not set is up to the provider. */
   tuning: SessionTuning;
   /** Run on the local model server. `lean`: only the basics, for a small context window. */

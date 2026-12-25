@@ -94,6 +94,13 @@ describe("control socket", () => {
     expect((await call("DELETE", "/cron/nope")).status).toBe(404);
   });
 
+  it("accepts the change that docs/configuration.md shows", async () => {
+    const docs = readFileSync(new URL("../../docs/configuration.md", import.meta.url), "utf8");
+    const body = docs.match(/-X PUT http:\/\/bot\/cron\/JOB_ID \\\n\s+-d '([^']+)'/)?.[1] ?? "not documented";
+    await start();
+    expect(await call("PUT", "/cron/j1", body)).toEqual({ status: 200, body: { id: "j1", ...JSON.parse(body) } });
+  });
+
   it("lists, installs, changes and removes skills", async () => {
     await start();
     expect((await call("GET", "/skills")).body.skills).toHaveLength(1);

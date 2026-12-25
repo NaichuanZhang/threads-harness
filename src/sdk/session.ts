@@ -18,7 +18,6 @@ import path from "node:path";
 import { getProvider, LOCAL_PROVIDER, plainModelId, PROVIDERS, providerOf } from "../providers/registry.js";
 import {
   ConversationGoneError,
-  isPersonal,
   type AgentEvent,
   type AgentProvider,
   type AgentSession,
@@ -432,7 +431,7 @@ export class SdkSession {
   private lastCostUsd = 0;
   /** Who answers in this session. Decided when it starts. */
   private provider: AgentProvider = PROVIDERS[0];
-  /** Paid for by a subscription, so dollar figures are not a bill. */
+  /** Runs on a subscription, so dollar figures are not a bill. */
   private onPlan = false;
 
   /** Order-preserving, rate-limited outbound relay to the channel. */
@@ -869,7 +868,7 @@ export class SdkSession {
     const local = isLocalChannel(this.channelId, this.parentId) ? { lean: isLeanLocal() } : undefined;
     this.local = local !== undefined;
     this.lean = local?.lean === true;
-    this.onPlan = !local && isPersonal(this.provider.auth());
+    this.onPlan = !local && this.provider.auth() === "plan";
     this.tuning = this.wantedTuning();
     const model = resolveSessionModelFor(this.provider, [this.modelOverride, pinnedModel(this.channelId, this.parentId)]);
     return this.provider.start({
@@ -1057,7 +1056,7 @@ export class SdkSession {
     this.endTurn();
     // Answered, so nothing is left to replay.
     this.pendingReplay = [];
-    // "You've hit your limit" can arrive as a reply as well. Once is enough.
+    // A refused request can arrive as a reply as well. Once is enough.
     if (event.error && event.error.trim() !== lastText) this.say(`⚠️ Turn ended with an error: ${event.error.slice(0, 500)}`);
     const footer = foldSubagentReport(event.usage ? this.formatUsage(event.usage, models) : null, subagents);
     if (footer) this.say(footer);
