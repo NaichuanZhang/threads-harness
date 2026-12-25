@@ -9,6 +9,7 @@
   },
   "type": "module",
   "scripts": {
+    "setup": "tsx src/setup/index.ts",
     "dev": "tsx src/index.ts",
     "build": "tsc",
     "build:ui": "echo There is no UI to build any more",
