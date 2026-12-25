@@ -1,6 +1,6 @@
 import "dotenv/config";
 
-import { initDb } from "./db/index.js";
+import { getChannelConfig, initDb } from "./db/index.js";
 import {
   initSdk,
   planSdkCronRoute,
@@ -27,6 +27,7 @@ import { setHealthDiscordClient, setServicesReady } from "./control/health.js";
 import { pruneLogs } from "./logging/queries.js";
 import { ensureThread, sendChunked } from "./shared/discord-utils.js";
 import { warmModelCache } from "./shared/models.js";
+import { pinnedModel } from "./shared/thread-model.js";
 import { getAppConfig } from "./shared/config.js";
 
 // Set once the Discord client exists (step 5). The cron agent-turn router
@@ -106,9 +107,15 @@ async function runCronAgentTurn(
     userId: getAppConfig().discord.operatorUserId || "cron",
     userName: "cron",
     channelName: context?.jobName ? `cron:${context.jobName}` : "cron",
-    // A fresh thread means a fresh session, so a per-job model override is
-    // applied for real rather than logged and dropped.
-    modelOverride: model,
+    // The job's own model, else the one pinned to the thread, as for a typed
+    // message. Without the pin, a thread first woken by a job would start on
+    // the default model and stay on it.
+    modelOverride:
+      model ??
+      pinnedModel(
+        getChannelConfig(target.id)?.settings,
+        target.parentId ? getChannelConfig(target.parentId)?.settings : undefined,
+      ),
   });
   console.log(
     `[cron] Routed agentTurn "${context?.jobName}" to SDK session ${target.id}`,

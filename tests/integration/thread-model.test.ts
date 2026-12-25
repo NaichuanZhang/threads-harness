@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyThreadModelChoice,
   parseModelPrefix,
+  pinnedModel,
   resolveThreadModel,
   resolveThreadModelChoice,
 } from "../../src/shared/thread-model.js";
@@ -66,6 +67,19 @@ describe("thread model settings", () => {
     const input = { keep: 1 };
     applyThreadModelChoice(input, { kind: "local" });
     expect(input).toEqual({ keep: 1 });
+  });
+});
+
+describe("pinnedModel", () => {
+  it("is the thread's pin, else its channel's", () => {
+    expect(pinnedModel({ threadModel: "a" }, { threadModel: "b" })).toBe("a");
+    expect(pinnedModel({}, { threadModel: "b" })).toBe("b");
+    expect(pinnedModel(undefined, undefined)).toBeUndefined();
+  });
+
+  it("is nothing for a local thread", () => {
+    expect(pinnedModel({ threadModel: "a", localModel: true }, undefined)).toBeUndefined();
+    expect(pinnedModel({ localModel: false }, { threadModel: "b", localModel: true })).toBe("b");
   });
 });
 
