@@ -29,7 +29,9 @@ Threads Harness is an agent with a shell, not a sandboxed chatbot.
 ## Recommended setup
 
 1. Run it as its own unprivileged user, ideally in a VM or on a spare machine
-   with nothing on it you cannot lose.
+   with nothing on it you cannot lose. On a Mac you also use yourself,
+   [`npm run start:mac`](docs/mac.md) hides your home folder from it. That helps, but
+   it is weaker than a machine of its own.
 2. Keep `allowedUserIds` empty until you need it.
 3. Give it its own API keys with spending limits, and, if it needs GitHub, a token
    limited to the repositories it works on.

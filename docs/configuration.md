@@ -400,6 +400,8 @@ Codex decides itself.
 | `BROWSER_VIEW_URL` | No | Address to put in live-view links, when they are opened from another machine |
 | `SESSION_TTL_HOURS` | No | Session expiry (default: `24`) |
 | `DISCORD_WEBHOOK_URL` | No | Webhook for `start.sh` notifications (deploys, crashes) |
+| `MAC_SHARE_READONLY`, `MAC_SHARE_WRITABLE` | No | Folders the bot may use when it runs in the Mac sandbox. See [Hosting on a Mac](mac.md#settings) |
+| `MAC_HELPER_COMMAND`, `MAC_HELPER_URL` | No | A command to run next to that sandbox, and an address that answers when it is ready |
 | `DISCORDCLAW_DATA_DIR` | No | Where all runtime state lives (default: `data/` in the checkout). `/restart` does not apply a change; stop the bot and start it again |
 | `DISCORDCLAW_CONFIG` | No | Path to the deployment config (default: `config.json` in the data directory) |
 | `OPERATOR_USER_ID`, `ALLOWED_USER_IDS`, `MENTION_ONLY_GUILD_IDS` | No | Override the matching fields in `data/config.json` |

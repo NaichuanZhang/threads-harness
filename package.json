@@ -18,6 +18,7 @@
     "test:watch": "vitest",
     "test:live": "node tests/live/run.mjs",
     "daemon": "tsx src/daemon/index.ts",
+    "start:mac": "/bin/bash scripts/mac/start.sh",
     "codex:setup": "tsx scripts/setup-codex.ts"
   },
   "dependencies": {

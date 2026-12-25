@@ -10,9 +10,9 @@ things and runs scheduled tasks.
 
 > [!WARNING]
 > **Everyone you allow to use this bot gets full shell access to the machine it
-> runs on**, including every key in `.env`. There is no sandbox and no permission
-> prompt. Read [SECURITY.md](SECURITY.md) first, and run it somewhere you can
-> afford to lose.
+> runs on**, including every key in `.env`. There is no permission prompt, and by
+> default no sandbox. Read [SECURITY.md](SECURITY.md) first, and run it somewhere
+> you can afford to lose.
 
 ## What it does
 
@@ -125,8 +125,13 @@ journalctl -u discordclaw -f
 
 **On a Mac** there is no systemd. Run `./start.sh` in a terminal window and leave
 the window open: closing it stops the bot. While the watchdog runs, a Mac on AC
-power does not go to sleep by itself. A laptop still sleeps on battery or with its
-lid closed, and the bot is offline until it wakes up.
+power does not go to sleep by itself. A laptop still sleeps on battery, and with its
+lid closed unless it has both power and an external display. The bot is offline until
+it wakes up.
+
+If you use that Mac yourself too, `npm run start:mac` is safer: it hides your home folder
+from the bot. [Hosting on a Mac](docs/mac.md) explains it, and how to start it when you
+log in.
 
 The project was called Discordclaw before release. The service, the database file
 and the `DISCORDCLAW_*` variables keep that name so existing installs keep working.
@@ -141,6 +146,7 @@ git fetch upstream && git merge upstream/main
 ## Learn more
 
 - [Configuration](docs/configuration.md): every setting
+- [Hosting on a Mac](docs/mac.md): in a sandbox that hides your home folder
 - [Architecture](docs/architecture.md): how it works, with diagrams
 - [Contributing](CONTRIBUTING.md) and [agent rules](AGENTS.md)
 - [Security](SECURITY.md): the risks, and how to report a problem
