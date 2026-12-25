@@ -104,7 +104,7 @@ History is the session's own: the SDK child keeps the conversation it has seen, 
 
 ### Soul, Memory, and Skills
 
-- **Soul**: Bot personality loaded from `data/SOUL.md` with filesystem watcher for hot-reload. `/soul` shows it and replaces it from an uploaded file. Injected into every system prompt.
+- **Soul**: Bot personality loaded from `data/SOUL.md` with filesystem watcher for hot-reload. `/soul` shows it and replaces it from an uploaded file. The watcher is on the folder, because many editors save by replacing the file. When `SOUL.md` is a link, the folder of the file it points to is watched too. Injected into every system prompt.
 - **Memory**: Hybrid search — local markdown files in `data/` and `data/memory/` chunked and indexed into SQLite FTS5 (BM25-ranked), plus optional mem9 cloud memory (`src/memory/mem9.ts`). Both sources are queried in parallel on every `memory_search` call. mem9 config lives in `data/skills/mem9/auth.json`. When mem9 is configured, additional tools (`mem9_store`, `mem9_update`, `mem9_delete`) are dynamically registered. Graceful fallback if mem9 is unavailable.
 - **Skills**: SKILL.md files with YAML frontmatter in `data/skills/`. Progressive loading — only metadata in system prompt; full content via `read_skill` tool. Installable from GitHub URLs.
 
