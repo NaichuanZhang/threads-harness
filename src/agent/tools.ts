@@ -33,6 +33,7 @@ import {
   MAX_WAIT_SECONDS,
   DEFAULT_WAIT_SECONDS,
 } from "./questions.js";
+import { channelRefusal, resolveScope, type ConversationPlace } from "../shared/conversation-history.js";
 import type { CronService } from "../cron/service.js";
 
 /** Followup scheduling delay bounds, in seconds (30s .. 24h). */
@@ -80,9 +81,11 @@ function formatFileSize(bytes: number): string {
 // Tool handler
 // ---------------------------------------------------------------------------
 
+/** `place` is where the calling session lives. Reading a channel is refused without it. */
 export async function handleDiscordTool(
   name: string,
   input: Record<string, unknown>,
+  place?: ConversationPlace,
 ): Promise<string> {
   if (!discordClient) {
     return JSON.stringify({ error: "Discord client not available" });
@@ -225,18 +228,24 @@ export async function handleDiscordTool(
         console.log(
           `[agent] get_channel_history -> channel ${channelId}, limit ${limit}`,
         );
+        if (!place) {
+          return JSON.stringify({ error: "get_channel_history needs to know where the session lives" });
+        }
+        const scope = resolveScope(input.scope, place);
         const channel: any = await discordClient.channels.fetch(channelId);
         if (!channel || !channel.messages) {
           return JSON.stringify({
             error: `Channel ${channelId} not found or not a text channel`,
           });
         }
+        const refusal = channelRefusal(scope, channel);
+        if (refusal) return JSON.stringify({ error: refusal });
         const messages = await channel.messages.fetch({ limit });
 
         // Honour /clear: messages at or before the cutoff were explicitly
         // forgotten, here or in the channel above, and must not come back.
         // (`parentId` of anything but a thread is its category.)
-        const cutoff = getClearCutoff(channelId, channel.isThread?.() ? channel.parentId : null);
+        const cutoff = getClearCutoff(channel.id, channel.isThread?.() ? channel.parentId : null);
         const all = Array.from(messages.values()) as any[];
         const visible = cutoff
           ? all.filter((msg: any) => msg.createdTimestamp > cutoff)
