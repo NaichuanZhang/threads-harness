@@ -16,7 +16,7 @@ Two files, both gitignored:
 | `discord.mentionOnlyGuildIds` | Servers where the bot only answers a direct @mention |
 | `discord.guestThreads` | Threads where people who are *not* on the allowlist get a limited assistant, see below. Empty = off |
 | `localLlm.baseUrl`, `localLlm.model` | Local llama.cpp server used by `/local` |
-| `freeLlm.baseUrl`, `freeLlm.model` | Free-model gateway such as [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi), used by `free`. Also needs `FREE_LLM_API_KEY` in `.env`. Conversations go to outside providers |
+| `modelServers` | Other model servers a thread can run on, see below |
 | `mcpServers` | Extra tools for every session, see below |
 
 Ids are strings, in quotes. Edits apply without a restart. An invalid edit is logged and the previous config stays in use.
@@ -81,6 +81,53 @@ or access to other conversations. Slash commands and other channels stay closed.
 - It calls the Anthropic API directly, with `ANTHROPIC_API_KEY` or
   `ANTHROPIC_AUTH_TOKEN` from `.env`.
 
+### Other models (`modelServers`)
+
+Each entry is a model server a thread or channel can run on instead of the main
+one. The name is yours: 2 to 32 lowercase letters, digits or `-`.
+
+```json
+"modelServers": {
+  "free": {
+    "baseUrl": "http://localhost:3001",
+    "model": "auto",
+    "apiKey": "${GATEWAY_LLM_API_KEY}",
+    "contextTokens": 65536,
+    "lean": true,
+    "emoji": "🆓",
+    "description": "free hosted models, not private"
+  },
+  "big-box": {
+    "baseUrl": "http://gpu-box:8080",
+    "model": "my-model",
+    "contextTokens": 131072
+  }
+}
+```
+
+Choose one with `/thread model:free`, by starting a message with `[free]`, or
+with `/local server:free` for a thread or channel you are already in.
+`/local mode:off` goes back.
+
+| Field | Description |
+|---|---|
+| `baseUrl`, `model` | Required. The server must speak Anthropic's Messages API (`/v1/messages`), tool calls included. For one that only speaks OpenAI's, put a gateway in front |
+| `apiKey` | Keep the key in `.env` and refer to it as `${NAME}`. While that variable is unset the server is not offered. Leave the field out if the server needs no key |
+| `contextTokens`, `maxOutputTokens` | What the model can hold and write. Default: 32768 and 8192 |
+| `lean` | `true` = short prompt and a few tools, `false` = everything. Default: lean below 65536 tokens of context |
+| `emoji`, `description` | How it is shown in Discord |
+
+- **The server gets the whole conversation, tool output included.** Say in the
+  `description` if it is not private.
+- It gets its own key, never your Anthropic one.
+- Sessions there have the same shell access as any other.
+- A thread whose server you remove from the config says so and does not answer,
+  instead of moving to another model. `/local mode:off` brings it back.
+- An invalid config at startup locks everyone out, so add this setting only once
+  the running version has it.
+
+`localLlm` is a shortcut for one such server, always called `local`.
+
 ### Extra tools (`mcpServers`)
 
 Each entry is an [MCP](https://modelcontextprotocol.io) server that every session
@@ -111,8 +158,8 @@ a current folder), or conversations will get in each other's way. A shared serve
 offers its tools only, not prompts or resources, and gets just the basic
 environment (`PATH`, `HOME` and the like) plus its own `env`.
 
-A change applies to sessions started after it. Lean local-model sessions do not
-get these servers.
+A change applies to sessions started after it. Lean sessions on a model server do
+not get these tools.
 
 ## Cost and depth: `/cache` and `/effort`
 

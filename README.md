@@ -76,6 +76,8 @@ operator id), and check that Message Content Intent is on.
 
 - **Personality:** edit `data/SOUL.md`. It reloads on save.
 - **Skills:** add folders to `data/skills/`, or use `/skills add-github`.
+- **More models:** add model servers under `modelServers` in `data/config.json`
+  ([how](docs/configuration.md#other-models-modelservers)).
 - **More tools:** add MCP servers under `mcpServers` in `data/config.json`.
 - **Browser:** install Chromium and set `BROWSER_ENABLED=1` in `.env`. It is a plain headless browser and does not hide that from websites.
 - **Voice messages:** run `./scripts/setup-whispercpp.sh` once.
@@ -89,7 +91,7 @@ operator id), and check that Message Content Intent is on.
 | `/thread` | Start a thread on a model you choose |
 | `/fork` | Copy this thread's conversation into a new thread and carry on there |
 | `/model show`, `/model set` | Show model, effort, cost and cache time (in a channel: the defaults), or change the model |
-| `/local` | Run this thread or channel on your local model, or on a free-model gateway |
+| `/local` | Run this thread or channel on your local model, or another model server from your config |
 | `/interrupt` | Stop the current turn, keep the context |
 | `/stop`, `/stopall` | End the sessions here, or everywhere |
 | `/clear` | Forget this conversation; in a channel, its threads too |

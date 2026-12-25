@@ -11,7 +11,7 @@ import { EmbedBuilder } from "discord.js";
 import { getChannelConfig } from "../db/index.js";
 import { activeSdkSessions } from "../sdk/index.js";
 import { defaultCacheTtl, resolveTuning, type TuningKind, type TuningValue } from "../sdk/tuning.js";
-import { endpointEmoji, getEndpointConfig, resolveLocalEndpoint, type LocalEndpoint } from "../shared/local-model.js";
+import { LOCAL_SERVER, findModelServer, resolveServerName, serverCost } from "../shared/local-model.js";
 import {
   describeModelResolution,
   isModelOffered,
@@ -69,17 +69,19 @@ export interface StartModel {
   /** Undefined when the router decides from the message. */
   model?: string;
   source: string;
-  local?: LocalEndpoint;
+  /** Name of the model server, when it is not the cloud. */
+  server?: string;
 }
 
 /** The model a session started now would get, in the order `dispatchToSdkSession` applies. */
 export function resolveStartModel(channelId: string, parentId?: string | null): StartModel {
   const own = getChannelConfig(channelId)?.settings;
   const parent = parentId ? getChannelConfig(parentId)?.settings : undefined;
-  const local = resolveLocalEndpoint(own, parent);
-  if (local) {
-    const source = local === "free" ? "free gateway" : "`/local` is on";
-    return { model: getEndpointConfig(local).model, source, local };
+  const server = resolveServerName(own, parent);
+  if (server) {
+    const model = findModelServer(server)?.model;
+    if (!model) return { model: server, source: "⚠️ model server not available, check `modelServers`", server };
+    return { model, source: server === LOCAL_SERVER ? "`/local` is on" : `on \`${server}\``, server };
   }
   const pinned = resolveThreadModel(own, parent);
   if (pinned) {
@@ -90,6 +92,11 @@ export function resolveStartModel(channelId: string, parentId?: string | null): 
   const envPin = resolution.saved ? undefined : getEffectiveSdkModelPin();
   if (envPin) return { model: envPin, source: "`SDK_ANTHROPIC_MODEL` env" };
   return { model: resolution.model, source: describeSource(resolution.source) };
+}
+
+/** A server's own emoji, or a warning when it cannot be used. */
+function serverEmoji(name: string): string {
+  return findModelServer(name)?.emoji ?? "⚠️";
 }
 
 function formatCost(usd: unknown): string {
@@ -111,7 +118,7 @@ export function buildConversationView(channelId: string, parentId?: string | nul
 
   let model: string;
   if (live?.model) {
-    model = `${next.local ? endpointEmoji(next.local) : modelFamilyEmoji(live.model)} \`${live.model}\`\nrunning now`;
+    model = `${next.server ? serverEmoji(next.server) : modelFamilyEmoji(live.model)} \`${live.model}\`\nrunning now`;
     // With the router in charge there is no fixed model to differ from.
     if (next.model && shortModelName(next.model) !== shortModelName(live.model)) {
       model += `\nnext start: ${nextText} (${next.source})`;
@@ -120,18 +127,18 @@ export function buildConversationView(channelId: string, parentId?: string | nul
     model = `${nextText}\n${live ? "starting" : "not running"} · ${next.source}`;
   }
 
-  const localNote = `not used by ${next.local} models`;
+  const localNote = `not used by ${next.server} models`;
   const cost = getChannelConfig(channelId)?.settings?.sdkCostUsd;
   return new EmbedBuilder()
     .setTitle("🧠 This conversation")
     .setColor(BLUE)
     .addFields(
       { name: "Model", value: model, inline: false },
-      { name: "Effort", value: next.local ? localNote : tuningLine("effort", channelId, parentId), inline: true },
-      { name: "Cache time", value: next.local ? localNote : tuningLine("cache", channelId, parentId), inline: true },
+      { name: "Effort", value: next.server ? localNote : tuningLine("effort", channelId, parentId), inline: true },
+      { name: "Cache time", value: next.server ? localNote : tuningLine("cache", channelId, parentId), inline: true },
       {
         name: "Cost",
-        value: next.local ? `${next.local}, $0` : `**${formatCost(cost)}**\nsince the start or the last \`/clear\``,
+        value: next.server ? serverCost(next.server) : `**${formatCost(cost)}**\nsince the start or the last \`/clear\``,
         inline: true,
       },
     )
@@ -175,13 +182,13 @@ export function buildDefaultsView(channelId: string, list: ModelList): EmbedBuil
       {
         name: "Model",
         value: start.model
-          ? `${start.local ? endpointEmoji(start.local) : modelFamilyEmoji(start.model)} \`${start.model}\`\n${start.source}${context}`
+          ? `${start.server ? serverEmoji(start.server) : modelFamilyEmoji(start.model)} \`${start.model}\`\n${start.source}${context}`
           : `**auto**: ${routerTierSummary()}\n${start.source}`,
         inline: false,
       },
       { name: "Effort", value: tuning("effort"), inline: true },
       { name: "Cache time", value: tuning("cache"), inline: true },
-      { name: "Local model", value: start.local ? `**${start.local === "free" ? "free gateway" : "on"}** here` : "**off**", inline: true },
+      { name: "Local model", value: start.server ? `**${start.server === LOCAL_SERVER ? "on" : start.server}** here` : "**off**", inline: true },
       {
         name: "Router",
         value: isAutoMode()

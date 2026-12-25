@@ -21,15 +21,13 @@ import { sdkSessionInboxDir } from "../sdk/session-dirs.js";
 import type { SdkChannelTarget } from "../sdk/session.js";
 import {
   LOCAL_MODEL_SETTING,
-  endpointEmoji,
-  getEndpointConfig,
-  getFreeModelConfig,
-  getLocalModelConfig,
-  hasOwnEndpoint,
-  isFreeModelConfigured,
-  isLeanFree,
-  isLeanLocal,
-  resolveLocalEndpoint,
+  LOCAL_SERVER,
+  getModelServer,
+  hasOwnServer,
+  listModelServers,
+  resolveServerName,
+  serverSetting,
+  type ModelServer,
 } from "../shared/local-model.js";
 import { clearSession, resolveSession } from "../agent/sessions.js";
 import {
@@ -296,7 +294,7 @@ export const slashCommands: ApplicationCommandData[] = [
       },
       {
         name: "model",
-        description: "local, free, auto, or a model (opus, sonnet, an exact id…)",
+        description: "local, auto, a server from your config, or a model (opus, sonnet, an exact id…)",
         type: ApplicationCommandOptionType.String,
         required: false,
         autocomplete: true,
@@ -324,19 +322,25 @@ export const slashCommands: ApplicationCommandData[] = [
   },
   {
     name: "local",
-    description: "Run this thread/channel on the local model or the free gateway instead of the cloud",
+    description: "Run this thread/channel on the local model or another model server instead of the cloud",
     options: [
       {
         name: "mode",
-        description: "on, free, off, or status (default)",
+        description: "on, off, or status (default)",
         type: ApplicationCommandOptionType.String,
         required: false,
         choices: [
           { name: "on", value: "on" },
-          { name: "free (gateway to free hosted models)", value: "free" },
           { name: "off", value: "off" },
           { name: "status", value: "status" },
         ],
+      },
+      {
+        name: "server",
+        description: "Which server to turn on (default: local)",
+        type: ApplicationCommandOptionType.String,
+        required: false,
+        autocomplete: true,
       },
     ],
   },
@@ -738,6 +742,11 @@ async function handleAutocomplete(interaction: AutocompleteInteraction): Promise
       return;
     }
 
+    if (interaction.commandName === "local" && focused.name === "server") {
+      await interaction.respond(modelServerChoices(focused.value).slice(0, AUTOCOMPLETE_LIMIT));
+      return;
+    }
+
     if (wantsModel) {
       // `auto` means "the router decides", which only /model has — a cron job
       // with no model inherits the chain, it is never routed.
@@ -756,7 +765,18 @@ async function handleAutocomplete(interaction: AutocompleteInteraction): Promise
   }
 }
 
-/** `/thread model:` — local and auto first, then the cached catalog. */
+/** The model servers whose name matches, as autocomplete choices (100 characters at most). */
+function modelServerChoices(query: string): { name: string; value: string }[] {
+  const q = query.trim().toLowerCase();
+  return listModelServers()
+    .filter((server) => server.name.includes(q))
+    .map(({ name, model, description }) => ({
+      name: `${name} — ${model}${description ? ` (${description})` : ""}`.slice(0, 100),
+      value: name,
+    }));
+}
+
+/** `/thread model:` — model servers and auto first, then the cached catalog. */
 async function respondWithThreadModelChoices(
   interaction: AutocompleteInteraction,
   query: string,
@@ -764,14 +784,8 @@ async function respondWithThreadModelChoices(
   const cached = getCachedSelectableModelIds();
   if (!cached) warmModelCache();
   const q = query.trim().toLowerCase();
-  const choices: { name: string; value: string }[] = [];
-  const local = getLocalModelConfig();
-  if (!q || "local".includes(q)) {
-    choices.push({ name: `local — ${local.model} on your own hardware (private, free)`, value: "local" });
-  }
-  if (isFreeModelConfigured() && (!q || "free".includes(q))) {
-    choices.push({ name: `free — ${getFreeModelConfig().model} on the free gateway (outside providers, not private)`, value: "free" });
-  }
+  // One place is kept for `auto`.
+  const choices = modelServerChoices(query).slice(0, AUTOCOMPLETE_LIMIT - 1);
   if (!q || "auto".includes(q)) {
     const name = isModelRouterEnabled() ? "auto — the router picks one" : "auto — the bot's current model";
     choices.push({ name, value: "auto" });
@@ -1950,8 +1964,9 @@ async function handleThread(
   if (!getCachedSelectableModelIds()) warmModelCache();
   const choice = resolveThreadModelChoice(modelToken, ids);
   if (!choice) {
+    const servers = listModelServers().map(({ name }) => `\`${name}\``).join(", ");
     await interaction.reply({
-      content: `Unknown model \`${modelToken}\`. Try \`local\`,${isFreeModelConfigured() ? " \`free\`," : ""} \`auto\`, a family (\`opus\`, \`sonnet\`) or pick from the list.`,
+      content: `Unknown model \`${modelToken}\`. Try ${servers}, \`auto\`, a family (\`opus\`, \`sonnet\`) or pick from the list.`,
       ephemeral: true,
     });
     return;
@@ -2140,34 +2155,42 @@ async function handleLocal(
   interaction: import("discord.js").ChatInputCommandInteraction,
 ): Promise<void> {
   const channelId = interaction.channelId;
-  const mode = interaction.options.getString("mode") ?? "status";
+  const asked = interaction.options.getString("server")?.trim().toLowerCase();
+  // Naming a server is asking for it.
+  const mode = interaction.options.getString("mode") ?? (asked ? "on" : "status");
   const channel = interaction.channel;
   const parentId = channel && "isThread" in channel && channel.isThread() ? channel.parentId : null;
   const own = getChannelConfig(channelId);
-  const on = resolveLocalEndpoint(own?.settings, parentId ? getChannelConfig(parentId)?.settings : undefined);
-  const endpoint = mode === "free" || (mode === "status" && on === "free") ? "free" : "local";
-  const cfg = getEndpointConfig(endpoint);
-  const where = `\`${cfg.model}\` at ${cfg.baseUrl}`;
-  const title = `${endpointEmoji(endpoint)} ${endpoint === "free" ? "Free gateway" : "Local model"}`;
+  const current = resolveServerName(own?.settings, parentId ? getChannelConfig(parentId)?.settings : undefined);
+
+  if (mode !== "on" && mode !== "off" && mode !== "status") {
+    await interaction.reply({ content: `Unknown mode \`${mode}\`. Use on, off or status.`, ephemeral: true });
+    return;
+  }
+
+  // Turning it off must work even when the server is gone from the config.
+  let server: ModelServer | undefined;
+  if (mode !== "off") {
+    try {
+      server = getModelServer((mode === "status" && current) || asked || LOCAL_SERVER);
+    } catch (err) {
+      const names = listModelServers().map(({ name }) => `\`${name}\``).join(", ");
+      await interaction.reply({
+        content: `⚠️ ${err instanceof Error ? err.message : String(err)} Available: ${names}.`,
+        ephemeral: true,
+      });
+      return;
+    }
+  }
+  const where = server && `\`${server.model}\` at ${server.baseUrl}`;
+  const title = server && `${server.emoji} ${server.name === LOCAL_SERVER ? "Local model" : `\`${server.name}\``}`;
 
   if (mode === "status") {
-    const inherited = on && !hasOwnEndpoint(own?.settings);
+    const inherited = current && !hasOwnServer(own?.settings);
     await interaction.reply({
-      content: on
+      content: current
         ? `${title} **on** here${inherited ? " (inherited from the parent channel)" : ""} — ${where}. \`/local mode:off\` to go back to the cloud.`
         : `☁️ Local model **off** here (cloud models). \`/local mode:on\` to run on ${where}.`,
-      ephemeral: true,
-    });
-    return;
-  }
-
-  if (mode !== "on" && mode !== "free" && mode !== "off") {
-    await interaction.reply({ content: `Unknown mode \`${mode}\`. Use on, free, off or status.`, ephemeral: true });
-    return;
-  }
-  if (mode === "free" && !isFreeModelConfigured()) {
-    await interaction.reply({
-      content: "The free gateway is not set up. Set `freeLlm.baseUrl` in `data/config.json` and `FREE_LLM_API_KEY` in `.env`, then restart.",
       ephemeral: true,
     });
     return;
@@ -2176,28 +2199,28 @@ async function handleLocal(
   const settings = { ...(own?.settings ?? {}) };
   // An explicit false on a thread opts it out under a local channel; on a
   // top-level channel "off" just clears the key (the default is off).
-  if (mode === "on") settings[LOCAL_MODEL_SETTING] = true;
-  else if (mode === "free") settings[LOCAL_MODEL_SETTING] = "free";
+  if (server) settings[LOCAL_MODEL_SETTING] = serverSetting(server.name);
   else if (parentId) settings[LOCAL_MODEL_SETTING] = false;
   else delete settings[LOCAL_MODEL_SETTING];
   setChannelConfig(channelId, { guildId: interaction.guildId ?? undefined, settings });
 
   // A transcript cannot safely move between providers, so start fresh.
   const { stopped, idle } = await resetSdkSessionScope(channelId);
-  const lean = endpoint === "free" ? isLeanFree() : isLeanLocal();
-  const tools = lean ? "Lean mode: shell/file tools + send_message/send_file/memory_search, no skills." : "Full tools.";
-  const caution = endpoint === "free"
-    ? "Messages and tool output go to outside providers, so keep private things out."
-    : "First reply after a cold load can take a few minutes.";
+  const tools = server?.lean
+    ? "Lean mode: shell/file tools + send_message/send_file/memory_search, no skills."
+    : "Full tools.";
+  const about = server?.name === LOCAL_SERVER
+    ? " First reply after a cold load can take a few minutes."
+    : server?.description ? `\n-# ${server.description}` : "";
   await interaction.reply({
     content:
-      (mode !== "off"
-        ? `${title} **on** for this ${parentId ? "thread" : "channel and its threads"} — ${where}. ${tools} ${caution}`
+      (server
+        ? `${title} **on** for this ${parentId ? "thread" : "channel and its threads"} — ${where}. ${tools}${about}`
         : `☁️ Local model **off** for this ${parentId ? "thread" : "channel"} — back to cloud models.`) +
       (stopped > 0 || idle > 0 ? `\n-# Reset ${stopped} running and ${idle} idle session(s) — context starts fresh.` : ""),
     ephemeral: false,
   });
-  console.log(`[bot] Local model ${mode} for channel ${channelId} by ${interaction.user.tag}`);
+  console.log(`[bot] Local model ${mode}${server ? ` (${server.name})` : ""} for channel ${channelId} by ${interaction.user.tag}`);
 }
 
 // ---------------------------------------------------------------------------

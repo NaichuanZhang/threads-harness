@@ -1,6 +1,7 @@
 // Extra MCP servers for every session, from `mcpServers` in data/config.json.
 
 import { z } from "zod";
+import { fillVariables, missingVariable, type ConfigEnv } from "./config-variables.js";
 
 /** The bot's own tools are served under this name, so nothing else may use it. */
 const RESERVED_NAME = "discordclaw";
@@ -41,8 +42,6 @@ export interface ResolvedMcpServers {
   skipped: Array<{ server: string; variable: string }>;
 }
 
-const VARIABLE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
-
 /**
  * Fill `${NAME}` in every value from the environment, so keys stay in `.env`.
  * A server that refers to an unset variable is skipped: started with an empty
@@ -50,28 +49,15 @@ const VARIABLE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
  */
 export function resolveMcpServers(
   servers: McpServers,
-  env: Record<string, string | undefined>,
+  env: ConfigEnv,
 ): ResolvedMcpServers {
   const resolved: McpServers = {};
   const skipped: ResolvedMcpServers["skipped"] = [];
 
   for (const [server, config] of Object.entries(servers)) {
-    const missing = [...JSON.stringify(config).matchAll(VARIABLE)].find(([, name]) => !env[name]);
-    if (missing) skipped.push({ server, variable: missing[1] });
+    const variable = missingVariable(config, env);
+    if (variable) skipped.push({ server, variable });
     else resolved[server] = fillVariables(config, env);
   }
   return { servers: resolved, skipped };
-}
-
-function fillVariables<T>(value: T, env: Record<string, string | undefined>): T {
-  if (typeof value === "string") {
-    return value.replace(VARIABLE, (_, name: string) => env[name] ?? "") as T;
-  }
-  if (Array.isArray(value)) return value.map((item) => fillVariables(item, env)) as T;
-  if (typeof value === "object" && value !== null) {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, fillVariables(item, env)]),
-    ) as T;
-  }
-  return value;
 }

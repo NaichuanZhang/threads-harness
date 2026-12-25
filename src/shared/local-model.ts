@@ -10,16 +10,18 @@
 // affected. Thread row first, then the parent, so a thread can opt out under a
 // local channel (`false` on the thread wins).
 //
-// The same switch can point at a second server: `settings.localModel === "free"`
-// is the free-model gateway (`freeLlm`, e.g. FreeLLMAPI). It has its own address,
-// key and limits, and unlike a local model it sends the conversation to outside
-// providers.
+// The same switch can name any other server from `modelServers` in
+// data/config.json: `settings.localModel === "<name>"`. Each has its own address,
+// key and limits. A server that is gone or has no key is an error, never a quiet
+// return to the cloud: that would change where the conversation goes and its cost.
 //
 // Pure apart from reading process.env and data/config.json — no db import, so it is testable and
 // importable from the session without widening its module graph.
 // ---------------------------------------------------------------------------
 
 import { getAppConfig, type AppConfig } from "./config.js";
+import { fillVariables, missingVariable, type ConfigEnv } from "./config-variables.js";
+import type { ModelServers } from "./model-servers.js";
 
 export const DEFAULT_LOCAL_LLM_BASE_URL = "http://localhost:8080";
 /** llama-server ignores the name; llama-swap needs the real one in config. */
@@ -27,16 +29,14 @@ export const DEFAULT_LOCAL_LLM_MODEL = "local-model";
 export const DEFAULT_LOCAL_LLM_CONTEXT = 32768;
 export const DEFAULT_LOCAL_LLM_MAX_OUTPUT = 8192;
 
-export const DEFAULT_FREE_LLM_BASE_URL = "http://localhost:3001";
-/** The gateway picks a model for each request. */
-export const DEFAULT_FREE_LLM_MODEL = "auto";
-export const DEFAULT_FREE_LLM_CONTEXT = 65536;
-
-/** Settings key on `channel_configs.settings`: true (local), "free", or false. */
+/** Settings key on `channel_configs.settings`: true (local), a server's name, or false. */
 export const LOCAL_MODEL_SETTING = "localModel";
 
-/** The servers a session can run on instead of the cloud. */
-export type LocalEndpoint = "local" | "free";
+/** The server from `localLlm`, which needs no entry in `modelServers`. */
+export const LOCAL_SERVER = "local";
+
+/** Sent to a server without a key: the CLI refuses to start without one. */
+const NO_KEY = "sk-local";
 
 /**
  * Lean tool set for local sessions. A 32K window cannot hold the full Claude
@@ -52,6 +52,14 @@ export interface LocalModelConfig {
   maxOutputTokens: number;
   /** Sent instead of the cloud credentials. */
   apiKey: string;
+}
+
+/** A server a session can run on instead of the cloud, ready to use. */
+export interface ModelServer extends LocalModelConfig {
+  name: string;
+  emoji: string;
+  description: string;
+  lean: boolean;
 }
 
 function positiveInt(raw: string | undefined, fallback: number): number {
@@ -73,61 +81,87 @@ export function getLocalModelConfig(
     model: source.LOCAL_LLM_MODEL?.trim() || file.model || DEFAULT_LOCAL_LLM_MODEL,
     contextTokens: positiveInt(source.LOCAL_LLM_CONTEXT, DEFAULT_LOCAL_LLM_CONTEXT),
     maxOutputTokens: positiveInt(source.LOCAL_LLM_MAX_OUTPUT, DEFAULT_LOCAL_LLM_MAX_OUTPUT),
-    apiKey: "sk-local",
+    apiKey: NO_KEY,
   };
 }
 
-export function getFreeModelConfig(
-  source: NodeJS.ProcessEnv = process.env,
-  file: AppConfig["freeLlm"] = getAppConfig().freeLlm,
-): LocalModelConfig {
+/**
+ * The server with this name. Throws an error worth showing in the channel when
+ * it is not in the config or its key is not set.
+ */
+export function getModelServer(
+  name: string,
+  env: ConfigEnv = process.env,
+  servers: ModelServers = getAppConfig().modelServers,
+): ModelServer {
+  if (name === LOCAL_SERVER) {
+    return {
+      ...getLocalModelConfig(),
+      name,
+      emoji: "🏠",
+      description: "your own hardware, private and free",
+      lean: isLeanLocal(),
+    };
+  }
+  if (!Object.hasOwn(servers, name)) {
+    throw new Error(`Model server "${name}" is not in \`modelServers\` in data/config.json.`);
+  }
+  const variable = missingVariable(servers[name], env);
+  if (variable) throw new Error(`Model server "${name}" needs ${variable} in .env.`);
+
+  const { lean, apiKey, baseUrl, ...rest } = fillVariables(servers[name], env);
   return {
-    baseUrl: serverRoot(source.FREE_LLM_BASE_URL?.trim() || file.baseUrl || DEFAULT_FREE_LLM_BASE_URL),
-    model: source.FREE_LLM_MODEL?.trim() || file.model || DEFAULT_FREE_LLM_MODEL,
-    contextTokens: positiveInt(source.FREE_LLM_CONTEXT, DEFAULT_FREE_LLM_CONTEXT),
-    maxOutputTokens: positiveInt(source.FREE_LLM_MAX_OUTPUT, DEFAULT_LOCAL_LLM_MAX_OUTPUT),
-    apiKey: source.FREE_LLM_API_KEY?.trim() || "sk-free",
+    ...rest,
+    name,
+    baseUrl: serverRoot(baseUrl),
+    apiKey: apiKey ?? NO_KEY,
+    lean: lean ?? rest.contextTokens < LEAN_CONTEXT_THRESHOLD,
   };
 }
 
-/** `free` is offered only once an address and a key are set. */
-export function isFreeModelConfigured(
-  source: NodeJS.ProcessEnv = process.env,
-  file: AppConfig["freeLlm"] = getAppConfig().freeLlm,
-): boolean {
-  return Boolean((source.FREE_LLM_BASE_URL?.trim() || file.baseUrl) && source.FREE_LLM_API_KEY?.trim());
+/** The same, or undefined when it cannot be used. */
+export function findModelServer(name: string): ModelServer | undefined {
+  try {
+    return getModelServer(name);
+  } catch {
+    return undefined;
+  }
 }
 
-export function getEndpointConfig(endpoint: LocalEndpoint): LocalModelConfig {
-  return endpoint === "free" ? getFreeModelConfig() : getLocalModelConfig();
-}
-
-export function endpointEmoji(endpoint: LocalEndpoint): string {
-  return endpoint === "free" ? "🆓" : "🏠";
+/** Every server that can be chosen now, the local one first. */
+export function listModelServers(): ModelServer[] {
+  return [LOCAL_SERVER, ...Object.keys(getAppConfig().modelServers)]
+    .map(findModelServer)
+    .filter((server) => server !== undefined);
 }
 
 /** Whether a row decides for itself. Anything else (unset, garbage) inherits. */
-export function hasOwnEndpoint(settings: Record<string, unknown> | undefined): boolean {
+export function hasOwnServer(settings: Record<string, unknown> | undefined): boolean {
   const value = settings?.[LOCAL_MODEL_SETTING];
-  return typeof value === "boolean" || value === "free";
+  return typeof value === "boolean" || (typeof value === "string" && value !== "");
 }
 
-/** The server a conversation runs on, thread first, then parent. Undefined is the cloud. */
-export function resolveLocalEndpoint(
+/** Name of the server a conversation runs on, thread first, then parent. Undefined is the cloud. */
+export function resolveServerName(
   own: Record<string, unknown> | undefined,
   parent: Record<string, unknown> | undefined,
-): LocalEndpoint | undefined {
-  const value = (hasOwnEndpoint(own) ? own : parent)?.[LOCAL_MODEL_SETTING];
-  if (value === "free") return "free";
-  return value === true ? "local" : undefined;
+): string | undefined {
+  const value = (hasOwnServer(own) ? own : parent)?.[LOCAL_MODEL_SETTING];
+  if (value === true) return LOCAL_SERVER;
+  return typeof value === "string" && value ? value : undefined;
 }
 
-/** True when a conversation runs on either server, so no cloud model applies. */
+/** What to store for a server. `true` for the local one, as before there were others. */
+export function serverSetting(name: string): string | true {
+  return name === LOCAL_SERVER ? true : name;
+}
+
+/** True when a conversation runs on any such server, so no cloud model applies. */
 export function resolveLocalModelFlag(
   own: Record<string, unknown> | undefined,
   parent: Record<string, unknown> | undefined,
 ): boolean {
-  return resolveLocalEndpoint(own, parent) !== undefined;
+  return resolveServerName(own, parent) !== undefined;
 }
 
 /**
@@ -181,28 +215,21 @@ export function isLeanLocal(source: NodeJS.ProcessEnv = process.env): boolean {
   return getLocalModelConfig(source).contextTokens < LEAN_CONTEXT_THRESHOLD;
 }
 
-/**
- * Free-gateway sessions are lean unless `FREE_LLM_LEAN=off`: the full prompt and
- * tool list use up free quotas quickly, and carry more of the operator's notes
- * to outside providers.
- */
-export function isLeanFree(source: NodeJS.ProcessEnv = process.env): boolean {
-  return !["off", "0", "false", "no"].includes((source.FREE_LLM_LEAN ?? "").trim().toLowerCase());
+/** What a turn cost. Only the local server is known to be free; the CLI's figure uses Claude prices. */
+export function serverCost(name: string): string {
+  return name === LOCAL_SERVER ? "local, $0" : `${name}, cost not tracked`;
 }
 
-/** Added to a full local session's prompt. */
-export const LOCAL_MODEL_NOTE = [
-  "",
-  "",
-  "## Local model limits",
-  "",
-  "You are running on a local model for simple-to-medium tasks. If the user asks",
-  "for a change to the bot itself, or for work that needs stronger reasoning,",
-  "tell them to start a cloud thread for it.",
-].join("\n");
-
-/** The same, for a full session on the free gateway. */
-export const FREE_MODEL_NOTE = LOCAL_MODEL_NOTE.replace("## Local model limits", "## Free model limits").replace(
-  "running on a local model",
-  "running on a free hosted model",
-);
+/** Added to a full session's prompt when it does not run on the cloud. */
+export function modelServerNote(server: ModelServer): string {
+  const isLocal = server.name === LOCAL_SERVER;
+  return [
+    "",
+    "",
+    isLocal ? "## Local model limits" : "## Model limits",
+    "",
+    `You are running on ${isLocal ? "a local model" : `\`${server.model}\``} for simple-to-medium tasks. If the user asks`,
+    "for a change to the bot itself, or for work that needs stronger reasoning,",
+    "tell them to start a cloud thread for it.",
+  ].join("\n");
+}
