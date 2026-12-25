@@ -1107,6 +1107,14 @@ function describeAnswers(interaction: import("discord.js").ChatInputCommandInter
   return getChannelConfig(settingsChannelId(interaction))?.settings?.monitor === true ? "Every message" : "Mentions";
 }
 
+/** Discord refuses an embed field over 1024 characters, and a prompt can have 6000. */
+function fitEmbedField(text: string): string {
+  if (text.length <= 1024) return text;
+  const note = `…\n_(shortened: ${text.length.toLocaleString("en-US")} characters in all)_`;
+  // Do not end on the first half of an emoji.
+  return text.slice(0, 1024 - note.length).replace(/[\uD800-\uDBFF]$/, "") + note;
+}
+
 async function handleConfig(
   interaction: import("discord.js").ChatInputCommandInteraction,
 ): Promise<void> {
@@ -1137,7 +1145,7 @@ async function handleConfig(
           },
           {
             name: "System Prompt",
-            value: config?.systemPrompt || "_Not set_",
+            value: fitEmbedField(config?.systemPrompt || "_Not set_"),
           },
         )
         .setColor(0x5865f2);

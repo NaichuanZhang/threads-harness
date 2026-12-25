@@ -145,6 +145,26 @@ describe("/config answer-all", () => {
   });
 });
 
+describe("/config show", () => {
+  const shown = async (systemPrompt: string) => {
+    setChannelConfig("c1", { systemPrompt });
+    const embed = (await run("config", { subcommand: "show" })).embeds?.[0].data as unknown as { fields: Array<{ name: string; value: string }> };
+    return embed?.fields.find((field) => field.name === "System Prompt")?.value;
+  };
+
+  it("shortens a prompt that is longer than an embed field, and says so", async () => {
+    const value = await shown("Be kind. ".repeat(600));
+    expect(value).toMatch(/^Be kind\. Be kind\./);
+    expect(value).toMatch(/shortened.*5,400 characters/);
+    expect(value!.length).toBeLessThanOrEqual(1024);
+    for (const emoji of ["🙂".repeat(1000), `x${"🙂".repeat(1000)}`]) expect(await shown(emoji)).toMatch(/^x?(🙂)+…/u);
+  });
+
+  it("leaves one that fits alone", async () => {
+    expect(await shown("x".repeat(1024))).toBe("x".repeat(1024));
+  });
+});
+
 describe("/config clear-prompt", () => {
   it("removes the channel's prompt and nothing else", async () => {
     setChannelConfig("c1", { systemPrompt: "Talk like a pirate", settings: { monitor: true } });
