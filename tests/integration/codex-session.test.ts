@@ -33,7 +33,7 @@ vi.stubEnv("THREAD_AUTO_TITLE", "0");
 
 const { DATA_DIR } = await import("../../src/shared/paths.js");
 const { codexAuth } = await import("../../src/providers/codex/auth.js");
-const { CODEX_HOME } = await import("../../src/providers/codex/install.js");
+const { CODEX_HOME, CODEX_VERSION } = await import("../../src/providers/codex/install.js");
 const { claude } = await import("../../src/providers/claude/index.js");
 const { codex } = await import("../../src/providers/codex/index.js");
 const { createBridgeMcpServer } = await import("../../src/sdk/bridge.js");
@@ -300,6 +300,20 @@ describe("when Codex will not start", () => {
     await t.say("crash");
     await t.until(/Codex stopped/);
     await vi.waitFor(() => expect(folders()).not.toContain(own));
+  });
+});
+
+describe("the version of a copy named in CODEX_BIN", () => {
+  afterEach(() => vi.stubEnv("CODEX_SAYS_VERSION", ""));
+
+  it.each([
+    ["is fine when it is the expected one", `codex-cli ${CODEX_VERSION}`, []],
+    ["is mentioned when it is another one", "codex-cli 0.1.0", [expect.stringMatching(`CODEX_BIN is Codex 0\\.1\\.0,.*expects ${CODEX_VERSION}`)]],
+    ["is mentioned when it is a preview", `codex-cli ${CODEX_VERSION}-alpha.1`, [expect.stringContaining(`${CODEX_VERSION}-alpha.1`)]],
+    ["is mentioned when it cannot be read", "no idea", [expect.stringContaining("unknown version")]],
+  ])("%s", (_name, says, warnings) => {
+    vi.stubEnv("CODEX_SAYS_VERSION", says);
+    expect(codex.status()).toEqual({ summary: "your ChatGPT plan", warnings });
   });
 });
 

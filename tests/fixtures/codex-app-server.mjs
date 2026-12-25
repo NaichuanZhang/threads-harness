@@ -2,6 +2,11 @@
 // Stands in for `codex app-server`: the same messages, scripted by what the user says.
 import { appendFileSync } from "node:fs";
 
+if (process.argv.includes("--version")) {
+  console.log(process.env.CODEX_SAYS_VERSION ?? "codex-cli 0.0.1");
+  process.exit();
+}
+
 const log = (entry) => process.env.CODEX_LOG && appendFileSync(process.env.CODEX_LOG, `${JSON.stringify(entry)}\n`);
 log({ method: "process/start", params: process.argv.slice(2) });
 

@@ -36,7 +36,7 @@ export interface AgentProvider {
 
   /** How it is signed in. Asked for every message, so it must be cheap. */
   auth(): ProviderAuth;
-  /** For the boot log. */
+  /** For the boot log. May start the agent's program to ask its version, so call it once. */
   status(): ProviderStatus;
   /** False when it cannot run at all: not installed, or nobody signed in. */
   isReady(): boolean;

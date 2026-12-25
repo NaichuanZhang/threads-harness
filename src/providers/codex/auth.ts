@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { ProviderAuth, ProviderStatus } from "../types.js";
-import { CODEX_HOME, CODEX_VERSION, codexBinary, installedCodexVersion } from "./install.js";
+import { CODEX_HOME, CODEX_VERSION, codexBinary, installedCodexVersion, reportedCodexVersion } from "./install.js";
 
 /** Codex keeps its login in a file, never in a system keychain a server may not have. */
 export const CODEX_LOGIN_STORE = 'cli_auth_credentials_store="file"';
@@ -28,16 +28,27 @@ const SUMMARY: Record<ProviderAuth, string> = {
   none: "not signed in",
 };
 
+/** Undefined when this copy of Codex is the version the bot was written for. */
+function versionWarning(bin: string): string | undefined {
+  const own = Boolean(process.env.CODEX_BIN);
+  const version = own ? reportedCodexVersion(bin) : installedCodexVersion();
+  if (version === CODEX_VERSION) return undefined;
+  const found = `Codex ${version ?? "of an unknown version"}`;
+  return own
+    ? `CODEX_BIN is ${found}, but this version of the bot expects ${CODEX_VERSION}. Change it to that version, or remove CODEX_BIN and run \`npm run codex:setup\`.`
+    : `${found} is installed, but this version of the bot expects ${CODEX_VERSION}. Run \`npm run codex:setup\`.`;
+}
+
 export function codexStatus(): ProviderStatus {
-  if (!codexBinary()) return { summary: "off", warnings: [] };
+  const bin = codexBinary();
+  if (!bin) return { summary: "off", warnings: [] };
   const auth = codexAuth();
-  const installed = installedCodexVersion();
-  const outdated = !process.env.CODEX_BIN && installed !== CODEX_VERSION;
+  const outdated = versionWarning(bin);
   return {
     summary: SUMMARY[auth],
     warnings: [
       ...(auth === "none" ? ["Codex is installed but not signed in. Run `npm run codex:setup`."] : []),
-      ...(outdated ? [`Codex ${installed} is installed, but this version of the bot expects ${CODEX_VERSION}. Run \`npm run codex:setup\`.`] : []),
+      ...(outdated ? [outdated] : []),
     ],
   };
 }
