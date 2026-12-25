@@ -39,38 +39,34 @@ cd threads-harness
 npm install
 ```
 
-### 2. Create a Discord bot
-
-1. Open the [Discord developer portal](https://discord.com/developers/applications) and create an application.
-2. **Bot** tab: copy the token, and enable **Message Content Intent**.
-3. **OAuth2 → URL Generator**: pick the scopes `bot` and `applications.commands`, and the permissions View Channels, Send Messages, Embed Links, Send Messages in Threads, Create Public Threads, Manage Threads, Read Message History, Add Reactions and Attach Files.
-4. Open the generated URL and add the bot to your server.
-
-### 3. Configure it
+### 2. Set it up
 
 ```bash
-cp .env.example .env
-mkdir -p data && cp config.example.json data/config.json
+npm run setup
 ```
 
-- In **`.env`**, set `DISCORD_BOT_TOKEN` and `ANTHROPIC_API_KEY`, and set `GATEWAY_TOKEN` to the output of `openssl rand -hex 32`.
-- In **`data/config.json`**, set `discord.operatorUserId` to your own Discord user id, in quotes. To find it, turn on Developer Mode in Discord, right-click your name and choose **Copy User ID**. The bot ignores everyone until you do.
+It walks you through creating a Discord bot, checks your bot token and Anthropic
+key, finds your Discord user id, gives you the link that adds the bot to your
+server, and writes the two config files. Stop and run it again at any time.
 
 Secrets go in `.env`; who and where go in `data/config.json`. Neither is tracked
-by git. All settings: [docs/configuration.md](docs/configuration.md).
+by git. All settings, and how to do this by hand:
+[docs/configuration.md](docs/configuration.md).
 
-### 4. Run it
+### 3. Run it
 
 ```bash
 npm run build:ui
 npm run dev
 ```
 
-@mention the bot in a channel, or DM it. The dashboard is at `http://localhost:3000`,
-on this machine only unless you set `GATEWAY_HOST`.
+@mention the bot in a channel, and it answers in a new thread. Or send it a DM.
+The dashboard is at `http://localhost:3000`, on this machine only unless you set
+`GATEWAY_HOST`.
 
-**If it stays silent:** look for `[config]` lines in the output (a missing or wrong
-operator id), and check that Message Content Intent is on.
+**If it stays silent:** look at the output. `Ignored message from non-allowlisted
+user` shows the id you wrote from: run `npm run setup` again to make it the
+operator. A `[config]` line means `data/config.json` has a mistake.
 
 ## Make it yours
 
