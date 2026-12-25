@@ -147,6 +147,7 @@ git fetch upstream && git merge upstream/main
 
 - [Configuration](docs/configuration.md): every setting
 - [Hosting on a Mac](docs/mac.md): in a sandbox that hides your home folder
+- [LiteLLM](docs/litellm.md): Claude through your own cloud account, such as Amazon Bedrock
 - [Architecture](docs/architecture.md): how it works, with diagrams
 - [Contributing](CONTRIBUTING.md) and [agent rules](AGENTS.md)
 - [Security](SECURITY.md): the risks, and how to report a problem
