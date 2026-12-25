@@ -7,6 +7,7 @@ import {
   resolveLocalModelFlag,
   isLeanLocal,
 } from "../../src/shared/local-model.js";
+import { CLOUD_SWITCHES } from "../../src/providers/claude/auth.js";
 import { buildLocalModelEnv, LOCAL_BUILTIN_TOOLS } from "../../src/providers/claude/local.js";
 import { buildClaudeEnv } from "../../src/providers/claude/env.js";
 
@@ -56,6 +57,25 @@ describe("local model sessions", () => {
     expect(env.ANTHROPIC_API_KEY).toBe("sk-local");
     expect(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("32768");
     expect(env.ENABLE_TOOL_SEARCH).toBe("false");
+  });
+
+  it("does not follow the bot to a cloud account, and leaves a proxy's headers behind", () => {
+    // Written out, so that one dropped from CLOUD_SWITCHES is noticed.
+    const main = {
+      CLAUDE_CODE_USE_BEDROCK: "1",
+      CLAUDE_CODE_USE_MANTLE: "1",
+      CLAUDE_CODE_USE_VERTEX: "1",
+      CLAUDE_CODE_USE_FOUNDRY: "1",
+      CLAUDE_CODE_USE_ANTHROPIC_AWS: "1",
+      CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD: "1",
+      CLAUDE_CODE_USE_GATEWAY: "1",
+      ANTHROPIC_CUSTOM_HEADERS: "x-proxy-key: secret",
+    };
+    expect(Object.keys(main)).toEqual(expect.arrayContaining([...CLOUD_SWITCHES]));
+    const env = buildClaudeEnv({ source: main, overrides: buildLocalModelEnv(getLocalModelConfig({})) });
+    for (const name of Object.keys(main)) expect(env[name], name).toBe("");
+    // Sessions that are not local keep them.
+    expect(buildClaudeEnv({ source: main })).toMatchObject(main);
   });
 
   it("compacts by the local window, not by the operator's cloud one", () => {

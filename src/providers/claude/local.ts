@@ -1,6 +1,14 @@
 // Claude's CLI on a local model server, which speaks the same API at another address.
 
 import { getLocalModelConfig, type LocalModelConfig } from "../../shared/local-model.js";
+import { CLOUD_SWITCHES } from "./auth.js";
+
+/**
+ * What the CLI would take along from the bot's own connection: the switches to a
+ * cloud account, which beat the address, the one for a gateway, and a proxy's
+ * headers, which can hold a secret. The CLI reads an empty value as not set.
+ */
+const BOT_CONNECTION: readonly string[] = [...CLOUD_SWITCHES, "CLAUDE_CODE_USE_GATEWAY", "ANTHROPIC_CUSTOM_HEADERS"];
 
 /**
  * Lean tool set for local sessions. A 32K window cannot hold the full Claude
@@ -16,6 +24,7 @@ export const LOCAL_BUILTIN_TOOLS: readonly string[] = ["Bash", "Read", "Write", 
  */
 export function buildLocalModelEnv(cfg: LocalModelConfig = getLocalModelConfig()): Record<string, string> {
   return {
+    ...Object.fromEntries(BOT_CONNECTION.map((name) => [name, ""])),
     ANTHROPIC_BASE_URL: cfg.baseUrl,
     ANTHROPIC_API_KEY: "sk-local",
     ANTHROPIC_AUTH_TOKEN: "sk-local",
