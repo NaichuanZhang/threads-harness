@@ -1695,7 +1695,7 @@ async function handleCron(
   const subcommand = interaction.options.getSubcommand();
   if (CRON_STARTS_WORK.has(subcommand) && !mayScheduleJobs(interaction.user.id)) {
     await interaction.reply({
-      content: "Jobs run as the operator, on their own subscription here, so only they can add, change or run one.",
+      content: "An agent runs on the operator's own subscription here, so only they can add, change or run jobs.",
       ephemeral: true,
     });
     return;

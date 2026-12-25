@@ -24,7 +24,7 @@ export interface ConversationPlace {
 /**
  * What this call may read. The operator is recognised by the DM the session
  * lives in, not by who spoke last: an answer in a server is read by everyone
- * there, and a scheduled job runs in the operator's name wherever it posts.
+ * there, and the operator's scheduled jobs run in their name wherever they post.
  */
 export function resolveScope(requested: unknown, place: ConversationPlace): ConversationScope {
   if (requested === "all") {

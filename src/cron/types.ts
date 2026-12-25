@@ -9,6 +9,7 @@ export type CronPayload =
 
 export type CronDelivery = {
   channelId: string;
+  /** Who the job is for: a systemEvent mentions them, an agentTurn runs as them, or as the operator without one. */
   mentionUser?: string;
 };
 

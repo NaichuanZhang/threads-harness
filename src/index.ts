@@ -109,7 +109,9 @@ async function runCronAgentTurn(
 
   submitToSdkSession(target, {
     text: message,
-    userId: getAppConfig().discord.operatorUserId || "cron",
+    // Not always the operator: the session refuses an agent this person may not
+    // use, whatever changed since they added the job.
+    userId: context?.userId || getAppConfig().discord.operatorUserId || "cron",
     userName: "cron",
     channelName: context?.jobName ? `cron:${context.jobName}` : "cron",
     // The job's own model, else the one pinned to the thread, as for a typed

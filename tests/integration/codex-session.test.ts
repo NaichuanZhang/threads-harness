@@ -44,6 +44,7 @@ const { mayScheduleJobs } = await import("../../src/shared/access.js");
 const { getChannelConfig, initDb, setChannelConfig } = await import("../../src/db/index.js");
 const { dispatchToSdkSession, handleMessage, setMessageClient } = await import("../../src/bot/messages.js");
 const { handleInteraction, setCommandsCronService } = await import("../../src/bot/commands.js");
+const { setCronService, setDiscordClient } = await import("../../src/agent/tools.js");
 const { CronService } = await import("../../src/cron/service.js");
 const { setTuning } = await import("../../src/sdk/tuning.js");
 const { buildConversationView, buildDefaultsView } = await import("../../src/bot/model-show.js");
@@ -652,7 +653,7 @@ describe("a personal ChatGPT plan", () => {
     await client.close();
   });
 
-  it("keeps others from scheduling jobs, which run as the operator", () => {
+  it("keeps others from scheduling jobs", () => {
     expect([OPERATOR, FRIEND].map((id) => mayScheduleJobs(id))).toEqual([true, false]);
     login({ OPENAI_API_KEY: "fake" });
     expect(mayScheduleJobs(FRIEND)).toBe(true);
@@ -712,6 +713,8 @@ describe("scheduled jobs while Codex has an API key and Claude is not set up", (
   beforeAll(() => {
     jobs.setExecuteAgentTurn(ran);
     setCommandsCronService(jobs);
+    setCronService(jobs);
+    setDiscordClient({});
   });
   beforeEach(() => {
     login({ OPENAI_API_KEY: "fake" });
@@ -761,5 +764,28 @@ describe("scheduled jobs while Codex has an API key and Claude is not set up", (
     expect(added).toContain("created");
     const text = job(thread({ threadModel: "claude-opus-5-5" }).id, { payload: { kind: "systemEvent", text: "tea" } });
     expect(await cron("enable", "1", FRIEND, { id: text.id })).toContain("enabled");
+  });
+
+  it("runs a job as the person who added it, so a thread that changes later is no way in", async () => {
+    const start = vi.spyOn(claude, "start");
+    const t = thread({ threadModel: "claude-opus-5-5", localModel: true });
+    expect(await cron("add", t.id, FRIEND, NEW)).toContain("created");
+    setChannelConfig(t.id, { settings: { ...t.settings(), localModel: false } });
+    await jobs.forceRun(jobs.list()[0].id);
+    const [text, , { userId = OPERATOR } = {}] = ran.mock.calls[0];
+    session.submitToSdkSession(t.target, { text, userId, userName: "cron" });
+    await t.until(/Claude is not set up on this bot/);
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("runs a follow-up as the person whose session asked for it", async () => {
+    const [theirs, ours] = InMemoryTransport.createLinkedPair();
+    await createBridgeMcpServer({ channelId: "1", getUserId: () => FRIEND }).instance.connect(theirs);
+    const client = new Client({ name: "t", version: "1" });
+    await client.connect(ours);
+    await client.callTool({ name: "schedule_followup", arguments: { delay_seconds: 60, instructions: "x" } });
+    await client.close();
+    await jobs.forceRun(jobs.list()[0].id);
+    expect(ran.mock.calls[0][2]).toMatchObject({ channelId: "1", userId: FRIEND });
   });
 });

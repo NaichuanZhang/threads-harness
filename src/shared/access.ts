@@ -54,7 +54,7 @@ export function refusalNote(provider: Pick<AgentProvider, "label" | "auth">): st
     : `${provider.label} is not set up on this bot.`;
 }
 
-/** May this user make scheduled jobs run? Jobs run as the operator, on any provider that is set up. */
+/** May this user make scheduled jobs run? Only the operator while an agent runs on their plan. */
 export function mayScheduleJobs(userId: string, config: AppConfig = getAppConfig()): boolean {
   return setUpProviders().every((provider) => mayUse(userId, provider, config));
 }
