@@ -81,10 +81,10 @@ function ensureTranscriptVisible(sessionId: string, cwd: string): void {
 /**
  * Cross-check where the CLI actually put this session's transcript.
  *
- * `claudeProjectKey()` encodes a rule confirmed by observation, not by any
- * documented contract, so a CLI change could silently break the relocation
- * above, and the symptom would be a session quietly losing its history. The
- * handshake tells us the real path, so compare and complain loudly.
+ * `claudeProjectKey()` encodes a rule that is not a documented contract, so a
+ * CLI change could silently break the relocation above, and the symptom would be
+ * a session quietly losing its history. The handshake tells us the real path, so
+ * compare and complain loudly.
  */
 function checkTranscriptLocation(actual: unknown, cwd: string): void {
   if (typeof actual !== "string" || actual.length === 0) return;

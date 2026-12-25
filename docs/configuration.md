@@ -11,7 +11,7 @@ Two files, both gitignored:
 
 | Field | Description |
 |---|---|
-| `discord.operatorUserId` | You. Always allowed; also receives cron DM fallbacks, and is the only one who can have the bot search every server and DM (`scope: "all"`, from their own DM). **The bot answers nobody until this or `allowedUserIds` is set** |
+| `discord.operatorUserId` | You. Always allowed; also receives cron DM fallbacks, and is the only one who can have the bot read every server and DM (`scope: "all"`, from their own DM). **The bot answers nobody until this or `allowedUserIds` is set** |
 | `discord.allowedUserIds` | Other people who may use the bot. Each one gets full shell access: see [SECURITY.md](../SECURITY.md) |
 | `discord.mentionOnlyGuildIds` | Servers where the bot only answers a direct @mention |
 | `discord.guestThreads` | Threads where people who are *not* on the allowlist get a limited assistant, see below. Empty = off |
