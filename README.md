@@ -28,8 +28,8 @@ things and runs scheduled tasks.
 ## Quick start
 
 You need **Node.js 20+**, **git**, an **Anthropic API key** (or
-[a proxy or a cloud account](docs/configuration.md#what-claude-runs-on)), and
-Linux. Other systems are untested.
+[a proxy or a cloud account](docs/configuration.md#what-claude-runs-on), or
+[Codex](docs/configuration.md#using-codex)), and Linux. Other systems are untested.
 
 ### 1. Get the code
 

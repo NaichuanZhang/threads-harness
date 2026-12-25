@@ -265,7 +265,7 @@ describe("Anthropic access", () => {
 
     rmSync(paths.env);
     writeFileSync(paths.env, "CLAUDE_CODE_USE_BEDROCK=0\n");
-    expect((await setup([skip[0], [/keep/i, true], skip[2]])).output).toMatch(/cannot answer until [\s\S]*cloud account/);
+    expect((await setup([skip[0], [/keep/i, true], skip[2]])).output).toMatch(/Unless you set up Codex [\s\S]*cannot answer until [\s\S]*cloud account/);
   });
 
   it("takes a proxy instead of a key", async () => {

@@ -175,9 +175,10 @@ Set one of these in `.env`. If only [Codex](#using-codex) should answer, you nee
 
 The log says what is in use when the bot starts (`Claude: …`).
 
-With none of them, the log says what is missing and **the bot answers only the
-operator**. Everyone else in `allowedUserIds` is ignored, also in threads on a local
-model. The exception is Codex on an API key: then they can use Codex and local threads.
+With none of them, **the bot answers only the operator**. Everyone else in
+`allowedUserIds` is ignored, also in threads on a local model. The exception is Codex on
+an API key: then they can use Codex and local threads. The log says what is missing,
+unless Codex is set up.
 
 A personal Claude login saved on the machine is not a supported way to run the bot.
 Anthropic [does not allow](https://code.claude.com/docs/en/agent-sdk/overview) tools
@@ -202,15 +203,26 @@ separate from any Codex you use yourself. Restart the bot afterwards.
 
 - **ChatGPT plan:** the default. Only the operator can then use Codex threads, and add,
   change or run scheduled jobs. Others on the allowlist can still use Claude threads, if
-  Claude has a key, a proxy or a cloud account. This keeps honest people out, not a determined one: anyone
-  with a session has a shell on the machine.
+  Claude has a key, a proxy or a cloud account. This keeps honest people out, not a
+  determined one: anyone with a session has a shell on the machine.
 - **API key:** `printenv OPENAI_API_KEY | npm run codex:setup -- --api-key`
 - **Sign in again:** `npm run codex:setup -- --login`
 
-OpenAI does not allow this sign-in for commercial or hosted services, and recommends
-[Sign in with ChatGPT](https://developers.openai.com/siwc) for apps you offer to others.
+**Before you use a ChatGPT plan**, know what OpenAI says about it (December 2026):
 
-Then choose it like any other model:
+- The sign-in used here has "[never been permitted for commercial or hosted
+  services](https://learn.chatgpt.com/docs/app-server#auth-endpoints)". Use an API key
+  for those.
+- Local and open-source apps that were built on it "can continue using it", says the same
+  page. OpenAI recommends that they move to its newer
+  [Sign in with ChatGPT](https://developers.openai.com/siwc). This bot has not done that yet.
+- You may not "[make your account available to anyone
+  else](https://openai.com/policies/terms-of-use/)". That is why only the operator can use
+  Codex threads then.
+- For automation, OpenAI [recommends an API key](https://learn.chatgpt.com/docs/auth/ci-cd-auth).
+  Scheduled jobs are automation.
+
+Choose Codex like any other model:
 
 | | |
 |---|---|
