@@ -128,8 +128,56 @@ describe("a turn that Claude's CLI could not sign in for", () => {
     expect(text).not.toMatch(/\/login|needs an API key/);
   });
 
-  it("leaves other errors and replies as they are, and shows an error once", async () => {
-    const error = "Invalid API key · Fix external API key";
+  // Word for word from the CLI of @anthropic-ai/claude-agent-sdk 0.3.337.
+  const DISABLED = "Your organization has disabled API key authentication";
+  const DISABLED_ORG = "Your ANTHROPIC_API_KEY belongs to a disabled organization";
+  const EXPIRED = "Failed to authenticate: this login reached its time limit and cannot be renewed";
+  const NO_CONSOLE = "Claude Code can't use the Anthropic Console sign-in saved on this computer, usually because it isn't for a Console account";
+  const NO_OPUS = "Claude Opus is not available with the Claude Pro plan";
+  it.each<[problem: string, advice: string]>([
+    [DISABLED, " · Unset ANTHROPIC_API_KEY to use your claude.ai account instead"],
+    [DISABLED, " · Unset ANTHROPIC_API_KEY and run /login to sign in with your claude.ai account"],
+    [DISABLED, " · Unset the apiKeyHelper setting and run /login to sign in with your claude.ai account"],
+    [DISABLED, " · Run /login to sign in with your claude.ai account"],
+    [DISABLED_ORG, " · Unset the environment variable to use your subscription instead"],
+    ["Login expired", " · Please run /login"],
+    ["OAuth token revoked", " · Please run /login"],
+    ["Failed to authenticate: OAuth token revoked", ". Please log in again or contact your administrator."],
+    ["Failed to authenticate: OAuth session expired and could not be refreshed", ". Run `claude auth login` to sign in again"],
+    [EXPIRED, ". Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs"],
+    [
+      "Failed to refresh OAuth token: can't save to the Keychain. If locked, run `security unlock-keychain`",
+      ". If sandboxed, use `claude setup-token`. Otherwise, retry, then `claude auth login`",
+    ],
+    [NO_OPUS, ". If you have updated your subscription plan recently, run /logout and /login for the plan to take effect."],
+    [
+      NO_CONSOLE,
+      ' · Run /login and select "Claude account with subscription", or set up a Console account at https://platform.claude.com and run /login again, or use an Anthropic API key instead',
+    ],
+  ])("keeps what is wrong and replaces the advice to sign in: %s%s", async (problem, advice) => {
+    const text = await shown("100000000000000034", ...refused(problem + advice));
+    expect(text.split(`${problem} · ${NEEDS}`)).toHaveLength(2);
+    expect(text).not.toMatch(/\/login|claude auth login|setup-token|claude\.ai account|your subscription|in again/);
+  });
+
+  it("asks for another key when there is one already", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "k");
+    const text = await shown("100000000000000035", ...refused(`${DISABLED} · Unset ANTHROPIC_API_KEY to use your claude.ai account instead`));
+    expect(text).toContain(`${DISABLED} · The key or token for Claude was refused. Use another one`);
+  });
+
+  it("keeps the API's answer when the advice comes before it", async () => {
+    vi.stubEnv("ANTHROPIC_AUTH_TOKEN", "t");
+    const text = await shown("100000000000000036", ...refused("Please run /login · API Error: 401 token expired"));
+    expect(text).toContain("API Error: 401 token expired · The key or token for Claude was refused.");
+    expect(text).not.toContain("/login");
+  });
+
+  it.each([
+    "Invalid API key · Fix external API key",
+    // A proxy's own words.
+    "Failed to authenticate. API Error: 401 Your subscription has ended. Renew it at https://proxy.example.com/login",
+  ])("leaves other errors and replies as they are, and shows an error once: %s", async (error) => {
     const reply = { type: "assistant", message: { content: [{ type: "text", text: "Please run /login in that app" }] } };
     const text = await shown("100000000000000033", reply, ...refused(error));
     expect(text).toContain("Please run /login in that app");
