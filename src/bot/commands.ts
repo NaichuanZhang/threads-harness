@@ -37,7 +37,7 @@ import { getSoul, setSoul } from "../soul/soul.js";
 import { getRecentLogs } from "../logging/queries.js";
 import { formatLogs } from "./logs-list.js";
 import { triggerRestart } from "../restart.js";
-import { isMentionOnlyGuild, isUserAllowed, mayScheduleJobs, whyRefused } from "../shared/access.js";
+import { isMentionOnlyGuild, isUserAllowed, mayScheduleJobs, refusalNote, whyRefused } from "../shared/access.js";
 import { guestButtonThread, handleGuestButton } from "../guest/buttons.js";
 import {
   activeSdkChannelIds,
@@ -50,6 +50,7 @@ import {
   isSdkSessionBusy,
   loadSdkSessionId,
   plannedProvider,
+  refusedProvider,
   seedForkNotes,
   type ForkOrigin,
   resetSdkSessionScope,
@@ -1673,6 +1674,13 @@ function parseScheduleInput(input: string, tz?: string): CronSchedule {
 /** `/cron` subcommands that make a job run, or decide what it runs on. */
 const CRON_STARTS_WORK = new Set(["add", "run", "enable", "set-model"]);
 
+/** What to tell this person when the agent that would run the job, in that channel and on its model, is not for them. */
+function jobRefusal(userId: string, payload: CronPayload, channelId = ""): string | undefined {
+  if (payload.kind !== "agentTurn") return undefined;
+  const refused = refusedProvider(userId, channelId, getChannelConfig(channelId)?.parentId, payload.model);
+  return refused && refusalNote(refused);
+}
+
 async function handleCron(
   interaction: import("discord.js").ChatInputCommandInteraction,
 ): Promise<void> {
@@ -1784,6 +1792,12 @@ async function handleCron(
       }
 
       const payload: CronPayload = { kind: "agentTurn", message, model };
+      const refusal = jobRefusal(interaction.user.id, payload, deliveryChannelId);
+      if (refusal) {
+        await interaction.editReply({ content: refusal });
+        return;
+      }
+
       const delivery: CronDelivery = {
         channelId: deliveryChannelId,
         mentionUser: interaction.user.id,
@@ -1844,9 +1858,14 @@ async function handleCron(
 
       // The store shallow-merges patches at the top level, so the whole
       // payload has to be spread — patching `payload` replaces it outright.
-      const updated = cronService.update(id, {
-        payload: { ...job.payload, model: result.model },
-      });
+      const payload = { ...job.payload, model: result.model };
+      const refusal = jobRefusal(interaction.user.id, payload, cronService.resolveDelivery(job)?.channelId);
+      if (refusal) {
+        await interaction.editReply({ content: refusal });
+        return;
+      }
+
+      const updated = cronService.update(id, { payload });
 
       if (!updated) {
         await interaction.editReply({ content: `Failed to update job \`${id}\`.` });
@@ -1898,6 +1917,13 @@ async function handleCron(
 
     case "enable": {
       const id = interaction.options.getString("id", true);
+      const found = cronService.get(id);
+      const refusal = found && jobRefusal(interaction.user.id, found.payload, cronService.resolveDelivery(found)?.channelId);
+      if (refusal) {
+        await interaction.reply({ content: refusal, ephemeral: true });
+        return;
+      }
+
       const job = cronService.update(id, { enabled: true });
 
       if (!job) {
@@ -1949,6 +1975,12 @@ async function handleCron(
           content: `Job \`${id}\` not found.`,
           ephemeral: true,
         });
+        return;
+      }
+
+      const refusal = jobRefusal(interaction.user.id, job.payload, cronService.resolveDelivery(job)?.channelId);
+      if (refusal) {
+        await interaction.reply({ content: refusal, ephemeral: true });
         return;
       }
 

@@ -299,7 +299,7 @@ export class CronService {
    * Resolve the delivery channel for a job.
    * Falls back to admin DM if no delivery is configured.
    */
-  private resolveDelivery(job: CronJob): { channelId: string; mentionUser?: string } | null {
+  resolveDelivery(job: CronJob): { channelId: string; mentionUser?: string } | null {
     if (job.delivery) {
       return job.delivery;
     }

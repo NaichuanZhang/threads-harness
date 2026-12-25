@@ -43,6 +43,8 @@ const { parseModelPrefix, resolveThreadModelChoice } = await import("../../src/s
 const { mayScheduleJobs } = await import("../../src/shared/access.js");
 const { getChannelConfig, initDb, setChannelConfig } = await import("../../src/db/index.js");
 const { dispatchToSdkSession, handleMessage, setMessageClient } = await import("../../src/bot/messages.js");
+const { handleInteraction, setCommandsCronService } = await import("../../src/bot/commands.js");
+const { CronService } = await import("../../src/cron/service.js");
 const { setTuning } = await import("../../src/sdk/tuning.js");
 const { buildConversationView, buildDefaultsView } = await import("../../src/bot/model-show.js");
 const session = await import("../../src/sdk/session.js");
@@ -680,5 +682,84 @@ describe("a personal ChatGPT plan", () => {
     await t.say("hi", FRIEND);
     await t.until(/📊/);
     expect(t.sent.join("\n")).not.toMatch(/plan|\$/);
+  });
+});
+
+describe("scheduled jobs while Codex has an API key and Claude is not set up", () => {
+  const jobs = new CronService();
+  const NOT_SET_UP = "Claude is not set up on this bot.";
+  const ran = vi.fn(async (_message: string, _model?: string, _job?: { userId?: string }) => "ok");
+  const job = (channelId: string, changes: object = {}) =>
+    jobs.add({
+      name: "j", enabled: false, schedule: { type: "every", intervalMs: 3_600_000 },
+      payload: { kind: "agentTurn", message: "do it" }, delivery: { channelId }, ...changes,
+    });
+
+  async function cron(subcommand: string, channelId: string, userId: string, options: Record<string, unknown> = {}): Promise<string> {
+    let reply = "";
+    const get = (name: string) => options[name] ?? null;
+    const answer = async ({ content }: { content: string }) => void (reply = content);
+    const no = () => false;
+    await handleInteraction({
+      commandName: "cron", user: { id: userId }, channelId, options: { getSubcommand: () => subcommand, getString: get, getChannel: get },
+      isAutocomplete: no, isButton: no, isStringSelectMenu: no, isModalSubmit: no, isRepliable: () => true, isChatInputCommand: () => true,
+      deferReply: async () => {}, reply: answer, editReply: answer,
+    } as never);
+    return reply;
+  }
+  const NEW = { name: "n", schedule: "every 1h", message: "do it" };
+
+  beforeAll(() => {
+    jobs.setExecuteAgentTurn(ran);
+    setCommandsCronService(jobs);
+  });
+  beforeEach(() => {
+    login({ OPENAI_API_KEY: "fake" });
+    vi.stubEnv("ANTHROPIC_API_KEY", "");
+    models.invalidateModelCache();
+    ran.mockClear();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+    models.invalidateModelCache();
+    for (const { id } of jobs.list()) jobs.remove(id);
+  });
+
+  it("does not let others add one in a Claude thread, typed there or named", async () => {
+    const { id } = thread({ threadModel: "claude-opus-5-5" });
+    expect(await cron("add", id, FRIEND, NEW)).toBe(NOT_SET_UP);
+    expect(await cron("add", thread().id, FRIEND, { ...NEW, channel: { id } })).toBe(NOT_SET_UP);
+    expect(jobs.list()).toEqual([]);
+    expect(await cron("add", id, OPERATOR, NEW)).toContain("created");
+  });
+
+  it("does not let others switch on, run or change one there", async () => {
+    const { id } = job(thread({ threadModel: "claude-opus-5-5" }).id);
+    for (const subcommand of ["enable", "run", "set-model"]) {
+      expect(await cron(subcommand, "1", FRIEND, { id, model: "codex/default" })).toBe(NOT_SET_UP);
+    }
+    expect(ran).not.toHaveBeenCalled();
+    expect(jobs.get(id)).toMatchObject({ enabled: false, payload: { kind: "agentTurn", message: "do it" } });
+    expect(await cron("enable", "1", OPERATOR, { id })).toContain("enabled");
+    expect(await cron("run", "1", OPERATOR, { id })).toContain("executed");
+  });
+
+  it("goes by the job's model too, also while the model list cannot be read", async () => {
+    vi.spyOn(codex, "listModels").mockRejectedValue(new Error("no answer"));
+    const channelId = "100000000000000077";
+    const model = "claude-opus-5-5";
+    expect(await cron("add", channelId, FRIEND, { ...NEW, model })).toBe(NOT_SET_UP);
+    const plain = job(channelId);
+    expect(await cron("set-model", "1", FRIEND, { id: plain.id, model })).toBe(NOT_SET_UP);
+    expect(jobs.get(plain.id)?.payload).not.toHaveProperty("model");
+    expect(await cron("run", "1", FRIEND, { id: job(channelId, { payload: { kind: "agentTurn", message: "x", model } }).id })).toBe(NOT_SET_UP);
+  });
+
+  it("lets others use jobs that Codex runs, or no agent at all", async () => {
+    const added = await cron("add", thread().id, FRIEND, NEW);
+    expect(added).toContain("created");
+    const text = job(thread({ threadModel: "claude-opus-5-5" }).id, { payload: { kind: "systemEvent", text: "tea" } });
+    expect(await cron("enable", "1", FRIEND, { id: text.id })).toContain("enabled");
   });
 });
