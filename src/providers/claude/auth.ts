@@ -5,8 +5,6 @@ import type { TuningKind } from "../../sdk/tuning.js";
 import type { ProviderAuth, ProviderStatus, TuningDefault } from "../types.js";
 
 type Env = NodeJS.ProcessEnv;
-/** Never "plan": see types.ts. */
-type ClaudeAuth = Exclude<ProviderAuth, "plan">;
 
 /** The switches that send the CLI to a cloud provider, whatever key or proxy is set. */
 export const CLOUD_SWITCHES: readonly string[] = [
@@ -31,12 +29,12 @@ export function hasDirectApi(env: Env = process.env): boolean {
  * "none" the CLI can still find somebody's own login on the machine. That is not
  * a setup for a bot, so it counts as nothing.
  */
-export function claudeAuth(env: Env = process.env): ClaudeAuth {
+export function claudeAuth(env: Env = process.env): ProviderAuth {
   if (CLOUD_SWITCHES.some((name) => isOn(env[name]))) return "cloud";
   return env.SDK_ANTHROPIC_API_KEY || hasDirectApi(env) ? "api" : "none";
 }
 
-const SUMMARY: Record<ClaudeAuth, string> = {
+const SUMMARY: Record<ProviderAuth, string> = {
   api: "API key or proxy",
   cloud: "cloud account",
   none: "no API key, proxy or cloud account",

@@ -11,7 +11,6 @@ import { EmbedBuilder } from "discord.js";
 import { getChannelConfig } from "../db/index.js";
 import { claude } from "../providers/claude/index.js";
 import { activeSdkSessions } from "../sdk/index.js";
-import { formatPlanUsage, latestPlanUsage } from "../sdk/plan-usage.js";
 import { resolveTuning, type TuningKind, type TuningValue } from "../sdk/tuning.js";
 import { getLocalModelConfig, resolveLocalModelFlag } from "../shared/local-model.js";
 import {
@@ -104,15 +103,6 @@ function formatCost(usd: unknown): string {
   return usd < 0.01 ? "under $0.01" : `$${usd.toFixed(2)}`;
 }
 
-/** Dollars where tokens are, or may be, paid for. A plan has no price per conversation, only limits. */
-function costText(channelId: string): string {
-  if (claude.auth() !== "plan") {
-    return `**${formatCost(getChannelConfig(channelId)?.settings?.sdkCostUsd)}**\nsince the start or the last \`/clear\``;
-  }
-  const usage = latestPlanUsage(claude.id);
-  return usage ? `**${formatPlanUsage(usage)}**\nused by the whole account` : "**on your plan**\nusage shows after the next reply";
-}
-
 function tuningLine(kind: TuningKind, channelId: string, parentId?: string | null): string {
   const { words, source } = describeTuning(kind, resolveTuning(kind, channelId, parentId));
   return `**${words}**\n${source}`;
@@ -136,6 +126,7 @@ export function buildConversationView(channelId: string, parentId?: string | nul
   }
 
   const localNote = "not used by local models";
+  const cost = getChannelConfig(channelId)?.settings?.sdkCostUsd;
   return new EmbedBuilder()
     .setTitle("🧠 This conversation")
     .setColor(BLUE)
@@ -143,7 +134,11 @@ export function buildConversationView(channelId: string, parentId?: string | nul
       { name: "Model", value: model, inline: false },
       { name: "Effort", value: next.local ? localNote : tuningLine("effort", channelId, parentId), inline: true },
       { name: "Cache time", value: next.local ? localNote : tuningLine("cache", channelId, parentId), inline: true },
-      { name: "Cost", value: next.local ? "local, $0" : costText(channelId), inline: true },
+      {
+        name: "Cost",
+        value: next.local ? "local, $0" : `**${formatCost(cost)}**\nsince the start or the last \`/clear\``,
+        inline: true,
+      },
     )
     .setFooter({ text: "Change with /effort, /cache, /local · run /model show in a channel for the defaults" });
 }

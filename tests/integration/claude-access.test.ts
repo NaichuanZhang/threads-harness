@@ -1,18 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const { query } = vi.hoisted(() => {
-  // Read once, when session.ts loads.
-  process.env.SDK_TURN_MAX_COST_USD = "0.10";
-  return { query: vi.fn() };
-});
+const { query } = vi.hoisted(() => ({ query: vi.fn() }));
 vi.mock("@anthropic-ai/claude-agent-sdk", async (original) => ({ ...(await original<object>()), query }));
 
 import { runGuestTurn } from "../../src/guest/turn.js";
 import { askClaude } from "../../src/providers/claude/ask.js";
 import { claudeAuth, claudeStatus, claudeTuningDefault } from "../../src/providers/claude/auth.js";
-import { claude } from "../../src/providers/claude/index.js";
-import type { AgentSession, ProviderAuth, Question } from "../../src/providers/types.js";
-import { formatPlanUsage, rememberPlanUsage } from "../../src/sdk/plan-usage.js";
+import type { ProviderAuth, Question } from "../../src/providers/types.js";
 import { SdkSession } from "../../src/sdk/session.js";
 import { accessWarnings, isUserAllowed } from "../../src/shared/access.js";
 import { parseAppConfig } from "../../src/shared/config.js";
@@ -68,11 +62,9 @@ describe("what Claude runs on", () => {
 describe("who the bot answers", () => {
   const providers = (...auths: ProviderAuth[]) => auths.map((auth) => ({ auth: () => auth }));
 
-  it("is only the operator with nothing set up, or on one person's subscription", () => {
-    for (const auth of ["none", "plan"] as const) {
-      expect(isUserAllowed(OPERATOR, config, providers(auth))).toBe(true);
-      expect(isUserAllowed(FRIEND, config, providers(auth))).toBe(false);
-    }
+  it("is only the operator with nothing set up", () => {
+    expect(isUserAllowed(OPERATOR, config, providers("none"))).toBe(true);
+    expect(isUserAllowed(FRIEND, config, providers("none"))).toBe(false);
     for (const auth of ["api", "cloud"] as const) expect(isUserAllowed(FRIEND, config, providers(auth))).toBe(true);
     expect(isUserAllowed(FRIEND, config, providers("none", "api"))).toBe(true);
   });
@@ -182,41 +174,6 @@ describe("a turn that Claude's CLI could not sign in for", () => {
     const text = await shown("100000000000000033", reply, ...refused(error));
     expect(text).toContain("Please run /login in that app");
     expect(text.split(error)).toHaveLength(2);
-  });
-});
-
-describe("the footer of a turn that costs more than the soft cap", () => {
-  async function footer(auth: ProviderAuth, id: string) {
-    vi.spyOn(claude, "auth").mockReturnValue(auth);
-    vi.spyOn(claude, "start").mockReturnValue({} as AgentSession);
-    const sent: string[] = [];
-    const session = new SdkSession({ id, send: async (text) => void sent.push(text) });
-    (session as unknown as { startAgent(resume?: string): void }).startAgent();
-    await relayTo(session)({
-      type: "result", subtype: "success", is_error: false, result: "ok", total_cost_usd: 0.5,
-      usage: { input_tokens: 10, output_tokens: 5 }, modelUsage: {},
-    });
-    await vi.waitFor(() => expect(sent.join("\n")).toContain("📊"));
-    return sent.join("\n");
-  }
-
-  it.each(["api", "cloud", "none"] as const)("shows the price on %s", async (auth) => {
-    const text = await footer(auth, `10000000000000004${auth.length}`);
-    expect(text).toContain("· $0.5000");
-    expect(text).toContain("over the $0.10 soft cap");
-  });
-
-  // Claude reports no plan. This is for a provider that can run on one.
-  it("shows what is used of a provider's plan, and no price", async () => {
-    rememberPlanUsage("claude", { windows: [{ label: "5h", percent: 42 }, { label: "week", percent: 18 }], extra: false });
-    const text = await footer("plan", "100000000000000049");
-    expect(text).toContain("· plan 5h 42%, week 18%");
-    expect(text).not.toContain("$");
-  });
-
-  it("says when paid credits are used, and nothing it was not told", () => {
-    expect(formatPlanUsage({ windows: [], extra: true })).toBe("plan, using paid credits");
-    expect(formatPlanUsage(undefined)).toBe("plan");
   });
 });
 

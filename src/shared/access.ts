@@ -11,7 +11,7 @@
 // ---------------------------------------------------------------------------
 
 import { PROVIDERS } from "../providers/registry.js";
-import { isPersonal, type AgentProvider } from "../providers/types.js";
+import type { AgentProvider } from "../providers/types.js";
 import { getAppConfig, type AppConfig, type GuestThread } from "./config.js";
 
 /**
@@ -34,7 +34,8 @@ export function isUserAllowed(
 
 type SignedIn = Pick<AgentProvider, "auth">;
 
-const servesOthers = (providers: readonly SignedIn[]) => providers.some((provider) => !isPersonal(provider.auth()));
+/** With nothing set up, an agent can only run on somebody's own login on the machine. That may not serve others. */
+const servesOthers = (providers: readonly SignedIn[]) => providers.some((provider) => provider.auth() !== "none");
 
 /** For the log: why isUserAllowed() refused someone who is on the list. Undefined for anyone else. */
 export function whyRefused(userId: string, config: AppConfig = getAppConfig()): string | undefined {

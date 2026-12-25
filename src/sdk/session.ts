@@ -67,7 +67,6 @@ import {
 import type { BoardState, SubagentTask, TaskEvent } from "./subagent-board.js";
 import { cancelQuestionsFor } from "../agent/questions.js";
 import { createLogger } from "../logging/logger.js";
-import { formatPlanUsage, latestPlanUsage, rememberPlanUsage } from "./plan-usage.js";
 import { computeTurnCost } from "./turn-cost.js";
 import { sessionTuning, type SessionTuning } from "./tuning.js";
 import {
@@ -367,8 +366,6 @@ export class SdkSession {
   private toolNames = new Map<string, string>();
   /** Cost the last result reported — the SDK's total is cumulative. */
   private lastCostUsd = 0;
-  /** Runs on a subscription, so dollar figures are not a bill. */
-  private onPlan = false;
 
   /** Order-preserving, rate-limited outbound relay to the channel. */
   private outbound: SdkRelayQueue;
@@ -774,7 +771,6 @@ export class SdkSession {
     const local = this.isLocalModel() ? { lean: isLeanLocal() } : undefined;
     this.local = local !== undefined;
     this.lean = local?.lean === true;
-    this.onPlan = !local && claude.auth() === "plan";
     // The local server knows neither.
     this.tuning = local ? {} : sessionTuning(this.channelId, this.parentId);
     const model = resolveSessionModel(this.modelOverride);
@@ -927,9 +923,6 @@ export class SdkSession {
         return;
       case "subagent":
         this.onTaskEvent(event.event);
-        return;
-      case "plan-usage":
-        rememberPlanUsage(claude.id, event.usage);
         return;
       case "turn-end":
         this.finishTurn(event);
@@ -1130,20 +1123,14 @@ export class SdkSession {
     const parts = [
       `${model}${failover}`,
       `${fmtTokens(read)} in${cached} / ${fmtTokens(usage.outputTokens)} out`,
-      this.spent(turnCost),
+      this.local ? "local, $0" : `$${turnCost.toFixed(4)}`,
       ...(usage.durationMs > 0 ? [fmtDuration(usage.durationMs)] : []),
     ];
     const footer = `-# 📊 ${parts.join(" · ")}`;
-    if (!this.local && !this.onPlan && SDK_TURN_MAX_COST_USD > 0 && turnCost > SDK_TURN_MAX_COST_USD) {
+    if (!this.local && SDK_TURN_MAX_COST_USD > 0 && turnCost > SDK_TURN_MAX_COST_USD) {
       return `${footer}\n-# 💸 that turn cost $${turnCost.toFixed(4)}, over the $${SDK_TURN_MAX_COST_USD.toFixed(2)} soft cap`;
     }
     return footer;
-  }
-
-  /** What the turn used up: money, or a share of a subscription. */
-  private spent(turnCost: number): string {
-    if (this.local) return "local, $0";
-    return this.onPlan ? formatPlanUsage(latestPlanUsage(claude.id)) : `$${turnCost.toFixed(4)}`;
   }
 
   private formatToolUse({ name, input }: ToolUse): string {

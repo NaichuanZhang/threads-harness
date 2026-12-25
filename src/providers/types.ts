@@ -49,20 +49,9 @@ export interface AgentProvider {
 /**
  * "api"   a key, or a proxy with its own token
  * "cloud" an account at a cloud provider
- * "plan"  one person's subscription. Not for Claude: Anthropic does not let tools
- *         like this one offer it
  * "none"  nothing was set up for the bot
  */
-export type ProviderAuth = "api" | "cloud" | "plan" | "none";
-
-/**
- * Is this one person's own sign-in, which may not serve other people? With
- * nothing set up, all that can work is a login someone left on the machine, and
- * that is personal too. It says who may use the bot, not what a turn costs.
- */
-export function isPersonal(auth: ProviderAuth): boolean {
-  return auth === "plan" || auth === "none";
-}
+export type ProviderAuth = "api" | "cloud" | "none";
 
 /** In words, never with a credential. */
 export interface ProviderStatus {
@@ -151,18 +140,10 @@ export type AgentEvent =
   | { type: "tool"; id?: string; name: string; input?: Record<string, unknown> }
   | { type: "tool-failed"; id?: string; detail: string }
   | { type: "subagent"; event: TaskEvent }
-  | { type: "plan-usage"; usage: PlanUsage }
   /** `error` is for the channel, in words. */
   | { type: "turn-end"; error?: string; usage?: TurnUsage }
   /** Still working, with nothing to show. */
   | { type: "activity" };
-
-export interface PlanUsage {
-  /** Used share per limit, in percent: `{ label: "5h", percent: 42 }`. */
-  windows: { label: string; percent: number }[];
-  /** Past the plan's limits, spending paid credits. */
-  extra: boolean;
-}
 
 /** One turn of the main agent. */
 export interface TurnUsage {

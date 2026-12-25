@@ -122,7 +122,7 @@ describe.each(PROVIDERS.map((provider) => [provider.id, provider] as const))("%s
   });
 
   it("says how it is signed in", () => {
-    expect(["api", "cloud", "plan", "none"]).toContain(provider.auth());
+    expect(["api", "cloud", "none"]).toContain(provider.auth());
     expect(provider.status()).toEqual({ summary: expect.any(String), warnings: expect.any(Array) });
   });
 
