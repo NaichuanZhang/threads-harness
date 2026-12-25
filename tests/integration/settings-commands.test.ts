@@ -166,11 +166,26 @@ describe("/config show", () => {
 });
 
 describe("/config clear-prompt", () => {
+  const clear = async (place?: object) => (await run("config", { subcommand: "clear-prompt" }, OPERATOR, place)).content;
+  const inThread = { guildId: "100000000000000003", channelId: "thread-5", channel: { isThread: () => true, parentId: "chan-5" } };
+
   it("removes the channel's prompt and nothing else", async () => {
     setChannelConfig("c1", { systemPrompt: "Talk like a pirate", settings: { monitor: true } });
-    await run("config", { subcommand: "clear-prompt" });
+    expect(await clear()).toContain("no system prompt now");
     expect(getChannelConfig("c1")).toMatchObject({ settings: { monitor: true } });
     expect(getChannelConfig("c1")?.systemPrompt || "").toBe("");
+  });
+
+  it("says when a thread still follows the prompt of its channel", async () => {
+    setChannelConfig("thread-5", { systemPrompt: "Talk like a pirate" });
+    expect(await clear(inThread)).toContain("no system prompt now");
+    setChannelConfig("chan-5", { systemPrompt: "Be formal" });
+    setChannelConfig("thread-5", { systemPrompt: "Talk like a pirate" });
+    const reply = await clear(inThread);
+    expect(reply).toMatch(/<#chan-5>.*still applies/);
+    expect(reply).not.toContain("no system prompt now");
+    expect(getChannelConfig("thread-5")?.systemPrompt || "").toBe("");
+    expect(getChannelConfig("chan-5")?.systemPrompt).toBe("Be formal");
   });
 });
 

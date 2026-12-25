@@ -1172,7 +1172,13 @@ async function handleConfig(
 
     case "clear-prompt": {
       if (getChannelConfig(channelId)?.systemPrompt) setChannelConfig(channelId, { systemPrompt: "" });
-      await interaction.reply({ content: "This channel has no system prompt now." + sessionPromptNote(), ephemeral: true });
+      // A thread without a prompt of its own gets the one of its channel.
+      const parentId = settingsChannelId(interaction);
+      const inherited = parentId !== channelId && getChannelConfig(parentId)?.systemPrompt?.trim();
+      const content = inherited
+        ? `This thread has no system prompt of its own now. The one of <#${parentId}> still applies: use \`/config clear-prompt\` there to remove it.`
+        : "This channel has no system prompt now.";
+      await interaction.reply({ content: content + sessionPromptNote(), ephemeral: true });
       break;
     }
 
