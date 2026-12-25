@@ -396,10 +396,17 @@ export class CronService {
 
   /** The error that keeps a job's channel out of reach, if any. */
   private async findDeliveryProblem(job: CronJob): Promise<unknown> {
-    const channelId = this.resolveDelivery(job)?.channelId.trim();
-    if (!channelId || !this.checkChannel) return undefined;
+    const delivery = this.resolveDelivery(job);
+    if (!delivery) return undefined;
+
+    // jobs.json is read without a check, so this can be anything.
+    const channelId: unknown = delivery.channelId;
+    if (typeof channelId !== "string" || !channelId.trim()) {
+      return new Error("delivery.channelId must be a channel id in quotes");
+    }
+
     try {
-      await this.checkChannel(channelId);
+      await this.checkChannel?.(channelId.trim());
       return undefined;
     } catch (err) {
       return err;

@@ -249,18 +249,40 @@ describe("the channel check before a run", () => {
   });
 });
 
+/** Starts the bot again with these jobs in jobs.json, which is not checked when it is read. */
+function bootWith(jobs: object[]): void {
+  service.stop();
+  mkdirSync(join(dir, "cron"), { recursive: true });
+  writeFileSync(join(dir, "cron", "jobs.json"), JSON.stringify({ version: 1, jobs }));
+  boot();
+}
+
 describe("jobs left over from before retries existed", () => {
   it("switches off a one-shot job that failed and has no next run", () => {
     const old = { ...job({}), id: "old", createdAt: 0, updatedAt: 0, schedule: { type: "at", timestamp: DUE - HOUR } };
-    const jobs = [
+    bootWith([
       { ...old, id: "failed", state: { lastRunStatus: "error", lastError: "offline" } },
       { ...old, id: "done", state: { lastRunStatus: "ok" } },
-    ];
-    service.stop();
-    mkdirSync(join(dir, "cron"), { recursive: true });
-    writeFileSync(join(dir, "cron", "jobs.json"), JSON.stringify({ version: 1, jobs }));
-    boot();
+    ]);
     expect(service.list().map((j) => [j.id, j.enabled])).toEqual([["failed", false], ["done", true]]);
+  });
+});
+
+describe("a job without a usable channel id in jobs.json", () => {
+  // An error that leaves the service stops the bot, and fails this test run.
+  it.each([
+    ["under another name", { channel: CHANNEL }],
+    ["null", { channelId: null }],
+    ["a number", { channelId: 123 }],
+    ["blank", { channelId: " " }],
+    ["not even an object", CHANNEL],
+  ])("is recorded as a failed run, and other jobs still run: %s", async (_name, delivery) => {
+    failure = undefined;
+    bootWith([{ ...job({}), id: "broken", delivery }, { ...job({}), id: "fine" }]);
+    await wait(2 * MINUTE);
+    expect(delivered).toBe(1);
+    expect(service.get("broken")).toMatchObject({ enabled: false, state: { lastRunStatus: "error" } });
+    expect(service.get("broken")!.state.lastError).toMatch(/channelId/);
   });
 });
 
