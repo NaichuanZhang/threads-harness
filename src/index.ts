@@ -297,7 +297,13 @@ async function main(): Promise<void> {
   // Graceful shutdown
   // ---------------------------------------------------------------------------
 
+  let stopping = false;
+
   async function shutdown(signal: string): Promise<void> {
+    if (stopping) return; // closing a terminal can signal us more than once
+    stopping = true;
+    // Its output is gone too, and a failed log line must not cut this short.
+    for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
     console.log(`\n[discordclaw] Received ${signal}, shutting down...`);
 
     // Stop periodic cleanup
@@ -310,6 +316,9 @@ async function main(): Promise<void> {
     stopSoulWatcher();
     stopMemoryWatcher();
     skillService.stop();
+
+    // initSdk() does this for SIGINT and SIGTERM only
+    void stopAllSdkSessions();
 
     // Kill headless browsers (and their profiles) before their live view goes
     await stopAllBrowsers().catch(() => 0);
@@ -328,6 +337,7 @@ async function main(): Promise<void> {
 
   process.on("SIGINT", () => shutdown("SIGINT"));
   process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGHUP", () => shutdown("SIGHUP")); // the terminal was closed
 
   // Wire restart: graceful shutdown → exit 100 (daemon handles deploy + restart)
   setRestartHandler(() => {

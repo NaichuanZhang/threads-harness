@@ -549,8 +549,13 @@ function main(): void {
 
   writePidFile();
 
+  // Closing the terminal takes our output with it. Failing to write a log line
+  // must not end the daemon: the bot would run on with nothing watching it.
+  for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
+
   process.on("SIGINT", () => shutdown("SIGINT"));
   process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGHUP", () => shutdown("SIGHUP")); // the terminal was closed
 
   spawnBot();
 }
