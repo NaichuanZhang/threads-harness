@@ -18,8 +18,9 @@
 // injection seam), so they use marked ids and remove them afterwards.
 // ---------------------------------------------------------------------------
 
-import { describe, it, expect, afterEach } from "vitest";
-import { existsSync, readFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { listSessions } from "@anthropic-ai/claude-agent-sdk";
+import { describe, it, expect, afterAll, afterEach, beforeAll } from "vitest";
+import { existsSync, readFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { readFileSync as read } from "node:fs";
 import os from "node:os";
@@ -310,6 +311,52 @@ describe("claudeProjectKey", () => {
 
   it("resolves a relative path first, so the key is always absolute", () => {
     expect(claudeProjectKey(".")).toBe(claudeProjectKey(process.cwd()));
+  });
+
+  describe("agrees with the SDK", () => {
+    let base: string;
+    beforeAll(() => { base = mkdtempSync(path.join(os.tmpdir(), "project-key-")); });
+    afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+    /** The name the SDK itself uses: it hands it to a session store. */
+    async function sdkKey(dir: string): Promise<string | undefined> {
+      const keys: string[] = [];
+      const sessionStore = {
+        append: async () => {},
+        load: async () => null,
+        listSessions: async (key: string) => { keys.push(key); return []; },
+      };
+      await listSessions({ dir, sessionStore });
+      return keys[0];
+    }
+
+    function folder(...segments: string[]): string {
+      const dir = path.join(base, ...segments);
+      mkdirSync(dir, { recursive: true });
+      return dir;
+    }
+
+    it("on characters other than letters and digits", async () => {
+      const dir = folder("my_bot.v2 (new)");
+      expect(claudeProjectKey(dir)).toBe(await sdkKey(dir));
+    });
+
+    it("on a folder reached through a symlink", async () => {
+      const link = path.join(base, "link");
+      symlinkSync(folder("real"), link);
+      expect(claudeProjectKey(link)).toBe(await sdkKey(link));
+      expect(claudeProjectKey(link)).toBe(claudeProjectKey(path.join(base, "real")));
+    });
+
+    it("on a path too long for one folder name", async () => {
+      const dir = folder("x".repeat(120), "y".repeat(120));
+      expect(claudeProjectKey(dir)).toBe(await sdkKey(dir));
+    });
+
+    it("on a folder that does not exist", async () => {
+      const dir = path.join(base, "gone");
+      expect(claudeProjectKey(dir)).toBe(await sdkKey(dir));
+    });
   });
 });
 

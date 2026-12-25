@@ -60,9 +60,10 @@ function textResult(text: string) {
 async function runDiscordTool(
   name: string,
   input: Record<string, unknown>,
+  place?: ConversationPlace,
 ): Promise<{ content: Array<{ type: "text"; text: string }> }> {
   try {
-    const result = await handleDiscordTool(name, input);
+    const result = await handleDiscordTool(name, input, place);
     return textResult(result);
   } catch (err) {
     return textResult(
@@ -515,7 +516,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
 
       tool(
         "get_channel_history",
-        "Read recent Discord messages from a channel. Use for scrollback that is not already in this session's context: messages older than what you have seen, or a different channel. Defaults to the current channel.",
+        "Read recent Discord messages from a channel. Use for scrollback that is not already in this session's context: messages older than what you have seen, or a different channel of this server. Defaults to the current channel.",
         {
           channel_id: z
             .string()
@@ -525,12 +526,16 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             .number()
             .optional()
             .describe("Number of messages (default 20, max 100)"),
+          scope: historyScope.describe(
+            "'current' (default): channels of this server, or this DM. 'all': any channel the bot can see. 'all' works only in the operator's own DM with the bot; use it only when they ask for a channel somewhere else.",
+          ),
         },
         async (args) =>
           runDiscordTool("get_channel_history", {
             channel_id: args.channel_id ?? channelId,
             limit: args.limit,
-          }),
+            scope: args.scope,
+          }, options),
       ),
 
       tool(

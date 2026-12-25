@@ -1,4 +1,4 @@
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { forkSession } from "@anthropic-ai/claude-agent-sdk";
@@ -17,16 +17,41 @@ import { forkSession } from "@anthropic-ai/claude-agent-sdk";
 /** Where the CLI keeps per-project transcript directories. */
 export const CLAUDE_PROJECTS_DIR = path.join(homedir(), ".claude", "projects");
 
+/** Longest key the CLI uses as is. A longer one is cut here and gets a hash. */
+const MAX_PROJECT_KEY = 200;
+
+/** The folder with symlinks resolved, or as written when it does not exist. */
+function realFolder(cwd: string): string {
+  let folder = path.resolve(cwd);
+  try {
+    folder = realpathSync(folder);
+  } catch {
+    // Not there yet: the CLI falls back to the path as written too.
+  }
+  // macOS can hand back decomposed accents, which would each count twice.
+  return process.platform === "darwin" ? folder.normalize("NFC") : folder;
+}
+
+/** The CLI's own string hash (31-based, 32-bit), in base 36. */
+function pathHash(text: string): string {
+  let hash = 0;
+  for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
+  return Math.abs(hash).toString(36);
+}
+
 /**
- * The CLI's project key for a working directory: the absolute path with every
- * separator replaced by `-` (so `/a/b` -> `-a-b`, leading dash included).
+ * The CLI's project key for a working directory: its real path with everything
+ * but letters and digits replaced by `-` (so `/a/my_b` -> `-a-my-b`), cut to
+ * 200 characters plus a hash when it is longer.
  *
- * Confirmed empirically against the shipped CLI rather than read off a
- * contract, so `claude/session.ts` cross-checks it against the `transcript_path` in
- * `system/init` and warns on a mismatch instead of trusting it blindly.
+ * Not a documented contract. A test compares it with the key the SDK hands to a
+ * session store, and `claude/session.ts` cross-checks it against the `transcript_path`
+ * in `system/init` and warns on a mismatch instead of trusting it blindly.
  */
 export function claudeProjectKey(cwd: string): string {
-  return path.resolve(cwd).split(path.sep).join("-");
+  const folder = realFolder(cwd);
+  const key = folder.replace(/[^a-zA-Z0-9]/g, "-");
+  return key.length <= MAX_PROJECT_KEY ? key : `${key.slice(0, MAX_PROJECT_KEY)}-${pathHash(folder)}`;
 }
 
 /** The transcript directory the CLI will use for a session running in `cwd`. */
