@@ -29,7 +29,6 @@ export function openEnvFile(path: string, template: string) {
       const value = parse(read())[name];
       return value && !isPlaceholder(value) ? value : undefined;
     },
-    has: (name: string) => name in parse(read()),
     /** Undefined removes the setting. Lines whose value stays the same are not touched. */
     set(values: Record<string, string | undefined>): void {
       const text = read();

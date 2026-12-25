@@ -6,7 +6,7 @@
 //   1. application_log — general operational events (info, warn, debug)
 //   2. error_log       — errors & exceptions (error, fatal)
 //
-// Storage: SQLite tables (shown on the dashboard's Logs page).
+// Storage: SQLite tables (shown by /logs).
 // Console output: preserved for daemon log buffer & human readability.
 // ---------------------------------------------------------------------------
 
@@ -21,10 +21,10 @@ export type LogLevel = "debug" | "info" | "warn" | "error" | "fatal";
 export type LogCategory =
   | "agent"
   | "bot"
+  | "browser"
   | "cron"
   | "daemon"
   | "db"
-  | "gateway"
   | "memory"
   | "models"
   | "router"

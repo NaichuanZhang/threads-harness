@@ -7,7 +7,7 @@
 //
 // `ChildProcess.kill()` signals only the pid that was spawned, i.e. the npx
 // wrapper. A SIGKILL there (the health-check kill) removes npx and leaves the
-// real bot running with nobody supervising it: it keeps the gateway port and the
+// real bot running with nobody supervising it: it keeps the control socket and the
 // Discord session, every replacement the daemon spawns dies on EADDRINUSE, and
 // the replacements' boot sweep kills the live bot's SDK sessions.
 //

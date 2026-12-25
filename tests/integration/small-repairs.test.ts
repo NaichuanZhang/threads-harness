@@ -1,11 +1,8 @@
 // One test per small repair. Everything runs through the real entry points; the
 // only stand-ins are the Agent SDK's query() and the Discord objects.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import http from "node:http";
-import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { Collection, MessageType } from "discord.js";
-import express from "express";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 
 // `npm test` in the live checkout must not touch the bot's own jobs, notes or database.
@@ -16,7 +13,7 @@ vi.mock("../../src/shared/paths.js", async (orig) => {
 });
 
 // Settings exported in the developer's shell must not reach the tests.
-for (const key of Object.keys(process.env)) if (/^(SDK|ROUTER|ANTHROPIC|MENTION|LOCAL_LLM|GATEWAY)_/.test(key)) delete process.env[key];
+for (const key of Object.keys(process.env)) if (/^(SDK|ROUTER|ANTHROPIC|MENTION|LOCAL_LLM)_/.test(key)) delete process.env[key];
 // The router's judge must not reach the network from a test.
 process.env.ANTHROPIC_BASE_URL = "http://127.0.0.1:9";
 process.env.ANTHROPIC_AUTH_TOKEN = "test";
@@ -79,7 +76,6 @@ const { handleMessage, registerBotThread, setMessageClient } = await import("../
 const { handleDiscordTool, setDiscordClient } = await import("../../src/agent/tools.js");
 const sdk = await import("../../src/sdk/session.js");
 const questions = await import("../../src/agent/questions.js");
-const { createApiRouter } = await import("../../src/gateway/api.js");
 const { slashCommands } = await import("../../src/bot/commands.js");
 const { crashAlert } = await import("../../src/daemon/crash-alert.js");
 
@@ -121,22 +117,6 @@ const last = () => children[children.length - 1]!;
 beforeAll(() => { initDb(); setMessageClient({ user: { id: "bot1" } } as never); });
 afterEach(async () => { await sdk.stopAllSdkSessions(); script = "listen"; reports = undefined; });
 afterAll(() => rmSync(DATA_DIR, { recursive: true, force: true }));
-
-it("the dashboard editor gets a long note whole, so Save keeps it whole", async () => {
-  const rel = "memory/long-note.md";
-  const file = path.join(DATA_DIR, rel);
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, Array.from({ length: 120 }, (_, i) => `line ${i + 1}`).join("\n"));
-  const app = express().use(express.json()).use("/api", createApiRouter({ cronService: {}, skillService: { list: () => [] } } as never));
-  const server = http.createServer(app);
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
-  try {
-    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/memory/${encodeURIComponent(rel)}`;
-    const { content } = (await (await fetch(url)).json()) as { content: string };
-    await fetch(url, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ content }) });
-    expect(readFileSync(file, "utf8").split("\n")).toHaveLength(120);
-  } finally { server.close(); rmSync(file, { force: true }); }
-});
 
 it("a conversation does not load the bot's own developer docs", async () => {
   await thread("t-docs").say("hello");

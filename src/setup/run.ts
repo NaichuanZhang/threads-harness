@@ -2,12 +2,11 @@
 // `npm run setup`: from a fresh clone to a bot that can start.
 //
 // Asks for what only the user has (a bot token, a model key), checks each with
-// the service it belongs to, and finds out the rest: who the operator is, the
-// invite link, a dashboard token. Every answer is saved once it is checked, so
-// it can be stopped and run again at any point, also on a configured install.
+// the service it belongs to, and finds out the rest: who the operator is and
+// the invite link. Every answer is saved once it is checked, so it can be stopped
+// and run again at any point, also on a configured install.
 // ---------------------------------------------------------------------------
 
-import { randomBytes } from "node:crypto";
 import { parseAppConfig } from "../shared/config.js";
 import { checkAnthropicAccess, type AccessCheck } from "./anthropic-access.js";
 import {
@@ -41,7 +40,6 @@ const SETTINGS = [
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_BASE_URL",
   "ANTHROPIC_AUTH_TOKEN",
-  "GATEWAY_TOKEN",
 ];
 
 /** What shared/config.ts accepts as a Discord id. */
@@ -64,9 +62,6 @@ export async function runSetup(options: SetupOptions): Promise<void> {
   await chooseOperator(ctx, app);
   prompts.say("\n3. Claude");
   const hasModel = await chooseModelAccess(ctx);
-  if (ctx.env.has("GATEWAY_TOKEN") && !ctx.env.get("GATEWAY_TOKEN")) {
-    ctx.env.set({ GATEWAY_TOKEN: randomBytes(32).toString("hex") });
-  }
   prompts.say("\n4. Your server");
   await waitForServer(ctx, api, app);
 
@@ -249,7 +244,6 @@ function finish(
   prompts.say(
     [
       "\nDone. Start the bot:\n",
-      "  npm run build:ui",
       "  npm run dev\n",
       "Then @mention it in a channel, and it answers in a new thread. Or send it a DM.",
       ...(done.configuredBefore ? ["If it is already running, restart it: .env is only read at the start."] : []),

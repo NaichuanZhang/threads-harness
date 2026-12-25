@@ -22,8 +22,37 @@ What `npm run setup` does, step by step:
    mkdir -p data && cp config.example.json data/config.json
    ```
 
-5. In `.env`, set `DISCORD_BOT_TOKEN` and `ANTHROPIC_API_KEY`, and set `GATEWAY_TOKEN` to the output of `openssl rand -hex 32`. For a proxy, remove the `ANTHROPIC_API_KEY` line and set `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`.
+5. In `.env`, set `DISCORD_BOT_TOKEN` and `ANTHROPIC_API_KEY`. For a proxy, remove the `ANTHROPIC_API_KEY` line and set `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`.
 6. In `data/config.json`, replace the example `discord.operatorUserId` with your own Discord user id, in quotes. To find it, turn on Developer Mode in Discord, right-click your name and choose **Copy User ID**.
+
+## If you used the web dashboard
+
+It is gone, and so is its HTTP API. In Discord, use:
+
+- `/logs` for the logs, `/ping` for the status
+- `/soul` for the personality, `/config` for the settings of a channel
+- `/skills` for skills, `/cron` for scheduled tasks
+
+Memory files are in `data/`. The list of past sessions has no replacement.
+
+Its settings in `.env` have a new name or no use:
+
+| Old | New |
+|---|---|
+| `GATEWAY_PORT` | `BROWSER_VIEW_PORT` |
+| `GATEWAY_HOST` | `BROWSER_VIEW_HOST` |
+| `GATEWAY_PUBLIC_URL` | `BROWSER_VIEW_URL` |
+| `GATEWAY_TOKEN` | None, remove it. Each live-view link has a token of its own |
+
+The first three old names still work until you set the new one, but only for the
+browser's live view: if you do not use the browser tools, remove them all. Then
+restart the service. `/restart` is not enough, it still sees what you removed.
+
+While any of the four is set, the bot logs a warning at every start. It also
+tells the operator once, in a direct message.
+
+A script or monitor that called `/api/...` on the dashboard's port can use the
+[control socket](#scripts-and-monitors-the-control-socket) instead.
 
 ## `data/config.json`
 
@@ -158,11 +187,10 @@ Changing either makes an open session reload its conversation once.
 | `ANTHROPIC_BASE_URL` | No | Proxy URL (overrides default API endpoint) |
 | `ANTHROPIC_AUTH_TOKEN` | No | Auth token for proxy (used instead of API key) |
 | `ANTHROPIC_MODEL` | No | Fallback model name (default: `claude-opus-5-5`, or `anthropic.claude-opus-5-5` behind a proxy). A `/model` selection is stored in the DB and takes precedence. |
-| `GATEWAY_PORT` | No | Dashboard port (default: `3000`) |
-| `GATEWAY_HOST` | No | Address the dashboard and browser live view listen on (default: `127.0.0.1`, this machine only) |
-| `GATEWAY_TOKEN` | No | Token for dashboard/API access from another machine. Unset = only this machine can use it. Make it long and random: `openssl rand -hex 32` |
-| `GATEWAY_PUBLIC_URL` | No | Public URL for the gateway (used for browser live-view links) |
 | `BROWSER_ENABLED` | No | `1` gives sessions the `browser_*` tools (default: off). Needs Chromium; `BROWSER_BIN` sets its path |
+| `BROWSER_VIEW_HOST` | No | Address the browser's live view listens on (default: `127.0.0.1`, this machine only) |
+| `BROWSER_VIEW_PORT` | No | Its port (default: `3000`) |
+| `BROWSER_VIEW_URL` | No | Address to put in live-view links, when they are opened from another machine |
 | `SESSION_TTL_HOURS` | No | Session expiry (default: `24`) |
 | `DISCORD_WEBHOOK_URL` | No | Webhook for `start.sh` notifications (deploys, crashes) |
 | `DISCORDCLAW_DATA_DIR` | No | Where all runtime state lives (default: `data/` in the checkout) |
@@ -178,3 +206,28 @@ Changing either makes an open session reload its conversation once.
 | `SDK_ANTHROPIC_BASE_URL` | No | Alternate Anthropic-compatible endpoint for sessions (e.g. a local gateway) |
 
 *Either `ANTHROPIC_API_KEY` or `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN` required.
+
+## Scripts and monitors: the control socket
+
+While it runs, the bot listens on `data/control.sock` (in `DISCORDCLAW_DATA_DIR`,
+if that is set). It is plain HTTP over a unix socket: no port and no password,
+because only the user the bot runs as can open the file.
+
+A health check, which fails when the bot is not running or not connected:
+
+```bash
+curl -sf --unix-socket data/control.sock http://bot/health
+```
+
+Changing a scheduled task in place: find its id, then send what should change.
+
+```bash
+curl -s --unix-socket data/control.sock http://bot/cron
+curl -s --unix-socket data/control.sock -X PUT http://bot/cron/JOB_ID \
+  -d '{"schedule": {"type": "cron", "expression": "0 9 * * 1-5", "tz": "Europe/Paris"}}'
+```
+
+The other fields are `name`, `description`, `enabled`, `payload`, `delivery`,
+`deleteAfterRun` and `timeoutMs`. Each one you send replaces the old value as a
+whole, and the rest stays. The answer is the changed task, or an error that says
+what is wrong with it.

@@ -24,7 +24,6 @@ things and runs scheduled tasks.
 - 🌐 **Browser (optional).** Drives a headless Chromium you can watch live and take over.
 - 🎤 **Voice messages (optional).** Transcribed on your machine with whisper.cpp.
 - 🧭 **Model choice.** One model, one per thread, or automatic. Can use a local llama.cpp server.
-- 📊 **Dashboard.** Sessions, memory, cron, skills and logs in the browser.
 
 ## Quick start
 
@@ -56,13 +55,10 @@ by git. All settings, and how to do this by hand:
 ### 3. Run it
 
 ```bash
-npm run build:ui
 npm run dev
 ```
 
 @mention the bot in a channel, and it answers in a new thread. Or send it a DM.
-The dashboard is at `http://localhost:3000`, on this machine only unless you set
-`GATEWAY_HOST`.
 
 **If it stays silent:** look at the output. `Ignored message from non-allowlisted
 user` shows the id you wrote from: run `npm run setup` again to make it the
@@ -70,7 +66,8 @@ operator. A `[config]` line means `data/config.json` has a mistake.
 
 ## Make it yours
 
-- **Personality:** edit `data/SOUL.md`. It reloads on save.
+- **Personality:** edit `data/SOUL.md`, or send a new one with `/soul file:`.
+- **No mention needed:** `/config answer-all` makes the bot answer everything in a channel.
 - **Skills:** add folders to `data/skills/`, or use `/skills add-github`.
 - **More tools:** add MCP servers under `mcpServers` in `data/config.json`.
 - **Browser:** install Chromium and set `BROWSER_ENABLED=1` in `.env`. It is a plain headless browser and does not hide that from websites.
@@ -94,7 +91,8 @@ operator. A `[config]` line means `data/config.json` has a mistake.
 | `/progress` | How much tool activity to show |
 | `/skills`, `/cron` | Manage skills and scheduled tasks |
 | `/config`, `/soul` | Channel settings and personality |
-| `/ping`, `/restart` | Status, and restart the bot |
+| `/ping`, `/logs` | Status and recent errors |
+| `/restart` | Update and restart the bot |
 
 ## Run it permanently
 

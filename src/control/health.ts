@@ -2,7 +2,6 @@
 // Bot health, as reported to the watchdog daemon over the control socket
 // ---------------------------------------------------------------------------
 
-import type { Router, Request, Response } from "express";
 import { getDb } from "../db/index.js";
 
 let _discordClient: any = null;
@@ -29,11 +28,4 @@ export function getHealth(): Health {
   if (_discordClient?.ws?.status !== 0) reasons.push("discord not connected");
   if (!_servicesReady) reasons.push("services not initialized");
   return reasons.length === 0 ? { status: "ok" } : { status: "unhealthy", reasons };
-}
-
-export function registerHealthRoute(router: Router): void {
-  router.get("/health", (_req: Request, res: Response) => {
-    const health = getHealth();
-    res.status(health.status === "ok" ? 200 : 503).json(health);
-  });
 }

@@ -58,7 +58,7 @@ export function getSoul(): string {
 
 export async function setSoul(content: string): Promise<void> {
   await writeFile(SOUL_PATH, content, "utf-8");
-  // The file watcher will pick up the change and reload soulContent.
+  soulContent = content;
 }
 
 export function stopSoulWatcher(): void {

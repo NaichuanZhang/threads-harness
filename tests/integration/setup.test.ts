@@ -125,7 +125,8 @@ describe("first run", () => {
     ]);
     expect(env.DISCORD_BOT_TOKEN).toBe(TOKEN);
     expect(env.ANTHROPIC_API_KEY).toBe(KEY);
-    expect(env.GATEWAY_TOKEN).toMatch(/^[0-9a-f]{64}$/);
+    // Those belonged to the dashboard: a new install would be told to remove them.
+    expect(Object.keys(env).filter((name) => name.startsWith("GATEWAY_"))).toEqual([]);
     expect(config.discord.operatorUserId).toBe(OWNER_ID);
     // The rest of both templates is still there to edit later.
     expect(readFileSync(paths.env, "utf8")).toContain("# SESSION_TTL_HOURS=24");
@@ -134,8 +135,8 @@ describe("first run", () => {
   });
 
   it("keeps the secrets out of the output and the file private", async () => {
-    const { env, output, shown } = await setup([[/bot token/i, TOKEN], [/sam/, true], [/api key/i, KEY]]);
-    for (const secret of [TOKEN, KEY, env.GATEWAY_TOKEN]) expect(output).not.toContain(secret);
+    const { output, shown } = await setup([[/bot token/i, TOKEN], [/sam/, true], [/api key/i, KEY]]);
+    for (const secret of [TOKEN, KEY]) expect(output).not.toContain(secret);
     expect(shown).toEqual([]);
     expect(statSync(paths.env).mode & 0o777).toBe(0o600);
   });

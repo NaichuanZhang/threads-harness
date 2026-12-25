@@ -371,18 +371,6 @@ export function deleteSession(id: string): void {
 // Message helpers
 // ---------------------------------------------------------------------------
 
-export function getSessionMessages(sessionId: string, limit?: number): Message[] {
-  const sql = limit
-    ? "SELECT * FROM messages WHERE session_id = ? ORDER BY created_at ASC LIMIT ?"
-    : "SELECT * FROM messages WHERE session_id = ? ORDER BY created_at ASC";
-
-  const rows = limit
-    ? (getDb().prepare(sql).all(sessionId, limit) as Record<string, unknown>[])
-    : (getDb().prepare(sql).all(sessionId) as Record<string, unknown>[]);
-
-  return rows.map(rowToMessage);
-}
-
 export function addMessage(opts: {
   sessionId: string;
   role: string;

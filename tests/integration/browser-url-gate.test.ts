@@ -12,7 +12,7 @@ import {
   type UrlGateOptions,
 } from "../../src/browser/url-gate.js";
 
-const none: UrlGateOptions = { localOrigins: new Set(), gatewayPort: 3000 };
+const none: UrlGateOptions = { localOrigins: new Set(), viewPort: 3000 };
 const ok = (url: string, opts = none) => checkBrowserUrl(url, opts).ok;
 
 describe("checkBrowserUrl", () => {
@@ -85,7 +85,7 @@ describe("checkBrowserUrl", () => {
   });
 
   it("honours the allowlist for exactly those host:port entries", () => {
-    const opts: UrlGateOptions = { localOrigins: new Set(["localhost:8080", "192.168.1.5:80"]), gatewayPort: 3000 };
+    const opts: UrlGateOptions = { localOrigins: new Set(["localhost:8080", "192.168.1.5:80"]), viewPort: 3000 };
     expect(ok("http://localhost:8080/app", opts)).toBe(true);
     expect(ok("http://localhost:8081/", opts)).toBe(false);
     expect(ok("http://192.168.1.5/", opts)).toBe(true);
@@ -93,28 +93,28 @@ describe("checkBrowserUrl", () => {
     expect(ok("http://127.0.0.1:8080/", opts)).toBe(false);
   });
 
-  it("never allows the gateway port on loopback, even when allowlisted", () => {
+  it("never allows the live view's port on loopback, even when allowlisted", () => {
     const opts: UrlGateOptions = {
       localOrigins: new Set(["localhost:3000", "127.0.0.1:3000", "[::1]:3000"]),
-      gatewayPort: 3000,
+      viewPort: 3000,
     };
-    expect(checkBrowserUrl("http://localhost:3000/api/config", opts)).toMatchObject({ ok: false, reason: expect.stringMatching(/gateway/) });
+    expect(checkBrowserUrl("http://localhost:3000/browser/x", opts)).toMatchObject({ ok: false, reason: expect.stringMatching(/live-view/) });
     expect(ok("http://127.0.0.1:3000/", opts)).toBe(false);
     expect(ok("http://[::1]:3000/", opts)).toBe(false);
     expect(ok("http://[::ffff:127.0.0.1]:3000/", opts)).toBe(false);
     expect(ok("http://0.0.0.0:3000/", opts)).toBe(false);
   });
 
-  it("reads BROWSER_LOCAL_ORIGINS and GATEWAY_PORT from the environment", () => {
+  it("reads BROWSER_LOCAL_ORIGINS and BROWSER_VIEW_PORT from the environment", () => {
     const opts = urlGateOptionsFromEnv({
       BROWSER_LOCAL_ORIGINS: " localhost:8080, 192.168.1.5:80 ,bad/entry,user@x:1,,",
-      GATEWAY_PORT: "4000",
+      BROWSER_VIEW_PORT: "4000",
     });
     expect([...opts.localOrigins].sort()).toEqual(["192.168.1.5:80", "localhost:8080"]);
-    expect(opts.gatewayPort).toBe(4000);
-    expect(urlGateOptionsFromEnv({}).gatewayPort).toBe(3000);
+    expect(opts.viewPort).toBe(4000);
+    expect(urlGateOptionsFromEnv({}).viewPort).toBe(3000);
     expect(originKey("LocalHost:80")).toBe("localhost:80");
-    const env = urlGateOptionsFromEnv({ BROWSER_LOCAL_ORIGINS: "localhost:4000", GATEWAY_PORT: "4000" });
+    const env = urlGateOptionsFromEnv({ BROWSER_LOCAL_ORIGINS: "localhost:4000", BROWSER_VIEW_PORT: "4000" });
     expect(ok("http://localhost:4000/", env)).toBe(false);
   });
 

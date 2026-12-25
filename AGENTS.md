@@ -70,17 +70,16 @@ installs. Use the new name in anything a user reads.
 
 - `src/`: the bot (TypeScript, ESM, `.js` import extensions). `src/index.ts` boots it.
 - `src/shared/`: config, access control, models and other helpers.
-- `src/gateway/ui/`: dashboard SPA, built by Vite.
 - `tests/integration/`: vitest. Schema changes go in `initDb()` in `src/db/index.ts`, and must be safe to run on every boot.
 - `data/`: all runtime state. Gitignored; never commit anything from it.
 
 ## Commands
 
 ```bash
-npm run dev        # bot + gateway
+npm run dev        # run the bot
 npm run typecheck  # tsc --noEmit
 npm test           # vitest
-npm run build      # compile + dashboard
+npm run build      # compile
 ```
 
 Typecheck and tests must pass before a PR.

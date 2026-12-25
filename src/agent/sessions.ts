@@ -7,7 +7,6 @@ import {
   deleteSession,
   pruneMessageHistory,
   type Session,
-  type Message,
 } from "../db/index.js";
 
 // ---------------------------------------------------------------------------
@@ -95,48 +94,6 @@ export function resolveSession(opts: {
 export function clearSession(sessionId: string): void {
   console.log(`[sessions] Clearing session ${sessionId}`);
   deleteSession(sessionId);
-}
-
-/**
- * List sessions with optional guild filter and pagination.
- */
-export function listSessions(opts?: {
-  guildId?: string;
-  limit?: number;
-  offset?: number;
-}): { sessions: Session[]; total: number } {
-  const db = getDb();
-  const guildId = opts?.guildId;
-  const limit = opts?.limit ?? 50;
-  const offset = opts?.offset ?? 0;
-
-  let total: number;
-  let rows: Record<string, unknown>[];
-
-  if (guildId) {
-    total = (db.prepare("SELECT COUNT(*) as total FROM sessions WHERE guild_id = ?")
-      .get(guildId) as { total: number }).total;
-    rows = db.prepare("SELECT * FROM sessions WHERE guild_id = ? ORDER BY last_active DESC LIMIT ? OFFSET ?")
-      .all(guildId, limit, offset) as Record<string, unknown>[];
-  } else {
-    total = (db.prepare("SELECT COUNT(*) as total FROM sessions")
-      .get() as { total: number }).total;
-    rows = db.prepare("SELECT * FROM sessions ORDER BY last_active DESC LIMIT ? OFFSET ?")
-      .all(limit, offset) as Record<string, unknown>[];
-  }
-
-  const sessions: Session[] = rows.map((row) => ({
-    id: row.id as string,
-    discordKey: row.discord_key as string,
-    agentSessionId: (row.agent_session_id as string) ?? undefined,
-    guildId: (row.guild_id as string) ?? undefined,
-    channelId: (row.channel_id as string) ?? undefined,
-    userId: (row.user_id as string) ?? undefined,
-    createdAt: row.created_at as number,
-    lastActive: row.last_active as number,
-  }));
-
-  return { sessions, total };
 }
 
 /**

@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineConfig } from "vitest/config";
@@ -11,7 +11,8 @@ for (const name of Object.keys(process.env)) {
 // Tests write to the database, so they never use the checkout's data/: it may
 // belong to a running bot. Set here as well for tests/setup-database.ts, which
 // runs in this process.
-const dataDir = mkdtempSync(join(tmpdir(), "harness-tests-"));
+// The real path, because the SDK files transcripts by it and macOS links /tmp and /var elsewhere.
+const dataDir = realpathSync(mkdtempSync(join(tmpdir(), "harness-tests-")));
 process.env.DISCORDCLAW_DATA_DIR = dataDir;
 
 export default defineConfig({
@@ -19,10 +20,11 @@ export default defineConfig({
     // Run tests from the tests/ directory
     include: ["tests/**/*.test.ts"],
     globalSetup: ["tests/setup-database.ts"],
+    setupFiles: ["tests/own-database.ts"],
     // Never read the real data/config.json: tests must not depend on one deployment
     env: {
       DISCORDCLAW_CONFIG: "/nonexistent/discordclaw-config.json",
-      DISCORDCLAW_DATA_DIR: dataDir,
+      HARNESS_TESTS_DIR: dataDir,
     },
     // Increase timeout for integration tests
     testTimeout: 30_000,

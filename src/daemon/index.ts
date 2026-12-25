@@ -379,7 +379,7 @@ function spawnBot(): void {
     );
 
     // The wrapper is gone; nothing it started may outlive it. A bot left running
-    // here is invisible to us yet still holds the gateway port and the Discord
+    // here is invisible to us yet still holds the control socket and the Discord
     // session, so every replacement we spawn would die on EADDRINUSE.
     reapBotGroup(child.pid);
 

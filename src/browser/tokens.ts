@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // Browser — viewer tokens
 //
-// The gateway has no auth, so a viewer link is protected only by its token:
+// A live-view link is protected only by its token:
 // 32 random bytes, bound to one browser and to the Discord user who asked for
 // it, valid for 15 minutes. Only a SHA-256 of each token is kept, and the
 // comparison is constant-time. Pure apart from crypto; the clock is injectable.

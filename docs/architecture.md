@@ -4,7 +4,7 @@ How the pieces fit together. `CLAUDE.md` has the implementation-level notes.
 
 ## Key Systems
 
-**Soul** — Bot personality defined in `data/SOUL.md`. Hot-reloads on file change. Editable via dashboard.
+**Soul** — Bot personality defined in `data/SOUL.md`. Hot-reloads on file change. `/soul` shows it and replaces it from an uploaded file.
 
 **Memory** — Hybrid search system. Local markdown files in `data/` indexed with SQLite FTS5 (BM25-ranked), plus optional mem9 cloud memory for semantic vector search. Both sources are queried in parallel on every `memory_search` call. Queries are sanitized for FTS5 compatibility (special characters like hyphens and colons are handled automatically).
 
@@ -12,9 +12,9 @@ How the pieces fit together. `CLAUDE.md` has the implementation-level notes.
 
 **Cron** — Scheduled tasks with three schedule types: one-shot (`at`), interval (`every`), cron expression (`cron`). `agentTurn` jobs run the agent and deliver results inside threads (the agent handles all delivery via tools — no duplicate top-level messages). Each one gets a fresh session in a thread of its own, so a scheduled run starts with clean context and a per-job `/cron set-model` override actually applies. `systemEvent` jobs deliver results directly to the configured channel. Auto-disables after 3 consecutive failures. Hot-reloads `jobs.json` on each tick cycle (up to every 60s) so externally-added jobs are picked up without a restart.
 
-**Skills** — Modular capabilities defined as SKILL.md files with YAML frontmatter. Install from GitHub URL or upload directly. Uses SDK progressive loading pattern: only skill metadata (name, description, path) is injected into the system prompt; the agent reads full skill content on demand via `read_skill` tool. Skills can include companion files (scripts, references). Manageable via dashboard and `/skills` command.
+**Skills** — Modular capabilities defined as SKILL.md files with YAML frontmatter. Install from GitHub URL or upload a SKILL.md; for a skill that is already there, an upload replaces only that file. Uses SDK progressive loading pattern: only skill metadata (name, description, path) is injected into the system prompt; the agent reads full skill content on demand via `read_skill` tool. Skills can include companion files (scripts, references). Managed with the `/skills` command.
 
-**Dashboard** — Single-page React app at `http://localhost:3000`. Pages: Status, Sessions, Channels, Config, Cron, Skills, Logs. Real-time message streaming via WebSocket.
+**Browser** — Optional headless Chromium that a session can drive. A live view shows it and lets a person take over, through short-lived links on the only network port this bot opens.
 
 **Agent Runtime** — Every message and every scheduled `agentTurn` is handled by a [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk) session (`src/sdk/`) — one child process per Discord thread, DM or channel, keyed by target id. The tool loop, context compaction and duplicate-call handling are the SDK's; what this repo owns is the Discord side of it. See **Agent Sessions** below.
 
@@ -52,7 +52,7 @@ The transcribed text is passed to the agent as the message content. If whisper.c
 - **Application log** (`application_log`): General operational events with level (`debug`, `info`, `warn`, `error`), category, and optional metadata.
 - **Error log** (`error_log`): Errors with stack traces, categorized for breakdown analysis.
 
-All logging functions (`appLog()`, `errorLog()`) are non-blocking and never throw — errors during log persistence are silently caught. Use `createLogger(category)` for scoped module loggers. Logs are viewable in the dashboard Logs page and pruned hourly.
+All logging functions (`appLog()`, `errorLog()`) are non-blocking and never throw — errors during log persistence are silently caught. Use `createLogger(category)` for scoped module loggers. `/logs` shows recent entries; old ones are pruned hourly.
 
 **Watchdog Daemon** — Standalone process (`src/daemon/index.ts`) that spawns the bot, monitors health, handles crash recovery with backoff, and sends Discord webhook notifications. Exit code 100 from the bot triggers a deploy-restart (git pull + rebuild) rather than a simple respawn. Zero imports from the main bot.
 
@@ -94,11 +94,7 @@ graph TB
             FS[data/ Files]
         end
 
-        subgraph Gateway["Gateway (Express)"]
-            API[REST API]
-            WS[WebSocket]
-            UI[React Dashboard]
-        end
+        BR[Browser, optional<br/>Chromium + live view]
     end
 
     CLAUDE[Claude API]
@@ -119,8 +115,9 @@ graph TB
     TL <-->|prompt + tool results| CLAUDE
     TL -->|memory_search, memory_get| MEM
     TL -->|send_message, send_file, add_reaction, create_thread, ask_user| CL
+    TL -->|browser_*| BR
+    VIEWER[Live view in a web browser] <-->|short-lived link| BR
     MH -->|log| DB
-    MH -->|broadcast| WS
     LOG --> DB
     MEM --> DB
     MEM --> FS
@@ -128,13 +125,6 @@ graph TB
     CRON -->|agentTurn → thread| PM
     CRON -->|deliver| CL
     CRON --> FS
-    API --> DB
-    API --> SESS
-    API --> SOUL
-    API --> MEM
-    API --> CRON
-    UI -->|fetch| API
-    UI -->|stream| WS
 ```
 
 ## Data Flow
@@ -232,39 +222,6 @@ sequenceDiagram
     CS->>CS: computeNextRun() + armTimer()
 ```
 
-### Dashboard Data Flow
-
-```mermaid
-graph LR
-    subgraph Browser
-        UI[React SPA]
-    end
-
-    subgraph Server
-        API[REST API]
-        WS[WebSocket /ws/logs]
-    end
-
-    subgraph Data
-        DB[(SQLite)]
-        FS[data/ files]
-        CRON[Cron Store]
-    end
-
-    UI -->|GET /api/status| API
-    UI -->|GET/DELETE /api/sessions| API
-    UI -->|GET/PUT /api/channels| API
-    UI -->|GET/PUT /api/soul| API
-    UI -->|GET/PUT /api/memory| API
-    UI -->|CRUD /api/cron| API
-    UI -->|GET /api/logs/*| API
-    UI <-->|real-time logs| WS
-
-    API --> DB
-    API --> FS
-    API --> CRON
-```
-
 ## Project Structure
 
 ```
@@ -311,7 +268,7 @@ threads-harness/
 │   ├── shared/                # Utilities shared across the runtime and the slash commands
 │   │   ├── paths.ts           # Project root resolution
 │   │   ├── config.ts          # Loads data/config.json: the only source of ids, hosts and repo URL
-│   │   ├── access.ts          # Who may use the bot and the dashboard
+│   │   ├── access.ts          # Who may use the bot
 │   │   ├── mcp-servers.ts     # Extra MCP servers from data/config.json
 │   │   ├── format.ts          # Token/duration formatting for the -# usage footer
 │   │   ├── prompt-fragments.ts # Memory-recall prompt text
@@ -327,16 +284,9 @@ threads-harness/
 │   │   └── server.ts          # Local unix socket: health probe, cron and skill requests
 │   ├── daemon/                # Watchdog daemon (standalone process)
 │   │   └── index.ts           # Spawns bot, health monitoring, crash recovery with backoff
-│   ├── db/
-│   │   ├── index.ts           # SQLite schema, query helpers
-│   │   └── upgrade.ts         # Columns added to an existing install's tables
-│   └── gateway/
-│       ├── server.ts          # Express + WebSocket server
-│       ├── api.ts             # REST API (status, sessions, channels, soul, memory, cron, skills, logs)
-│       └── ui/                # React SPA (Vite)
-│           ├── App.tsx         # Layout, routing, shared styles
-│           ├── shared.ts       # Shared utilities (colors, apiFetch, formatters) — breaks circular deps
-│           └── pages/          # Status, Sessions, Channels, Config, Cron, Skills, Logs
+│   └── db/
+│       ├── index.ts           # SQLite schema, query helpers
+│       └── upgrade.ts         # Columns added to an existing install's tables
 ├── tests/
 │   └── integration/           # Integration tests (vitest)
 │       └── boot.test.ts       # Critical boot path: DB, Soul, Memory, Skills, Images, Tools
@@ -352,6 +302,5 @@ threads-harness/
 ├── config.example.json        # Template for data/config.json (who and where)
 ├── .env                       # Secrets and runtime tuning (template: .env.example)
 ├── package.json
-├── tsconfig.json
-└── vite.config.ts
+└── tsconfig.json
 ```
