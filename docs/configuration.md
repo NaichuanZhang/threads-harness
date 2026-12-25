@@ -37,7 +37,7 @@ What `npm run setup` does, step by step:
 | `modelServers` | Other model servers a thread can run on, see below |
 | `mcpServers` | Extra tools for every session, see below |
 
-Ids are strings, in quotes. Edits apply without a restart. An invalid edit is logged and the previous config stays in use.
+Ids are strings, in quotes. Edits apply without a restart, but `.env` is only read at the start: after adding a key there, restart the bot. An invalid edit is logged and the previous config stays in use.
 
 ### Guest threads (`discord.guestThreads`)
 
