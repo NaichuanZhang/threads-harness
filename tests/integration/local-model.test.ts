@@ -15,7 +15,7 @@ describe("local model sessions", () => {
   it("is off by default", () => {
     expect(resolveLocalModelFlag(undefined, undefined)).toBe(false);
     expect(resolveLocalModelFlag({}, {})).toBe(false);
-    expect(resolveLocalModelFlag({ localModel: "yes" }, undefined)).toBe(false);
+    expect(resolveLocalModelFlag({ localModel: 1 }, undefined)).toBe(false);
   });
 
   it("resolves thread first, then parent", () => {

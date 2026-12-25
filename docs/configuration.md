@@ -64,9 +64,12 @@ A script or monitor that called `/api/...` on the dashboard's port can use the
 | `discord.mentionOnlyGuildIds` | Servers where the bot only answers a direct @mention |
 | `discord.guestThreads` | Threads where people who are *not* on the allowlist get a limited assistant, see below. Empty = off |
 | `localLlm.baseUrl`, `localLlm.model` | Local llama.cpp server used by `/local` |
+| `modelServers` | Other model servers a thread can run on, see below |
 | `mcpServers` | Extra tools for every session, see below |
 
-Ids are strings, in quotes. Edits apply without a restart. An invalid edit is logged and the previous config stays in use.
+Ids are strings, in quotes. Edits apply without a restart, but the bot reads `.env` only
+when it starts: after adding a key there, restart it. An invalid edit is logged and the
+previous config stays in use.
 
 ### Guest threads (`discord.guestThreads`)
 
@@ -128,6 +131,68 @@ or access to other conversations. Slash commands and other channels stay closed.
 - It calls the Anthropic API directly, with `ANTHROPIC_API_KEY` or
   `ANTHROPIC_AUTH_TOKEN` from `.env`. A cloud account is not enough.
 
+### Other model servers (`modelServers`)
+
+A thread or channel can run on another model server instead of your main one: a
+gateway, a hosted provider, or a second machine of yours. The server must speak
+Anthropic's Messages API (`/v1/messages`), tool calls included. For one that only
+speaks OpenAI's, put a gateway in front.
+
+**Whoever runs the server sees the whole conversation**, including the files and command
+output in it. **They also decide which commands run on the bot's machine:** the model
+asks for them, and nothing checks them. Such a command can read every key in `.env`.
+Only add a server whose owner you would give a shell to.
+
+```json
+"modelServers": {
+  "free": {
+    "baseUrl": "http://localhost:3001",
+    "model": "auto",
+    "apiKey": "${FREE_LLM_API_KEY}",
+    "contextTokens": 65536,
+    "lean": true,
+    "emoji": "🆓",
+    "description": "free hosted models, not private"
+  },
+  "big-box": {
+    "baseUrl": "http://gpu-box:8080",
+    "model": "my-model",
+    "contextTokens": 131072
+  }
+}
+```
+
+The name is yours: 2 to 32 lowercase letters, digits or `-`. To use the server:
+
+- **New thread:** `/thread model:free`, or start a message in a channel with `[free]`.
+  Inside a thread or a DM that prefix is plain text.
+- **The thread or channel you are in:** `/local server:free`. This starts the
+  conversation over. `/local mode:off` goes back.
+
+| Field | Description |
+|---|---|
+| `baseUrl`, `model` | Required |
+| `apiKey` | Keep the key in `.env` and refer to it as `${NAME}`. Leave the field out if the server needs no key |
+| `contextTokens`, `maxOutputTokens` | How much the model can hold and write, in tokens. Default: 32768 and 8192 |
+| `lean` | `true` = short prompt and a few tools, `false` = everything. Default: `true` below 65536 tokens of context |
+| `emoji`, `description` | Shown in Discord. Say in the description when the server is not private |
+
+- **A name in this list never leads to your main model.** While its key is missing,
+  `/thread` and `/local` refuse and name the variable, and a thread started with
+  `[free]` says what is missing instead of answering. The same goes for a thread whose
+  server you remove from the list. But a new message with a server name that is not in
+  the list goes to your main model, with the name as plain text.
+- **The server is sent its own key, not your Anthropic one.** What you set for the main
+  connection stays there: `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_EXTRA_BODY`,
+  `CLAUDE_CODE_EXTRA_METADATA`, `ANTHROPIC_UNIX_SOCKET` and switches such as
+  `CLAUDE_CODE_USE_BEDROCK`. This is also true for `/local`.
+- Discord shows the host of `baseUrl` and nothing else of it.
+- The footer shows no price, because the bot does not know it.
+- A version of the bot from before this setting refuses a config that has it, and then
+  answers nobody. Remove `modelServers` before you go back to one.
+
+`localLlm` is one such server. It is always called `local`.
+
 ### Extra tools (`mcpServers`)
 
 Each entry is an [MCP](https://modelcontextprotocol.io) server that every session
@@ -158,8 +223,8 @@ a current folder), or conversations will get in each other's way. A shared serve
 offers its tools only, not prompts or resources, and gets just the basic
 environment (`PATH`, `HOME` and the like) plus its own `env`.
 
-A change applies to sessions started after it. Lean local-model sessions do not
-get these servers.
+A change applies to sessions started after it. Lean sessions, on `/local` or another
+model server, do not get these tools.
 
 ## What Claude runs on
 
@@ -259,7 +324,8 @@ subagent board and plan usage in the footer. The differences:
 Both can be set for a thread, for a channel (its threads inherit it) or, with
 `where:everywhere`, for all sessions. The closest setting wins, `default` clears
 that level, and without a value the command shows what applies. Open sessions
-switch at once. Local models are not affected, and Codex only knows `/effort`.
+switch at once. Threads on `/local` or another model server are not affected, and Codex
+only knows `/effort`.
 
 - **`/cache time:5m|1h`**: how long the API remembers a conversation between two
   messages. After that the whole conversation is billed at the full input price
@@ -289,7 +355,8 @@ one: with only the window at `0`, a 1M model waits until 784,000 tokens.
 | 1M model, behind a proxy | 304,000 | 367,000 |
 | 200K model | 144,000 | 200,000, when the API refuses the message |
 
-Sessions on a local model (`/local`) use the window in `LOCAL_LLM_CONTEXT` instead.
+Sessions on a local model (`/local`) use the window in `LOCAL_LLM_CONTEXT` instead, and
+those on another model server its `contextTokens`.
 Codex threads use the percentage too, but always of their model's own window. At `0`,
 Codex decides itself.
 

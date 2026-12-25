@@ -353,6 +353,21 @@ async function createThreadForReply(
   }
 }
 
+/** Keep the model chosen with a `[model]` prefix. False when that failed. */
+function saveThreadChoice(thread: ThreadChannel, choice: ThreadModelChoice): boolean {
+  try {
+    setChannelConfig(thread.id, {
+      guildId: thread.guildId ?? undefined,
+      settings: applyThreadModelChoice(getChannelConfig(thread.id)?.settings, choice),
+    });
+    console.log(`[bot] Thread ${thread.id} started with model choice ${JSON.stringify(choice)}`);
+    return true;
+  } catch (err) {
+    console.error("[bot] Failed to save thread model choice:", err);
+    return false;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Channel type helpers
 // ---------------------------------------------------------------------------
@@ -600,9 +615,9 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
   // 7. Create thread if needed (before resolving session so session uses thread ID)
   let replyTarget: DiscordMessage["channel"] | ThreadChannel = message.channel;
 
-  // 6c. `[local] …` / `[opus] …` / `[<model>] …` on a message that opens a
-  // thread: start that thread on the chosen model. Unknown tokens stay as text,
-  // but one that names an agent must not quietly go to another one.
+  // 6c. `[local] …` / `[<server>] …` / `[opus] …` / `[<model>] …` on a message
+  // that opens a thread: start that thread on the chosen model. Unknown tokens stay
+  // as text, but one that names an agent must not quietly go to another one.
   let threadChoice: ThreadModelChoice | undefined;
   if (shouldCreateThread) {
     const prefix = parseModelPrefix(cleanContent);
@@ -614,11 +629,12 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
       }
       const ids = knownModelIds();
       warmModelCache();
-      // A bare "[local]" with nothing after it has nothing to send — leave it.
-      if (prefix.rest.trim() || allAttachments.length > 0 || forwardBlock) {
-        threadChoice = resolveThreadModelChoice(prefix.token, ids);
-        if (threadChoice) cleanContent = prefix.rest.trim();
-      }
+      const choice = resolveThreadModelChoice(prefix.token, ids);
+      // A bare "[opus]" has nothing to send, so it stays text. So does a bare
+      // "[local]", but it counts: what follows must not go to the cloud.
+      const hasMore = Boolean(prefix.rest.trim() || allAttachments.length > 0 || forwardBlock);
+      if (hasMore || choice?.kind === "server") threadChoice = choice;
+      if (threadChoice && hasMore) cleanContent = prefix.rest.trim();
     }
   }
 
@@ -627,20 +643,15 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
       message,
       cleanContent || (forwardBlock ? `Fwd: ${forwardedTitleText(forwardSnaps) || "forwarded message"}` : "") || "[Attachment]",
     );
+    const saved = thread !== null && (!threadChoice || saveThreadChoice(thread, threadChoice));
+    if (threadChoice?.kind === "server" && !saved) {
+      // Going on would take the message to the cloud.
+      await message.reply(`⚠️ I could not start a thread on \`${threadChoice.name}\`, so I did not pass this message on.`);
+      return;
+    }
     if (thread) {
       replyTarget = thread;
       sessionThreadId = thread.id;
-      if (threadChoice) {
-        try {
-          setChannelConfig(thread.id, {
-            guildId: message.guildId ?? undefined,
-            settings: applyThreadModelChoice(getChannelConfig(thread.id)?.settings, threadChoice),
-          });
-          console.log(`[bot] Thread ${thread.id} started with model choice ${JSON.stringify(threadChoice)}`);
-        } catch (err) {
-          console.error("[bot] Failed to save thread model choice:", err);
-        }
-      }
       // After the model choice: a local thread is never sent out for a title.
       markThreadForTitle({
         threadId: thread.id,

@@ -276,6 +276,8 @@ threads-harness/
 │   │   ├── config.ts          # Loads data/config.json: the only source of ids, hosts and repo URL
 │   │   ├── access.ts          # Who may use the bot
 │   │   ├── mcp-servers.ts     # Extra MCP servers from data/config.json
+│   │   ├── model-servers.ts   # Other model servers from data/config.json
+│   │   ├── local-model.ts     # Which model server a conversation runs on (/local)
 │   │   ├── format.ts          # Token/duration formatting for the -# usage footer
 │   │   ├── prompt-fragments.ts # Memory-recall prompt text
 │   │   ├── discord-utils.ts   # Channel/guild helpers

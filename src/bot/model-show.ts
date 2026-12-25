@@ -15,7 +15,7 @@ import type { AgentProvider } from "../providers/types.js";
 import { activeSdkSessions, plannedProvider } from "../sdk/index.js";
 import { formatPlanUsage, latestPlanUsage } from "../sdk/plan-usage.js";
 import { resolveTuning, type TuningKind, type TuningValue } from "../sdk/tuning.js";
-import { getLocalModelConfig, resolveLocalModelFlag } from "../shared/local-model.js";
+import { LOCAL_SERVER, getModelServer, resolveServerName, serverCost, serverProblem } from "../shared/local-model.js";
 import {
   describeModelResolution,
   isModelOffered,
@@ -88,15 +88,23 @@ export interface StartModel {
   /** Undefined when the router decides from the message. */
   model?: string;
   source: string;
-  local?: boolean;
+  /** Name of the model server, when it is not the cloud. */
+  server?: string;
 }
 
 /** The model a session started now would get, in the order `dispatchToSdkSession` applies. */
 export function resolveStartModel(channelId: string, parentId?: string | null): StartModel {
   const own = getChannelConfig(channelId)?.settings;
   const parent = parentId ? getChannelConfig(parentId)?.settings : undefined;
-  if (resolveLocalModelFlag(own, parent)) {
-    return { model: getLocalModelConfig().model, source: "`/local` is on", local: true };
+  const server = resolveServerName(own, parent);
+  if (server) {
+    const problem = serverProblem(server);
+    if (problem) return { model: server, source: `⚠️ ${problem}`, server };
+    return {
+      model: getModelServer(server).model,
+      source: server === LOCAL_SERVER ? "`/local` is on" : `on \`${server}\``,
+      server,
+    };
   }
   const pinned = resolveThreadModel(own, parent);
   if (pinned) {
@@ -109,6 +117,11 @@ export function resolveStartModel(channelId: string, parentId?: string | null): 
   if (sessionPinFor(provider)) return { model, source: "`SDK_ANTHROPIC_MODEL` env" };
   if (providerOf(resolveSessionModel()) !== provider) return { model, source: `this conversation is with ${provider.label}` };
   return { model, source: describeSource(describeModelResolution().source) };
+}
+
+function modelEmoji(model: string, server: string | undefined): string {
+  if (!server) return modelFamilyEmoji(model);
+  return serverProblem(server) ? "⚠️" : getModelServer(server).emoji;
 }
 
 function formatCost(usd: unknown): string {
@@ -146,7 +159,7 @@ export function buildConversationView(channelId: string, parentId?: string | nul
 
   let model: string;
   if (live?.model) {
-    model = `${next.local ? "🏠" : modelFamilyEmoji(live.model)} \`${live.model}\`\nrunning now`;
+    model = `${modelEmoji(live.model, next.server)} \`${live.model}\`\nrunning now`;
     // With the router in charge there is no fixed model to differ from.
     if (next.model && !isSameModel(live.model, next.model)) {
       model += `\nnext start: ${nextText} (${next.source})`;
@@ -155,15 +168,19 @@ export function buildConversationView(channelId: string, parentId?: string | nul
     model = `${nextText}\n${live ? "starting" : "not running"} · ${next.source}`;
   }
 
-  const localNote = "not used by local models";
+  const serverNote = next.server && `not used by ${next.server} models`;
   return new EmbedBuilder()
     .setTitle("🧠 This conversation")
     .setColor(BLUE)
     .addFields(
       { name: "Model", value: model, inline: false },
-      { name: "Effort", value: next.local ? localNote : tuningLine("effort", channelId, parentId), inline: true },
-      { name: "Cache time", value: next.local ? localNote : tuningLine("cache", channelId, parentId), inline: true },
-      { name: "Cost", value: next.local ? "local, $0" : costText(channelId, plannedProvider(channelId, parentId)), inline: true },
+      { name: "Effort", value: serverNote ?? tuningLine("effort", channelId, parentId), inline: true },
+      { name: "Cache time", value: serverNote ?? tuningLine("cache", channelId, parentId), inline: true },
+      {
+        name: "Cost",
+        value: next.server ? serverCost(next.server) : costText(channelId, plannedProvider(channelId, parentId)),
+        inline: true,
+      },
     )
     .setFooter({ text: "Change with /effort, /cache, /local · run /model show in a channel for the defaults" });
 }
@@ -206,13 +223,13 @@ export function buildDefaultsView(channelId: string, list: ModelList): EmbedBuil
       {
         name: "Model",
         value: start.model
-          ? `${start.local ? "🏠" : modelFamilyEmoji(start.model)} \`${start.model}\`\n${start.source}${context}`
+          ? `${modelEmoji(start.model, start.server)} \`${start.model}\`\n${start.source}${context}`
           : `**auto**: ${routerTierSummary()}\n${start.source}`,
         inline: false,
       },
       { name: "Effort", value: tuning("effort"), inline: true },
       { name: "Cache time", value: tuning("cache"), inline: true },
-      { name: "Local model", value: start.local ? "**on** here" : "**off**", inline: true },
+      { name: "Local model", value: start.server ? `**${start.server === LOCAL_SERVER ? "on" : start.server}** here` : "**off**", inline: true },
       {
         name: "Router",
         value: isAutoMode()

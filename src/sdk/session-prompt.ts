@@ -7,7 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import path from "node:path";
-import { LOCAL_MODEL_NOTE } from "../shared/local-model.js";
+import { describeServerModel, modelServerNote, type ModelServer } from "../shared/local-model.js";
 import { DATA_DIR, PROJECT_ROOT } from "../shared/paths.js";
 import { MEMORY_RECALL_INSTRUCTIONS } from "../shared/prompt-fragments.js";
 import { getSkillService } from "../skills/service.js";
@@ -25,7 +25,8 @@ export interface SessionPromptContext {
   channelPrompt?: string;
   /** The thread's settings row. */
   settings?: Record<string, unknown>;
-  local?: { lean: boolean };
+  /** The model server it runs on, when that is not the cloud. */
+  local?: ModelServer;
 }
 
 /** SOUL.md and the memory-recall rules: the bot's identity and habits. */
@@ -92,9 +93,9 @@ function full(context: SessionPromptContext): string {
 }
 
 /** For a small context window, where the full text and the skills do not fit. */
-function lean(context: SessionPromptContext): string {
+function lean(context: SessionPromptContext, server: ModelServer): string {
   return [
-    "You are a Discord agent (Threads Harness), a helpful assistant running on a local model and",
+    `You are a Discord agent (Threads Harness), a helpful assistant running on ${describeServerModel(server)} and`,
     `wired to Discord channel ${context.channelId}. Your text output is relayed to the`,
     "channel: answer conversationally and concisely, using Discord markdown.",
     "",
@@ -108,6 +109,7 @@ function lean(context: SessionPromptContext): string {
 
 export function buildSessionPrompt(context: SessionPromptContext): string {
   const about = identity() + channelInstructions(context.channelPrompt) + buildForkPrompt(context.settings);
-  if (context.local?.lean) return lean(context) + about;
-  return full(context) + about + skills() + (context.local ? LOCAL_MODEL_NOTE : "");
+  const { local } = context;
+  if (local?.lean) return lean(context, local) + about;
+  return full(context) + about + skills() + (local ? modelServerNote(local) : "");
 }

@@ -1,6 +1,6 @@
-// Claude's CLI on a local model server, which speaks the same API at another address.
+// Claude's CLI on another model server, which speaks the same API at another address.
 
-import { getLocalModelConfig, type LocalModelConfig } from "../../shared/local-model.js";
+import type { LocalModelConfig } from "../../shared/local-model.js";
 import { CLOUD_SWITCHES } from "./auth.js";
 
 /**
@@ -25,17 +25,16 @@ const BOT_CONNECTION: readonly string[] = [
 export const LOCAL_BUILTIN_TOOLS: readonly string[] = ["Bash", "Read", "Write", "Edit", "Grep", "Glob"];
 
 /**
- * Env overrides that point an SDK child at the local server. Applied last by
+ * Env overrides that point an SDK child at the server. Applied last by
  * `buildClaudeEnv`, so they beat `SDK_ANTHROPIC_*` and the cloud credentials.
- * The cloud auth token is replaced (not just shadowed) so it is never sent to
- * the local box.
+ * Whoever runs the server must not get the cloud's key, so that is replaced.
  */
-export function buildLocalModelEnv(cfg: LocalModelConfig = getLocalModelConfig()): Record<string, string> {
+export function buildLocalModelEnv(cfg: LocalModelConfig): Record<string, string> {
   return {
     ...Object.fromEntries(BOT_CONNECTION.map((name) => [name, ""])),
     ANTHROPIC_BASE_URL: cfg.baseUrl,
-    ANTHROPIC_API_KEY: "sk-local",
-    ANTHROPIC_AUTH_TOKEN: "sk-local",
+    ANTHROPIC_API_KEY: cfg.apiKey,
+    ANTHROPIC_AUTH_TOKEN: cfg.apiKey,
     ANTHROPIC_MODEL: cfg.model,
     // Background calls (titles, summaries, compaction helpers) ask for these
     // aliases; the local server only knows one model id.
