@@ -21,6 +21,14 @@ import { sdkSessionInboxDir } from "../sdk/session-dirs.js";
 import type { SdkChannelTarget } from "../sdk/session.js";
 import { LOCAL_MODEL_SETTING, getLocalModelConfig, resolveLocalModelFlag } from "../shared/local-model.js";
 import { clearSession, resolveSession } from "../agent/sessions.js";
+import {
+  TUNING_SOURCE,
+  buildConversationView,
+  buildDefaultsView,
+  describeSource,
+  routerTierSummary,
+  tuningWords,
+} from "./model-show.js";
 import { buildSkillListPages } from "./skills-list.js";
 import { getChannelConfig, setChannelConfig, getDb } from "../db/index.js";
 import { getSoul } from "../soul/soul.js";
@@ -45,7 +53,7 @@ import {
   sdkSessionChannelIdsUnder,
   stopSdkSessionsUnder,
 } from "../sdk/index.js";
-import { TUNING, defaultCacheTtl, resolveTuning, setTuning, type TuningKind, type TuningValue } from "../sdk/tuning.js";
+import { TUNING, resolveTuning, setTuning, type TuningKind, type TuningValue } from "../sdk/tuning.js";
 import { DEFAULT_PROGRESS_MODE, PROGRESS_MODES, getProgressMode } from "../sdk/activity.js";
 import type { ProgressMode } from "../sdk/activity.js";
 import {
@@ -61,7 +69,6 @@ import {
   clearSelectedModel,
   describeModelResolution,
   getCachedSelectableModelIds,
-  invalidateModelCache,
   getSelectedModel,
   listModels,
   rankModelIds,
@@ -74,10 +81,8 @@ import {
   AUTO_MODEL_VALUE,
   describeSdkPinOverride,
   enableAutoMode,
-  getRouterBias,
   getEffectiveSdkModelPin,
   getSdkModelPin,
-  getRouterFamilies,
   getRouterModels,
   isAutoMode,
   isModelRouterEnabled,
@@ -172,32 +177,26 @@ export const slashCommands: ApplicationCommandData[] = [
   },
   {
     name: "model",
-    description: "Show or set the model used for all conversations and cron jobs",
+    description: "Show what this place runs on, or set the bot-wide model",
     options: [
       {
-        name: "name",
-        description: "Model to pin, or `auto` to let the router pick per thread (empty = show current)",
-        type: ApplicationCommandOptionType.String,
-        required: false,
-        autocomplete: true,
+        name: "show",
+        description: "In a thread: its model, effort, cost and cache time. In a channel: the defaults",
+        type: ApplicationCommandOptionType.Subcommand,
       },
       {
-        name: "reset",
-        description: "Clear the saved selection and fall back to the default",
-        type: ApplicationCommandOptionType.Boolean,
-        required: false,
-      },
-      {
-        name: "refresh",
-        description: "Re-fetch the model list",
-        type: ApplicationCommandOptionType.Boolean,
-        required: false,
-      },
-      {
-        name: "router",
-        description: "Turn automatic per-thread routing (coding vs common tier) on or off",
-        type: ApplicationCommandOptionType.Boolean,
-        required: false,
+        name: "set",
+        description: "Set the model for every conversation and cron job that has no model of its own",
+        type: ApplicationCommandOptionType.Subcommand,
+        options: [
+          {
+            name: "name",
+            description: "A model, `auto` (the router picks per thread) or `default` (nothing pinned, router off)",
+            type: ApplicationCommandOptionType.String,
+            required: true,
+            autocomplete: true,
+          },
+        ],
       },
     ],
   },
@@ -799,6 +798,9 @@ async function respondWithModelChoices(
       value: AUTO_MODEL_VALUE,
     });
   }
+  if (opts.offerAuto && (q.length === 0 || "default".includes(q))) {
+    choices.push({ name: `${auto || pinned ? "" : "● "}default — nothing pinned, router off`, value: "default" });
+  }
 
   for (const id of rankModelIds(cached ?? builtinModelIds(), query)) {
     if (choices.length >= AUTOCOMPLETE_LIMIT) break;
@@ -840,8 +842,11 @@ async function validateModelOption(raw: string): Promise<ModelOptionResult> {
     return { ok: true, model: undefined };
   }
 
-  const list = await listModels();
-  if (isModelOffered(cleaned, list.models.map((m) => m.id))) {
+  const offered = (l: { models: { id: string }[] }) => isModelOffered(cleaned, l.models.map((m) => m.id));
+  let list = await listModels();
+  // A model added since the last fetch is not in the cached list yet.
+  if (!offered(list) && list.source === "cache") list = await listModels({ force: true });
+  if (offered(list)) {
     return { ok: true, model: cleaned };
   }
 
@@ -857,229 +862,75 @@ async function validateModelOption(raw: string): Promise<ModelOptionResult> {
   const suggestions = rankModelIds(selectableModelIds(list), cleaned).slice(0, 8);
   const hint = suggestions.length
     ? `\n\nClosest matches:\n${suggestions.map((s) => `• \`${s}\``).join("\n")}`
-    : "\n\nRun `/model` to see what is available.";
+    : "\n\nStart typing in the option to see what is available.";
   return { ok: false, error: `❌ \`${cleaned}\` is not a model this endpoint offers.${hint}` };
 }
 
-function describeSource(source: string): string {
-  switch (source) {
-    case "override":
-      return "Per-job override";
-    case "config":
-      return "Saved selection";
-    case "env":
-      return "`ANTHROPIC_MODEL` env";
-    default:
-      return "Built-in default";
-  }
-}
-
-/** Appended to /model replies when SDK_ANTHROPIC_MODEL is in effect (no saved selection). */
+/** Appended to `/model set` replies when SDK_ANTHROPIC_MODEL is in effect (no saved selection). */
 function pinWarning(): string {
   const w = describeSdkPinOverride(getEffectiveSdkModelPin(), getSelectedModel());
   return w ? `\n${w}` : "";
 }
 
-function routerTierSummary(): string {
-  const m = getRouterModels();
-  return `\`${shortModelName(m.coding)}\` for coding, \`${shortModelName(m.common)}\` for everything else`;
-}
-
-/** The router field of the /model embed — what the next new thread will do. */
-function routerStatusLine(pinned: boolean): string {
-  const m = getRouterModels();
-  const f = getRouterFamilies();
-  const tiers =
-    `coding (${f.coding}) → \`${m.coding}\`\ncommon (${f.common}) → \`${m.common}\`\njudge (${f.judge}) → \`${m.judge}\` · bias: ${getRouterBias()}`;
-  if (!isModelRouterEnabled()) return `Off — every new thread uses the Active model above.\n${tiers}`;
-  if (pinned) return `Standing down: the saved selection is pinned. \`/model name:auto\` re-enables routing.\n${tiers}`;
-  return `New threads are routed per message; "use a smarter model" mid-thread escalates.\n${tiers}`;
-}
-
 async function handleModel(
   interaction: import("discord.js").ChatInputCommandInteraction,
 ): Promise<void> {
-  // The set/show paths await the catalog, which can exceed the 3s ack deadline.
+  // Both paths may await the catalog, which can exceed the 3s ack deadline.
   await interaction.deferReply({ ephemeral: true });
 
-  const name = interaction.options.getString("name");
-  const reset = interaction.options.getBoolean("reset") ?? false;
-  const refresh = interaction.options.getBoolean("refresh") ?? false;
-  const router = interaction.options.getBoolean("router");
-
-  if (router !== null) {
-    setModelRouterEnabled(router);
-    const pinned = getSelectedModel();
-    await interaction.editReply({
-      content: (router
-        ? `✅ Model router **on** — new threads start on ${routerTierSummary()}.` +
-          (pinned
-            ? `\n-# \`${pinned}\` is still pinned via /model, so the router stands down until \`/model name:auto\`.`
-            : "")
-        : `✅ Model router **off** — new threads use \`${describeModelResolution().model}\` ` +
-          `(${describeSource(describeModelResolution().source).toLowerCase()}).`) +
-        pinWarning(),
-    });
+  if (interaction.options.getSubcommand() === "show") {
+    const { channelId, channel, guildId } = interaction;
+    const isThread = Boolean(channel && "isThread" in channel && channel.isThread());
+    const parentId = isThread && channel && "parentId" in channel ? channel.parentId : null;
+    const embed =
+      isThread || !guildId
+        ? buildConversationView(channelId, parentId)
+        : buildDefaultsView(channelId, await listModels());
+    await interaction.editReply({ embeds: [embed] });
     return;
   }
 
-  if (reset) {
-    clearSelectedModel();
-    const after = describeModelResolution();
-    await interaction.editReply({
-      content:
-        `✅ Cleared the saved selection. ` +
-        (isAutoMode()
-          ? `Auto mode — new threads are routed per message (${routerTierSummary()}); cron jobs without their own model use \`${after.model}\`.`
-          : `Now using \`${after.model}\` (${describeSource(after.source).toLowerCase()}).`) +
-        pinWarning(),
-    });
-    return;
-  }
+  await interaction.editReply({ content: await setModel(interaction.options.getString("name", true)) });
+}
 
-  if (refresh) invalidateModelCache();
+/** `/model set`: pin a model, hand over to the router (`auto`), or neither (`default`). */
+async function setModel(name: string): Promise<string> {
+  const result = await validateModelOption(name);
+  if (!result.ok) return result.error;
 
-  const list = await listModels({ force: refresh });
+  const running = "\n-# Running conversations keep their model until they restart (`/clear` forces that).";
 
-  if (name) {
-    const result = await validateModelOption(name);
-    if (!result.ok) {
-      await interaction.editReply({ content: result.error });
-      return;
-    }
-
-    // `auto` is a mode, not a clear: it also switches the router on.
-    if (cleanModelName(name).toLowerCase() === AUTO_MODEL_VALUE) {
-      enableAutoMode();
-      const after = describeModelResolution();
-      await interaction.editReply({
-        content: isAutoMode()
-          ? `✅ **Auto mode** — new threads are routed per message: ${routerTierSummary()}. ` +
-            `Cron jobs without their own model use \`${after.model}\`.` +
-            (getSdkModelPin() ? `\n-# Overrides \`SDK_ANTHROPIC_MODEL\` (\`${getSdkModelPin()}\`) for interactive threads.` : "") +
-            `\n-# Threads already running keep their model; \`/model name:<id>\` pins one again.`
-          : `⚠️ Router switched on and the saved selection cleared, but auto mode is not active.\n` +
-            (describeSdkPinOverride(getEffectiveSdkModelPin()) ?? ""),
-      });
-      return;
-    }
-
-    // Other sentinel values (`default`, `inherit`, …) — same effect as reset:true.
-    if (!result.model) {
-      clearSelectedModel();
-      const after = describeModelResolution();
-      await interaction.editReply({
-        content:
-          `✅ Cleared the saved selection. ` +
-          (isAutoMode()
-            ? `Auto mode — new threads are routed per message (${routerTierSummary()}).`
-            : `Now using \`${after.model}\` (${describeSource(after.source).toLowerCase()}).`) +
-          pinWarning(),
-      });
-      return;
-    }
-
+  if (result.model) {
     setSelectedModel(result.model);
-    await interaction.editReply({
-      content:
-        `${result.warning ? "⚠️" : "✅"} Model set to \`${result.model}\` for all channels, ` +
-        `threads, and DMs${result.warning ? ` — ${result.warning}` : ""}.\n` +
-        `-# Takes effect on the next message — replies already in flight keep the previous model. ` +
-        `A running session keeps its model until it restarts (\`/clear\` in the channel forces that). ` +
-        (isModelRouterEnabled()
-          ? `The model router stands down while a selection is pinned — \`/model name:auto\` hands control back to it. `
-          : "") +
-        pinWarning(),
-    });
-    return;
-  }
-
-  // No arguments — report the current resolution.
-  const resolution = describeModelResolution();
-  const selectable = selectableModelIds(list);
-  const sdkPin = resolution.saved ? undefined : getEffectiveSdkModelPin();
-  const active = list.models.find((m) => m.id === (sdkPin ?? resolution.model));
-  const envUnknown =
-    resolution.env &&
-    list.source !== "fallback" &&
-    !isModelOffered(resolution.env, list.models.map((m) => m.id));
-
-  const availability =
-    list.source === "fallback"
-      ? `⚠️ Could not read the model list — showing ${selectable.length} built-in models`
-      : `${selectable.length} selectable · ${list.models.length} total`;
-
-  const auto = isAutoMode();
-  const tiers = getRouterModels();
-  const embed = new EmbedBuilder()
-    .setTitle("🧠 Model")
-    .addFields(
-      {
-        name: "Active",
-        value: auto
-          ? `**auto** — \`${shortModelName(tiers.coding)}\` coding / \`${shortModelName(tiers.common)}\` common`
-          : `\`${sdkPin ?? resolution.model}\``,
-        inline: true,
-      },
-      {
-        name: "Source",
-        value: auto
-          ? "Router (per thread)"
-          : sdkPin
-            ? "`SDK_ANTHROPIC_MODEL` env"
-            : describeSource(resolution.source),
-        inline: true,
-      },
-      {
-        name: "Saved selection",
-        value: resolution.saved ? `\`${resolution.saved}\`` : "_Not set_",
-        inline: false,
-      },
-      {
-        name: "Env `ANTHROPIC_MODEL`",
-        value: resolution.env
-          ? `${envUnknown ? "⚠️ " : ""}\`${resolution.env}\`${envUnknown ? " — not offered by this endpoint" : ""}`
-          : "_Not set_",
-        inline: false,
-      },
-      ...(sdkPin
-        ? [
-            {
-              name: "Env pin",
-              value: describeSdkPinOverride(sdkPin, resolution.saved) ?? "",
-              inline: false,
-            },
-          ]
-        : []),
-      { name: "Available", value: availability, inline: false },
-      {
-        name: `Router (${isModelRouterEnabled() ? "on" : "off"})`,
-        value: routerStatusLine(Boolean(resolution.saved)),
-        inline: false,
-      },
-    )
-    .setColor(resolution.healed || envUnknown || sdkPin ? 0xfee75c : 0x5865f2)
-    .setFooter({
-      text: "/model name:auto to route per thread · /model name:<model> to pin · cron jobs keep their own override",
-    });
-
-  if (active?.maxInputTokens) {
-    embed.addFields({
-      name: "Context window",
-      value: `${active.maxInputTokens.toLocaleString()} in / ${
-        active.maxOutputTokens?.toLocaleString() ?? "?"
-      } out`,
-      inline: false,
-    });
-  }
-
-  if (resolution.healed) {
-    embed.setDescription(
-      `⚠️ The configured model is not offered by this endpoint — falling back to \`${resolution.model}\`.`,
+    return (
+      `${result.warning ? "⚠️" : "✅"} Model set to \`${result.model}\` everywhere` +
+      `${result.warning ? `, but ${result.warning}` : ""}.` +
+      (isModelRouterEnabled() ? " The router stands down until `/model set name:auto`." : "") +
+      running
     );
   }
 
-  await interaction.editReply({ embeds: [embed] });
+  if (cleanModelName(name).toLowerCase() === AUTO_MODEL_VALUE) {
+    enableAutoMode();
+    const envPin = getSdkModelPin();
+    return (
+      `✅ **Auto**: each new thread is routed by its message: ${routerTierSummary()}. ` +
+      `Cron jobs without their own model use \`${envPin ?? describeModelResolution().model}\`.` +
+      (envPin ? `\n-# Overrides \`SDK_ANTHROPIC_MODEL\` (\`${envPin}\`) for conversations.` : "") +
+      running
+    );
+  }
+
+  clearSelectedModel();
+  setModelRouterEnabled(false);
+  const after = describeModelResolution();
+  const envPin = getEffectiveSdkModelPin();
+  return (
+    `✅ Back to the default: \`${envPin ?? after.model}\` ` +
+    `(${envPin ? "`SDK_ANTHROPIC_MODEL` env" : describeSource(after.source)}), router off.` +
+    pinWarning() +
+    running
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -2333,16 +2184,10 @@ const PROGRESS_DESCRIPTIONS: Record<ProgressMode, string> = {
 // /cache and /effort
 // ---------------------------------------------------------------------------
 
-const TUNING_TEXT: Record<TuningKind, { title: string; words: (value: string) => string }> = {
-  cache: { title: "🧊 Cache time", words: (value) => (value === "1h" ? "1 hour" : "5 minutes") },
-  effort: { title: "🧠 Thinking effort", words: (value) => value },
-};
+const TUNING_TITLE: Record<TuningKind, string> = { cache: "🧊 Cache time", effort: "🧠 Thinking effort" };
 
 function describeTuning(kind: TuningKind, { value, source }: TuningValue): string {
-  const { title, words } = TUNING_TEXT[kind];
-  if (!value) return `${title} is **${kind === "cache" ? words(defaultCacheTtl()) : "the model's own default"}** here (nothing set).`;
-  const from = { here: "set here", channel: "from the parent channel", everywhere: "set everywhere", default: "" }[source];
-  return `${title} is **${words(value)}** here (${from}).`;
+  return `${TUNING_TITLE[kind]} is **${tuningWords(kind, value)}** here (${TUNING_SOURCE[source]}).`;
 }
 
 async function handleTuning(
