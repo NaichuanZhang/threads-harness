@@ -224,7 +224,7 @@ export function renderViewerPage(browserId: string): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>Thread Harness browser ${browserId}</title>
+<title>Threads Harness browser ${browserId}</title>
 <style>${STYLE}</style>
 </head>
 <body>

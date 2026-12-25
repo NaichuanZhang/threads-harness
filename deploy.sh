@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ---------------------------------------------------------------------------
-# Thread Harness deployment pipeline — pull, deps, build
+# Threads Harness deployment pipeline — pull, deps, build
 # Called by start.sh (initial deploy) and daemon (redeploys).
 # No process management — just deployment steps.
 # ---------------------------------------------------------------------------
@@ -35,7 +35,7 @@ notify() {
 # ---------------------------------------------------------------------------
 echo "[deploy] Pulling latest from origin/main..."
 if ! git pull origin main; then
-  notify "❌ thread-harness: git pull failed on $(hostname)"
+  notify "❌ threads-harness: git pull failed on $(hostname)"
   echo "[deploy] ERROR: git pull failed"
   exit 1
 fi
@@ -79,7 +79,7 @@ if [ -f "$INSTALLED_UNIT" ] && [ -f "$SCRIPT_DIR/discordclaw.service.template" ]
     echo "[deploy] WARNING: $INSTALLED_UNIT differs from the repo copy."
     echo "[deploy]          The installed unit is what runs at boot. Install with:"
     echo "[deploy]          bash scripts/render-service.sh | sudo tee $INSTALLED_UNIT && sudo systemctl daemon-reload"
-    notify "⚠️ thread-harness: installed systemd unit has drifted from repo on $(hostname) — bot may not survive a reboot. See the deploy log for the fix."
+    notify "⚠️ threads-harness: installed systemd unit has drifted from repo on $(hostname) — bot may not survive a reboot. See the deploy log for the fix."
   fi
 fi
 

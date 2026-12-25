@@ -13,7 +13,7 @@ const STDERR_KEPT = 2_000;
 const METHOD_NOT_FOUND = -32601;
 
 /** How Codex names this app in OpenAI's logs. */
-const CLIENT_INFO = { name: "thread_harness", title: "Thread Harness", version: "0.1.0" };
+const CLIENT_INFO = { name: "threads_harness", title: "Threads Harness", version: "0.1.0" };
 
 export interface Notification {
   method: string;

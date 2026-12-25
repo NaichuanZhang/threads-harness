@@ -61,7 +61,7 @@ If a check fails, move the value to config; do not loosen the check.
 
 ## Names
 
-The product is **Thread Harness**. Internal identifiers keep the older
+The product is **Threads Harness**. Internal identifiers keep the older
 `discordclaw` (database file, systemd unit, `mcp__discordclaw__*` tools,
 `DISCORDCLAW_*` variables, log prefixes); renaming them would break existing
 installs. Use the new name in anything a user reads.
