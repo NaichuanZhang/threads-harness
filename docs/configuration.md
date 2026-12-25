@@ -1,11 +1,29 @@
 # Configuration
 
-Two files, both gitignored:
+Two files, both gitignored. `npm run setup` creates them, and can be run again to
+change the bot token, the operator or the Anthropic key:
 
 - **`data/config.json`** says who and where: the operator, allowed users,
   servers and local LLM host. Copy `config.example.json`.
 - **`.env`** holds secrets and runtime tuning. Copy `.env.example`, which also
   lists the less common settings (model router, browser, whisper.cpp).
+
+## Setting it up by hand
+
+What `npm run setup` does, step by step:
+
+1. Create an application in the [Discord developer portal](https://discord.com/developers/applications).
+2. **Bot** page: turn on **Message Content Intent**, and copy the token.
+3. **OAuth2 → URL Generator**: pick the scopes `bot` and `applications.commands`, and the permissions View Channels, Send Messages, Embed Links, Send Messages in Threads, Create Public Threads, Manage Threads, Read Message History, Add Reactions and Attach Files. Open the URL and add the bot to your server.
+4. Copy the templates:
+
+   ```bash
+   cp .env.example .env
+   mkdir -p data && cp config.example.json data/config.json
+   ```
+
+5. In `.env`, set `DISCORD_BOT_TOKEN` and `ANTHROPIC_API_KEY`, and set `GATEWAY_TOKEN` to the output of `openssl rand -hex 32`. For a proxy, remove the `ANTHROPIC_API_KEY` line and set `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`.
+6. In `data/config.json`, replace the example `discord.operatorUserId` with your own Discord user id, in quotes. To find it, turn on Developer Mode in Discord, right-click your name and choose **Copy User ID**.
 
 ## `data/config.json`
 
