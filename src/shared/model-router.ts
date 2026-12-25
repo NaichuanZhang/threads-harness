@@ -12,8 +12,8 @@
 //   /model selection > SDK_ANTHROPIC_MODEL pin > router > ANTHROPIC_MODEL env
 //   > defaultModel()
 // An explicit /model pick is a human decision, so the router stands down while
-// one is set; /model reset or /model name:auto hands control back. An explicit
-// /model name:auto is itself a human decision, so it also outranks the env pin
+// one is set; /model set name:auto hands control back. An explicit
+// /model set name:auto is itself a human decision, so it also outranks the env pin
 // (see isSdkPinSuperseded()).
 // ---------------------------------------------------------------------------
 
@@ -161,7 +161,7 @@ export function getSdkModelPin(): string | undefined {
   return envValue("SDK_ANTHROPIC_MODEL");
 }
 
-/** True after an explicit `/model name:auto`: the router outranks the env pin. Never throws. */
+/** True after an explicit `/model set name:auto`: the router outranks the env pin. Never throws. */
 export function isSdkPinSuperseded(): boolean {
   try {
     return getConfig(AUTO_CONFIG_KEY) === "on";
@@ -170,7 +170,7 @@ export function isSdkPinSuperseded(): boolean {
   }
 }
 
-/** The env pin as it applies to routing: undefined once `/model name:auto` superseded it. */
+/** The env pin as it applies to routing: undefined once `/model set name:auto` superseded it. */
 export function getEffectiveSdkModelPin(): string | undefined {
   return isSdkPinSuperseded() ? undefined : getSdkModelPin();
 }
@@ -185,11 +185,11 @@ export function describeSdkPinOverride(pin: string | undefined, selected?: strin
   if (!pin || selected) return undefined;
   return (
     `⚠️ \`SDK_ANTHROPIC_MODEL\` is set to \`${pin}\` in the environment. It overrides the router ` +
-    `and the default, so sessions run on \`${pin}\`. \`/model name:<id>\` takes precedence over it.`
+    `and the default, so sessions run on \`${pin}\`. \`/model set name:<id>\` takes precedence over it.`
   );
 }
 
-/** The `/model name:` value that means "let the router decide". */
+/** The `/model set name:` value that means "let the router decide". */
 export const AUTO_MODEL_VALUE = "auto";
 
 /**

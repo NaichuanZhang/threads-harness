@@ -16,6 +16,7 @@
 
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import type { TaskEvent } from "../sdk/subagent-board.js";
+import type { SessionTuning } from "../sdk/tuning.js";
 
 export type ProviderId = "claude";
 
@@ -70,6 +71,8 @@ export interface StartOptions {
   tools: Record<string, ToolServer>;
   /** Shrink the conversation once it fills this share of the context window. */
   compactAtPercent: number;
+  /** `/cache` and `/effort`. What is not set is up to the provider. */
+  tuning: SessionTuning;
   /** Run on the local model server. `lean`: only the basics, for a small context window. */
   local?: { lean: boolean };
 }
@@ -82,6 +85,8 @@ export interface AgentSession extends AsyncIterable<AgentEvent> {
    */
   interrupt(): Promise<{ stillQueued: string[] }>;
   stopSubagent(id: string): Promise<void>;
+  /** Use these from now on. False when that takes a fresh start, on the same conversation. */
+  retune(tuning: SessionTuning): Promise<boolean>;
 }
 
 /** An MCP server for the agent. */

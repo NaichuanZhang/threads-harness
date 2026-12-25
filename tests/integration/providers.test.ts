@@ -56,7 +56,7 @@ const claudeRig: Rig = {
           }
         }
       })() as AsyncGenerator<SDKMessage>;
-      return Object.assign(messages, { interrupt: async () => interrupted(), stopTask: async () => {} });
+      return Object.assign(messages, { interrupt: async () => interrupted(), stopTask: async () => {}, applyFlagSettings: async () => {} });
     }) as never),
 };
 
@@ -83,6 +83,7 @@ function open(rig: Rig, resume?: string) {
     instructions: "be kind",
     tools: {},
     compactAtPercent: 80,
+    tuning: {},
   });
   const events = session[Symbol.asyncIterator]();
   return {
@@ -157,6 +158,16 @@ describe.each(PROVIDERS.map((provider) => [provider.id, provider] as const))("%s
 
     chat.say("work");
     expect((await chat.until("turn-end")).some((event) => event.type === "text" && event.text === "done")).toBe(true);
+    chat.stop();
+  });
+
+  it("takes another effort without losing the conversation", async () => {
+    const chat = open(rig);
+    chat.say("work");
+    await chat.until("turn-end");
+    expect(await chat.session.retune({ effort: "high" })).toBe(true);
+    chat.say("work");
+    await chat.until("turn-end");
     chat.stop();
   });
 

@@ -113,6 +113,24 @@ environment (`PATH`, `HOME` and the like) plus its own `env`.
 A change applies to sessions started after it. Lean local-model sessions do not
 get these servers.
 
+## Cost and depth: `/cache` and `/effort`
+
+Both can be set for a thread, for a channel (its threads inherit it) or, with
+`where:everywhere`, for all sessions. The closest setting wins, `default` clears
+that level, and without a value the command shows what applies. Open sessions
+switch at once. Local models are not affected.
+
+- **`/cache time:5m|1h`**: how long the API remembers a conversation between two
+  messages. After that the whole conversation is billed at the full input price
+  again. Writing to the 1-hour cache costs 2x the input price instead of 1.25x,
+  so it pays off for conversations with pauses of 5 to 60 minutes, and costs
+  more for steady work or pauses longer than an hour. Default: 5 minutes, or 1
+  hour with `ENABLE_PROMPT_CACHING_1H=1` in `.env`.
+- **`/effort level:low|medium|high|xhigh|max`**: how hard the model thinks. Not
+  every model has every level. Default: the model's own.
+
+Changing either makes an open session reload its conversation once.
+
 ## Environment variables
 
 | Variable | Required | Description |
