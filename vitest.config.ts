@@ -20,10 +20,11 @@ export default defineConfig({
     // Run tests from the tests/ directory
     include: ["tests/**/*.test.ts"],
     globalSetup: ["tests/setup-database.ts"],
+    setupFiles: ["tests/own-database.ts"],
     // Never read the real data/config.json: tests must not depend on one deployment
     env: {
       DISCORDCLAW_CONFIG: "/nonexistent/discordclaw-config.json",
-      DISCORDCLAW_DATA_DIR: dataDir,
+      HARNESS_TESTS_DIR: dataDir,
     },
     // Increase timeout for integration tests
     testTimeout: 30_000,
