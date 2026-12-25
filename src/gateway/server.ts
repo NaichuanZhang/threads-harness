@@ -114,7 +114,16 @@ export function startGateway(opts: {
 
   // ---------- HTTP upgrade handling (route WS by path) ----------
   server.on("upgrade", (request, socket, head) => {
-    const url = new URL(request.url ?? "/", `http://${request.headers.host}`);
+    // Runs before any access check, so nothing a stranger sends may throw here:
+    // an uncaught error stops the bot. The Host header is not needed to route.
+    socket.on("error", () => socket.destroy());
+    let url: URL;
+    try {
+      url = new URL(request.url ?? "/", "http://localhost");
+    } catch {
+      socket.destroy();
+      return;
+    }
     const pathname = url.pathname;
 
     if (pathname === "/ws/logs") {
