@@ -761,7 +761,8 @@ describe("scheduled jobs while Codex has an API key and Claude is not set up", (
 
   it("lets others use jobs that Codex runs, or no agent at all", async () => {
     const added = await cron("add", thread().id, FRIEND, NEW);
-    expect(added).toContain("created");
+    expect(added).toMatch(/created[\s\S]*Each run gets its own thread and session\./);
+    expect(added).not.toContain("Claude");
     const text = job(thread({ threadModel: "claude-opus-5-5" }).id, { payload: { kind: "systemEvent", text: "tea" } });
     expect(await cron("enable", "1", FRIEND, { id: text.id })).toContain("enabled");
   });

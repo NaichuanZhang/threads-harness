@@ -1643,8 +1643,8 @@ function formatJobModel(job: CronJob): string {
 }
 
 /**
- * True when this job's run is handed to a Claude Agent SDK session, in a thread
- * of its own. Every `agentTurn` job is; `systemEvent` jobs never run an agent at
+ * True when this job's run is handed to an agent's session, in a thread of its
+ * own. Every `agentTurn` job is; `systemEvent` jobs never run an agent at
  * all.
  */
 function isAgentJob(job: CronJob): boolean {
@@ -1820,7 +1820,7 @@ async function handleCron(
         : "";
 
       const agentNote = isAgentJob(job)
-        ? "\n-# Runs on a Claude Agent SDK session — each run gets its own thread and session."
+        ? "\n-# Each run gets its own thread and session."
         : "";
 
       await interaction.editReply({
