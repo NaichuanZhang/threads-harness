@@ -160,7 +160,7 @@ export async function startBot(client: Client): Promise<void> {
 
     const token = process.env.DISCORD_BOT_TOKEN;
     if (!token) {
-      reject(new Error("DISCORD_BOT_TOKEN is not set"));
+      reject(new Error("DISCORD_BOT_TOKEN is not set. Run npm run setup"));
       return;
     }
 
