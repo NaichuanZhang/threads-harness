@@ -16,7 +16,7 @@
 import { spawn, execSync, type ChildProcess } from "node:child_process";
 import { request as httpsRequest } from "node:https";
 import { request as httpRequest } from "node:http";
-import { writeFileSync, unlinkSync, existsSync, readFileSync } from "node:fs";
+import { writeFileSync, unlinkSync, existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -24,6 +24,7 @@ import {
   type HealthMonitor,
 } from "./health-monitor.js";
 import { reapGroup, signalGroup, terminateGroup } from "./process-group.js";
+import { botEnvReader } from "./bot-env.js";
 import { crashAlert } from "./crash-alert.js";
 
 // ---------------------------------------------------------------------------
@@ -53,31 +54,8 @@ const STABLE_RESET_MS = 5 * 60_000; // Reset crash counter after 5 min stable
 // Environment
 // ---------------------------------------------------------------------------
 
-function loadEnv(): void {
-  const envPath = resolve(ROOT, ".env");
-  if (!existsSync(envPath)) return;
-  const lines = readFileSync(envPath, "utf-8").split("\n");
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    const eq = trimmed.indexOf("=");
-    if (eq < 0) continue;
-    const key = trimmed.slice(0, eq);
-    let val = trimmed.slice(eq + 1);
-    // Strip surrounding quotes
-    if (
-      (val.startsWith('"') && val.endsWith('"')) ||
-      (val.startsWith("'") && val.endsWith("'"))
-    ) {
-      val = val.slice(1, -1);
-    }
-    if (!(key in process.env)) {
-      process.env[key] = val;
-    }
-  }
-}
-
-loadEnv();
+const botEnv = botEnvReader(resolve(ROOT, ".env"));
+Object.assign(process.env, botEnv());
 
 /** Same rule as src/shared/paths.ts, which this process must not import. */
 const DATA_DIR = resolve(ROOT, process.env.DISCORDCLAW_DATA_DIR || "data");
@@ -339,7 +317,8 @@ function spawnBot(): void {
   const child = spawn("npx", ["tsx", "src/index.ts"], {
     cwd: ROOT,
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env },
+    // The data folder stays ours: health probes go to the socket in it.
+    env: { ...botEnv(), DISCORDCLAW_DATA_DIR: process.env.DISCORDCLAW_DATA_DIR ?? "" },
     // Its own process group (pgid == child.pid), so signals reach the bot at the
     // end of the npx -> sh -> tsx -> node chain and not just the wrapper we hold.
     detached: true,

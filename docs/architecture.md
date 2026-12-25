@@ -54,7 +54,7 @@ The transcribed text is passed to the agent as the message content. If whisper.c
 
 All logging functions (`appLog()`, `errorLog()`) are non-blocking and never throw — errors during log persistence are silently caught. Use `createLogger(category)` for scoped module loggers. `/logs` shows recent entries; old ones are pruned hourly.
 
-**Watchdog Daemon** — Standalone process (`src/daemon/index.ts`) that spawns the bot, monitors health, handles crash recovery with backoff, and sends Discord webhook notifications. Exit code 100 from the bot triggers a deploy-restart (git pull + rebuild) rather than a simple respawn. Zero imports from the main bot.
+**Watchdog Daemon** — Standalone process (`src/daemon/index.ts`) that spawns the bot, monitors health, handles crash recovery with backoff, and sends Discord webhook notifications. Exit code 100 from the bot triggers a deploy-restart (git pull + rebuild) rather than a simple respawn. It reads `.env` again before each start; variables set elsewhere win over it. Zero imports from the main bot.
 
 **Restart** — The bot can restart itself via the `/restart` command, which also deploys the latest `main`. On restart, a stale instance of the same checkout is automatically detected and killed to prevent duplicate bots. An idempotent startup script (`start.sh`) handles deploy: `git pull` → install dependencies if needed → build → start. There is no automatic rollback.
 

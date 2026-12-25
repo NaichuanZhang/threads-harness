@@ -47,6 +47,12 @@ describe("daemon wiring", () => {
     expect(options).toMatch(/detached:\s*true/);
   });
 
+  it("reads .env again for every bot, but keeps the data folder it watches", () => {
+    // With the old values, /restart would go on using a key that is no longer in .env.
+    // With a new data folder, the bot would answer probes where the daemon does not look.
+    expect(fn("spawnBot")).toMatch(/env: \{ \.\.\.botEnv\(\), DISCORDCLAW_DATA_DIR: process\.env\.DISCORDCLAW_DATA_DIR \?\? "" \}/);
+  });
+
   it("signals the bot's whole group, never just the wrapper", () => {
     const killBot = fn("killBot");
     expect(killBot).toContain("signalGroup(pgid, signal)");
@@ -98,11 +104,12 @@ describe("daemon wiring", () => {
   });
 
   it("the helpers it imports exist beside it, and import nothing from the bot", () => {
-    for (const file of ["crash-alert.ts", "health-monitor.ts", "process-group.ts"]) {
+    for (const file of ["bot-env.ts", "crash-alert.ts", "health-monitor.ts", "process-group.ts"]) {
       const text = readFileSync(new URL(`../../src/daemon/${file}`, import.meta.url), "utf8");
       const imports = [...text.matchAll(/^import .* from "([^"]+)"/gm)].map((m) => m[1]);
       for (const spec of imports) {
-        expect(spec, `${file} imports ${spec}`).toMatch(/^node:/);
+        // dotenv reads .env for the bot too, so both understand it the same way.
+        expect(spec, `${file} imports ${spec}`).toMatch(/^(node:|dotenv$)/);
       }
     }
   });
