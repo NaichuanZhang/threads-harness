@@ -6,7 +6,7 @@ import { createLogger } from "../../logging/logger.js";
 import { ConversationGoneError, type AgentEvent, type AgentSession, type StartOptions, type ToolServer } from "../types.js";
 import { claudeTuningDefault } from "./auth.js";
 import { buildClaudeEnv } from "./env.js";
-import { claudeEvents } from "./events.js";
+import { claudeEvents, contextTokens } from "./events.js";
 import { buildLocalModelEnv, LOCAL_BUILTIN_TOOLS } from "./local.js";
 import { notesOutside } from "./notes.js";
 import { dropNotesOutside } from "./old-notes.js";
@@ -148,7 +148,12 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
   if (resume) prepareTranscript(resume, options);
   let sessionId = resume ?? "";
   let capabilities: unknown[] = [];
+  /** A model that has taken over since the last `init`, which would have named it. */
+  let switchedTo: string | undefined;
+  /** `/cache` and `/effort` as the CLI has them. */
   let { tuning } = options;
+  /** How full the conversation was at the last reply. */
+  let filled: number | undefined;
   let ready = false;
   let refused = false;
   let interrupted = false;
@@ -196,6 +201,7 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
           beginTurn();
           sessionId = message.session_id;
           capabilities = (message as { capabilities?: unknown[] }).capabilities ?? [];
+          switchedTo = undefined;
           checkTranscriptLocation((message as { transcript_path?: unknown }).transcript_path, cwd);
         }
         if (!ready) {
@@ -203,19 +209,25 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
           refused ||= message.type === "result";
           continue;
         }
+        if (switchedTo && turn) {
+          yield { type: "ready", sessionId, model: switchedTo };
+          switchedTo = undefined;
+        }
         if (message.type === "user" && "isReplay" in message && message.uuid && unanswered.has(message.uuid)) {
           yield { type: "taken", messages: [message.uuid] };
           continue;
         }
+        filled = contextTokens(message) ?? filled;
         for (const event of claudeEvents(message)) {
           if (event.type !== "turn-end") {
             yield event;
             continue;
           }
+          const usage = event.usage && { ...event.usage, contextTokens: filled };
           // The CLI calls an interrupted turn an error.
-          const ended = interrupted ? { ...event, error: undefined } : event;
+          const error = interrupted ? undefined : event.error;
           endTurn();
-          yield ended;
+          yield { ...event, error, usage };
           const answered = settle(message);
           if (answered.length > 0) yield { type: "answered", messages: answered };
         }
@@ -249,18 +261,20 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
       return { stillQueued: Array.isArray(queued) ? queued.filter((id) => unanswered.has(id)) : [] };
     },
     stopSubagent: (id) => stream.stopTask(id),
-    /**
-     * A value can be replaced while the CLI runs, but not taken back: it then
-     * returns to what it was started with.
-     */
     async retune(next) {
-      if ((tuning.cache && !next.cache) || (tuning.effort && !next.effort)) return false;
+      const promptCacheTtl = cacheTtl({ ...options, tuning: next });
+      // Null goes back to the model's own default.
+      const effortLevel = next.effort ?? (tuning.effort ? null : undefined);
       await stream.applyFlagSettings({
-        ...(next.cache ? { promptCacheTtl: next.cache } : {}),
-        ...(next.effort ? { effortLevel: next.effort } : {}),
+        ...(promptCacheTtl ? { promptCacheTtl } : {}),
+        ...(effortLevel === undefined ? {} : { effortLevel }),
       });
       tuning = next;
-      return true;
+    },
+    /** The CLI asks the API about the model first, and uses it from the next request on, also within a turn. */
+    async switchModel(model) {
+      await stream.setModel(model);
+      switchedTo = model;
     },
   };
 }

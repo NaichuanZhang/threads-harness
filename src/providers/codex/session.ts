@@ -7,7 +7,7 @@ import { isInsideDir } from "../../sdk/session-dirs.js";
 import { ConversationGoneError, type AgentEvent, type AgentMessage, type AgentSession, type StartOptions, type ToolServer } from "../types.js";
 import { startAppServer, withAppServer, type AppServer } from "./app-server.js";
 import { codexAuth } from "./auth.js";
-import { usualEffort } from "./effort.js";
+import { usualEffort, usualModel } from "./effort.js";
 import { CodexEvents, codexPlanUsage } from "./events.js";
 import { CODEX_PREFIX, codexModelId } from "./models.js";
 import { serveTools, type ToolSocket } from "./tool-socket.js";
@@ -128,6 +128,12 @@ async function tellNewInstructions(codex: AppServer, threadId: string, instructi
   });
 }
 
+/** Codex could not say how hard it usually thinks, so it goes on as before. */
+const keepEffort = (err: unknown): undefined => {
+  log.warn(`Kept the conversation's effort: ${String(err)}`);
+  return undefined;
+};
+
 const atMost = (ms: number, work: Promise<void>) =>
   Promise.race([work, new Promise<void>((resolve) => void setTimeout(resolve, ms).unref())]);
 
@@ -149,8 +155,11 @@ export function startCodex(options: StartOptions): AgentSession {
   /** Goes up with every interrupt, so a message still waiting for its turn is dropped. */
   let interrupts = 0;
   let model = codexModelId(options.model);
+  /** The one to go on with, from the next turn. */
+  let nextModel: string | undefined;
+  let { tuning } = options;
   /** Goes with every turn. Undefined: up to Codex. */
-  let effort: string | undefined = options.tuning.effort;
+  let effort: string | undefined = tuning.effort;
 
   const closeAll = () => {
     server?.close();
@@ -193,6 +202,18 @@ export function startCodex(options: StartOptions): AgentSession {
     }
   };
 
+  /** What the next turn has to say about a model it changes to. Codex stays with it, and tells nobody. */
+  const takeNextModel = async (codex: AppServer): Promise<{ model?: string }> => {
+    const wanted = nextModel;
+    nextModel = undefined;
+    if (!wanted) return {};
+    model = wanted;
+    // The old model's may not even exist for the new one.
+    if (!tuning.effort) effort = await usualEffort(codex, options.cwd, wanted).catch(keepEffort);
+    outbox.push({ type: "ready", sessionId: threadId, model: `${CODEX_PREFIX}${wanted}` });
+    return { model: wanted };
+  };
+
   const deliver = async (codex: AppServer, state: CodexEvents, message: AgentMessage) => {
     const input = [{ type: "text", text: message.text, text_elements: [] }];
     const before = interrupts;
@@ -210,9 +231,11 @@ export function startCodex(options: StartOptions): AgentSession {
     }
     if (interrupts === before) await compactIfFull(codex, state);
     if (interrupts !== before) return;
+    const change = await takeNextModel(codex);
     const { turn } = await codex.request<{ turn: { id: string } }>("turn/start", {
       threadId,
       input,
+      ...change,
       ...(effort ? { effort } : {}),
     });
     // Now rather than at `turn/started`, so a message right behind this one joins the turn.
@@ -247,10 +270,7 @@ export function startCodex(options: StartOptions): AgentSession {
     }
     if (options.resume && opened.reasoningEffort && !effort) {
       // Possibly from an `/effort` that was cleared since.
-      effort = await usualEffort(codex, options.cwd, model).catch((err: unknown) => {
-        console.warn(`[codex] kept the conversation's effort: ${String(err)}`);
-        return undefined;
-      });
+      effort = await usualEffort(codex, options.cwd, model).catch(keepEffort);
     }
     const state = new CodexEvents(threadId);
     events = state;
@@ -307,10 +327,16 @@ export function startCodex(options: StartOptions): AgentSession {
       if (!server || !turnId) throw new Error("that subagent is not running");
       await server.request("turn/interrupt", { threadId: id, turnId });
     },
-    async retune(tuning) {
+    async retune(next) {
       // Before the conversation is open there is nothing to undo.
-      effort = tuning.effort ?? (server && threadId ? await usualEffort(server, options.cwd, model) : undefined);
-      return true;
+      effort = next.effort ?? (server && threadId ? await usualEffort(server, options.cwd, model) : undefined);
+      tuning = next;
+    },
+    /** A turn keeps the model it started with. One that Codex does not know is that turn's error. */
+    async switchModel(id) {
+      const wanted = codexModelId(id) ?? (server && (await usualModel(server, options.cwd)));
+      if (!wanted) throw new Error("Codex did not say which model it recommends");
+      nextModel = wanted;
     },
   };
 }

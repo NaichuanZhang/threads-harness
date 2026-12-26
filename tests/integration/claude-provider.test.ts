@@ -79,13 +79,20 @@ describe("/cache and /effort on Claude", () => {
     expect(options).toMatchObject({ effort: "low", settings: { promptCacheTtl: "1h" } });
   });
 
-  it("can be replaced while it runs, but taking one back needs a new start", async () => {
+  it("can be replaced and taken back while it runs", async () => {
     const applied: unknown[] = [];
     const query = Object.assign((async function* () {})(), { applyFlagSettings: async (s: unknown) => void applied.push(s) });
     const conversation = startClaude(start({ tuning: { effort: "low" } }), (() => query) as never);
-    expect(await conversation.retune({ effort: "high", cache: "1h" })).toBe(true);
-    expect(await conversation.retune({ effort: "high" })).toBe(false);
-    expect(applied).toEqual([{ effortLevel: "high", promptCacheTtl: "1h" }]);
+    await conversation.retune({ effort: "high", cache: "5m" });
+    await conversation.retune({ effort: "high" });
+    await conversation.retune({});
+    await conversation.retune({ cache: "5m" });
+    expect(applied).toEqual([
+      { effortLevel: "high", promptCacheTtl: "5m" },
+      { effortLevel: "high", promptCacheTtl: "1h" },
+      { effortLevel: null, promptCacheTtl: "1h" },
+      { promptCacheTtl: "5m" },
+    ]);
   });
 });
 

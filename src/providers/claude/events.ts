@@ -189,6 +189,20 @@ function fromToolResults(message: SDKMessage): AgentEvent[] {
 }
 
 /**
+ * What the conversation filled with one reply of the main agent: all the model was
+ * sent for it, and what it answered. Undefined for every other message.
+ */
+export function contextTokens(message: SDKMessage): number | undefined {
+  if (message.type !== "assistant" || message.parent_tool_use_id != null) return undefined;
+  const usage = message.message?.usage as unknown as Fields | undefined;
+  if (!usage) return undefined;
+  const { input_tokens, cache_read_input_tokens, cache_creation_input_tokens, output_tokens } = usage;
+  const total = num(input_tokens) + num(cache_read_input_tokens) + num(cache_creation_input_tokens) + num(output_tokens);
+  // An error that the CLI words as a reply has none.
+  return total || undefined;
+}
+
+/**
  * `usage` is per turn for the main loop, but `total_cost_usd` counts up over the
  * whole conversation, and so does `modelUsage`.
  */

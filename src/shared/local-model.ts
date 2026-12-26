@@ -6,7 +6,7 @@
 // llama.cpp serves Anthropic's `/v1/messages` + `/v1/messages/count_tokens`
 // natively, so the bundled Claude Code CLI can point straight at it with
 // ANTHROPIC_BASE_URL — no translation proxy. Off by default: only a channel or
-// thread with `settings.localModel === true` (set by `/local mode:on`) is
+// thread with `settings.localModel === true` (set by `/model set` or `/thread`) is
 // affected. Thread row first, then the parent, so a thread can opt out under a
 // local channel (`false` on the thread wins).
 //
@@ -100,7 +100,10 @@ export function serverProblem(name: string): string | undefined {
 export function serverNotModelNote(model: string): string | undefined {
   const name = model.trim().toLowerCase();
   if (!modelServerNames().includes(name)) return undefined;
-  return `\`${name}\` is a model server. Start a thread on it with \`/thread model:${name}\`.`;
+  return (
+    `\`${name}\` is a model server, and only a thread, a DM or a channel can be on one: ` +
+    `\`/model set name:${name}\` there, or \`/thread model:${name}\` for a new thread.`
+  );
 }
 
 /** The server with this name. Throws its `serverProblem` when it cannot be used. */

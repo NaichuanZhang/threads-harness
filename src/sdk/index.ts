@@ -17,10 +17,12 @@ export {
   activeSdkChannelIds,
   activeSdkSessionCount,
   activeSdkSessions,
+  applySdkModel,
   applySdkTuning,
   type SdkLiveSession,
   ensureSdkDirs,
   hasLiveSdkSession,
+  hasSdkModel,
   isSdkSessionBusy,
   loadSdkSessionId,
   plannedProvider,
@@ -40,8 +42,10 @@ export {
   type SdkChannelTarget,
   type SdkIncomingMessage,
   type SdkInterruptResult,
+  type ModelSwitch,
 } from "./session.js";
 
+export { destinationOf, plannedAgent, routerDecides, type PlannedAgent } from "./destination.js";
 export { forkSettings, seedForkNotes, type ForkOrigin } from "./fork.js";
 export { pickSdkEnv } from "./env.js";
 

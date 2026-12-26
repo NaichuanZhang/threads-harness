@@ -60,7 +60,7 @@ async function model(sub: "show" | "set", name?: string, where: { id: string; pa
     commandName: "model", guildId: where.dm ? null : guildId, channelId: where.id,
     user: { id: OPERATOR, tag: "someone" },
     channel: { id: where.id, parentId: where.parentId ?? null, isThread: () => Boolean(where.parentId) },
-    options: { getSubcommand: () => sub, getString: () => name ?? null },
+    options: { getSubcommand: () => sub, getString: (option: string) => ({ name, where: "everywhere" })[option] ?? null },
     isAutocomplete: () => false, isButton: () => false, isStringSelectMenu: () => false, isModalSubmit: () => false,
     isChatInputCommand: () => true,
     reply: say, editReply: say, deferReply: async () => {},
@@ -101,7 +101,7 @@ describe("/model show in a thread", () => {
     const { title, fields } = await show();
     expect(title).toContain("This conversation");
     expect(Object.keys(fields)).toEqual(["Model", "Effort", "Cache time", "Cost"]);
-    expect(fields.Model).toContain("`claude-opus-5-5`\nrunning now");
+    expect(fields.Model).toContain("`opus-5-5 · Claude`\nrunning now");
     expect(fields.Effort).toBe("**low**\nset here");
     expect(fields["Cache time"]).toBe("**1 hour**\nset everywhere");
     expect(fields.Cost).toContain("$1.23");
@@ -127,14 +127,14 @@ describe("/model show in a thread", () => {
     await talk(threadId, channelId);
     setSelectedModel("claude-sonnet-5-5");
     const { fields } = await show();
-    expect(fields.Model).toContain("`claude-opus-5-5`\nrunning now");
-    expect(fields.Model).toContain("next start: `sonnet-5-5` (Set with `/model set`)");
+    expect(fields.Model).toContain("`opus-5-5 · Claude`\nrunning now");
+    expect(fields.Model).toContain("next start: `sonnet-5-5 · Claude` (set everywhere with `/model set`)");
   });
 
   it("says when nothing is running, and what a start would use", async () => {
     setChannelConfig(threadId, { settings: { threadModel: "claude-haiku-5-5" } });
     const { fields } = await show();
-    expect(fields.Model).toBe("`haiku-5-5`\nnot running · pinned here");
+    expect(fields.Model).toBe("`haiku-5-5 · Claude`\nnot running · set here");
     expect(fields.Cost).toContain("nothing yet");
   });
 
@@ -196,13 +196,13 @@ describe("/model show in a channel", () => {
   });
 });
 
-describe("/model set", () => {
+describe("/model set where:everywhere", () => {
   it("pins a model, and stands the router down", async () => {
     await set("auto");
     const text = await set("claude-sonnet-5-5");
     expect(getSelectedModel()).toBe("claude-sonnet-5-5");
     expect(isAutoMode()).toBe(false);
-    expect(text).toContain("`/model set name:auto`");
+    expect(text).toContain("`/model set name:auto where:everywhere`");
   });
 
   it("auto hands over to the router", async () => {

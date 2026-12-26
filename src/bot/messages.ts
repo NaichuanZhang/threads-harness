@@ -9,7 +9,7 @@ import {
 } from "discord.js";
 import { basename, extname } from "path";
 import { resolveSession } from "../agent/sessions.js";
-import { getChannelConfig, setChannelConfig, addMessage, hasMessage } from "../db/index.js";
+import { getChannelConfig, setChannelConfig, addMessage, messageLoggedAt } from "../db/index.js";
 import { addWaiting, addWaitingCommand, forgetWaiting } from "../db/waiting.js";
 import {
   findLiveQuestionForMessage,
@@ -23,23 +23,23 @@ import { isRestarting } from "../restart.js";
 import { transcribeAudio, getLastTranscriptionFailureSummary } from "../audio/transcribe.js";
 import { createLogger } from "../logging/logger.js";
 import {
-  hasLiveSdkSession,
+  applySdkModel,
+  hasSdkModel,
   sdkSessionInboxDir,
-  stopSdkSession,
   submitToSdkSession,
   type SdkChannelTarget,
-  plannedProvider,
+  plannedAgent,
   refusedProvider,
 } from "../sdk/index.js";
-import { describeDecision, planSessionModel, shortModelName } from "../shared/model-router.js";
-import { resolveLocalModelFlag, resolveServerName } from "../shared/local-model.js";
+import { setTuning, type Effort } from "../sdk/tuning.js";
+import { modelLabel } from "../shared/model-label.js";
+import { describeDecision, planSessionModel } from "../shared/model-router.js";
 import {
   type ThreadModelChoice,
   applyThreadModelChoice,
   notSetUpNote,
   parseModelPrefix,
   parseServerPrefix,
-  resolveThreadModel,
   resolveThreadModelChoice,
 } from "../shared/thread-model.js";
 import { markThreadForTitle } from "../shared/thread-title.js";
@@ -359,13 +359,14 @@ async function createThreadForReply(
   }
 }
 
-/** Keep the model chosen with a `[model]` prefix. False when that failed. */
-function saveThreadChoice(thread: ThreadChannel, choice: ThreadModelChoice): boolean {
+/** Keep the model chosen with a `[model]` prefix, and the effort. False when that failed. */
+function saveThreadChoice(thread: ThreadChannel, choice: ThreadModelChoice, effort?: Effort): boolean {
   try {
     setChannelConfig(thread.id, {
       guildId: thread.guildId ?? undefined,
       settings: applyThreadModelChoice(getChannelConfig(thread.id)?.settings, choice),
     });
+    if (effort) setTuning("effort", effort, { channelId: thread.id, guildId: thread.guildId });
     console.log(`[bot] Thread ${thread.id} started with model choice ${JSON.stringify(choice)}`);
     return true;
   } catch (err) {
@@ -538,17 +539,17 @@ async function passOn(message: DiscordMessage): Promise<boolean> {
   let cleanContent = message.content.replace(/<@!?\d+>/g, "").trim();
 
   // 3a. `[<server>] …` says who may read the message, so nobody else gets it. In a
-  // channel it opens a thread there (6c). Anywhere else it cannot switch: a
-  // conversation does not move between servers, so a new thread is needed.
+  // channel it opens a thread there (6c). Anywhere else it does not switch: that gives
+  // the whole conversation to somebody else, which takes a command.
   const shouldCreateThread = !isDM && isGuildTextChannel(message);
   const serverPrefix = parseServerPrefix(cleanContent);
   if (serverPrefix && !shouldCreateThread) {
     const { server, rest } = serverPrefix;
-    const own = getChannelConfig(message.channelId)?.settings;
-    if (resolveServerName(own, channelConfig?.settings) !== server) {
+    const parentId = isThreadChannel(message) ? configChannelId(message) : null;
+    if (plannedAgent(message.channelId, parentId).server !== server) {
       await message.reply(
         `⚠️ This conversation is not on \`${server}\`, so I did not pass this message on. ` +
-          `Start a new thread on it with \`/thread model:${server}\`.`,
+          `\`/model set name:${server}\` moves it there, and \`/thread model:${server}\` starts a new thread.`,
       );
       return false;
     }
@@ -657,10 +658,11 @@ async function passOn(message: DiscordMessage): Promise<boolean> {
   // 7. Create thread if needed (before resolving session so session uses thread ID)
   let replyTarget: DiscordMessage["channel"] | ThreadChannel = message.channel;
 
-  // 6c. `[local] …` / `[<server>] …` / `[opus] …` / `[<model>] …` on a message
-  // that opens a thread: start that thread on the chosen model. Unknown tokens stay
+  // 6c. `[local] …` / `[<server>] …` / `[opus] …` / `[<model> high] …` on a message
+  // that opens a thread: start that thread on the chosen model and effort. Unknown tokens stay
   // as text, but one that names an agent must not quietly go to another one.
   let threadChoice: ThreadModelChoice | undefined;
+  let threadEffort: Effort | undefined;
   if (shouldCreateThread) {
     const prefix = parseModelPrefix(cleanContent);
     if (prefix) {
@@ -677,6 +679,7 @@ async function passOn(message: DiscordMessage): Promise<boolean> {
       const hasMore = Boolean(prefix.rest.trim() || allAttachments.length > 0 || forwardBlock);
       if (hasMore || choice?.kind === "server") threadChoice = choice;
       if (threadChoice && hasMore) cleanContent = prefix.rest.trim();
+      if (threadChoice) threadEffort = prefix.effort;
     }
   }
 
@@ -685,7 +688,7 @@ async function passOn(message: DiscordMessage): Promise<boolean> {
       message,
       cleanContent || (forwardBlock ? `Fwd: ${forwardedTitleText(forwardSnaps) || "forwarded message"}` : "") || "[Attachment]",
     );
-    const saved = thread !== null && (!threadChoice || saveThreadChoice(thread, threadChoice));
+    const saved = thread !== null && (!threadChoice || saveThreadChoice(thread, threadChoice, threadEffort));
     if (threadChoice?.kind === "server" && !saved) {
       // Going on would take the message to the cloud.
       await message.reply(`⚠️ I could not start a thread on \`${threadChoice.name}\`, so I did not pass this message on.`);
@@ -804,6 +807,7 @@ export async function dispatchToSdkSession(input: DispatchInput): Promise<void> 
   // visible to /history, the archive and get_conversation_history. The assistant
   // side is written by the session itself, once per turn.
   let logSessionId: string | undefined;
+  let loggedAt: number | undefined;
   try {
     const sessionRow = resolveSession({
       threadId: input.sessionThreadId,
@@ -814,14 +818,14 @@ export async function dispatchToSdkSession(input: DispatchInput): Promise<void> 
     });
     logSessionId = sessionRow.id;
     // A message that a restart brought back is there already.
-    if (!input.discordMessageId || !hasMessage(sessionRow.id, input.discordMessageId)) {
+    loggedAt =
+      (input.discordMessageId ? messageLoggedAt(sessionRow.id, input.discordMessageId) : undefined) ??
       addMessage({
         sessionId: sessionRow.id,
         role: "user",
         content: text,
         ...(input.discordMessageId ? { discordMessageId: input.discordMessageId } : {}),
       });
-    }
   } catch (err) {
     console.error(
       `[bot] Failed to log message for ${target.id}:`,
@@ -829,39 +833,40 @@ export async function dispatchToSdkSession(input: DispatchInput): Promise<void> 
     );
   }
 
-  // 7c. Model routing. A child keeps its model for life, so this only bites when
-  // the session is about to be created — or when the user asks for a stronger
-  // model mid-thread, in which case the child is stopped and the next submit
-  // resumes the same transcript on the new model. Precedence (env pin, /model
-  // pin, router toggle) is applied inside planSessionModel, and every branch
-  // is logged there. Never lets a routing failure block the message.
+  // 7c. Model routing. It picks a model when an agent is about to start here, or when
+  // the user asks for a stronger one, which the running agent then goes on with.
+  // Precedence (env pin, /model pin, router toggle) is applied inside
+  // planSessionModel, and every branch is logged there. Never lets a routing failure
+  // block the message.
   let modelOverride: string | undefined;
-  const ownSettings = getChannelConfig(target.id)?.settings;
-  const parentSettings = target.parentId ? getChannelConfig(target.parentId)?.settings : undefined;
-  const local = resolveLocalModelFlag(ownSettings, parentSettings);
-  const pinned = local ? undefined : resolveThreadModel(ownSettings, parentSettings);
-  const live = hasLiveSdkSession(target.id);
+  const { provider, server, pinned } = plannedAgent(target.id, target.parentId);
+  const live = hasSdkModel(target.id);
   try {
     const plan = await planSessionModel({
       text,
       channelId: target.id,
       hasLiveSession: live,
-      local,
-      provider: plannedProvider(target.id, target.parentId).id,
+      local: server !== undefined,
+      provider: provider.id,
       threadModel: pinned,
       attachmentNames: input.attachmentNames,
     });
-    if (pinned) {
-      // Pinned with /thread or a [model] prefix: every new child of this
-      // thread starts on it, so an idle reap or restart keeps the choice.
-      modelOverride = pinned;
-      if (!live) note(`-# 📌 pinned to \`${shortModelName(pinned)}\` for this thread`);
+    // The router can take seconds, and somebody may have chosen a model meanwhile.
+    const now = plannedAgent(target.id, target.parentId);
+    if (now.pinned) {
+      // Set for this thread or its channel: every agent that starts here gets it, so
+      // an idle reap or a restart keeps the choice.
+      modelOverride = now.pinned;
+      if (!live) note(`-# 📌 set to ${modelLabel(now.pinned)}`);
+    } else if (now.server !== server || now.provider !== provider) {
+      // What the router picked is for the agent that was here before.
     } else if (plan.action === "route") {
       modelOverride = plan.decision.model;
       note(`-# 🧭 ${describeDecision(plan.decision)}`);
     } else if (plan.action === "escalate_restart") {
-      modelOverride = plan.decision.model;
-      await stopSdkSession(target.id);
+      const { model } = plan.decision;
+      await applySdkModel(target.id, model);
+      modelOverride = model;
       note(`-# 🧭 switching to ${describeDecision(plan.decision)} — context kept`);
     }
   } catch (err) {
@@ -880,6 +885,7 @@ export async function dispatchToSdkSession(input: DispatchInput): Promise<void> 
     userId: input.userId,
     userName: input.userName,
     logSessionId,
+    loggedAt,
     channelName: input.channelName,
     ...(input.react ? { react: input.react } : {}),
     ...(modelOverride ? { modelOverride } : {}),

@@ -1,0 +1,78 @@
+// ---------------------------------------------------------------------------
+// Who answers next in a channel, thread or DM
+//
+// The one place that turns settings into an agent, a model server and a model. In
+// order: what the thread itself was set to (`/model set`, `/thread`, a `[model]`
+// prefix), then the agent and server its conversation is with, then the channel's
+// choice, then the bot-wide one. So a change for a channel or for everything counts
+// for new threads, and never moves a conversation that is there: that would change
+// who gets to read it.
+// ---------------------------------------------------------------------------
+
+import { getChannelConfig } from "../db/index.js";
+import { claude } from "../providers/claude/index.js";
+import { LOCAL_PROVIDER, providerOf } from "../providers/registry.js";
+import type { AgentProvider } from "../providers/types.js";
+import { getModelServer, hasOwnServer, resolveServerName, serverProblem } from "../shared/local-model.js";
+import { modelWindow, resolveSessionModel, resolveSessionModelFor } from "../shared/models.js";
+import { isAutoMode } from "../shared/model-router.js";
+import { resolveThreadModel } from "../shared/thread-model.js";
+import { agentOf, nextAgent, type Destination } from "./conversations.js";
+
+export interface PlannedAgent {
+  provider: AgentProvider;
+  /** A model server instead of the provider's own connection. */
+  server?: string;
+  /** The model somebody chose for this thread or its channel. */
+  pinned?: string;
+}
+
+type Settings = Record<string, unknown> | undefined;
+
+/**
+ * `override` (a scheduled job's model, say) only counts where there is no
+ * conversation yet: one job must not move a thread to another agent.
+ */
+export function plannedAgent(channelId: string, parentId?: string | null, override?: string): PlannedAgent {
+  return planFrom(
+    getChannelConfig(channelId)?.settings,
+    parentId ? getChannelConfig(parentId)?.settings : undefined,
+    override,
+  );
+}
+
+/** The same for settings that are not saved (yet): the thread's own, and those of its channel. */
+export function planFrom(own: Settings, channel: Settings, override?: string): PlannedAgent {
+  const having = nextAgent(own);
+
+  const server =
+    hasOwnServer(own) || having?.server === undefined ? resolveServerName(own, channel) : having.server || undefined;
+  if (server) return { provider: LOCAL_PROVIDER, server };
+
+  // As written, even while that provider cannot run: it comes back, and so should
+  // the conversation.
+  const pinned = resolveThreadModel(own, undefined);
+  if (pinned) return { provider: providerOf(pinned), pinned };
+
+  const fromChannel = resolveThreadModel(undefined, channel);
+  const provider = having ? agentOf(having) : providerOf(fromChannel ?? resolveSessionModel(override));
+  return { provider, ...(fromChannel && providerOf(fromChannel) === provider ? { pinned: fromChannel } : {}) };
+}
+
+/** Is the model up to the router? It only knows Claude's. */
+export function routerDecides({ provider, server, pinned }: PlannedAgent): boolean {
+  return provider === claude && !server && !pinned && isAutoMode();
+}
+
+/** The same with the model and its window. `chosen` comes before the thread's own model: a job's, or the router's pick. */
+export function destinationOf(planned: PlannedAgent, chosen?: string): Destination {
+  const { provider, server, pinned } = planned;
+  if (server) {
+    // One that cannot be used is reported when the session starts on it.
+    if (serverProblem(server)) return { provider, server };
+    const { model, contextTokens } = getModelServer(server);
+    return { provider, server, model, window: contextTokens };
+  }
+  const model = resolveSessionModelFor(provider, [chosen, pinned]);
+  return { provider, model, window: modelWindow(model) };
+}

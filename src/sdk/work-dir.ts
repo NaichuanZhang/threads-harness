@@ -15,6 +15,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { getChannelConfig, setChannelConfig } from "../db/index.js";
+import { hasConversation } from "./conversations.js";
 import { git } from "./git.js";
 import { findRepository, readProject, type Project } from "./project.js";
 import { safeSegment, sdkSessionDir } from "./session-dirs.js";
@@ -217,7 +218,7 @@ export async function openWorkDir(place: Place, isWanted: () => boolean = () => 
   const settings = getChannelConfig(place.channelId)?.settings;
   const kept = readWorkDir(settings);
   // From before the channel had a project.
-  if (!kept && settings?.sdkSessionId) return { isNew: false };
+  if (!kept && hasConversation(settings)) return { isNew: false };
   const project = readProject(settings) ?? (place.parentId ? readProject(getChannelConfig(place.parentId)?.settings) : undefined);
   const wanted = kept ?? (project && (await planWorkDir(project, place)));
   if (!wanted) return { isNew: false };

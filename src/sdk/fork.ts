@@ -17,6 +17,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { AUTO_TITLE_SETTING } from "../shared/thread-title.js";
+import { withoutAside } from "./conversations.js";
 import { sdkSessionDir } from "./session-dirs.js";
 import { readWorkDir, type WorkDir } from "./work-dir.js";
 
@@ -41,13 +42,11 @@ export function forkSettings(
   sdkSessionId: string,
   origin: ForkOrigin,
 ): Record<string, unknown> {
-  const next = { ...(source ?? {}) };
-  // Belongs to the original thread's own name.
-  delete next[AUTO_TITLE_SETTING];
-  // The CLI counts a fork's cost from zero, so the original's baseline would
-  // be subtracted from an expensive first turn.
-  delete next.sdkCostUsd;
-  return { ...next, sdkSessionId, [FORKED_FROM_SETTING]: origin };
+  // What agents count for a fork starts from zero, so the original's baseline would be
+  // subtracted from an expensive first turn. Its other conversations are not copied:
+  // two threads must not go on with the same one.
+  const { [AUTO_TITLE_SETTING]: _title, sdkCostUsd: _cost, ...others } = source ?? {};
+  return { ...withoutAside(others), sdkSessionId, [FORKED_FROM_SETTING]: origin };
 }
 
 /** Read the origin back from a settings row. */

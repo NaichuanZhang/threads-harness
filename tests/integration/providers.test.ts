@@ -35,17 +35,21 @@ vi.mock("../../src/shared/paths.js", async (original) => ({
  * Resuming "gone" fails, because there is no such conversation.
  */
 interface Rig {
+  /** A model it can be switched to. */
+  otherModel: string;
   start(options: StartOptions): AgentSession;
 }
 
 const usage = { input_tokens: 100, output_tokens: 10, cache_read_input_tokens: 20, cache_creation_input_tokens: 0 };
 
 const claudeRig: Rig = {
+  otherModel: "m-2",
   start: (options) =>
     startClaude(options, (({ prompt }: { prompt: AsyncIterable<SDKUserMessage> }) => {
       let interrupted = () => {};
+      let model = "m-1";
       const stopped = new Promise<undefined>((resolve) => (interrupted = () => resolve(undefined)));
-      const say = (content: object) => ({ type: "assistant", parent_tool_use_id: null, message: { model: "m-1", content: [content] } });
+      const say = (content: object) => ({ type: "assistant", parent_tool_use_id: null, message: { model, content: [content] } });
       const messages = (async function* () {
         if (options.resume === "gone") {
           yield { type: "result", subtype: "error_during_execution", is_error: true };
@@ -61,7 +65,7 @@ const claudeRig: Rig = {
           const end = (more: object = {}) => ({
             type: "result", subtype: "success", is_error: false, usage, duration_ms: 5, total_cost_usd: 0.5, user_message_uuids: taken, ...more,
           });
-          yield { type: "system", subtype: "init", session_id: options.resume ?? "new-id", model: "m-1" };
+          yield { type: "system", subtype: "init", session_id: options.resume ?? "new-id", model };
           yield { ...message, isReplay: true };
           if (message.message.content === "wait") {
             yield say({ type: "text", text: "waiting" });
@@ -85,12 +89,17 @@ const claudeRig: Rig = {
           }
         }
       })() as AsyncGenerator<SDKMessage>;
-      return Object.assign(messages, { interrupt: async () => interrupted(), stopTask: async () => {}, applyFlagSettings: async () => {} });
+      return Object.assign(messages, {
+        interrupt: async () => interrupted(),
+        stopTask: async () => {},
+        applyFlagSettings: async () => {},
+        setModel: async (name: string) => void (model = name),
+      });
     }) as never),
 };
 
 /** Follows the script in tests/fixtures/codex-app-server.mjs. */
-const codexRig: Rig = { start: startCodex };
+const codexRig: Rig = { otherModel: "codex/gpt-other", start: startCodex };
 
 const RIGS: Record<string, Rig> = { claude: claudeRig, codex: codexRig };
 
@@ -252,9 +261,39 @@ describe.each(PROVIDERS.map((provider) => [provider.id, provider] as const))("%s
     const chat = open(rig);
     chat.say("work");
     await chat.until("turn-end");
-    expect(await chat.session.retune({ effort: "high" })).toBe(true);
+    await chat.session.retune({ effort: "high" });
     chat.say("work");
     await chat.until("turn-end");
+    await chat.session.retune({});
+    chat.say("work");
+    await chat.until("turn-end");
+    chat.stop();
+  });
+
+  it("goes on with another model in the same conversation, and says so first", async () => {
+    const chat = open(rig);
+    chat.say("work");
+    const [{ sessionId }] = (await chat.until("turn-end")).filter((event) => event.type === "ready");
+    await chat.session.switchModel(rig.otherModel);
+    chat.say("work");
+    const events = await chat.until("turn-end");
+    const ready = events.findIndex((event) => event.type === "ready");
+    expect(events[ready]).toMatchObject({ sessionId, model: rig.otherModel });
+    expect(events.slice(0, ready).filter(({ type }) => type === "text" || type === "tool")).toEqual([]);
+    chat.stop();
+  });
+
+  it("keeps a running turn when the model changes", async () => {
+    const chat = open(rig);
+    const first = chat.say("wait");
+    await chat.until("text");
+    await chat.session.switchModel(rig.otherModel);
+    const second = chat.say("more");
+    const events: AgentEvent[] = [];
+    const answered = () => events.flatMap((event) => (event.type === "answered" ? event.messages : []));
+    while (answered().length < 2) events.push(...(await chat.until("answered")));
+    expect(answered()).toEqual([first, second]);
+    expect(events.filter((event) => event.type === "turn-end")).toHaveLength(1);
     chat.stop();
   });
 
