@@ -18,6 +18,7 @@
   <meta property="og:image:alt" content="The Threads Harness logo in white on purple">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="preload" href="fonts/red-hat-display.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/red-hat-text.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
   <script src="main.js" defer></script>
 </head>
@@ -74,7 +75,7 @@
       <h1>A coding agent that works in Discord threads</h1>
       <p class="lede">Self-hosted and open source. Ask in a channel, and it does the work on your machine and answers in a thread.</p>
       <div class="cmd">
-        <code>git clone https://github.com/NaichuanZhang/threads-harness.git</code>
+        <code>git clone https://github.com/<wbr>NaichuanZhang/<wbr><span class="repo">threads-harness.git</span></code>
         <button type="button" data-copy="git clone https://github.com/NaichuanZhang/threads-harness.git" hidden>Copy</button>
       </div>
     </section>
@@ -88,13 +89,13 @@
               <p class="dc-cat">Text channels</p>
               <ul>
                 <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#hash"/></svg>general</li>
-                <li class="on"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#hash"/></svg>website</li>
+                <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#hash"/></svg>mobile-app</li>
+                <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#hash"/></svg>home-server</li>
+                <li class="active"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#hash"/></svg>website</li>
                 <li class="sub-ch" data-at="1100"><span class="frames">
                     <span data-at="1100" data-until="8900" aria-hidden="true">the login test is flaky, find out why and fix it</span>
                     <span data-at="8900">Flaky login test</span>
                 </span></li>
-                <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#hash"/></svg>mobile-app</li>
-                <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#hash"/></svg>home-server</li>
               </ul>
             </div>
             <div class="dc-pane dc-chan">
@@ -153,7 +154,7 @@
                   <div class="msg-body">
                     <p>Found it. The login handler sent people on before their session was saved, so on a slow run the next page saw them as signed out.</p>
                     <div class="diff">
-                      <code>  const session = createSession(user);</code>
+                      <code>  const session = create(user);</code>
                       <code class="del">- store.save(session);</code>
                       <code class="add">+ await store.save(session);</code>
                       <code>  return redirect("/account");</code>
@@ -290,23 +291,21 @@
                       <p>Two blog posts and the footer still link to the old pricing page. What should I do about them?</p>
                       <p class="embed-foot" data-foot>Pick an option or just reply · waiting up to 120s</p>
                     </div>
-                    <div class="dc-btns" data-buttons>
-                      <button type="button" class="dc-btn primary" data-answer="0" disabled>Redirect the page</button>
-                      <button type="button" class="dc-btn" data-answer="1" disabled>Update the links</button>
-                      <button type="button" class="dc-btn" data-answer="2" disabled>Keep the page</button>
-                    </div>
-                  </div>
-                </div>
-                <div class="msg cont">
-                  <div class="msg-body frames" aria-live="polite">
-                    <div class="reply" data-reply="0">
-                      <p>Done. <code>/pricing-old</code> now redirects to <code>/pricing</code>, so the old links keep working.</p>
-                    </div>
-                    <div class="reply" data-reply="1">
-                      <p>Done. The old page is gone, and both posts and the footer now link to <code>/pricing</code>.</p>
-                    </div>
-                    <div class="reply" data-reply="2">
-                      <p>OK, I left the page where it is and changed nothing.</p>
+                    <div class="frames answers" aria-live="polite">
+                      <div class="dc-btns" data-buttons>
+                        <button type="button" class="dc-btn primary" data-answer="0" disabled>Redirect the page</button>
+                        <button type="button" class="dc-btn" data-answer="1" disabled>Update the links</button>
+                        <button type="button" class="dc-btn" data-answer="2" disabled>Keep the page</button>
+                      </div>
+                      <div class="reply" data-reply="0">
+                        <p>Done. <code>/pricing-old</code> now redirects to <code>/pricing</code>, so the old links keep working.</p>
+                      </div>
+                      <div class="reply" data-reply="1">
+                        <p>Done. The old page is gone, and both posts and the footer now link to <code>/pricing</code>.</p>
+                      </div>
+                      <div class="reply" data-reply="2">
+                        <p>OK, I left the page where it is and changed nothing.</p>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -478,7 +477,7 @@
       <div class="start-code">
         <div class="code">
           <button type="button" data-copy-from="commands" hidden>Copy</button>
-          <pre id="commands"><code>git clone https://github.com/NaichuanZhang/threads-harness.git
+          <pre id="commands"><code>git clone https://github.com/<wbr>NaichuanZhang/<wbr><span class="repo">threads-harness.git</span>
 cd threads-harness
 npm install
 npm run setup

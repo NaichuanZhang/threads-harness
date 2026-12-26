@@ -100,7 +100,6 @@
     var buttons = root.querySelector("[data-buttons]");
     var foot = root.querySelector("[data-foot]");
     var waiting = root.querySelector("[data-waiting]");
-    var stage = root.querySelector(".dc-log");
     var asking = foot.textContent;
     var choices = buttons.querySelectorAll("[data-answer]");
     again.hidden = false;
@@ -115,8 +114,7 @@
     choices.forEach(function (choice) {
       choice.disabled = false;
       choice.addEventListener("click", function () {
-        stage.style.minHeight = stage.offsetHeight + "px";
-        buttons.hidden = true;
+        buttons.classList.add("off");
         foot.textContent = "✅ Answered: " + choice.textContent;
         reply(choice.dataset.answer);
         again.classList.remove("idle");
@@ -124,11 +122,10 @@
       });
     });
     again.addEventListener("click", function () {
-      buttons.hidden = false;
+      buttons.classList.remove("off");
       foot.textContent = asking;
       reply(null);
       again.classList.add("idle");
-      stage.style.minHeight = "";
       choices[0].focus({ preventScroll: true });
     });
   });
