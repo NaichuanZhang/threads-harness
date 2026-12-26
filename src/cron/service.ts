@@ -97,13 +97,7 @@ export class CronService {
     this.store.load();
     this.running = true;
 
-    // Compute next run times for all enabled jobs
-    for (const job of this.store.getJobs()) {
-      if (!job.enabled) continue;
-      const next = this.computeNextRun(job);
-      if (!this.hasRunWaiting(job, next)) this.setNextRun(job, next);
-    }
-
+    this.scheduleSavedJobs();
     this.armTimer();
     log(
       `Cron service started with ${this.store.getJobs().length} job(s)`,
@@ -166,7 +160,28 @@ export class CronService {
   // CRUD
   // ---------------------------------------------------------------------------
 
+  /**
+   * Why the saved jobs are not known, for people, or undefined when they are.
+   * Looks at jobs.json again, so a repaired file counts at once.
+   */
+  getFileProblem(): string | undefined {
+    this.readChangedFile();
+    if (this.running) this.armTimer();
+    const reason = this.store.getUnreadableReason();
+    return reason === undefined
+      ? undefined
+      : `No scheduled job runs, because \`cron/jobs.json\` in the data folder cannot be read: ${reason}. ` +
+        "Repair the file, or delete it to start without jobs.";
+  }
+
+  /** Before a change: takes over what is in jobs.json, and throws when that cannot be read. */
+  private assertFileRead(): void {
+    const problem = this.getFileProblem();
+    if (problem) throw new Error(problem);
+  }
+
   add(input: CronJobCreate): CronJob {
+    this.assertFileRead();
     const job = this.store.addJob(input);
     const next = this.computeNextRun(job);
     this.setNextRun(job, next);
@@ -176,6 +191,7 @@ export class CronService {
   }
 
   update(id: string, patch: CronJobPatch): CronJob | undefined {
+    this.assertFileRead();
     const before = this.store.getJob(id);
     const wasEnabled = before?.enabled;
     // A one-shot job that failed is off. A new time means that it should run.
@@ -199,6 +215,7 @@ export class CronService {
   }
 
   remove(id: string): boolean {
+    this.assertFileRead();
     const removed = this.store.removeJob(id);
     if (removed && this.running) this.armTimer();
     return removed;
@@ -271,6 +288,34 @@ export class CronService {
     }
   }
 
+  /** Compute next run times for all enabled jobs, after they were read for the first time. */
+  private scheduleSavedJobs(): void {
+    for (const job of this.store.getJobs()) {
+      if (!job.enabled) continue;
+      const next = this.computeNextRun(job);
+      if (!this.hasRunWaiting(job, next)) this.setNextRun(job, next);
+    }
+  }
+
+  /** Hot-reload: pick up any jobs added/changed externally on disk. */
+  private readChangedFile(): void {
+    const isFirstRead = this.store.getUnreadableReason() !== undefined;
+    const hasNewJobs = this.store.reload();
+    if (!hasNewJobs) return;
+    if (isFirstRead) {
+      this.scheduleSavedJobs();
+      return;
+    }
+
+    // Compute next run times for newly discovered jobs (those without a nextRunAtMs)
+    for (const job of this.store.getJobs()) {
+      if (!job.enabled || this.busy.has(job.id)) continue;
+      if (job.state.nextRunAtMs === undefined) {
+        this.setNextRun(job, this.computeNextRun(job));
+      }
+    }
+  }
+
   /**
    * True when the run time saved before a restart still counts: a run waiting
    * for its next try, or a one-shot job that fell due while the bot was down.
@@ -326,18 +371,14 @@ export class CronService {
       }
     }
 
-    if (earliest === undefined) {
-      log("No enabled jobs with scheduled runs; timer idle");
-      return;
-    }
-
-    const delay = Math.max(0, earliest - Date.now());
+    // Without a job that waits it still checks jobs.json for one.
+    const delay = Math.max(0, (earliest ?? Infinity) - Date.now());
     const cappedDelay = Math.min(delay, MAX_TIMER_DELAY_MS);
 
     this.timer = setTimeout(() => this.tick(), cappedDelay);
-    log(
-      `Timer armed: next check in ${Math.round(cappedDelay / 1000)}s`,
-    );
+    if (earliest !== undefined) {
+      log(`Timer armed: next check in ${Math.round(cappedDelay / 1000)}s`);
+    }
   }
 
   private async tick(): Promise<void> {
@@ -363,17 +404,7 @@ export class CronService {
   }
 
   private async runDueJobs(): Promise<void> {
-    // Hot-reload: pick up any jobs added/changed externally on disk
-    const hasNewJobs = this.store.reload();
-    if (hasNewJobs) {
-      // Compute next run times for newly discovered jobs (those without a nextRunAtMs)
-      for (const job of this.store.getJobs()) {
-        if (!job.enabled || this.busy.has(job.id)) continue;
-        if (job.state.nextRunAtMs === undefined) {
-          this.setNextRun(job, this.computeNextRun(job));
-        }
-      }
-    }
+    this.readChangedFile();
 
     const now = Date.now();
     const dueIds = this.store.getJobs().filter((j) => this.isDue(j, now)).map((j) => j.id);
@@ -431,6 +462,7 @@ export class CronService {
   private async executeJob(job: CronJob, isManual = false): Promise<void> {
     const startedAt = Date.now();
     const problem = await this.findDeliveryProblem(job);
+    this.readChangedFile();
 
     // The check can take a while without a connection. The job may have been
     // removed, disabled or run by hand in the meantime, or the bot is stopping.
@@ -532,7 +564,9 @@ export class CronService {
         }
       }
 
-      // Update state on success
+      // Update state on success. That saves the file, which may have been
+      // changed by hand in the meantime.
+      this.readChangedFile();
       this.store.updateJobState(job.id, {
         lastRunAtMs: Date.now(),
         lastRunStatus: "ok",
@@ -545,6 +579,7 @@ export class CronService {
       isTemporary = isTemporaryError(err);
       mayHaveArrived = err instanceof MaybeDeliveredError;
       log(`Error executing job "${job.name}" (${job.id}):`, error);
+      this.readChangedFile();
 
       // A connection problem says nothing about the job.
       const isConnectionProblem = isTemporary || mayHaveArrived;

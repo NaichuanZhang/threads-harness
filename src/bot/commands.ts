@@ -1701,6 +1701,12 @@ async function handleCron(
     return;
   }
 
+  const fileProblem = cronService.getFileProblem();
+  if (fileProblem) {
+    await interaction.reply({ content: `⚠️ ${fileProblem}`, ephemeral: true });
+    return;
+  }
+
   const subcommand = interaction.options.getSubcommand();
   if (CRON_STARTS_WORK.has(subcommand) && !mayScheduleJobs(interaction.user.id)) {
     await interaction.reply({
