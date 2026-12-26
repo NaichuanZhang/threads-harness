@@ -1,0 +1,11 @@
+{
+  // The homepage: static files on Cloudflare, no server code.
+  "name": "threads-harness-site",
+  "compatibility_date": "2026-12-26",
+  "assets": { "directory": "./public" },
+  // Cloudflare makes the DNS record and the certificate at the first deploy.
+  "routes": [{ "pattern": "threads-harness.dev", "custom_domain": true }],
+  // Only the domain above: no second copy on workers.dev.
+  "workers_dev": false,
+  "preview_urls": false
+}
