@@ -7,7 +7,7 @@ import { join } from "node:path";
 const src = readFileSync(join(__dirname, "../../src/memory/memory.ts"), "utf-8");
 
 describe("memory watcher", () => {
-  it("never watches recursively (data/sdk holds 100k+ entries; ENOSPC crash)", () => {
+  it("never watches recursively (data/sdk can hold very many entries; ENOSPC crash)", () => {
     expect(src).not.toMatch(/watch\([^)]*recursive:\s*true/);
     expect(src).toMatch(/watch\(dir, \{ recursive: false \}/);
   });

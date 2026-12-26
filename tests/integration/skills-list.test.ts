@@ -60,7 +60,7 @@ describe("buildSkillListPages", () => {
     expect(buildSkillListPages([])).toEqual([]);
   });
 
-  it("fits the real-world case (20 verbose skills) on a single page", () => {
+  it("fits 20 verbose skills on a single page", () => {
     const descriptions = buildSkillListPages(makeSkills(20, 900));
     expect(descriptions).toHaveLength(1);
     expect(descriptions[0]!.length).toBeLessThanOrEqual(EMBED_DESCRIPTION_LIMIT);

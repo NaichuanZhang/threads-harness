@@ -82,9 +82,9 @@ describe("classifyHeuristic", () => {
 
   it("routes chat to common", () => {
     expect(classifyHeuristic("hey how's it going").verdict).toBe("common");
-    expect(classifyHeuristic("remind me to call mom tomorrow at 5").verdict).toBe("common");
+    expect(classifyHeuristic("remind me to water the plants tomorrow at 5").verdict).toBe("common");
     expect(classifyHeuristic("what's a good recipe for dinner tonight").verdict).toBe("common");
-    expect(classifyHeuristic("logged: chicken rice bowl, 650 kcal").verdict).toBe("common");
+    expect(classifyHeuristic("noted: the blue box goes on the top shelf").verdict).toBe("common");
   });
 
   it("marks a single weak signal ambiguous, two as coding", () => {
