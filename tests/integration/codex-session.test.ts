@@ -276,7 +276,7 @@ describe("/model show for a Codex conversation", () => {
     await t.say("hello");
     await t.until(/📊/);
     expect(show(t.id)).toEqual({
-      Model: "🟠 `codex/gpt-test`\nrunning now",
+      Model: "🟠 `gpt-test · Codex`\nrunning now",
       Effort: "**the model's own default**\nnothing set",
       "Cache time": "not used by Codex",
       Cost: "**plan 5h 7%**\nused by the whole account",
@@ -287,7 +287,7 @@ describe("/model show for a Codex conversation", () => {
 
   it("knows the conversation stays with Codex, also while the router is on", () => {
     const t = thread({ sdkSessionId: "a", provider: "codex" });
-    const stays = "`codex/default`\nnot running · this conversation is with Codex";
+    const stays = "`own choice · Codex`\nnot running · this conversation is with Codex";
     expect(show(t.id).Model).toBe(stays);
     enableAutoMode();
     try {
@@ -462,11 +462,12 @@ describe("which agent a thread uses", () => {
     expect(session.plannedProvider(thread({ sdkSessionId: "a", threadModel: "codex/gpt-test" }).id).id).toBe("codex");
   });
 
-  it("says so when a thread is moved to the other agent, and forgets the old conversation", async () => {
+  it("says so when a thread is moved to the other agent, and puts the old conversation aside", async () => {
     const t = thread({ threadModel: "codex/gpt-test", sdkSessionId: "claude-conversation" });
     await t.say("hello");
-    await t.until(/moved to Codex[\s\S]*answer to/);
+    await t.until(/🔀 Codex takes over[\s\S]*answer to/);
     expect(askedFor("thread/resume")).toHaveLength(0);
+    expect(t.settings()).toMatchObject({ provider: "codex", otherConversations: [{ sdkSessionId: "claude-conversation" }] });
   });
 
   it("falls back to Claude when Codex is gone, and to Codex when there is no Claude", () => {
@@ -524,7 +525,7 @@ describe("which model a session gets", () => {
         throw new Error("no Claude in this test");
       });
       const t = thread({ sdkSessionId: "a", provider: "claude" });
-      expect(fieldOf(buildConversationView(t.id, null), "Model")).toContain("`opus-9-preview`");
+      expect(fieldOf(buildConversationView(t.id, null), "Model")).toContain("`opus-9-preview · Claude`");
       await t.say("hello");
       await t.until(/no Claude in this test/);
       expect(start.mock.calls[0][0].model).toBe(PIN);
@@ -536,10 +537,10 @@ describe("which model a session gets", () => {
       const t = thread({});
       expect(session.plannedProvider(t.id)).toBe(claude);
       expect(models.resolveSessionModelFor(claude, [undefined])).toBe(PIN);
-      expect(fieldOf(buildConversationView(t.id, null), "Model")).toContain("`opus-9-preview`");
+      expect(fieldOf(buildConversationView(t.id, null), "Model")).toContain("`opus-9-preview · Claude`");
       const defaults = buildDefaultsView(t.id, await models.listModels());
-      expect(fieldOf(defaults, "Model")).toContain(`\`${PIN}\``);
-      expect(fieldOf(defaults, "Cron jobs")).toContain(`\`${PIN}\``);
+      expect(fieldOf(defaults, "Model")).toContain("`opus-9-preview · Claude`");
+      expect(fieldOf(defaults, "Cron jobs")).toContain("`opus-9-preview · Claude`");
       expect(defaults.toJSON().description).not.toContain("claude-opus-5-5");
     });
 

@@ -39,6 +39,14 @@ describe("decideTurnModel", () => {
     expect(decideTurnModel({ activeModel: null, turnModels: [], usageModel: null }).model).toBe("sdk");
   });
 
+  it("is not a failover when the model was changed during the turn", () => {
+    const changed = { activeModel: "claude-sonnet-5-5", earlierModels: [NEW], usageModel: null };
+    const on = (...turnModels: string[]) => decideTurnModel({ ...changed, turnModels });
+    expect(on("claude-opus-5-6", "claude-sonnet-5-5")).toEqual({ model: "claude-sonnet-5-5", failoverFrom: null });
+    expect(on("claude-opus-5-6")).toEqual({ model: NEW, failoverFrom: null });
+    expect(on("claude-opus-5-6", "claude-haiku-5-5")).toEqual({ model: "claude-haiku-5-5", failoverFrom: "claude-sonnet-5-5" });
+  });
+
   const failoverFrom = (activeModel: string, reply: string) =>
     decideTurnModel({ activeModel, turnModels: [reply], usageModel: null }).failoverFrom;
 

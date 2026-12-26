@@ -16,7 +16,7 @@ How the pieces fit together. `CLAUDE.md` has the implementation-level notes.
 
 **Browser** — Optional headless Chromium that a session can drive. A live view shows it and lets a person take over, through short-lived links on the only network port this bot opens.
 
-**Agent Runtime** — Every message and every scheduled `agentTurn` is handled by a [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk) session (`src/sdk/`) — one child process per Discord thread, DM or channel, keyed by target id. The tool loop, context compaction and duplicate-call handling are the SDK's; what this repo owns is the Discord side of it. See **Agent Sessions** below. A thread can use OpenAI's Codex instead: both are behind one interface in `src/providers/`.
+**Agent Runtime** — Every message and every scheduled `agentTurn` is handled by a [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk) session (`src/sdk/`) — one child process per Discord thread, DM or channel, keyed by target id. The tool loop, context compaction and duplicate-call handling are the SDK's; what this repo owns is the Discord side of it. See **Agent Sessions** below. A thread can use OpenAI's Codex instead, or change to it and back: both are behind one interface in `src/providers/`.
 
 **Thread-First Replies** — In guild text channels, every bot response creates a thread on the user's message. Bot-created threads don't require @mentions for follow-up. Monitored channels auto-respond to all messages without @mention. DMs bypass threading entirely.
 
@@ -38,7 +38,9 @@ The transcribed text is passed to the agent as the message content. If whisper.c
 
 **No sandbox, by operator choice** — `permissionMode: 'bypassPermissions'` with `allowDangerouslySkipPermissions: true`: no permission prompts, no `canUseTool` gate. cwd is the session's own folder under `data/sdk/workspace/sessions/`, or its channel's project, but nothing confines a session to it — paths and shell commands are unrestricted (a session can edit `src/**`, read `.env`, run `git push`) — and the child inherits the **full** environment (`src/providers/claude/env.ts`), so `DISCORD_BOT_TOKEN`, `GH_TOKEN` and every provider key are readable with one `Bash` call. Only convention holds: the system prompt says to change the bot's code on a branch, never in the running checkout — and since `settingSources: ['project']`, the workspace's own `CLAUDE.md` is loaded too, which is where the artifact-placement conventions live (`'user'` is still omitted, so the operator's `~/.claude` settings stay un-inherited). To restore a boundary, filter the child env in `env.ts` and set `permissionMode: 'default'` with a `canUseTool` gate or a `PreToolUse` hook.
 
-**Identity and configuration** — `SOUL.md` and the memory-recall instructions are injected into the system prompt from `src/shared/prompt-fragments.ts`, and a channel prompt (`/config set-prompt`) goes in under a `## Channel Instructions` heading. Both are read at session start, so a change mid-session applies from the next start, also when that resumes the conversation (the replies say so) and both fall back to the parent channel, since the session lives on a thread while those commands write to the channel above it. `/model` (or a per-job cron model) sets the model a *new* session starts on; `SDK_ANTHROPIC_MODEL` still wins and a running child keeps the model it started with. Model auth arrives with the inherited environment — set `SDK_ANTHROPIC_API_KEY` / `SDK_ANTHROPIC_BASE_URL` to point sessions at a separate key or endpoint.
+**Identity and configuration** — `SOUL.md` and the memory-recall instructions are injected into the system prompt from `src/shared/prompt-fragments.ts`, and a channel prompt (`/config set-prompt`) goes in under a `## Channel Instructions` heading. Both are read at session start, so a change mid-session applies from the next start, also when that resumes the conversation (the replies say so) and both fall back to the parent channel, since the session lives on a thread while those commands write to the channel above it. Model auth arrives with the inherited environment — set `SDK_ANTHROPIC_API_KEY` / `SDK_ANTHROPIC_BASE_URL` to point sessions at a separate key or endpoint.
+
+**Changing the model.** `/model set` saves the choice on the thread, the channel or for everything, and `src/sdk/destination.ts` turns those settings into an agent, a model server and a model. For a conversation that is open there are two ways. Another model of the same agent on the same connection goes into the running agent (`AgentSession.switchModel()`), so nothing is lost. Everything else is a move: agents keep their own records of a conversation and cannot read each other's, and what one API signs, another refuses. So the old conversation is put aside on the thread's settings row (`conversations.ts`), and the new agent gets the text of the thread in front of its first message (`handover.ts`), taken from the bot's own database and capped. When the thread returns, the agent resumes the conversation that was put aside and gets only what it missed. A move waits for the running turn, and messages sent meanwhile wait for the new agent.
 
 **Per-session folders.** Each session owns `data/sdk/workspace/sessions/<channel-id>/`, or `sessions/<parent-id>/threads/<thread-id>/` when the session keys to a thread — nested rather than concatenated, because a thread's snowflake is already globally unique so the parent id buys hierarchy rather than uniqueness. Created on session start with a seeded `CLAUDE.md` (session id, parent, status, notes) that is never overwritten, since it outlives the CLI transcript.
 
@@ -238,6 +240,9 @@ threads-harness/
 │   │   ├── client.ts          # Client setup, intents, event routing, DM raw fallback
 │   │   ├── messages.ts        # Message pipeline: filter → voice-message transcribe → thread create → session dispatch
 │   │   ├── recovery.ts        # After a restart: answers what is unanswered or was missed, reports what was cut off
+│   │   ├── model-choices.ts   # The one list of models: autocomplete, and what somebody typed
+│   │   ├── model-switch.ts    # /model set for a thread, DM or channel
+│   │   ├── model-show.ts      # /model show
 │   │   └── commands.ts        # Slash commands: /ping /config /clear /soul /skills /cron /restart /stop /interrupt
 │   ├── agent/                 # Tool definitions + session bookkeeping (bridged into SDK sessions)
 │   │   ├── tools.ts           # Discord tools (send_message, send_file, add_reaction, get_channel_history, create_thread, ask_user)
@@ -255,6 +260,10 @@ threads-harness/
 │   ├── sdk/                   # The Discord side: one session per thread/DM/channel
 │   │   ├── session.ts         # Message queue, relay, usage footer, resume self-heal, idle reap, orphan sweep
 │   │   ├── session-prompt.ts  # What an agent is told when a session starts
+│   │   ├── destination.ts     # Who answers next: settings → agent, model server, model
+│   │   ├── conversations.ts   # A thread's conversations, one per agent: which is current, which goes on
+│   │   ├── conversation-store.ts # The same in the database
+│   │   ├── handover.ts        # What an agent is told about a conversation it was not part of
 │   │   ├── relay-queue.ts     # Batching send queue: debounced merge + 5-per-5s token bucket (no dropped lines)
 │   │   ├── attachments.ts     # Downloads Discord attachments into <session>/inbox and hands over paths
 │   │   ├── session-dirs.ts    # Per-session folders, CLAUDE.md scaffolding
@@ -286,6 +295,8 @@ threads-harness/
 │   │   ├── access.ts          # Who may use the bot
 │   │   ├── mcp-servers.ts     # Extra MCP servers from data/config.json
 │   │   ├── model-servers.ts   # Other model servers from data/config.json
+│   │   ├── model-label.ts     # How a model is shown: `opus-5-5 · Claude`
+│   │   ├── thread-model.ts    # The model of one thread or channel, and the `[model]` prefix
 │   │   ├── local-model.ts     # Which model server a conversation runs on
 │   │   ├── format.ts          # Token/duration formatting for the -# usage footer
 │   │   ├── prompt-fragments.ts # Memory-recall prompt text

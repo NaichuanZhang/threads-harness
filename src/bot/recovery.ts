@@ -12,6 +12,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { SnowflakeUtil, type Client, type Message, type TextBasedChannel } from "discord.js";
 import { describeError, isTemporaryError } from "../cron/errors.js";
+import { getChannelConfig } from "../db/index.js";
 import {
   addWaiting,
   forgetWaiting,
@@ -21,7 +22,7 @@ import {
 } from "../db/waiting.js";
 import { createLogger } from "../logging/logger.js";
 import { isRestarting } from "../restart.js";
-import { loadSdkSessionId } from "../sdk/index.js";
+import { hasConversation } from "../sdk/conversations.js";
 import { allowedUsers, guestThreadFor, isUserAllowed } from "../shared/access.js";
 import { compareIds } from "../shared/discord-utils.js";
 import { holdMessages, receiveMessage, wasTaken } from "./client.js";
@@ -114,7 +115,7 @@ async function reportUnfinished(client: Client, waiting: WaitingMessage[]): Prom
       const channel = await patiently(() => client.channels.fetch(conversation));
       if (!channel?.isSendable()) return;
       // Without a stored conversation, "continue" would mean nothing to the agent.
-      const next = loadSdkSessionId(conversation) ? 'Say "continue" to go on from there.' : "Please send it again if you still need it.";
+      const next = hasConversation(getChannelConfig(conversation)?.settings) ? 'Say "continue" to go on from there.' : "Please send it again if you still need it.";
       await channel.send(
         `-# 🔄 I restarted before finishing this. Part of it may be done, so I did not start it again. ${next}`,
       );

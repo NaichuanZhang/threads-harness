@@ -54,6 +54,36 @@ function turnsIn(threadId) {
   } finally { db.close(); }
 }
 
+/** Something that takes a while. The CLI refuses a long `sleep`. */
+const WORK = `node -e "setTimeout(() => console.log('slept'), 15000)"`;
+const after = (list, id) => list.filter((m) => BigInt(m.id) > BigInt(id));
+const hasFooter = (list) => list.some((m) => m.author.id === me.id && m.content.includes("-# 📊"));
+async function untilAtWork(threadId, asked) {
+  await until(threadId, "the command to start", (l) => after(l, asked).length > 0, 90);
+  await sleep(4000);
+}
+
+/** Moves a conversation to another agent and, during a reply, back. Each of them has to know what only the other was told. */
+async function thereAndBack(there, goesTo) {
+  const { id } = await newThread(channel, `[${CHEAP}] The code word is HERON. Reply OK.`);
+  has((await slash(id, "model set", { name: there }, { waitMs: 30000 })).text, goesTo, "the reply says who reads it now");
+  const first = await turn(id, "What is the code word? One word.", { seconds: 150 });
+  has(first, /takes over with the last \d+ messages/, "the thread says who takes over");
+  has(after(first, first.find((m) => /takes over/.test(m.content)).id), /heron/i, "it was told what was said");
+
+  const { id: asked } = await say(id, `There is a second code word: STORK. Run this in the shell: ${WORK} Then reply with exactly: NOTED`);
+  await untilAtWork(id, asked);
+  has((await slash(id, "model set", { name: CHEAP }, { waitMs: 30000 })).text, /once the running reply is done/, "a running reply is not cut off");
+  await say(id, "What is the second code word? One word.");
+  const back = await until(id, "the first agent's answer", (l) => {
+    const line = l.find((m) => /back to Claude's own conversation here/.test(m.content));
+    return line && hasFooter(after(l, line.id)) && { before: after(l, asked).filter((m) => BigInt(m.id) < BigInt(line.id)), since: after(l, line.id) };
+  }, 180);
+  has(back.before, /NOTED/, "the reply was finished first");
+  has(back.since, /stork/i, "the one that came back was told what it missed");
+  has(back.since, new RegExp(`📊[^\\n]*${CHEAP}`), "it ran on its own model");
+}
+
 // LIVE_OLD_THREAD: a thread an earlier version left behind, to prove an update keeps conversations.
 if (process.env.LIVE_OLD_THREAD) {
   await scenario("a conversation from before the update goes on", async () => {
@@ -87,7 +117,7 @@ await scenario("a mention opens a thread and gets an answer", async () => {
 });
 
 const model = (await complete(channel, "model set", "name", CHEAP)).flatMap((p) => p.choices ?? []).map((c) => c.value).find((v) => v.includes(CHEAP));
-if (model) await slash(channel, "model set", { name: model });
+if (model) await slash(channel, "model set", { name: model, where: "everywhere" });
 console.log(`The rest runs on ${model ?? "the default model"}.`);
 
 await Promise.all([
@@ -179,6 +209,23 @@ await Promise.all([
       has(await until(id, "its answer", (l) => /📊/.test(textOf(l)) && l), /📊[^\n]*sonnet/, "it ran on Sonnet");
       const { first } = await newThread(channel, "[sonnet] Reply with exactly: PREFIX");
       has(first, /📊[^\n]*sonnet/, "the [sonnet] prefix works too");
+    });
+    await scenario("a conversation changes its model", async () => {
+      const { id } = await newThread(channel, "[haiku] The code word is HERON. Reply OK.");
+      has((await slash(id, "model set", { name: "sonnet" }, { waitMs: 30000 })).text, /sonnet[^\n]*from the next message on/, "the reply says when");
+      const answer = await turn(id, "What is the code word? One word.");
+      has(answer, /heron/i, "it still knows");
+      has(answer, /📊[^\n]*sonnet/, "it ran on Sonnet");
+      has((await slash(id, "model set", { name: "sonnet" }, { waitMs: 30000 })).text, /already/, "the same one again changes nothing");
+
+      const { id: asked } = await say(id, `Run this in the shell: ${WORK} Then reply with the code word, in capitals.`);
+      await untilAtWork(id, asked);
+      has((await slash(id, "model set", { name: CHEAP }, { waitMs: 30000 })).text, /right away/, "it can change during a reply");
+      await slash(id, "effort", { level: "low" });
+      const same = await until(id, "the end of that reply", (l) => hasFooter(after(l, asked)) && after(l, asked), 120);
+      has(same, /HERON/, "the reply was finished");
+      check(!/failover/.test(textOf(same)), "a change is no failover", textOf(same));
+      has(await turn(id, "What is the code word? One word."), new RegExp(`heron[\\s\\S]*📊[^\\n]*${CHEAP}`, "i"), "the next one ran on the new model");
     });
     await scenario("memory carries over to another thread", async () => {
       const fact = `MARMOT-${Date.now() % 10000}`;
@@ -315,11 +362,20 @@ for (const server of Object.keys(config.modelServers ?? {}).slice(0, 1)) await s
   has(list, /ELSEWHERE/, "it answered");
   has(list, /running (locally )?on|🏠/, "it says where it runs");
   has((await newThread(channel, `[${server}] Reply with exactly: BY-PREFIX`)).first, /BY-PREFIX/, "the prefix works too");
-  const { id: moved } = await newThread(channel, "Reply with exactly: CLOUD");
-  await slash(moved, "local", { server });
-  has(await turn(moved, "Reply with exactly: MOVED"), /MOVED/, "/local moves a thread there");
-  await slash(moved, "local", { mode: "off" });
-  has(await turn(moved, "Reply with exactly: BACK"), /BACK/, "and back");
+});
+for (const server of Object.keys(config.modelServers ?? {}).slice(0, 1)) {
+  await scenario(`a conversation changes to the model server "${server}" and back`, () => thereAndBack(server, new RegExp(`now goes to the server \`${server}\``)));
+}
+
+await scenario("default and auto in a thread", async () => {
+  const { id } = await newThread(channel, "[sonnet] The code word is HERON. Reply OK.");
+  await slash(channel, "model set", { name: "auto", where: "everywhere" }, { waitMs: 30000 });
+  try {
+    has((await slash(id, "model set", { name: "auto" }, { waitMs: 30000 })).text, /The router picks the model here/, "auto hands it to the router");
+    has(await turn(id, "What is the code word? One word."), /🧭[\s\S]*heron/i, "the router picked, and it still knows");
+  } finally { await slash(channel, "model set", { name: model, where: "everywhere" }, { waitMs: 30000 }); }
+  await slash(id, "model set", { name: "default" }, { waitMs: 30000 });
+  has(await turn(id, "And the code word again? One word."), new RegExp(`heron[\\s\\S]*📊[^\\n]*${CHEAP}`, "i"), "default is the bot's model, in the same conversation");
 });
 
 if (process.env.LIVE_BROWSER) await scenario("the browser, its board and the live view link", async () => {
@@ -352,6 +408,21 @@ if (process.env.LIVE_CODEX) await scenario("a Codex thread: answers, tools, memo
   check(fork, "/fork works");
   await until(fork, "the fork's answer", (l) => /otter/i.test(textOf(l.filter((m) => m.author.id === me.id && !/code word/i.test(m.content)))));
   has((await slash(id, "model show")).text, /codex|gpt/i, "/model show names it");
+});
+
+if (process.env.LIVE_CODEX) await scenario("a conversation changes to Codex and back", () => thereAndBack("codex/default", /now goes to Codex/));
+
+if (process.env.LIVE_CODEX) await scenario("a Codex conversation changes its model", async () => {
+  const { id, first } = await newThread(channel, "[codex] The code word is OTTER. Reply OK.", { seconds: 150 });
+  const before = textOf(first).match(/running on `([^`]+)`/)?.[1];
+  const offered = (await complete(id, "model set", "name", "codex/")).flatMap((p) => p.choices ?? []).map((c) => c.value);
+  const other = offered.find((v) => v.startsWith("codex/") && v !== "codex/default" && v !== `codex/${before}`);
+  check(other, "Codex has another model", offered);
+  has((await slash(id, "model set", { name: other }, { waitMs: 30000 })).text, /from the next message on\. It has the whole conversation/, "the reply says when");
+  const answer = await turn(id, "What is the code word? One word.", { seconds: 150 });
+  has(answer, /otter/i, "it still knows");
+  has(answer, new RegExp(`running on \`${other.slice("codex/".length)}\` · Codex`), "it says what it runs on now");
+  return `${before} → ${other}`;
 });
 
 if (process.env.LIVE_COMPACT) await scenario("a long conversation is compacted and keeps its facts", async () => {
