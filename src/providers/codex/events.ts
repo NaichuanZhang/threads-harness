@@ -41,13 +41,21 @@ function describeCommand(item: Fields): Tool {
   return { name: "Bash", input: { command, description: `Running \`${short}\`` } };
 }
 
+/** Codex can change several files at once, and move them. */
+function describeChanges(item: Fields): Fields {
+  const paths = records(item.changes)
+    .flatMap(({ path, kind }) => [text(path), isRecord(kind) ? text(kind.move_path) : ""])
+    .filter(Boolean);
+  return { file_path: paths[0] ?? "", ...(paths.length > 1 ? { file_paths: paths } : {}) };
+}
+
 /** The tool an item stands for. Undefined for items that are not tools. */
 export function describeItem(item: Fields): Tool | undefined {
   switch (item.type) {
     case "commandExecution":
       return describeCommand(item);
     case "fileChange":
-      return { name: "Edit", input: { file_path: text(records(item.changes)[0]?.path) } };
+      return { name: "Edit", input: describeChanges(item) };
     case "mcpToolCall":
       return { name: `mcp__${text(item.server)}__${text(item.tool)}`, input: isRecord(item.arguments) ? item.arguments : {} };
     case "webSearch":
@@ -136,10 +144,8 @@ export class CodexEvents {
       case "thread/tokenUsage/updated":
         this.countTokens(params.tokenUsage);
         return [];
-      case "item/started": {
-        const tool = item && describeItem(item);
-        return tool ? [{ type: "tool", id: text(item.id), ...tool }] : [];
-      }
+      case "item/started":
+        return item ? this.toolStarted(item) : [];
       case "item/completed":
         return item ? this.completed(item) : [];
       case "turn/completed":
@@ -153,6 +159,15 @@ export class CodexEvents {
     if (item.type === "agentMessage") return [{ type: "text", text: text(item.text) }];
     if (item.type === "subAgentActivity") return this.agentActivity(item);
     if (item.type === "collabAgentToolCall") return this.agentCall(item);
+    return this.toolEnded(item);
+  }
+
+  private toolStarted(item: Fields): AgentEvent[] {
+    const tool = describeItem(item);
+    return tool ? [{ type: "tool", id: text(item.id), ...tool }] : [];
+  }
+
+  private toolEnded(item: Fields): AgentEvent[] {
     const detail = describeItem(item) && failureOf(item);
     return detail === undefined ? [] : [{ type: "tool-failed", id: text(item.id), detail }];
   }
@@ -229,6 +244,8 @@ export class CodexEvents {
     const id = text(params.threadId);
     if (!this.announced.has(id)) return [];
     if (method === "item/completed" && item?.type === "subAgentActivity") return this.agentActivity(item);
+    // Of its tools only the edits: which files a thread changes counts, whoever does it.
+    if (item?.type === "fileChange") return method === "item/started" ? this.toolStarted(item) : this.toolEnded(item);
     if (!this.agents.has(id) || !isRecord(params.turn)) return [];
     if (method === "turn/started") this.agents.set(id, text(params.turn.id));
     if (method !== "turn/completed") return [];

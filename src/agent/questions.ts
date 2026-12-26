@@ -314,6 +314,11 @@ export function cancelQuestionsFor(askedFrom: string): number {
   return open.length;
 }
 
+/** Is this channel's session waiting for somebody to answer it? */
+export function isWaitingForAnswer(askedFrom: string): boolean {
+  return [...waiters.values()].some((waiter) => waiter.askedFrom === askedFrom);
+}
+
 /** Number of live waiters — used by tests and diagnostics. */
 export function liveQuestionCount(): number {
   return waiters.size;

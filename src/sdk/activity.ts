@@ -116,6 +116,9 @@ function describeBridgeTool(
   if (/^(get_channel_history|get_conversation_history|get_conversation_stats)$/.test(name)) {
     return { category: "read", phrase: "Reading chat history" };
   }
+  if (/^(list_threads|search_threads|who_edited)$/.test(name)) {
+    return { category: "search", phrase: "Looking through other threads" };
+  }
   if (/^(memory_|mem9_)/.test(name)) return { category: "memory", phrase: "Checking memory" };
   if (name === "read_skill" || name === "list_skill_files") {
     const skill = str(input, "skill_name");
@@ -150,7 +153,9 @@ export function describeActivity(rawName: unknown, rawInput: unknown): Activity 
     case "Write":
     case "NotebookEdit": {
       const file = str(input, "file_path") || str(input, "notebook_path");
-      return { category: "edit", phrase: file ? `Editing ${code(basename(file))}` : "Editing a file" };
+      const others = Array.isArray(input?.file_paths) ? input.file_paths.length - 1 : 0;
+      const more = others > 0 ? ` and ${others} more` : "";
+      return { category: "edit", phrase: file ? `Editing ${code(basename(file))}${more}` : "Editing a file" };
     }
     case "Bash": {
       // The model already writes a human description for every Bash call —

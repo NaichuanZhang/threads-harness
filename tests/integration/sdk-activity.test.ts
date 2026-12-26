@@ -18,6 +18,8 @@ describe("describeActivity", () => {
     });
     expect(describeActivity("Grep", { pattern: "foo" }).phrase).toBe("Searching the code");
     expect(describeActivity("Edit", { file_path: "/x/y.ts" }).phrase).toBe("Editing `y.ts`");
+    expect(describeActivity("Edit", { file_path: "/x/y.ts", file_paths: ["/x/y.ts", "/x/z.ts"] }).phrase).toBe("Editing `y.ts` and 1 more");
+    expect(describeActivity("mcp__discordclaw__search_threads", { query: "x" }).phrase).toBe("Looking through other threads");
     const bash = describeActivity("Bash", { command: "rm -rf /tmp/x && ls", description: "clean scratch dir" });
     expect(bash).toEqual({ category: "command", phrase: "Clean scratch dir" });
     expect(bash.phrase).not.toContain("rm -rf");

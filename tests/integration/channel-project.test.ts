@@ -177,6 +177,7 @@ describe("a project folder shared by the threads", () => {
     expect(told).toContain(site);
     expect(told).toContain(own);
     expect(told).toMatch(/other threads/);
+    for (const tool of ["list_threads", "search_threads", "who_edited"]) expect(told).toContain(tool);
   });
 
   it("is named in the channel once per thread, without the full path", async () => {
@@ -238,6 +239,7 @@ describe("a worktree for each thread", () => {
       const branch = git(cwd, "branch", "--show-current");
       expect(branch).toMatch(/^thread\/[0-9a-f]{10}$/); // no Discord id: it may be pushed
       expect(child!.options.systemPrompt.append).toContain(branch);
+      expect(child!.options.systemPrompt.append).toContain("list_threads");
     }
     expect(git(repo, "branch", "--show-current")).toBe("main");
     expect(git(repo, "status", "--porcelain")).toBe("");

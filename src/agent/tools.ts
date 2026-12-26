@@ -35,6 +35,7 @@ import {
 } from "./questions.js";
 import { askForm } from "./ask-form.js";
 import { channelRefusal, resolveScope, type ConversationPlace } from "../shared/conversation-history.js";
+import { shortRead } from "../shared/short-read.js";
 import type { CronService } from "../cron/service.js";
 
 /** Followup scheduling delay bounds, in seconds (30s .. 24h). */
@@ -49,10 +50,17 @@ const MAX_FOLLOWUP_DELAY_SECONDS = 86400;
 // module is a thin bridge and fully typing discord.js internals here adds
 // complexity with no safety benefit.
 
+/** As many as Discord returns at once. */
+const MAX_HISTORY_MESSAGES = 100;
+
 let discordClient: any = null;
 
 export function setDiscordClient(client: any): void {
   discordClient = client;
+}
+
+export function getDiscordClient(): any {
+  return discordClient;
 }
 
 // ---------------------------------------------------------------------------
@@ -225,7 +233,7 @@ export async function handleDiscordTool(
 
       case "get_channel_history": {
         const channelId = input.channel_id as string;
-        const limit = Math.min((input.limit as number) || 20, 100);
+        const limit = Math.min((input.limit as number) || 20, MAX_HISTORY_MESSAGES);
         console.log(
           `[agent] get_channel_history -> channel ${channelId}, limit ${limit}`,
         );
@@ -241,16 +249,28 @@ export async function handleDiscordTool(
         }
         const refusal = channelRefusal(scope, channel);
         if (refusal) return JSON.stringify({ error: refusal });
-        const messages = await channel.messages.fetch({ limit });
+        // Another thread comes in short, unless all of it is asked for.
+        const isThread = channel.isThread?.() === true;
+        const isOther = isThread && channel.id !== place.channelId;
+        const short = isOther && input.full !== true;
+        const window = short ? MAX_HISTORY_MESSAGES : limit;
+        const messages = await channel.messages.fetch({ limit: window });
 
         // Honour /clear: messages at or before the cutoff were explicitly
         // forgotten, here or in the channel above, and must not come back.
         // (`parentId` of anything but a thread is its category.)
-        const cutoff = getClearCutoff(channel.id, channel.isThread?.() ? channel.parentId : null);
+        const cutoff = getClearCutoff(channel.id, isThread ? channel.parentId : null);
         const all = Array.from(messages.values()) as any[];
-        const visible = cutoff
+        const recent = cutoff
           ? all.filter((msg: any) => msg.createdTimestamp > cutoff)
           : all;
+        const readable = short ? shortRead(recent, discordClient.user?.id) : recent;
+        // The first prompt is in the channel above, where the thread was opened on it.
+        const starter = isOther && all.length < window ? await channel.fetchStarterMessage?.().catch(() => null) : null;
+        // In a forum it is one of the thread's own.
+        const isNew = starter && !messages.has(starter.id) && !(cutoff && starter.createdTimestamp <= cutoff);
+        const opening = isNew ? [starter] : [];
+        const visible = [...readable, ...opening].slice(0, limit);
 
         const formatted: {
           id: string;
@@ -305,9 +325,14 @@ export async function handleDiscordTool(
         }
 
         const notes: string[] = [];
-        if (cutoff && visible.length < all.length) {
+        if (recent.length < all.length) {
           notes.push(
-            `${all.length - visible.length} message(s) hidden by /clear`,
+            `${all.length - recent.length} message(s) hidden by /clear`,
+          );
+        }
+        if (readable.length < recent.length) {
+          notes.push(
+            `${recent.length - readable.length} progress message(s) left out; full: true shows them`,
           );
         }
         const emptySkipped = visible.length - formatted.length;

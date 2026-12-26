@@ -108,6 +108,8 @@ function projectFolder(dir: string, { dir: cwd, worktree }: WorkDir): string[] {
           "not make are theirs: do not undo, stash or commit them, and do not switch the",
           "branch, unless the user asks for it.",
         ]),
+    "Before work that another thread may be on too, look with list_threads and",
+    "search_threads. who_edited says which thread changed a file.",
     "",
     "Only what belongs to the project goes there. For everything else you have a folder",
     "of your own:",
