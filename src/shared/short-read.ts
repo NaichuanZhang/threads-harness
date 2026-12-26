@@ -11,6 +11,8 @@ export interface ReadableMessage {
   content?: string;
   author?: { id?: string };
   attachments?: { size?: number };
+  /** Written by Discord, such as that the thread has another name. */
+  system?: boolean;
 }
 
 const TOOL_LINE = /^-# (⚙️|✅|⚠️) /u;
@@ -32,6 +34,8 @@ export function shortRead<M extends ReadableMessage>(messages: M[], botId: strin
   };
 
   for (const message of [...messages].reverse()) {
+    // Its text would pass for somebody's words: that of a new name is the name.
+    if (message.system) continue;
     const content = message.content ?? "";
     if (!botId || message.author?.id !== botId) {
       endTurn();

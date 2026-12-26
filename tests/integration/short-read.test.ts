@@ -7,7 +7,7 @@ import { createBridgeMcpServer } from "../../src/sdk/bridge.js";
 
 const BOT = "100000000000000009";
 const PERSON = "100000000000000001";
-type Said = { by: string; content: string; files?: string[] };
+type Said = { by: string; content: string; files?: string[]; system?: boolean };
 const person = (content: string): Said => ({ by: PERSON, content });
 const bot = (content: string): Said => ({ by: BOT, content });
 
@@ -21,6 +21,8 @@ const TALK = [
   bot("The header is blue now."),
   bot("I also removed the old class."),
   bot("-# 📊 12k tokens · $0.02"),
+  // How Discord notes that the thread got its title: the text is the new name.
+  { ...bot("Blue header"), system: true },
   person("Thanks. Now commit it"),
   bot("Committed as `fix: header`."),
   bot("-# ✅ 1 command · 1.0s"),
@@ -31,8 +33,8 @@ const SHORT = ["Fix the header", "The header is blue now.", "I also removed the 
 /** One thread with these messages. `starter` is the message in the channel that it was opened on. */
 function discordWith(talk: Said[], starter?: Said) {
   const at = Date.now() - 1000;
-  const message = ({ by, content, files = [] }: Said, i: number) => ({
-    id: String(i), content, createdTimestamp: at + i, author: { id: by, tag: by === BOT ? "bot" : "someone" },
+  const message = ({ by, content, files = [], system = false }: Said, i: number) => ({
+    id: String(i), content, system, createdTimestamp: at + i, author: { id: by, tag: by === BOT ? "bot" : "someone" },
     attachments: Object.assign(files.map((name) => ({ name })), { size: files.length }), embeds: [],
   });
   setDiscordClient({
@@ -63,7 +65,7 @@ describe("reading another thread", () => {
     discordWith(TALK);
     const answer = await read();
     expect(answer.said).toEqual(SHORT);
-    expect(answer.note).toMatch(/8 .*full/);
+    expect(answer.note).toMatch(/9 .*full/);
   });
 
   it("shows everything on request", async () => {
