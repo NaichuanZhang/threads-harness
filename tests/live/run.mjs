@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
-import { complete, control, DATA_DIR, discord, exitOf, log, messages, newThread, onSocket, OPERATOR, press, say, sayWhileDown, slash, sleep, startBot, stopBot, textOf, turn, until } from "./bot.mjs";
+import { complete, control, DATA_DIR, discord, exitOf, log, messages, newThread, onSocket, OPERATOR, pick, press, say, sayWhileDown, slash, sleep, startBot, stopBot, submit, textOf, turn, until } from "./bot.mjs";
 
 const only = process.argv.slice(2);
 const CHEAP = process.env.LIVE_MODEL ?? "haiku";
@@ -196,6 +196,28 @@ await Promise.all([
       const { text } = await press(thread, question.id, button.custom_id);
       check(!/no longer waiting/.test(text), "the button is accepted", text);
       await until(thread, "the answer", (l) => /CHOSE-\s*\**blue/i.test(textOf(l)));
+    });
+    await scenario("ask_user with several answers", async () => {
+      const { id: thread } = await say(channel, `<@${me.id}> Call the ask_user tool once, with multiple: true, to ask which of Mon, Tue and Wed suit me. Then reply DAYS- followed by my answer.`);
+      const question = await until(thread, "the menu", (l) => l.find((m) => m.components?.[0]?.components?.[0]?.type === 3));
+      const menu = question.components[0].components[0];
+      check(menu.max_values === 3, "all of them can be picked", JSON.stringify(menu));
+      await sleep(1000);
+      await pick(thread, question.id, menu.custom_id, ["0", "2"]);
+      await until(thread, "the answer", (l) => /DAYS-\s*\**mon, wed/i.test(textOf(l)));
+    });
+    await scenario("ask_form: a card, a form and its answers", async () => {
+      const { id: thread } = await say(channel, `<@${me.id}> Call the ask_form tool once. Title: Bug report. Text: This is what I need to file it. Fields in this order: "What happened" (paragraph), "Severity" (choice of Low and High), "Affected" (choices of Web, Mac and Phone), "Can you repeat it" (checkbox), "Log files" (files, not required). Then reply FORM- followed by the severity and the affected ones.`);
+      const isCard = (m) => m.components?.[0]?.components?.[0]?.custom_id?.endsWith(":open");
+      const card = await until(thread, "the card", (l) => l.find(isCard));
+      await sleep(1000);
+      const modal = (await press(thread, card.id, card.components[0].components[0].custom_id)).payloads.find((p) => p.type === 9);
+      check(modal?.components?.length === 5, "the button opens a form with five fields", JSON.stringify(modal));
+      check(modal.components.map((l) => l.component.type).join() === "4,21,22,23,19", "of the right kinds", JSON.stringify(modal.components));
+      await submit(thread, card.id, modal, [{ value: "It fell over" }, { value: "1" }, { values: ["0", "2"] }, { value: true }, { values: [] }]);
+      const end = await until(thread, "the answer", (l) => /FORM-[\s\S]*high/i.test(textOf(l)) && l);
+      has(end, /FORM-[\s\S]*web[\s\S]*phone/i, "it has what was ticked");
+      return `thread ${thread}`;
     });
     await scenario("subagents show on a board", async () => {
       const { first } = await newThread(channel, "Start two subagents in parallel with the Agent tool. One must reply APPLE, the other PEAR. Wait for both, then reply with both words.", { seconds: 180 });

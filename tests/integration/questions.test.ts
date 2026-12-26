@@ -66,6 +66,15 @@ describe("answering questions", () => {
     expect(row?.answer).toBe("No");
   });
 
+  it("takes several options when more than one was picked", async () => {
+    const q = createQuestion({ channelId: "chan-1b", question: "Which days?", options: ["Mon", "Tue", "Wed"] });
+    const pending = waitForAnswer(q, 10);
+    expect(resolveQuestionByIndex(q.id, [], "select")).toBeNull();
+    expect(resolveQuestionByIndex(q.id, [0, 7], "select")).toBeNull();
+    expect(resolveQuestionByIndex(q.id, [0, 2], "select")).toBe("Mon, Wed");
+    await expect(pending).resolves.toEqual({ answer: "Mon, Wed", source: "select" });
+  });
+
   it("rejects an out-of-range option index", async () => {
     const q = createQuestion({
       channelId: "chan-2",

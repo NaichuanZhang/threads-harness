@@ -302,6 +302,7 @@ const TOOL_VERBS: Record<string, string> = {
   Agent: "delegating",
   TodoWrite: "planning",
   ask_user: "waiting on you",
+  ask_form: "waiting on you",
 };
 
 /** Plain words for what a tool call is doing. */

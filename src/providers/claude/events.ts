@@ -167,8 +167,8 @@ function fromAssistant(message: SDKMessage): AgentEvent[] {
     if (block.type !== "tool_use") return [];
     const id = str(block.id);
     const name = str(block.name) ?? "tool";
-    // A subagent blocked on ask_user is the one reliable "needs you" signal.
-    const waiting = typeof parent === "string" && id && /(^|__)ask_user$/.test(name);
+    // A subagent blocked on ask_user or ask_form is the one reliable "needs you" signal.
+    const waiting = typeof parent === "string" && id && /(^|__)ask_(user|form)$/.test(name);
     return [
       ...(waiting ? [{ type: "subagent", event: { kind: "ask_started", parentToolUseId: parent, askToolUseId: id } } as const] : []),
       { type: "tool", id, name, input: block.input as Fields | undefined },

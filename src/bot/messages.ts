@@ -564,7 +564,7 @@ async function passOn(message: DiscordMessage): Promise<boolean> {
     serverPrefix && shouldCreateThread ? null : findLiveQuestionForMessage(message.channelId, message.author.id);
   if (liveQuestion) {
     if (cleanContent) {
-      const recorded = resolveQuestion(liveQuestion.id, cleanContent, "message");
+      const recorded = resolveQuestion(liveQuestion.id, cleanContent + (await filesOfAnswer(message)), "message");
       if (recorded !== null) {
         console.log(
           `[bot] Routed message as answer to question ${liveQuestion.id}`,
@@ -598,12 +598,7 @@ async function passOn(message: DiscordMessage): Promise<boolean> {
   });
   const forwardFiles = forwardedAttachments(forwardSnaps).filter((a) => a.url);
   const allAttachments = [
-    ...[...message.attachments.values()].map((a) => ({
-      name: a.name,
-      url: a.url,
-      size: a.size,
-      contentType: a.contentType,
-    })),
+    ...attachmentsOf(message),
     ...forwardFiles.map((a) => ({ ...a, name: a.name ?? "forwarded-attachment" })),
   ];
   if (forwardBlock) {
@@ -764,6 +759,18 @@ async function passOn(message: DiscordMessage): Promise<boolean> {
   return true;
 }
 
+
+const attachmentsOf = (message: DiscordMessage) =>
+  [...message.attachments.values()].map(({ name, url, size, contentType }) => ({ name, url, size, contentType }));
+
+/** The files sent along with a typed answer, saved where the session that asked can read them. */
+async function filesOfAnswer(message: DiscordMessage): Promise<string> {
+  const files = attachmentsOf(message);
+  if (files.length === 0) return "";
+  const parentId = isThreadChannel(message) ? configChannelId(message) : null;
+  const inboxDir = sdkSessionInboxDir(message.channelId, parentId);
+  return `\n${formatAttachmentBlock(await saveSdkAttachments(message.id, files, { inboxDir }))}`;
+}
 
 // ---------------------------------------------------------------------------
 // Dispatch — log the user turn, pick the model, submit to the session.
