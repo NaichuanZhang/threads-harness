@@ -7,7 +7,7 @@
 // code, on real channels, threads, reactions and sessions.
 //
 // Only ever active in the bot process, and only when LIVE_TEST_SOCKET is set.
-import { rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -16,36 +16,51 @@ const SOCKET = process.env.LIVE_TEST_SOCKET;
 const isBot = /(src\/index\.ts|dist\/index\.js)$/.test(process.argv[1] ?? "");
 
 if (SOCKET && isBot) {
-  const { Client } = createRequire(join(process.cwd(), "package.json"))("discord.js");
+  const { Client, MessageManager } = createRequire(join(process.cwd(), "package.json"))("discord.js");
   const login = Client.prototype.login;
   Client.prototype.login = function (...args) {
-    install(this);
+    install(this, MessageManager);
     return login.apply(this, args);
   };
 }
 
 const snowflake = () => String((BigInt(Date.now() - 1420070400000) << 22n) | BigInt(Math.floor(Math.random() * 4194303)));
 
-function install(client) {
-  /** Message text prefix -> the user it stands for. Kept short: it is visible in the channel. */
-  const speakers = new Map();
+function install(client, MessageManager) {
+  /**
+   * Message text prefix -> the id of the user it stands for. Kept short: it is visible in the
+   * channel. In a file, because after a restart the bot reads messages from before it.
+   */
+  const speakersFile = `${SOCKET}.speakers.json`;
+  const speakers = new Map(existsSync(speakersFile) ? Object.entries(JSON.parse(readFileSync(speakersFile, "utf8"))) : []);
   /** Interaction token -> what the bot answered. */
   const answers = new Map();
 
   const user = async (id) => client.users.fetch(id).catch(() => client.users._add({ id, username: "stranger", discriminator: "0", avatar: null }));
 
+  const asPerson = (message) => {
+    if (message?.author?.id !== client.user?.id) return message;
+    const mark = message.content.match(/^`t[0-9a-f]{6}` ?/)?.[0];
+    const speaker = mark && speakers.get(mark.trim());
+    if (speaker) {
+      message.author = client.users.cache.get(speaker) ?? client.users._add({ id: speaker, username: "someone", discriminator: "0", avatar: null });
+      message.content = message.content.slice(mark.length);
+    }
+    return message;
+  };
+
   const emit = client.emit;
   client.emit = function (event, ...args) {
-    if (event === "messageCreate" && args[0]?.author?.id === client.user?.id) {
-      const message = args[0];
-      const mark = message.content.match(/^`t[0-9a-f]{6}` ?/)?.[0];
-      const speaker = mark && speakers.get(mark.trim());
-      if (speaker) {
-        message.author = speaker;
-        message.content = message.content.slice(mark.length);
-      }
-    }
+    if (event === "messageCreate") asPerson(args[0]);
     return emit.call(this, event, ...args);
+  };
+
+  const fetchMessages = MessageManager.prototype.fetch;
+  MessageManager.prototype.fetch = async function (...args) {
+    const found = await fetchMessages.apply(this, args);
+    if (typeof found?.values === "function") for (const message of found.values()) asPerson(message);
+    else asPerson(found);
+    return found;
   };
 
   const request = client.rest.request;
@@ -68,7 +83,8 @@ function install(client) {
     /** Post a real message and have the bot take it as this user's. */
     async say({ channelId, text, userId, file }) {
       const mark = `\`t${Math.random().toString(16).slice(2, 8).padEnd(6, "0")}\``;
-      speakers.set(mark, await user(userId));
+      speakers.set(mark, (await user(userId)).id);
+      writeFileSync(speakersFile, JSON.stringify(Object.fromEntries(speakers)));
       const channel = await client.channels.fetch(channelId);
       const sent = await channel.send({ content: `${mark} ${text}`, ...(file ? { files: [{ name: file.name, attachment: Buffer.from(file.text) }] } : {}) });
       return { id: sent.id };

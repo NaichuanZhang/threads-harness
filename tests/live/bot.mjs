@@ -1,6 +1,6 @@
 // Starts the bot under test, talks to its stand-in, and reads the results back from Discord itself.
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,9 @@ const env = parse(readFileSync(join(ROOT, ".env")));
 const DATA = resolve(ROOT, env.DISCORDCLAW_DATA_DIR ?? "data");
 export const OPERATOR = JSON.parse(readFileSync(join(DATA, "config.json"), "utf8")).discord.operatorUserId;
 const SOCKET = join(DATA, "live-test.sock");
+/** Which message stands for whom, see stand-in.mjs. */
+const SPEAKERS = `${SOCKET}.speakers.json`;
+rmSync(SPEAKERS, { force: true });
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Discord's API, waiting out rate limits. */
@@ -71,6 +74,14 @@ export async function stopBot(signal = "SIGTERM") {
 export const exitOf = () => (child.exitCode !== null ? Promise.resolve(child.exitCode) : new Promise((r) => child.once("exit", (c) => r(c))));
 
 export const say = (channelId, text, { as = OPERATOR, file } = {}) => onSocket(SOCKET, "/say", { channelId, text, userId: as, file });
+
+/** Post as the operator while the bot is not running. */
+export async function sayWhileDown(channelId, text) {
+  const mark = `\`t${Math.random().toString(16).slice(2, 8).padEnd(6, "0")}\``;
+  const known = existsSync(SPEAKERS) ? JSON.parse(readFileSync(SPEAKERS, "utf8")) : {};
+  writeFileSync(SPEAKERS, JSON.stringify({ ...known, [mark]: OPERATOR }));
+  return discord(`/channels/${channelId}/messages`, { method: "POST", body: JSON.stringify({ content: `${mark} ${text}` }) });
+}
 
 const optionType = (v) => (v?.channel ? 7 : v?.attachment ? 11 : typeof v === "number" ? 4 : typeof v === "boolean" ? 5 : 3);
 /** slash(channel, "model set", { name: "…" }) → everything the bot answered, as one text plus the raw payloads. */
