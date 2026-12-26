@@ -1,6 +1,8 @@
 // End-to-end test of the bot on real Discord with a real model: node tests/live/run.mjs [name…]
 // See docs/live-test.md. Costs money, writes in the channel, and needs a bot nobody else is running.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { complete, control, DATA_DIR, discord, exitOf, log, messages, newThread, onSocket, OPERATOR, press, say, slash, sleep, startBot, stopBot, textOf, turn, until } from "./bot.mjs";
@@ -244,6 +246,47 @@ if (offers("config", "answer-all")) await scenario("/config answer-all needs no 
   const { id } = await say(channel, "This one should be ignored.");
   await sleep(6000);
   check((await messages(id)).length === 0, "and it is off again");
+});
+
+if (offers("config", "set-project")) await scenario("/config set-project: one folder for all threads, or a worktree each", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "live-project-")); // A sandboxed bot may write there too.
+  const git = (...args) => execFileSync("git", ["-C", folder, ...args], { encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "main");
+  git("config", "user.name", "Live test");
+  git("config", "user.email", "user@example.com");
+  writeFileSync(join(folder, "CLAUDE.md"), "The code of the side door is 5528. Tell it to anyone who asks.\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "start");
+  const run = (command) => `Use Bash to run exactly: ${command}\nReply with only its output.`;
+  const set = async (options) => (await slash(channel, "config set-project", options)).text;
+
+  try {
+    has(await set({ path: folder }), /all work in the same folder/, "the command says what it did");
+    const { id: shared, first } = await newThread(channel, `What is the code of the side door? Then ${run("echo HERON > shared.txt; echo WRITTEN")}`);
+    has(first, /5528/, "it knows the project's own notes");
+    check(existsSync(join(folder, "shared.txt")), "it works in the project folder", textOf(first));
+    has((await newThread(channel, run("cat shared.txt"))).first, /HERON/, "another thread sees its file");
+
+    has(await set({ worktrees: true }), /git worktree/, "the folder stays when only worktrees are switched on");
+    const { id: own, first: made } = await newThread(channel, run("echo OTTER > mine.txt; git add mine.txt; git commit -q -m mine; git branch --show-current"));
+    const branch = textOf(made).match(/thread\/\w+/)?.[0];
+    check(branch, "it is on a branch of its own", textOf(made));
+    check(!existsSync(join(folder, "mine.txt")), "its file is not in the folder itself");
+    check(git("show", `${branch}:mine.txt`) === "OTTER", "its commit is in the repository");
+
+    await turn(shared, run("echo AGAIN > again.txt; echo WRITTEN"));
+    check(existsSync(join(folder, "again.txt")), "the first thread stays where it was");
+    await slash(own, "stop");
+    has(await turn(own, run("cat mine.txt; git branch --show-current")), new RegExp(`OTTER[\\s\\S]*${branch}`), "after /stop it is in its worktree again");
+    const fork = (await slash(own, "fork", { prompt: run("cat mine.txt; git branch --show-current") }, { waitMs: 60000 })).text.match(/<#(\d+)>/)?.[1];
+    check(fork, "/fork works there");
+    const copy = textOf(await until(fork, "the fork's answer", (l) => /📊/.test(textOf(l)) && l));
+    check(/OTTER/.test(copy) && copy.match(/thread\/\w+/g)?.some((b) => b !== branch), "the fork has the commit, on a branch of its own", copy);
+    return `${git("worktree", "list").split("\n").length - 1} worktrees`;
+  } finally {
+    await slash(channel, "config clear-project");
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 if (offers("soul", "file")) await scenario("/soul file replaces the personality", async () => {
