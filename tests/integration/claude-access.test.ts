@@ -63,10 +63,11 @@ describe("what Claude runs on", () => {
     });
   });
 
-  it("does not change how long the cache lasts, only ENABLE_PROMPT_CACHING_1H does", () => {
+  it("does not change how long a chat is cached, only the CLI's own variables do", () => {
     const ttl = (env: Record<string, string>) => claudeTuningDefault("cache", env).value;
-    expect(ttl({ ANTHROPIC_API_KEY: "k" })).toBe("5m");
-    expect(ttl({})).toBe("5m");
+    expect(ttl({ ANTHROPIC_API_KEY: "k" })).toBe("1h");
+    expect(ttl({})).toBe("1h");
+    expect(ttl({ FORCE_PROMPT_CACHING_5M: "1", ENABLE_PROMPT_CACHING_1H: "1" })).toBe("5m");
     expect(ttl({ ENABLE_PROMPT_CACHING_1H: "1" })).toBe("1h");
     expect(ttl({ ENABLE_PROMPT_CACHING_1H: "0" })).toBe("5m");
   });

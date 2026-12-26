@@ -4,19 +4,14 @@
 // The real CLI, started by the real session code. Only the Messages API and the
 // Discord channel are stand-ins.
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import http from "node:http";
-import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { claudeProjectKey } from "../../src/providers/claude/transcripts.js";
+import { dropOwnEnvironment, messagesApi } from "../helpers/messages-api.js";
 
-// The CLI inherits this environment. Nothing from the developer's own may send it
-// to a real service or change what it loads.
-for (const name of Object.keys(process.env)) {
-  if (/^(ANTHROPIC|AWS|CLAUDE|LOCAL_LLM|ROUTER|SDK)|_PROXY$/i.test(name)) delete process.env[name];
-}
+dropOwnEnvironment(); // the CLI inherits it
 
 // A test runs in a worker thread, where homedir() does not follow HOME. Without
 // this, the bot would look for transcripts in the developer's own home.
@@ -31,38 +26,16 @@ const requests: string[] = [];
 /** What the model does first: with it, the CLI also adds the rules for that file. */
 let readFirst = "";
 
-/** One streamed reply. */
-function reply(res: http.ServerResponse, content: object, delta: object, stopReason: string) {
-  const message = { id: "msg_1", type: "message", role: "assistant", model: "stand-in", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } };
-  res.writeHead(200, { "content-type": "text/event-stream" });
-  for (const event of [
-    { type: "message_start", message },
-    { type: "content_block_start", index: 0, content_block: content },
-    { type: "content_block_delta", index: 0, delta },
-    { type: "content_block_stop", index: 0 },
-    { type: "message_delta", delta: { stop_reason: stopReason, stop_sequence: null }, usage: { output_tokens: 1 } },
-    { type: "message_stop" },
-  ]) res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
-  res.end();
-}
-
-const api = http.createServer((req, res) => {
-  let body = "";
-  req.on("data", (chunk) => (body += chunk));
-  req.on("end", () => {
-    if (req.method !== "POST" || !req.url?.startsWith("/v1/messages?")) return void res.writeHead(404).end("{}");
-    requests.push(body);
-    if (body.includes('"tool_result"')) return reply(res, { type: "text", text: "" }, { type: "text_delta", text: "done" }, "end_turn");
-    const input = JSON.stringify({ file_path: readFirst });
-    reply(res, { type: "tool_use", id: "toolu_1", name: "Read", input: {} }, { type: "input_json_delta", partial_json: input }, "tool_use");
-  });
+const api = messagesApi((body) => {
+  requests.push(body);
+  return body.includes('"tool_result"') ? { text: "done" } : { tool: "Read", input: { file_path: readFirst } };
 });
 
 let base: string;
 let sdk: typeof import("../../src/sdk/session.js");
 
-beforeAll(() => new Promise<void>((ready) => void api.listen(0, "127.0.0.1", ready)));
-afterAll(() => void api.close());
+beforeAll(() => api.listen());
+afterAll(() => api.close());
 beforeEach(() => {
   requests.length = 0;
   base = mkdtempSync(path.join(tmpdir(), "harness-isolation-"));
@@ -90,7 +63,7 @@ function notes(folder: string, label: string) {
 function surroundings(home: string, dataDir: string) {
   vi.stubEnv("HOME", home);
   vi.stubEnv("DISCORDCLAW_DATA_DIR", dataDir);
-  vi.stubEnv("ANTHROPIC_BASE_URL", `http://127.0.0.1:${(api.address() as AddressInfo).port}`);
+  vi.stubEnv("ANTHROPIC_BASE_URL", api.url());
   vi.stubEnv("ANTHROPIC_API_KEY", "fake-key");
   vi.stubEnv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
   vi.stubEnv("IS_SANDBOX", "1"); // else the CLI refuses to run as root, as in a container

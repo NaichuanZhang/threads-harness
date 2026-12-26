@@ -36,7 +36,7 @@ describe("turn watchdog", () => {
 
   it("clears when the turn ends and when the session stops", () => {
     expect(sessionSrc).toContain("private clearTurnWatchdog()");
-    const endTurn = sessionSrc.slice(sessionSrc.indexOf("private endTurn()"));
+    const endTurn = sessionSrc.slice(sessionSrc.indexOf("private endTurn("));
     expect(endTurn.slice(0, 400)).toContain("clearTurnWatchdog()");
     const stop = sessionSrc.slice(sessionSrc.indexOf("async stop("));
     expect(stop.slice(0, 400)).toContain("clearTurnWatchdog()");

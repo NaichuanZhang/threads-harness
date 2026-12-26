@@ -18,7 +18,7 @@ export const claude: AgentProvider = {
   isReady: () => true,
   builtinModels: builtinModelIds,
   listModels: listClaudeModels,
-  tuningDefault: (kind) => claudeTuningDefault(kind),
+  tuningDefault: (kind, scheduled) => claudeTuningDefault(kind, process.env, scheduled),
   reportsCost: true,
   start: startClaude,
   fork: forkTranscript,

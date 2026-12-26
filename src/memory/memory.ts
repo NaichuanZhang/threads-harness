@@ -1,9 +1,10 @@
 import { watch, existsSync, statSync, readFileSync, type FSWatcher } from "node:fs";
 import { readFile, readdir, mkdir } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 import { DATA_DIR } from "../shared/paths.js";
 import { getDb } from "../db/index.js";
 import { chunkText } from "./chunk.js";
+import { matchQuery, searchableText } from "./query.js";
 
 // ---------------------------------------------------------------------------
 // Paths
@@ -66,16 +67,18 @@ function indexFile(absPath: string, content: string): void {
   const relPath = relative(DATA_DIR, absPath);
 
   // Remove old chunks for this file
-  db.prepare("DELETE FROM memory_fts WHERE path = ?").run(relPath);
+  db.prepare("DELETE FROM memory_index WHERE path = ?").run(relPath);
 
   const chunks = chunkText(content);
+  // The name of a file often says what it is about.
+  const name = basename(absPath, ".md");
   const insert = db.prepare(
-    "INSERT INTO memory_fts (path, chunk_text, start_line, end_line) VALUES (?, ?, ?, ?)"
+    "INSERT INTO memory_index (path, chunk_text, start_line, end_line, words) VALUES (?, ?, ?, ?, ?)"
   );
 
   const insertAll = db.transaction(() => {
     for (const chunk of chunks) {
-      insert.run(relPath, chunk.text, chunk.startLine, chunk.endLine);
+      insert.run(relPath, chunk.text, chunk.startLine, chunk.endLine, searchableText(`${name}\n${chunk.text}`));
     }
   });
 
@@ -103,10 +106,10 @@ async function indexAllFiles(): Promise<void> {
   // Drop rows for files that are gone, including ones deleted while the bot was
   // down (those were never in mtimeCache, so the table is the list to check).
   const currentPaths = new Set(files.map((f) => relative(DATA_DIR, f)));
-  const indexed = getDb().prepare("SELECT DISTINCT path FROM memory_fts").all() as { path: string }[];
+  const indexed = getDb().prepare("SELECT DISTINCT path FROM memory_index").all() as { path: string }[];
   for (const { path: relPath } of indexed) {
     if (currentPaths.has(relPath)) continue;
-    getDb().prepare("DELETE FROM memory_fts WHERE path = ?").run(relPath);
+    getDb().prepare("DELETE FROM memory_index WHERE path = ?").run(relPath);
     mtimeCache.delete(resolve(DATA_DIR, relPath));
     console.log(`[memory] Removed index for deleted file: ${relPath}`);
   }
@@ -160,35 +163,22 @@ function startWatcher(): void {
 // Search (BM25 via FTS5)
 // ---------------------------------------------------------------------------
 
-/**
- * Sanitize a query string for FTS5 MATCH.
- * FTS5 treats hyphens, colons, etc. as operators — wrap each token in quotes
- * so they're treated as literal terms.
- */
-function sanitizeFts5Query(raw: string): string {
-  // Split on whitespace, wrap each token in double quotes (escape internal quotes)
-  const tokens = raw.trim().split(/\s+/).filter(Boolean);
-  if (tokens.length === 0) return '""';
-  return tokens.map((t) => `"${t.replace(/"/g, '""')}"`).join(" ");
-}
-
 export function searchMemory(
   query: string,
   maxResults: number = 5
 ): MemorySearchResult[] {
-  const db = getDb();
+  const match = matchQuery(query);
+  if (!match) return [];
 
-  const safeQuery = sanitizeFts5Query(query);
-
-  const rows = db
+  const rows = getDb()
     .prepare(
       `SELECT path, chunk_text, start_line, end_line, rank
-       FROM memory_fts
-       WHERE memory_fts MATCH ?
+       FROM memory_index
+       WHERE memory_index MATCH ?
        ORDER BY rank
        LIMIT ?`
     )
-    .all(safeQuery, maxResults) as Array<{
+    .all(match, maxResults) as Array<{
       path: string;
       chunk_text: string;
       start_line: number;

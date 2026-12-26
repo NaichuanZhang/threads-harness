@@ -88,6 +88,36 @@ export function resolveSession(opts: {
   return session;
 }
 
+/** The parts of a Discord channel, thread or DM that say what it is. */
+interface Place {
+  id: string;
+  parentId?: string | null;
+  guildId?: string | null;
+  isThread?: () => boolean;
+  isDMBased?: () => boolean;
+  /** Of a DM: who it is with. */
+  recipientId?: string;
+}
+
+/**
+ * The session of a channel, thread or DM, for work that no message started. A DM
+ * belongs to who is in it, also when the work is for someone else: what is said
+ * there must not end up among that person's own messages, or the other way round.
+ */
+export function sessionForTarget(place: Place, startedFor: string): Session {
+  const isThread = place.isThread?.() === true;
+  const isDM = place.isDMBased?.() === true;
+  const userId = isDM ? place.recipientId : startedFor;
+  if (!userId) throw new Error("Discord did not say whose DM this is");
+  return resolveSession({
+    ...(isThread ? { threadId: place.id } : {}),
+    channelId: (isThread && place.parentId) || place.id,
+    userId,
+    guildId: place.guildId ?? undefined,
+    isDM,
+  });
+}
+
 /**
  * Delete a session and archive its messages.
  */

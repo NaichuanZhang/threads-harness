@@ -63,6 +63,10 @@ const handlers = {
     return { thread: { id }, model: "gpt-test", reasoningEffort: id === "deep" ? "high" : null };
   },
   "thread/fork": ({ threadId: id }) => ({ thread: { id: `${id}-copy` } }),
+  "thread/inject_items": () => {
+    if (process.env.CODEX_REFUSES_ITEMS) throw new Error("no items today");
+    return {};
+  },
   "thread/compact/start": () => {
     begin();
     setTimeout(() => end(), 20);

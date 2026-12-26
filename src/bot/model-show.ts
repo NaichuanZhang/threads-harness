@@ -68,8 +68,9 @@ export function describeTuning(
   kind: TuningKind,
   now: TuningValue,
   provider: AgentProvider,
+  scheduled = false,
 ): { words: string; source: string } | undefined {
-  const usual = provider.tuningDefault(kind);
+  const usual = provider.tuningDefault(kind, scheduled);
   if (!usual) return undefined;
   const unset = now.value === undefined ? usual : undefined;
   const value = now.value ?? unset?.value;
@@ -77,6 +78,11 @@ export function describeTuning(
     words: value === undefined ? "the model's own default" : (CACHE_WORDS[value] ?? value),
     source: unset?.source ?? TUNING_SOURCE[now.source],
   };
+}
+
+/** Does a session run here that a scheduled job started? */
+export function runsScheduledJob(channelId: string): boolean {
+  return activeSdkSessions().some((live) => live.channelId === channelId && live.scheduled);
 }
 
 export function routerTierSummary(): string {
@@ -141,7 +147,7 @@ function costText(channelId: string, provider: AgentProvider): string {
 
 function tuningLine(kind: TuningKind, channelId: string, parentId?: string | null): string {
   const provider = plannedProvider(channelId, parentId);
-  const now = describeTuning(kind, resolveTuning(kind, channelId, parentId), provider);
+  const now = describeTuning(kind, resolveTuning(kind, channelId, parentId), provider, runsScheduledJob(channelId));
   return now ? `**${now.words}**\n${now.source}` : `not used by ${provider.label}`;
 }
 

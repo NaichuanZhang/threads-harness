@@ -116,17 +116,17 @@ describe("which value wins", () => {
 });
 
 describe("sessions", () => {
-  it("get nothing extra when nothing is set", async () => {
+  it("are cached for an hour, at the model's own effort, when nothing is set", async () => {
     const { options } = await talk();
-    expect(options.settings).not.toHaveProperty("promptCacheTtl");
+    expect(options.settings.promptCacheTtl).toBe("1h");
     expect(options).not.toHaveProperty("effort");
   });
 
   it("start with what is set", async () => {
-    setTuning("cache", "1h", { channelId });
+    setTuning("cache", "5m", { channelId });
     setTuning("effort", "medium", "everywhere");
     const { options } = await talk();
-    expect(options.settings.promptCacheTtl).toBe("1h");
+    expect(options.settings.promptCacheTtl).toBe("5m");
     expect(options.effort).toBe("medium");
   });
 
@@ -135,9 +135,9 @@ describe("sessions", () => {
     let free = () => {};
     hold = new Promise((r) => { free = r; });
     const busy = await talk();
-    expect(await command("cache", { time: "1h" })).toContain("1 hour");
+    expect(await command("cache", { time: "5m" })).toContain("5 minutes");
     await command("effort", { level: "low" });
-    expect(busy.applied).toEqual([{ promptCacheTtl: "1h" }, { promptCacheTtl: "1h", effortLevel: "low" }]);
+    expect(busy.applied).toEqual([{ promptCacheTtl: "5m" }, { promptCacheTtl: "5m", effortLevel: "low" }]);
     expect(other.applied).toEqual([]);
     free();
   });
@@ -167,7 +167,7 @@ describe("sessions", () => {
 
 describe("the commands", () => {
   it("show the current value and where it comes from", async () => {
-    expect(await command("cache")).toContain("5 minutes");
+    expect(await command("cache")).toMatch(/1 hour.*nothing set/);
     expect(await command("effort")).toContain("nothing set");
     await command("cache", { time: "1h", where: "everywhere" });
     expect(await command("cache")).toMatch(/1 hour.*set everywhere/);

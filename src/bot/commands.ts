@@ -33,6 +33,7 @@ import {
   buildDefaultsView,
   describeSource,
   describeTuning,
+  runsScheduledJob,
   routerTierSummary,
 } from "./model-show.js";
 import { buildSkillListPages } from "./skills-list.js";
@@ -1385,21 +1386,13 @@ async function handleInterrupt(
 // ---------------------------------------------------------------------------
 
 /**
- * Suffix for settings a session only reads when it starts.
- *
- * A session's system prompt is fixed for its lifetime, so a channel prompt
- * changed mid-session applies from the next one.
+ * Suffix for settings a session only reads when it starts. The next start gets
+ * the new ones, with the conversation kept.
  */
 function sessionPromptNote(): string {
-  return "\n-# A running session keeps the prompt it started with — `/clear` here to apply it now.";
+  return "\n-# A session that is open now gets it after it closes. `/stop` here to apply it from the next message; the conversation is kept.";
 }
 
-/**
- * Suffix for skill changes, which a session only sees in its start-up prompt.
- *
- * Skills are global, so this is keyed on live sessions rather than the invoking
- * channel — and stays empty when none are running.
- */
 /**
  * Live sessions with the model each child *reported* in its handshake — read
  * from the session instance, never from `/model` or the env, so it shows what is
@@ -1416,10 +1409,16 @@ function describeLiveSessions(): string {
   return lines.join("\n");
 }
 
+/**
+ * Suffix for skill changes, which a session only sees in its start-up prompt.
+ *
+ * Skills are global, so this is keyed on live sessions rather than the invoking
+ * channel — and stays empty when none are running.
+ */
 function sessionSkillsNote(): string {
   const live = activeSdkSessionCount();
   return live > 0
-    ? `\n-# ${live} running session(s) keep the skill list they started with — \`/clear\` in the channel to reload.`
+    ? `\n-# ${live} open session(s) see the change after they close. \`/stop\` in the channel to apply it from the next message; the conversation is kept.`
     : "";
 }
 
@@ -2340,8 +2339,8 @@ async function handleFork(
 
 const TUNING_TITLE: Record<TuningKind, string> = { cache: "🧊 Cache time", effort: "🧠 Thinking effort" };
 
-function tuningReply(kind: TuningKind, now: TuningValue, provider: AgentProvider): string {
-  const text = describeTuning(kind, now, provider);
+function tuningReply(kind: TuningKind, now: TuningValue, provider: AgentProvider, channelId: string): string {
+  const text = describeTuning(kind, now, provider, runsScheduledJob(channelId));
   if (!text) return `${TUNING_TITLE[kind]} has no effect here: ${provider.label} answers, and it has no such setting.`;
   return `${TUNING_TITLE[kind]} is **${text.words}** here (${text.source}).`;
 }
@@ -2355,7 +2354,7 @@ async function handleTuning(
   const parentId = channel && "isThread" in channel && channel.isThread() ? channel.parentId : null;
   const provider = plannedProvider(channelId, parentId);
   if (!picked) {
-    await interaction.reply({ content: tuningReply(kind, resolveTuning(kind, channelId, parentId), provider), ephemeral: true });
+    await interaction.reply({ content: tuningReply(kind, resolveTuning(kind, channelId, parentId), provider, channelId), ephemeral: true });
     return;
   }
   if (picked !== "default" && !(TUNING[kind].values as readonly string[]).includes(picked)) {
@@ -2367,7 +2366,7 @@ async function handleTuning(
   setTuning(kind, picked === "default" ? undefined : picked, everywhere ? "everywhere" : { channelId, guildId: interaction.guildId });
   const { updated, reopened, later } = await applySdkTuning();
   const now = resolveTuning(kind, channelId, parentId);
-  const lines = [tuningReply(kind, now, provider)];
+  const lines = [tuningReply(kind, now, provider, channelId)];
   if (everywhere && now.source !== "everywhere" && now.source !== "default") lines.push("-# This place has its own setting, which wins over the one you just changed.");
   if (updated + reopened > 0) lines.push(`-# Applied to ${updated + reopened} open session(s). Each reloads its conversation once, on the next message.`);
   if (later > 0) lines.push(`-# ${later} busy session(s) keep the old setting until they next close.`);

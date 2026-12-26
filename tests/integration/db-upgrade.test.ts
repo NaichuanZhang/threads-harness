@@ -85,6 +85,13 @@ it("knows which server archived messages came from, and leaves DMs without one",
   ]);
 });
 
+it("gives logged turns room for what they ran on and cost", () => {
+  for (const table of ["messages", "message_history"]) {
+    const columns = (db.getDb().prepare("SELECT name FROM pragma_table_info(?)").all(table) as Array<{ name: string }>).map((c) => c.name);
+    expect(columns, table).toEqual(expect.arrayContaining(["provider", "effort", "cost_usd", "duration_ms", "forked_from"]));
+  }
+});
+
 it("so /clear in the channel reaches threads that last ran before the upgrade", async () => {
   await sdk.resetSdkSessionScope("chan");
   for (const id of ["by-row", "by-archive", "by-folder"]) expect(storedSession(id), id).toBeUndefined();

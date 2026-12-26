@@ -134,7 +134,12 @@ describe("cron agent-turn router", () => {
   });
 
   it("runs a job as the person who added it, and any other as the operator", () => {
-    expect(routerBody).toContain('userId: context?.userId || getAppConfig().discord.operatorUserId || "cron"');
+    expect(routerBody).toContain('userId = context?.userId || getAppConfig().discord.operatorUserId || "cron"');
+  });
+
+  it("keeps what a job said and used, and does not pay for an hour of cache nobody uses", () => {
+    expect(routerBody).toContain("logSessionId: jobSessionId(target, userId)");
+    expect(routerBody).toContain("scheduled: true");
   });
 
   it("forwards a per-job model override to the session", () => {

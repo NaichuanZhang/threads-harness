@@ -23,6 +23,7 @@ export type LogCategory =
   | "bot"
   | "browser"
   | "claude"
+  | "codex"
   | "cron"
   | "daemon"
   | "db"
