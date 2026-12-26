@@ -19,6 +19,8 @@ import {
   ensureThread,
   generateThreadName,
   sendChunked,
+  formatFileSize,
+  uploadLimitBytes,
   MAX_THREAD_NAME_LENGTH,
 } from "../shared/discord-utils.js";
 import {
@@ -34,6 +36,7 @@ import {
   DEFAULT_WAIT_SECONDS,
 } from "./questions.js";
 import { askForm } from "./ask-form.js";
+import { sendCard } from "./cards.js";
 import { createPoll, pollResults } from "./polls.js";
 import { channelRefusal, resolveScope, type ConversationPlace } from "../shared/conversation-history.js";
 import { shortRead } from "../shared/short-read.js";
@@ -72,19 +75,6 @@ let cronService: CronService | null = null;
 
 export function setCronService(service: CronService): void {
   cronService = service;
-}
-
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-/** Discord's max file upload size for bots (default tier: 25 MB). */
-const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024;
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 // ---------------------------------------------------------------------------
@@ -154,16 +144,16 @@ export async function handleDiscordTool(
         const stats = statSync(filePath);
         const filename = customFilename || basename(filePath);
 
-        if (stats.size > MAX_FILE_SIZE_BYTES) {
-          return JSON.stringify({
-            error: `File too large (${formatFileSize(stats.size)}). Discord limit is 25 MB.`,
-          });
-        }
-
         const channel: any = await discordClient.channels.fetch(channelId);
         if (!channel || !channel.send) {
           return JSON.stringify({
             error: `Channel ${channelId} not found or not a text channel`,
+          });
+        }
+        const limit = uploadLimitBytes(channel);
+        if (stats.size > limit) {
+          return JSON.stringify({
+            error: `File too large (${formatFileSize(stats.size)}). Discord takes ${formatFileSize(limit)} here.`,
           });
         }
 
@@ -532,6 +522,9 @@ export async function handleDiscordTool(
 
       case "ask_form":
         return JSON.stringify(await askForm(discordClient, input));
+
+      case "send_card":
+        return JSON.stringify(await sendCard(discordClient, input));
 
       case "create_poll":
         if (!place) return JSON.stringify({ error: "create_poll needs to know where the session lives" });

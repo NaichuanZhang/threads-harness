@@ -349,7 +349,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
     instructions:
       "Tools from the host Discord bot. Use send_message to post to a channel, " +
       "ask_user to ask the human a question with buttons, ask_form for several " +
-      "questions at once, uploads or longer answers, create_poll to let a group vote, and the memory tools " +
+      "questions at once, uploads or longer answers, create_poll to let a group vote, send_card for a report with details that fold away, and the memory tools " +
       "to recall or store durable facts. read_skill/list_skill_files load the " +
       "host bot's skill library on demand. get_channel_history / " +
       "get_conversation_history / get_conversation_stats read Discord scrollback and " +

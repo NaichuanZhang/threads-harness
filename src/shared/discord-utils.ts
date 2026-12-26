@@ -131,6 +131,26 @@ export async function ensureThread(
 }
 
 // ---------------------------------------------------------------------------
+// Uploads
+// ---------------------------------------------------------------------------
+
+const MIB = 1024 * 1024;
+const UPLOAD_LIMIT_MIB = 20;
+/** By boost level of the server. */
+const BOOSTED_UPLOAD_LIMIT_MIB: Record<number, number> = { 2: 50, 3: 100 };
+
+/** How large a file may be here. */
+export function uploadLimitBytes(channel: { guild?: { premiumTier?: number } | null }): number {
+  return (BOOSTED_UPLOAD_LIMIT_MIB[channel.guild?.premiumTier ?? 0] ?? UPLOAD_LIMIT_MIB) * MIB;
+}
+
+export function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < MIB) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / MIB).toFixed(1)} MB`;
+}
+
+// ---------------------------------------------------------------------------
 // Thread name generation
 // ---------------------------------------------------------------------------
 

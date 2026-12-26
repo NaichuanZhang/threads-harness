@@ -2,6 +2,7 @@
 
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { cardSchema } from "../agent/cards.js";
 import { pollSchema } from "../agent/polls.js";
 import type { ConversationPlace } from "../shared/conversation-history.js";
 import type { SdkBridgeOptions } from "./bridge.js";
@@ -13,6 +14,13 @@ const channelParam = z.string().optional().describe("Channel ID (defaults to the
 export function discordBridgeTools(options: SdkBridgeOptions, run: Run) {
   const { channelId } = options;
   return [
+    tool(
+      "send_card",
+      "Post a laid-out message: a title, sections with a link button or picture, a gallery, details that fold away, files, link buttons. For something people come back to or that has long details, such as a report, a release or test results. Ordinary answers stay plain text. Up to 4000 characters in all.",
+      { ...cardSchema.shape, channel_id: channelParam },
+      async (args) => run("send_card", { ...args, channel_id: args.channel_id ?? channelId }),
+    ),
+
     tool(
       "create_poll",
       "Post a Discord poll for people to vote in. Returns at once and does not wait for votes. For a decision you need now use ask_user. A poll cannot be changed after it is posted, and who voted for what is public.",

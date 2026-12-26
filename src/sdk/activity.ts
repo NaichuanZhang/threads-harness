@@ -109,7 +109,7 @@ function describeBridgeTool(
   name: string,
   input: Record<string, unknown> | undefined,
 ): Activity {
-  if (/^(send_message|send_file|add_reaction|create_thread|create_poll)$/.test(name)) {
+  if (/^(send_message|send_file|send_card|add_reaction|create_thread|create_poll)$/.test(name)) {
     return { category: "discord", phrase: "Posting to Discord" };
   }
   if (name === "ask_user" || name === "ask_form") return { category: "discord", phrase: "Waiting for your answer" };
