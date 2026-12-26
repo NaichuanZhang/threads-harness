@@ -34,6 +34,8 @@ GitHub Actions (`.github/workflows/ci.yml`) runs the typecheck, the tests and a 
 
 To add new tests, create files matching `tests/**/*.test.ts`.
 
+`npm run test:live` (`tests/live/`, see `docs/live-test.md`) runs the bot on real Discord with a real model. `run.mjs` holds the checks, `bot.mjs` starts the bot and reads the results back over Discord's API, and `stand-in.mjs` is loaded into the bot with `NODE_OPTIONS=--import` so that marked messages count as the operator's. Nothing in `src/` knows about it.
+
 ## Architecture
 
 This is a Discord bot that uses Claude as its AI backend. The system has major subsystems that initialize sequentially in `src/index.ts`: dotenv → database → soul → memory FTS5 indexing → skills → Discord client → cron → browser live view (only when the browser is on) → control socket → hourly cleanup of expired sessions and old logs.

@@ -1,0 +1,308 @@
+// End-to-end test of the bot on real Discord with a real model: node tests/live/run.mjs [name…]
+// See docs/live-test.md. Costs money, writes in the channel, and needs a bot nobody else is running.
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { complete, control, DATA_DIR, discord, exitOf, log, messages, newThread, onSocket, OPERATOR, press, say, slash, sleep, startBot, stopBot, textOf, turn, until } from "./bot.mjs";
+
+const only = process.argv.slice(2);
+const CHEAP = process.env.LIVE_MODEL ?? "haiku";
+const results = [];
+
+function check(ok, what, seen) {
+  if (!ok) throw new Error(`${what}${seen === undefined ? "" : `\n      saw: ${String(seen).replace(/\s+/g, " ").slice(-700)}`}`);
+}
+const has = (list, pattern, what) => check(pattern.test(typeof list === "string" ? list : textOf(list)), what, typeof list === "string" ? list : textOf(list));
+
+async function scenario(name, run) {
+  if (only.length && !only.some((o) => name.includes(o))) return;
+  const start = Date.now();
+  try {
+    const note = await run();
+    results.push({ name, ok: true });
+    console.log(`  ok    ${name} (${((Date.now() - start) / 1000).toFixed(0)}s)${note ? ` · ${note}` : ""}`);
+  } catch (err) {
+    results.push({ name, ok: false });
+    console.log(`  FAIL  ${name} (${((Date.now() - start) / 1000).toFixed(0)}s)\n      ${err.message}`);
+  }
+}
+
+const me = await discord("/users/@me");
+const channel = process.env.LIVE_CHANNEL_ID ?? (await (async () => {
+  const [guild, ...others] = await discord("/users/@me/guilds");
+  if (others.length) throw new Error("The bot is in several servers. Set LIVE_CHANNEL_ID to the test channel.");
+  return (await discord(`/guilds/${guild.id}/channels`)).find((c) => c.type === 0).id;
+})());
+
+console.log(`Starting the bot as ${me.username}…`);
+await startBot();
+let kept; // A thread with a known fact in it, used again after a restart.
+
+// LIVE_OLD_THREAD: a thread an earlier version left behind, to prove an update keeps conversations.
+if (process.env.LIVE_OLD_THREAD) {
+  await scenario("a conversation from before the update goes on", async () => {
+    has(await turn(process.env.LIVE_OLD_THREAD, "What was the code word? One word."), /heron/i, "it remembers");
+  });
+}
+
+await scenario("ping, and commands are registered", async () => {
+  has((await slash(channel, "ping")).text, /latency|uptime|online/i, "/ping answers with the bot's status");
+  const names = (await discord(`/applications/${me.id}/commands`)).map((c) => c.name);
+  check(["thread", "model", "stop", "cron", "fork"].every((c) => names.includes(c)), "the slash commands are registered", names);
+  return `${names.length} commands`;
+});
+
+await scenario("a mention opens a thread and gets an answer", async () => {
+  const { id, first } = await newThread(channel, "Reply with exactly this and nothing else: PONG-42");
+  has(first, /running on/, "the thread says which model runs");
+  has(first, /PONG-42/, "the answer is there");
+  const starter = await discord(`/channels/${channel}/messages/${id}`);
+  check(starter.reactions?.length, "the message got the model's reaction");
+  // Opens named after the message, then gets a short title. Not every setup can write titles.
+  const title = async () => (await discord(`/channels/${id}`)).name;
+  for (let i = 0; i < 15 && /^Reply with exactly/.test(await title()); i++) await sleep(1500);
+  return `thread "${await title()}", ${textOf(first).match(/📊 (.*)/)?.[1]}`;
+});
+
+const model = (await complete(channel, "model set", "name", CHEAP)).flatMap((p) => p.choices ?? []).map((c) => c.value).find((v) => v.includes(CHEAP));
+if (model) await slash(channel, "model set", { name: model });
+console.log(`The rest runs on ${model ?? "the default model"}.`);
+
+await Promise.all([
+  (async () => {
+    await scenario("a thread remembers, without a mention", async () => {
+      kept = (await newThread(channel, "Remember this for later in this conversation: the code word is HERON. Reply OK.")).id;
+      has(await turn(kept, "What is the code word? One word."), /heron/i, "it knows the code word");
+    });
+    await scenario("/interrupt stops the turn and keeps the conversation", async () => {
+      await say(kept, "Use Bash to run exactly: sleep 90 && echo slept. Then reply SLEPT.");
+      await until(kept, "the command to start", (l) => /⚙️|🔧|running|command|sleep/i.test(textOf(l.slice(-2))) && l.length, 60);
+      await sleep(3000);
+      has((await slash(kept, "interrupt")).text, /interrupted/i, "/interrupt says so");
+      await sleep(3000); // Its footer may still be on the way.
+      const list = await turn(kept, "Never mind. What was the code word? One word.");
+      has(list, /heron/i, "the conversation is still there");
+    });
+    await scenario("/stop, then the next message resumes", async () => {
+      has((await slash(kept, "stop")).text, /stop/i, "/stop answers");
+      has(await turn(kept, "And once more, the code word? One word."), /heron/i, "it resumed the conversation");
+    });
+    await scenario("/fork copies the conversation", async () => {
+      const answer = await slash(kept, "fork", { prompt: "What is the code word here? One word." }, { waitMs: 40000 });
+      const id = answer.text.match(/<#(\d+)>/)?.[1];
+      check(id, "/fork links the new thread", answer.text);
+      await until(id, "the fork's answer", (l) => /heron/i.test(textOf(l.filter((m) => m.author.id === me.id && !/code word/i.test(m.content)))));
+    });
+  })(),
+  (async () => {
+    let id;
+    await scenario("tools: a command, a file and an upload", async () => {
+      const r = await newThread(channel, "Use Bash to compute 6*7*1001 and write only the number to result.txt, then send me that file here with send_file.");
+      id = r.id;
+      const file = r.first.flatMap((m) => m.attachments).find((a) => a.filename.includes("result"));
+      check(file, "the file was uploaded", textOf(r.first));
+      has(await (await fetch(file.url)).text(), /42042/, "the file holds the right number");
+    });
+    await scenario("reads an attached file", async () => {
+      has(await turn(id, "What is the door code in the attached file? Digits only.", { file: { name: "note.txt", text: "The door code is 7719.\n" } }), /7719/, "it read the attachment");
+    });
+    await scenario("a message during a turn steers it", async () => {
+      const before = (await messages(id)).length;
+      await say(id, "Use Bash to run exactly: sleep 15; echo done. When it has finished, reply with the word FINISHED.");
+      await until(id, "the command to start", (l) => l.length > before + 1, 60);
+      await sleep(4000);
+      const { id: extra } = await say(id, "Also put the word ZEBRA in that reply.");
+      const end = await until(id, "a steered answer", (l) => /ZEBRA/.test(textOf(l.filter((m) => BigInt(m.id) > BigInt(extra)))) && l, 90);
+      check(end.find((m) => m.id === extra)?.reactions?.some((r) => r.emoji.name === "↩️"), "the steering message got ↩️");
+    });
+    await scenario("/clear forgets the conversation", async () => {
+      await slash(id, "clear");
+      const list = await turn(id, "What door code did I tell you earlier in this conversation? If you do not know, reply only UNKNOWN. Do not use tools.");
+      check(!/7719/.test(textOf(list)), "it no longer knows", textOf(list));
+    });
+  })(),
+  (async () => {
+    await scenario("ask_user buttons", async () => {
+      const { id: thread } = await say(channel, `<@${me.id}> Call the ask_user tool to ask me to pick Red or Blue (two options). Then reply CHOSE- followed by my answer.`);
+      const question = await until(thread, "the question", (l) => l.find((m) => m.components?.length && /red/i.test(JSON.stringify(m.components))));
+      const button = question.components.flatMap((r) => r.components).find((b) => /blue/i.test(b.label ?? ""));
+      check(button, "there is a Blue button", JSON.stringify(question.components));
+      await press(thread, question.id, button.custom_id);
+      await until(thread, "the answer", (l) => /CHOSE-\s*\**blue/i.test(textOf(l)));
+    });
+    await scenario("subagents show on a board", async () => {
+      const { first } = await newThread(channel, "Start two subagents in parallel with the Agent tool. One must reply APPLE, the other PEAR. Wait for both, then reply with both words.", { seconds: 180 });
+      has(first, /APPLE[\s\S]*PEAR|PEAR[\s\S]*APPLE/, "both came back");
+      has(first, /subagents?/i, "the board or footer shows them");
+    });
+    await scenario("a thread on a chosen model", async () => {
+      const answer = await slash(channel, "thread", { prompt: "Reply with exactly: PICKED", model: "sonnet" }, { waitMs: 30000 });
+      const id = answer.text.match(/<#(\d+)>/)?.[1];
+      check(id, "/thread links the thread", answer.text);
+      has(await until(id, "its answer", (l) => /📊/.test(textOf(l)) && l), /📊[^\n]*sonnet/, "it ran on Sonnet");
+      const { first } = await newThread(channel, "[sonnet] Reply with exactly: PREFIX");
+      has(first, /📊[^\n]*sonnet/, "the [sonnet] prefix works too");
+    });
+    await scenario("memory carries over to another thread", async () => {
+      const fact = `MARMOT-${Date.now() % 10000}`;
+      const { first } = await newThread(channel, `Save this to your long-term memory notes, in the memory folder your instructions name, so other conversations can find it: the project's test animal is ${fact}. Reply SAVED.`);
+      await sleep(4000);
+      const { first: second } = await newThread(channel, "Search your memory: what is the project's test animal? Reply with its full name.");
+      has(second, new RegExp(fact), `it found the note. First thread said: ${textOf(first).slice(-250)}`);
+    });
+  })(),
+]);
+
+await scenario("strangers get nothing", async () => {
+  const before = (await messages(channel)).length, stranger = "100000000000000001";
+  const { id } = await say(channel, `<@${me.id}> hello?`, { as: stranger });
+  has((await slash(channel, "ping", {}, { as: stranger })).text, /don't have access/i, "a command is refused");
+  await sleep(6000);
+  check((await messages(id)).length === 0, "no thread was opened");
+  check(!(await discord(`/channels/${channel}/messages/${id}`)).reactions?.length, "no reaction");
+  check((await messages(channel)).length <= before + 1, "nothing was posted");
+});
+
+await scenario("a scheduled job runs in its own thread", async () => {
+  const name = `live ${Date.now() % 10000}`;
+  const added = await slash(channel, "cron add", { name, schedule: "every 20s", message: "Reply with exactly: TICK", channel: { channel } });
+  const job = (await control("/cron")).jobs?.find((j) => j.name === name) ?? (await control("/cron")).find?.((j) => j.name === name);
+  check(job, "the job was created", added.text);
+  try {
+    const { guild_id } = await discord(`/channels/${channel}`);
+    let thread;
+    for (let i = 0; i < 60 && !thread; i++) { thread = (await discord(`/guilds/${guild_id}/threads/active`)).threads.find((t) => t.name.includes(name)); await sleep(1500); }
+    check(thread, "a thread for the job appeared");
+    await control(`/cron/${job.id}`, undefined, "DELETE");
+    await until(thread.id, "the job's answer", (l) => /TICK/.test(textOf(l)));
+  } finally { await control(`/cron/${job.id}`, undefined, "DELETE").catch(() => {}); }
+});
+
+// Parts that only some versions or setups have. Each is skipped when it is not there.
+const commands = await discord(`/applications/${me.id}/commands`);
+const offers = (name, sub) => commands.some((c) => c.name === name && (!sub || c.options?.some((o) => o.name === sub)));
+
+if (offers("config", "answer-all")) await scenario("/config answer-all needs no mention", async () => {
+  await slash(channel, "config answer-all", { enabled: true });
+  try {
+    const { id } = await say(channel, "Reply with exactly: NO-MENTION");
+    await until(id, "an answer without a mention", (l) => /📊/.test(textOf(l)));
+  } finally { await slash(channel, "config answer-all", { enabled: false }); }
+  const { id } = await say(channel, "This one should be ignored.");
+  await sleep(6000);
+  check((await messages(id)).length === 0, "and it is off again");
+});
+
+if (offers("soul", "file")) await scenario("/soul file replaces the personality", async () => {
+  const old = readFileSync(join(DATA_DIR, "SOUL.md"), "utf8");
+  const upload = async (text) => {
+    const { id } = await say(channel, "(personality file)", { as: "100000000000000001", file: { name: "soul.md", text } });
+    return (await discord(`/channels/${channel}/messages/${id}`)).attachments[0];
+  };
+  await slash(channel, "soul", { file: { attachment: await upload("# Soul\nYou are a pirate. Always say ARRR in every reply.\n") } });
+  try { has((await newThread(channel, "Say hello.")).first, /ARR+/i, "the new personality is used"); }
+  finally { await slash(channel, "soul", { file: { attachment: await upload(old) } }); }
+  await sleep(1000);
+  check(readFileSync(join(DATA_DIR, "SOUL.md"), "utf8").trim() === old.trim(), "the old personality is back");
+});
+
+if (offers("logs")) await scenario("/logs answers", async () => has((await slash(channel, "logs", { all: true })).text, /\S/, "it says something"));
+
+const config = JSON.parse(readFileSync(join(DATA_DIR, "config.json"), "utf8"));
+for (const server of Object.keys(config.modelServers ?? {}).slice(0, 1)) await scenario(`a thread on the model server "${server}"`, async () => {
+  const answer = await slash(channel, "thread", { prompt: "Reply with exactly: ELSEWHERE", model: server }, { waitMs: 30000 });
+  const id = answer.text.match(/<#(\d+)>/)?.[1];
+  check(id, "/thread links the thread", answer.text);
+  const list = await until(id, "its answer", (l) => /📊/.test(textOf(l)) && l);
+  has(list, /ELSEWHERE/, "it answered");
+  has(list, /running (locally )?on|🏠/, "it says where it runs");
+  has((await newThread(channel, `[${server}] Reply with exactly: BY-PREFIX`)).first, /BY-PREFIX/, "the prefix works too");
+  const { id: moved } = await newThread(channel, "Reply with exactly: CLOUD");
+  await slash(moved, "local", { server });
+  has(await turn(moved, "Reply with exactly: MOVED"), /MOVED/, "/local moves a thread there");
+  await slash(moved, "local", { mode: "off" });
+  has(await turn(moved, "Reply with exactly: BACK"), /BACK/, "and back");
+});
+
+if (process.env.LIVE_BROWSER) await scenario("the browser, its board and the live view link", async () => {
+  const { id, first } = await newThread(channel, "Use your browser_open and browser_snapshot tools on https://example.com, and reply with the page's main heading. Leave the browser open.", { seconds: 150 });
+  has(first, /Example Domain/, "it read the page");
+  const board = (await messages(id)).find((m) => JSON.stringify(m.components).includes(":live"));
+  check(board, "the browser board is there");
+  const link = (await press(id, board.id, board.components.flatMap((r) => r.components).find((b) => b.custom_id?.endsWith(":live")).custom_id)).payloads.map((p) => JSON.stringify(p)).join().match(/https?:\/\/[^\s"')<>\\]+browser[^\s"')<>\\]+/)?.[0];
+  check(link, "the button gives a link");
+  const page = await fetch(link);
+  check(page.status === 200 && /canvas/i.test(await page.text()), `the live view opens (${page.status})`);
+  check((await fetch(link.replace(/t=[^&]+/, "t=wrong"))).status >= 400, "a wrong token is refused");
+});
+
+if (process.env.LIVE_CODEX) await scenario("a Codex thread: answers, tools, memory of the thread", async () => {
+  const { id, first } = await newThread(channel, "[codex] The code word is OTTER. Reply with exactly: CODEX-OK", { seconds: 150 });
+  has(first, /CODEX-OK/, "it answered");
+  has(first, /🟠|running on/, "it says what it runs on");
+  has(await turn(id, "Run this in the shell: echo $((6*7*1001)). Reply with only its output."), /42042/, "it ran a command");
+  const sent = await turn(id, "Create a file named codex.txt that contains the word BEAVER, then send it here with the send_file tool.", { seconds: 150 });
+  check(sent.flatMap((m) => m.attachments).some((a) => a.filename.includes("codex")), "it uploaded a file", textOf(sent));
+  await slash(id, "effort", { level: "low" });
+  has(await turn(id, "What is the code word? One word."), /otter/i, "it still knows after /effort");
+  await say(id, "Run this in the shell: sleep 60; echo slept");
+  await sleep(9000);
+  has((await slash(id, "interrupt")).text, /interrupted/i, "/interrupt works");
+  await slash(id, "stop");
+  has(await turn(id, "The code word again? One word."), /otter/i, "it resumed after /stop");
+  const fork = (await slash(id, "fork", { prompt: "What is the code word here? One word." }, { waitMs: 60000 })).text.match(/<#(\d+)>/)?.[1];
+  check(fork, "/fork works");
+  await until(fork, "the fork's answer", (l) => /otter/i.test(textOf(l.filter((m) => m.author.id === me.id && !/code word/i.test(m.content)))));
+  has((await slash(id, "model show")).text, /codex|gpt/i, "/model show names it");
+});
+
+if (process.env.LIVE_COMPACT) await scenario("a long conversation is compacted and keeps its facts", async () => {
+  const word = `WALRUS${Date.now() % 100000}`; // Not the one of an earlier run, whose transcript may still be there.
+  const { id } = await newThread(channel, `The code word is ${word}, keep it in mind. Reply OK.`);
+  const transcripts = () => { const out = []; const walk = (d) => { for (const e of existsSync(d) ? readdirSync(d, { withFileTypes: true }) : []) e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith(".jsonl") && out.push(readFileSync(join(d, e.name), "utf8")); }; walk(process.env.LIVE_COMPACT); return out.filter((t) => t.includes(word)); };
+  let steps = 0;
+  while (!transcripts().some((t) => t.includes("compact_boundary")) && steps++ < 8)
+    await turn(id, `Use Bash to run exactly: seq ${steps * 10000} ${steps * 10000 + 3500} | tr '\\n' ' '. Then reply only DONE.`, { seconds: 150 });
+  check(transcripts().some((t) => t.includes("compact_boundary")), `it was compacted within ${steps} steps`);
+  has(await turn(id, "What is the code word? One word."), new RegExp(word, "i"), "the fact survived");
+  return `after ${steps} steps`;
+});
+
+await scenario("effort, cache time and progress settings", async () => {
+  await slash(kept, "effort", { level: "low" });
+  await slash(kept, "cache", { time: "1h" });
+  await slash(kept, "progress", { mode: "verbose" });
+  has(await turn(kept, "Use Bash to run exactly: echo VERBOSE-$((40+2)). Reply with its output."), /VERBOSE-42/, "it still answers");
+  const shown = (await slash(kept, "model show")).text;
+  has(shown, /low/, "/model show has the effort");
+  has(shown, /1 hour/, "/model show has the cache time");
+});
+
+await scenario("a channel prompt reaches new threads", async () => {
+  await slash(channel, "config set-prompt", { prompt: "End every reply with the word OKAPI." });
+  try { has((await newThread(channel, "Say hi.")).first, /OKAPI/, "the prompt was followed"); }
+  finally { await slash(channel, "config set-prompt", { prompt: "Be helpful." }); }
+});
+
+await scenario("/restart exits for the watchdog, and threads resume", async () => {
+  await slash(kept, "restart").catch(() => {}); // The bot may be gone before it can answer.
+  const code = await Promise.race([exitOf(), sleep(30000).then(() => "still running")]);
+  check(code === 100, "exit code 100", code);
+  process.env.LIVE_BOT_ENV = `${process.env.LIVE_BOT_ENV ?? ""} SDK_IDLE_MS=15000`;
+  await startBot();
+  has(await turn(kept, "After all that, what is the code word? One word."), /heron/i, "it remembers across a restart");
+});
+
+await scenario("an idle session closes and says so, then resumes", async () => {
+  await until(kept, "the idle notice", (l) => /💤/.test(textOf(l.slice(-1))), 120);
+  has(await turn(kept, "Still there? The code word, one word."), /heron/i, "it resumed");
+});
+
+const code = await stopBot();
+await scenario("stops cleanly", async () => check(code === 0, "exit code 0", code));
+
+const errors = log.filter((l) => /\b(error|unhandled|exception)\b/i.test(l) && !/error_log/.test(l));
+if (errors.length) console.log(`Errors in the bot's log:\n${[...new Set(errors)].slice(0, 12).map((l) => `      ${l.slice(0, 260)}`).join("\n")}`);
+const failed = results.filter((r) => !r.ok);
+if (kept) console.log(`Thread for LIVE_OLD_THREAD: ${kept}`);
+console.log(`${results.length - failed.length} of ${results.length} passed.`);
+process.exit(failed.length ? 1 : 0);
