@@ -12,6 +12,7 @@
 
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { formFieldSchema, MAX_FORM_FIELDS } from "../agent/forms.js";
 import { handleDiscordTool } from "../agent/tools.js";
 import { isMem9Enabled } from "../memory/mem9.js";
 import { handleMemoryTool } from "../memory/tools.js";
@@ -300,7 +301,8 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
     version: "1.0.0",
     instructions:
       "Tools from the host Discord bot. Use send_message to post to a channel, " +
-      "ask_user to ask the human a question with buttons, and the memory tools " +
+      "ask_user to ask the human a question with buttons, ask_form for several " +
+      "questions at once, uploads or longer answers, and the memory tools " +
       "to recall or store durable facts. read_skill/list_skill_files load the " +
       "host bot's skill library on demand. get_channel_history / " +
       "get_conversation_history / get_conversation_stats read Discord scrollback and " +
@@ -384,6 +386,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             .array(z.string())
             .optional()
             .describe("Answer choices (1-5 render as buttons, more as a dropdown)"),
+          multiple: z.boolean().optional().describe("Let them pick more than one option"),
           context: z
             .string()
             .optional()
@@ -405,11 +408,32 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
           runDiscordTool("ask_user", {
             question: args.question,
             options: args.options,
+            multiple: args.multiple,
             context: args.context,
             wait_seconds: args.wait_seconds,
             channel_id: args.channel_id ?? channelId,
             asked_from: channelId,
             user_id: args.user_id ?? options.getUserId?.(),
+          }),
+      ),
+
+      tool(
+        "ask_form",
+        "Ask the human up to 5 things at once in a Discord pop-up form: text, choices, checkboxes, file uploads, people, roles, channels, colors. Posts a card with an Answer button and blocks until the form is sent in or it times out. For one question with a few choices use ask_user. Uploaded files are saved, and you get their paths.",
+        {
+          title: z.string().describe("What the form is about, max 45 characters"),
+          text: z.string().optional().describe("Shown on the card: why you ask, what depends on it"),
+          fields: z.array(formFieldSchema).min(1).max(MAX_FORM_FIELDS),
+          wait_seconds: z.number().optional().describe("How long to wait (default and max 300)"),
+          channel_id: z.string().optional().describe("Channel ID to ask in (defaults to the current channel)"),
+        },
+        async (args) =>
+          runDiscordTool("ask_form", {
+            ...args,
+            channel_id: args.channel_id ?? channelId,
+            asked_from: channelId,
+            user_id: options.getUserId?.(),
+            session_dir: options.sessionDir,
           }),
       ),
 

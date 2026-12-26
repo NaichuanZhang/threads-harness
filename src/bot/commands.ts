@@ -58,6 +58,8 @@ import { formatLogs } from "./logs-list.js";
 import { triggerRestart } from "../restart.js";
 import { isMentionOnlyGuild, isUserAllowed, mayScheduleJobs, refusalNote, whyRefused } from "../shared/access.js";
 import { guestButtonThread, handleGuestButton } from "../guest/buttons.js";
+import { parseFormCustomId } from "../agent/forms.js";
+import { handleFormInteraction } from "./form-interactions.js";
 import {
   activeSdkChannelIds,
   applySdkTuning,
@@ -671,6 +673,15 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
   if ((interaction.isButton() || interaction.isModalSubmit()) && isBrowserCustomId(interaction.customId)) {
     await handleBrowserInteraction(interaction);
     return;
+  }
+
+  // The Answer button of a question form, and the form itself.
+  if (interaction.isButton() || interaction.isModalSubmit()) {
+    const form = parseFormCustomId(interaction.customId);
+    if (form) {
+      await handleFormInteraction(interaction, form.questionId);
+      return;
+    }
   }
 
   // Handle button / select menu interactions
@@ -2395,14 +2406,8 @@ async function handleQuestionAnswer(
     return;
   }
 
-  const index =
-    buttonIndex !== null
-      ? buttonIndex
-      : Number.parseInt(interaction.isStringSelectMenu() ? interaction.values[0] ?? "" : "", 10);
-
-  const answer = Number.isInteger(index)
-    ? resolveQuestionByIndex(questionId, index, interaction.isButton() ? "button" : "select")
-    : null;
+  const picked = interaction.isStringSelectMenu() ? interaction.values.map((value) => Number.parseInt(value, 10)) : [];
+  const answer = resolveQuestionByIndex(questionId, buttonIndex ?? picked, interaction.isButton() ? "button" : "select");
 
   if (answer === null) {
     await interaction.reply({

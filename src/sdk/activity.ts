@@ -112,7 +112,7 @@ function describeBridgeTool(
   if (/^(send_message|send_file|add_reaction|create_thread)$/.test(name)) {
     return { category: "discord", phrase: "Posting to Discord" };
   }
-  if (name === "ask_user") return { category: "discord", phrase: "Waiting for your answer" };
+  if (name === "ask_user" || name === "ask_form") return { category: "discord", phrase: "Waiting for your answer" };
   if (/^(get_channel_history|get_conversation_history|get_conversation_stats)$/.test(name)) {
     return { category: "read", phrase: "Reading chat history" };
   }

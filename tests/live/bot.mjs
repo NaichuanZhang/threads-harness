@@ -96,6 +96,14 @@ export async function slash(channelId, command, options = {}, { as = OPERATOR, w
 }
 export const press = async (channelId, messageId, customId, { as = OPERATOR } = {}) =>
   answer(await onSocket(SOCKET, "/interact", { channelId, messageId, userId: as, type: 3, data: { custom_id: customId, component_type: 2 } }));
+/** Pick from a menu in a message. */
+export const pick = async (channelId, messageId, customId, values, { as = OPERATOR } = {}) =>
+  answer(await onSocket(SOCKET, "/interact", { channelId, messageId, userId: as, type: 3, data: { custom_id: customId, component_type: 3, values } }));
+/** Send in the form a button opened. `inputs` has, for each of its fields, what Discord would send. */
+export const submit = async (channelId, messageId, modal, inputs, { as = OPERATOR } = {}) => {
+  const components = modal.components.map((label, i) => ({ type: 18, id: i + 1, component: { id: 50 + i, type: label.component.type, custom_id: label.component.custom_id, ...inputs[i] } }));
+  return answer(await onSocket(SOCKET, "/interact", { channelId, messageId, userId: as, type: 5, data: { custom_id: modal.custom_id, components, resolved: {} } }));
+};
 export const complete = (channelId, command, option, typed) => {
   const [name, sub] = command.split(" ");
   const focused = [{ name: option, type: 3, value: typed, focused: true }];

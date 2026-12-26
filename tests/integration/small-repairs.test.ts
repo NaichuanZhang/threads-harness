@@ -98,7 +98,7 @@ function thread(id: string, name = "t") {
     send: async (p: unknown) => { moves++; const i = shown.push(text(p)) - 1; return { id: String(i), edit: async (q: unknown) => { moves++; shown[i] = text(q); } }; },
   };
   let n = 0;
-  const say = async (content: string, type = MessageType.Default, files: string[] = []) => {
+  const say = async (content: string, type = MessageType.Default, files: string[] = [], isAnswer = false) => {
     const before = heard();
     await handleMessage({
       id: `${id}-${++n}`, type, system: type !== MessageType.Default, content, embeds: [], guildId: "g1", channelId: id, channel,
@@ -106,7 +106,7 @@ function thread(id: string, name = "t") {
       flags: { has: () => false }, attachments: new Collection(files.map((url) => [url, { name: "picture.png", url, size: 6 }])), mentions: { has: () => false },
       react: async (e: string) => void reactions.push(e), reply: async () => {},
     } as never);
-    if (type === MessageType.Default) await until(() => heard() > before);
+    if (type === MessageType.Default && !isAnswer) await until(() => heard() > before);
     await settled();
   };
   return { shown, reactions, say, channel };
@@ -126,6 +126,20 @@ it("a conversation gets the MCP servers from config.json next to the bot's own",
     await thread("t-mcp").say("hello");
     expect(Object.keys(last().options.mcpServers)).toEqual(["discordclaw", "notes"]);
   } finally { vi.unstubAllEnvs(); }
+});
+
+it("a file sent along with a typed answer reaches the session that asked", async () => {
+  vi.stubGlobal("fetch", async () => new Response("boom\n"));
+  try {
+    const row = questions.createQuestion({ channelId: "t-answer-file", userId: OPERATOR, question: "What does the log say?" });
+    const answer = questions.waitForAnswer(row, 300);
+    await thread("t-answer-file").say("see for yourself", MessageType.Default, ["https://example.com/picture.png"], true);
+    const text = (await answer)!.answer;
+    expect(text).toMatch(/^see for yourself\n/);
+    const saved = text.match(/- (\/\S+picture\.png)/)![1];
+    expect(saved).toContain(path.join("chan1", "threads", "t-answer-file", "inbox"));
+    expect(readFileSync(saved, "utf8")).toBe("boom\n");
+  } finally { vi.unstubAllGlobals(); }
 });
 
 it.each([
