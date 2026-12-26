@@ -30,6 +30,10 @@ The logo's lettering is Red Hat Display ExtraBold (weight 800). The font is in
 Copyright 2024 The Red Hat Project Authors
 (https://github.com/RedHatOfficial/RedHatFont).
 
+The homepage uses Red Hat Display, Red Hat Text and Red Hat Mono from the same
+authors, under the same license, cut down to the characters it needs. They are in
+[`site/public/fonts/`](site/public/fonts/), with [the license](site/public/fonts/OFL.txt).
+
 Dependencies installed by npm keep their own licenses. In particular,
 `@anthropic-ai/claude-agent-sdk` is **not** open source: its use is governed by
 Anthropic's terms, linked from that package.
