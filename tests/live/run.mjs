@@ -219,6 +219,19 @@ await Promise.all([
       has(end, /FORM-[\s\S]*web[\s\S]*phone/i, "it has what was ticked");
       return `thread ${thread}`;
     });
+    await scenario("a poll is posted, ended and read", async () => {
+      const { id: thread } = await say(channel, `<@${me.id}> Call create_poll once: question "Where to?", answers "🍕 Pizza" and "🍣 Sushi", 2 hours, when_done "say who won". Then reply POSTED.`);
+      const { poll } = await until(thread, "the poll", (l) => l.find((m) => m.poll));
+      check(poll.answers.map((a) => `${a.poll_media.emoji?.name}${a.poll_media.text}`).join() === "🍕Pizza,🍣Sushi", "its answers have icons", JSON.stringify(poll.answers));
+      await until(thread, "the reply", (l) => /POSTED[\s\S]*📊/.test(textOf(l)));
+      const planned = async () => (await control("/cron")).jobs.filter((j) => j.name.startsWith("poll ended")).length;
+      check((await planned()) === 1, "a turn is planned for its end");
+      has(await turn(thread, "End that poll now with poll_results. Then reply VOTES- followed by the number of votes."), /VOTES-\s*\**0/, "it read the count");
+      const ended = await until(thread, "the poll's end", (l) => l.find((m) => m.poll && Date.parse(m.poll.expiry) <= Date.now()));
+      check(ended, "Discord closed it");
+      check((await planned()) === 0, "the planned turn is gone");
+      return `thread ${thread}`;
+    });
     await scenario("subagents show on a board", async () => {
       const { first } = await newThread(channel, "Start two subagents in parallel with the Agent tool. One must reply APPLE, the other PEAR. Wait for both, then reply with both words.", { seconds: 180 });
       has(first, /APPLE[\s\S]*PEAR|PEAR[\s\S]*APPLE/, "both came back");
