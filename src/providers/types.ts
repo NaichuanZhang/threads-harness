@@ -168,8 +168,15 @@ export interface AgentSession extends AsyncIterable<AgentEvent> {
    */
   interrupt(): Promise<{ stillQueued: string[] }>;
   stopSubagent(id: string): Promise<void>;
-  /** Use these from now on. False when that takes a fresh start, on the same conversation. */
-  retune(tuning: SessionTuning): Promise<boolean>;
+  /** Use these from now on. What is not set goes back to the provider's default. */
+  retune(tuning: SessionTuning): Promise<void>;
+  /**
+   * Go on with another model of this provider, on the same conversation: at once
+   * where the agent can do that, else from the next turn. It says `ready` again with
+   * the new model before anything comes from that one. Throws when the agent refuses
+   * the model, and then stays with the one it has.
+   */
+  switchModel(model: string): Promise<void>;
 }
 
 /** An MCP server for the agent. */
@@ -186,7 +193,7 @@ export class ConversationGoneError extends Error {}
 // ---------------------------------------------------------------------------
 
 export type AgentEvent =
-  /** The agent is up. Nothing else comes before this. May repeat. */
+  /** The agent is up. Nothing else comes before this. May repeat, with another model after `switchModel()`. */
   | {
       type: "ready";
       sessionId?: string;
@@ -233,6 +240,8 @@ export interface TurnUsage {
   durationMs: number;
   /** For the whole conversation so far. Absent when the provider does not price its work. */
   totalCostUsd?: number;
+  /** Tokens the conversation fills now, everything the model is sent included. Absent when not reported. */
+  contextTokens?: number;
   /** The model that wrote most, when known. */
   model?: string;
 }

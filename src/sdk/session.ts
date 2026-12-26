@@ -16,7 +16,7 @@ import { isMentionOnlyGuild, mayUse, refusalNote } from "../shared/access.js";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { getProvider, LOCAL_PROVIDER, plainModelId, PROVIDERS, providerOf } from "../providers/registry.js";
+import { plainModelId, PROVIDERS } from "../providers/registry.js";
 import {
   ConversationGoneError,
   type AgentEvent,
@@ -30,11 +30,11 @@ import { getAppConfig } from "../shared/config.js";
 import { resolveMcpServers } from "../shared/mcp-servers.js";
 import { connectMcpServers } from "./shared-mcp.js";
 import { DATA_DIR } from "../shared/paths.js";
-import { getChannelConfig, getThreadIds, setChannelConfig, addMessage } from "../db/index.js";
+import { getChannelConfig, getThreadIds, addMessage } from "../db/index.js";
 import type { ChannelConfig, TokenUsage } from "../db/index.js";
 import { forgetWaiting, markNotStarted, markStarted } from "../db/waiting.js";
 import { goingDown, isRestarting } from "../restart.js";
-import { resolveFallbackModel, resolveSessionModel, resolveSessionModelFor } from "../shared/models.js";
+import { resolveFallbackModel } from "../shared/models.js";
 import { modelFamilyEmoji, shortModelName, smallModelFor } from "../shared/model-router.js";
 import { createTitler, maybeTitleThread } from "../shared/thread-title.js";
 import { decideTurnModel } from "./turn-model.js";
@@ -48,7 +48,22 @@ import {
   sdkSessionDir,
   workspaceMark,
 } from "./session-dirs.js";
-import { FORKED_FROM_SETTING, readForkOrigin } from "./fork.js";
+import {
+  forgetConversations,
+  keepConversation,
+  keepModel,
+  keepTurn,
+  loadSdkSessionId,
+  loseConversation,
+  openConversation,
+  storedProvider,
+  type Opened,
+  type Place,
+} from "./conversation-store.js";
+import { conversationFor, currentConversation, hasConversation, type Destination } from "./conversations.js";
+import { destinationOf, plannedAgent, routerDecides } from "./destination.js";
+import { readForkOrigin } from "./fork.js";
+import { buildHandover, type Handover } from "./handover.js";
 import { findOrphans, systemProcSource, type ProcSource, type SweepPlan, type SweepTarget } from "./orphan-sweep.js";
 import { BRIDGE_MCP_SERVER_NAME, createBridgeMcpServer } from "./bridge.js";
 import { closeBrowserFor } from "../browser/manager.js";
@@ -70,7 +85,6 @@ import { cancelQuestionsFor } from "../agent/questions.js";
 import { createLogger } from "../logging/logger.js";
 import { formatPlanUsage, latestPlanUsage, rememberPlanUsage } from "./plan-usage.js";
 import { computeTurnCost } from "./turn-cost.js";
-import { resolveThreadModel } from "../shared/thread-model.js";
 import { sessionTuning, type SessionTuning } from "./tuning.js";
 import { describeWorkDir, forgetWorkDir, openWorkDir, withoutPaths, type WorkDir } from "./work-dir.js";
 import {
@@ -78,7 +92,6 @@ import {
   LOCAL_SERVER,
   getModelServer,
   hideAddress,
-  resolveServerName,
   serverCost,
   serverHost,
   type ModelServer,
@@ -133,103 +146,18 @@ const TOOL_NAME_CACHE_LIMIT = 64;
  */
 const REPLAY_LIMIT = 20;
 
-/** Setting beside the session id: whose conversation that is. */
-const PROVIDER_SETTING = "provider";
-/** Setting beside the session id: fingerprint of the instructions that conversation got. */
-const INSTRUCTIONS_SETTING = "instructionsHash";
-
 /** Earlier boards kept editable so background subagents can still report in. */
 const MAX_LIVE_BOARDS = 4;
 
 // ---------------------------------------------------------------------------
-// Channel config helpers
+// Who answers
 // ---------------------------------------------------------------------------
 
-/**
- * Persist the SDK session id so we can `resume` after a restart. The parent goes
- * with it: that is how a reset in the channel finds this thread once its session
- * is no longer running.
- */
-function saveSdkSessionId(
-  channelId: string,
-  parentId: string | null,
-  sdkSessionId: string,
-  provider: AgentProvider,
-  /** Undefined when they did not arrive: then the ones stored are still what it goes by. */
-  instructions: string | undefined,
-): void {
-  const config = getChannelConfig(channelId);
-  const settings: Record<string, unknown> = {
-    ...(config?.settings ?? {}),
-    sdkSessionId,
-    [PROVIDER_SETTING]: provider.id,
-    ...(instructions ? { [INSTRUCTIONS_SETTING]: instructions } : {}),
-  };
-  setChannelConfig(channelId, { settings, ...(parentId ? { parentId } : {}) });
-}
+export { loadSdkSessionId, storedProvider };
 
-/**
- * Forget the stored SDK session id. Called when the CLI cannot resume it —
- * otherwise the stale id is passed forever and every turn in that thread dies
- * on the same error.
- */
-function clearSdkSessionId(channelId: string): void {
-  const config = getChannelConfig(channelId);
-  const settings: Record<string, unknown> = { ...(config?.settings ?? {}) };
-  delete settings.sdkSessionId;
-  delete settings[PROVIDER_SETTING];
-  delete settings[INSTRUCTIONS_SETTING];
-  // The cost baseline belongs to that session; a fresh one counts from 0.
-  delete settings.sdkCostUsd;
-  // A fork that lost its copied conversation is an ordinary thread.
-  delete settings[FORKED_FROM_SETTING];
-  setChannelConfig(channelId, { settings });
-}
-
-/**
- * Persist the last cumulative `total_cost_usd` so a resumed child (whose
- * cumulative includes the resumed transcript) is diffed against it rather
- * than against 0. See `turn-cost.ts`.
- */
-function saveSdkCostBaseline(channelId: string, costUsd: number): void {
-  const config = getChannelConfig(channelId);
-  setChannelConfig(channelId, {
-    settings: { ...(config?.settings ?? {}), sdkCostUsd: costUsd },
-  });
-}
-
-function loadSdkCostBaseline(channelId: string): number {
-  const value = getChannelConfig(channelId)?.settings?.sdkCostUsd;
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
-}
-
-/** Whose conversation is stored for a channel. Undefined when there is none. */
-export function storedProvider(channelId: string): AgentProvider | undefined {
-  const settings = getChannelConfig(channelId)?.settings;
-  return settings?.sdkSessionId ? getProvider(settings[PROVIDER_SETTING]) : undefined;
-}
-
-/**
- * Who answers the next message in a channel. A conversation stays with the agent
- * it started with, unless the thread itself was set to a model of another.
- * `override` (a scheduled job's model, say) only counts where there is no
- * conversation yet: one job must not cost a thread its history.
- */
+/** Who answers the next message in a channel, see destination.ts. */
 export function plannedProvider(channelId: string, parentId?: string | null, override?: string): AgentProvider {
-  if (channelServer(channelId, parentId)) return LOCAL_PROVIDER;
-  const pinned = pinnedModel(channelId, parentId);
-  // As written, even while that provider cannot run: it comes back, and so should
-  // the conversation.
-  if (pinned) return providerOf(pinned);
-  return storedProvider(channelId) ?? providerOf(resolveSessionModel(override));
-}
-
-/** The model a thread was set to with `/thread` or a `[model]` prefix. */
-function pinnedModel(channelId: string, parentId?: string | null): string | undefined {
-  return resolveThreadModel(
-    getChannelConfig(channelId)?.settings,
-    parentId ? getChannelConfig(parentId)?.settings : undefined,
-  );
+  return plannedAgent(channelId, parentId, override).provider;
 }
 
 /** The provider this user's next message here would go to, if they may not use it. */
@@ -239,24 +167,9 @@ export function refusedProvider(
   parentId?: string | null,
   override?: string,
 ): AgentProvider | undefined {
+  const { provider, server } = plannedAgent(channelId, parentId, override);
   // Another model server is nobody's subscription.
-  if (channelServer(channelId, parentId)) return undefined;
-  const provider = plannedProvider(channelId, parentId, override);
-  return mayUse(userId, provider) ? undefined : provider;
-}
-
-/** The `/local` choice: the thread's own row first, then the parent channel's. Undefined is the cloud. */
-function channelServer(channelId: string, parentId?: string | null): string | undefined {
-  return resolveServerName(
-    getChannelConfig(channelId)?.settings,
-    parentId ? getChannelConfig(parentId)?.settings : undefined,
-  );
-}
-
-/** Read a previously stored SDK session id for this channel. */
-export function loadSdkSessionId(channelId: string): string | undefined {
-  const value = getChannelConfig(channelId)?.settings?.sdkSessionId;
-  return typeof value === "string" && value.length > 0 ? value : undefined;
+  return server || mayUse(userId, provider) ? undefined : provider;
 }
 
 // ---------------------------------------------------------------------------
@@ -299,19 +212,20 @@ export interface SdkIncomingMessage {
    */
   react?: (emoji: string) => Promise<unknown>;
   /**
-   * Model for this session, used only when the session is created (the child's
-   * model is fixed once it spawns). Cron jobs carry a per-job override; without
-   * this the override was logged and thrown away.
+   * Model for this session, used only when its agent is about to start: a cron
+   * job's own, or the router's pick. A running one changes with `/model set`.
    */
   modelOverride?: string;
   /** From a schedule instead of a person. */
   scheduled?: boolean;
   /** Its row in db/waiting.ts, for a Discord message. From here on the session looks after it. */
   waitingId?: string;
+  /** When (ms) it was logged. An agent that takes over is not told about it twice. */
+  loggedAt?: number;
 }
 
 /** One message on its way to the agent. */
-type Queued = AgentMessage & { waitingId?: string };
+type Queued = AgentMessage & { userId: string; waitingId?: string; at: number };
 
 /** Outcome of interrupting an SDK session's current turn. */
 export interface SdkInterruptResult {
@@ -361,6 +275,16 @@ export function foldSubagentReport(footer: string | null, report: string | null)
   return [`${first} · ${report}`, ...rest].join("\n");
 }
 
+/**
+ * What a new model choice did to a running session.
+ *
+ * "now"    its agent goes on with the new model, and has the whole conversation
+ * "later"  another agent takes over once the running turn is done
+ * "anew"   it has to be closed; the next message starts the agent that was chosen
+ * null     nothing: it runs on that model already
+ */
+export type ModelSwitch = "now" | "later" | "anew" | null;
+
 /** Outcome of stopping one subagent. */
 export type SdkSubagentStopResult = "stopped" | "not_running" | "failed";
 
@@ -371,6 +295,20 @@ interface SubagentBoardMessage {
   taskIds: Set<string>;
 }
 
+/**
+ * Give a running agent another model. False when it ended meanwhile, so that this says
+ * nothing. Throws when it refuses the model.
+ */
+async function switchWhileRunning(agent: AgentSession, model: string, running: AbortSignal): Promise<boolean> {
+  const ended = new Promise<void>((resolve) => running.addEventListener("abort", () => resolve(), { once: true }));
+  try {
+    await Promise.race([agent.switchModel(model), ended]);
+  } catch (err) {
+    if (!running.aborted) throw err;
+  }
+  return !running.aborted;
+}
+
 // ---------------------------------------------------------------------------
 // Session
 // ---------------------------------------------------------------------------
@@ -379,7 +317,7 @@ export class SdkSession {
   readonly channelId: string;
   /** Parent channel when this session is keyed to a thread. */
   parentId: string | null;
-  /** Model for the child, captured from the first message (see submit()). */
+  /** Chosen for the agent that starts next: by the first message, or by a switch. */
   private modelOverride: string | undefined;
   /** The first message came from a schedule. */
   private scheduled = false;
@@ -389,7 +327,22 @@ export class SdkSession {
   private instructions = "";
 
   private target: SdkChannelTarget;
-  private abortController = new AbortController();
+  /** The session is stopped. */
+  private stopped = new AbortController();
+  /** End the running agent, and nothing else. */
+  private endAgent: () => void = () => {};
+  /** Aborted once the running agent is to end. */
+  private running: AbortSignal | undefined;
+  /** Where the running agent was started, or switched to since. Settled before it starts. */
+  private at: Destination | undefined;
+  /** Another agent takes over after the running turn. Until then new messages wait. */
+  private moving = false;
+  /** Changes of the model come one after another, each with what the one before left. */
+  private changing: Promise<unknown> = Promise.resolve();
+  /** The agent has been given another model, and has not said yet that it uses it. */
+  private switched = false;
+  /** What the agent missed. Goes in front of its first message. */
+  private handover: Handover | undefined;
 
   private queue: Queued[] = [];
   private wake: (() => void) | null = null;
@@ -436,12 +389,14 @@ export class SdkSession {
   private forkedFrom: string | null = null;
   /** `message.model` of each main-agent assistant reply this turn; reset in endTurn(). */
   private turnModels: string[] = [];
+  /** The models it was given up for another one during this turn; reset with it. */
+  private earlierModels: string[] = [];
   /**
    * React callbacks for messages submitted before the handshake reported the
    * model. Drained (and reacted) the moment `activeModel` is known.
    */
   private pendingModelReacts: Array<(emoji: string) => Promise<unknown>> = [];
-  /** Messages handed to the agent but not yet answered, for resume replay. */
+  /** Messages the agent was handed and has not dealt with. Another one gets them when it cannot. */
   private pendingReplay: Queued[] = [];
   /** The messages not answered yet that have a row in db/waiting.ts: that row's id, by the message's. */
   private waiting = new Map<string, string>();
@@ -502,6 +457,10 @@ export class SdkSession {
    */
   private currentUserId = (): string | undefined => this.lastUserId;
 
+  private place(): Place {
+    return { channelId: this.channelId, parentId: this.parentId };
+  }
+
   /** Absolute path to the folder this session owns. */
   private sessionDir(): string {
     return sdkSessionDir(this.channelId, this.parentId);
@@ -524,6 +483,11 @@ export class SdkSession {
 
   get isClosed(): boolean {
     return this.closed;
+  }
+
+  /** Stopped, or ended by itself. */
+  private get isOver(): boolean {
+    return this.closed || this.stopped.signal.aborted;
   }
 
   get guildId(): string | null {
@@ -551,14 +515,93 @@ export class SdkSession {
     const want = this.wantedTuning();
     if (want.cache === this.tuning.cache && want.effort === this.tuning.effort) return null;
     try {
-      if (await this.agent.retune(want)) {
-        this.tuning = want;
-        return "updated";
-      }
+      await this.agent.retune(want);
+      this.tuning = want;
+      return "updated";
     } catch (err) {
       log.warn("Could not change session settings while running", { channelId: this.channelId, error: String(err) });
+      return this.isBusy ? "later" : "reopen";
     }
-    return this.isBusy ? "later" : "reopen";
+  }
+
+  /**
+   * Go on with whoever the settings name now, or with `chosen`. Throws when the agent
+   * refuses the model, and then stays with the one it has.
+   */
+  applyModel(chosen?: string): Promise<ModelSwitch> {
+    const mine = this.changing.then(() => this.changeModel(chosen));
+    this.changing = mine.catch(() => {});
+    return mine;
+  }
+
+  private async changeModel(chosen?: string): Promise<ModelSwitch> {
+    if (this.isOver || !this.started) return "anew";
+    const planned = plannedAgent(this.channelId, this.parentId);
+    const model = chosen ?? planned.pinned;
+    const { at, agent, running } = this;
+    if (!at || !running || running.aborted) {
+      // The next agent is still to be chosen, and that goes by the settings and this.
+      this.modelOverride = model;
+      return "now";
+    }
+
+    const to = destinationOf(planned, chosen);
+    const isSameAgent = to.provider === at.provider && to.server === at.server;
+    // The router picks for the next message, and only when an agent starts.
+    if (isSameAgent && agent && (chosen || !routerDecides(planned))) {
+      if (to.model === at.model) {
+        this.modelOverride = model;
+        return this.stay() ? "now" : null;
+      }
+      if (this.goesOnWith(to)) {
+        const isRunning = await switchWhileRunning(agent, to.model ?? "", running);
+        if (!isRunning) return this.changeModel(chosen);
+        this.goOnWith(to, model);
+        return "now";
+      }
+    }
+    return this.move(model);
+  }
+
+  /** The running agent has taken the model. */
+  private goOnWith(to: Destination, model: string | undefined): void {
+    this.stay();
+    if (this.isBusy && this.activeModel) this.earlierModels = [...this.earlierModels, this.activeModel];
+    this.switched = true;
+    this.at = to;
+    this.modelOverride = model;
+    // Before `ready` there is no conversation to keep it with; that brings it along.
+    if (this.sdkSessionId) keepModel(this.place(), to.model);
+  }
+
+  /** Somebody else takes over: after the running turn, or at once when there is none. */
+  private move(model: string | undefined): ModelSwitch {
+    if (!this.isBusy && this.queue.length + this.pendingReplay.length === 0) return "anew";
+    this.modelOverride = model;
+    this.moving = true;
+    if (this.isBusy && this.agent) return "later";
+    this.endAgent();
+    return "now";
+  }
+
+  /** Does the running conversation have room in that model? */
+  private goesOnWith(to: Destination): boolean {
+    const settings = getChannelConfig(this.channelId)?.settings;
+    return !currentConversation(settings) || conversationFor(settings, to)?.sdkSessionId === this.sdkSessionId;
+  }
+
+  /** Call off a move. False when there was none. */
+  private stay(): boolean {
+    if (!this.moving) return false;
+    this.moving = false;
+    this.turnAway(); // these came in for the other agent
+    this.wakeAgent();
+    return true;
+  }
+
+  /** Is its model settled, so that nobody has to pick one for the next message? */
+  get hasModel(): boolean {
+    return !this.closed && !(this.moving && this.modelOverride === undefined);
   }
 
   /** Refresh the channel object (it can be re-fetched between messages). */
@@ -583,8 +626,8 @@ export class SdkSession {
     }
     this.lastActivityAt = Date.now();
     this.lastUserId = message.userId;
-    // Only meaningful before the child spawns — its model is fixed after that.
-    if (!this.started && message.modelOverride) {
+    // A job's model is for a session of its own. It does not undo what somebody has just chosen here.
+    if (!this.hasAgent && message.modelOverride && !(this.moving && message.scheduled)) {
       this.modelOverride = message.modelOverride;
     }
     if (!this.started) this.scheduled = message.scheduled === true;
@@ -594,18 +637,21 @@ export class SdkSession {
     // A steer is a message that lands after the turn already started talking.
     // Messages fired back-to-back before any output are just batched input, so
     // they are deliberately not marked.
-    const steered = this.turnActive && this.sawTurnOutput;
+    const steered = this.turnActive && this.sawTurnOutput && !this.moving;
 
     const id = randomUUID();
-    this.queue.push({ id, text: `[${message.userName}]: ${message.text}`, waitingId: message.waitingId });
+    this.queue.push({
+      id,
+      userId: message.userId,
+      text: `[${message.userName}]: ${message.text}`,
+      waitingId: message.waitingId,
+      at: message.loggedAt ?? Date.now(),
+    });
     if (message.waitingId) this.waiting.set(id, message.waitingId);
 
     this.beginTurn();
     this.markModel(message.react);
-
-    const wake = this.wake;
-    this.wake = null;
-    wake?.();
+    this.wakeAgent();
 
     if (steered) {
       this.steerCount += 1;
@@ -623,12 +669,13 @@ export class SdkSession {
   /**
    * Mark the user's message with the glyph of the model handling it. The glyph
    * comes from `activeModel` — the handshake-reported id — never from config.
-   * Before the first handshake the model is genuinely unknown, so the react is
-   * parked and applied by `reportModel()` once the child says what it is.
+   * Before the first handshake, and while another model is about to take over, it is
+   * genuinely unknown, so the react is parked and applied by `reportModel()` once
+   * the agent says what it is.
    */
   private markModel(react: SdkIncomingMessage["react"]): void {
     if (!react) return;
-    if (this.activeModel === null) {
+    if (this.activeModel === null || this.moving || this.switched) {
       this.pendingModelReacts.push(react);
       return;
     }
@@ -646,6 +693,7 @@ export class SdkSession {
   private reportModel(model: string | null): void {
     const before = this.activeModel;
     this.activeModel = model;
+    this.switched = false;
     const label = this.activeModel ? `\`${shortModelName(this.activeModel)}\`` : "unknown";
     const { local } = this;
     if (!before || before !== this.activeModel) {
@@ -653,10 +701,12 @@ export class SdkSession {
         local
           ? `-# ${local.emoji} running ${local.name === LOCAL_SERVER ? "locally on" : `on ${local.name},`} ${label} ` +
               `(${serverHost(local)}) — ${local.lean ? "lean mode, no skills" : "full tools"}`
-          : `-# ${modelFamilyEmoji(this.activeModel)} running on ${label}`,
+          : `-# ${modelFamilyEmoji(this.activeModel)} running on ${label} · ${this.provider.label}`,
       );
       console.log(`[sdk] ${this.channelId} running on ${this.activeModel ?? "unknown"}`);
     }
+    // Those messages wait for the next agent.
+    if (this.moving) return;
     const parked = this.pendingModelReacts;
     this.pendingModelReacts = [];
     for (const react of parked) {
@@ -667,6 +717,11 @@ export class SdkSession {
   /** Model the running child reported, or null before/without a handshake. */
   get model(): string | null {
     return this.activeModel;
+  }
+
+  /** Name of the model server it runs on. */
+  get server(): string | undefined {
+    return this.local?.name;
   }
 
   /**
@@ -689,16 +744,19 @@ export class SdkSession {
    * Interrupt the turn that is currently running, without killing the session.
    *
    * The agent and its context survive: it simply returns control and waits for
-   * the next message. Our own pending queue is dropped here. What was already
-   * handed over may still run, and is reported back via `stillQueued`.
+   * the next message. Our own pending queue is dropped here, except for what waits
+   * for another agent: that one begins now. What was already handed over may still
+   * run, and is reported back via `stillQueued`.
    */
   async interrupt(): Promise<SdkInterruptResult> {
-    const dropped = this.queue.length;
+    const held = new Set(this.moving ? this.queue.map(({ id }) => id) : []);
+    const dropped = this.queue.length - held.size;
     const lastTool = this.lastToolName;
-    this.forget(this.queue.map(({ id }) => id));
-    this.queue = [];
+    this.forget(this.queue.flatMap(({ id }) => (held.has(id) ? [] : [id])));
+    this.queue = this.queue.filter(({ id }) => held.has(id));
     // Not what comes in while this waits for the agent.
-    const handedOver = [...this.waiting.keys()];
+    const handedOver = [...this.waiting.keys()].filter((id) => !held.has(id));
+    const wasGiven = this.pendingReplay;
     this.lastActivityAt = Date.now();
     cancelQuestionsFor(this.channelId);
 
@@ -712,7 +770,12 @@ export class SdkSession {
     try {
       const { stillQueued } = await agent.interrupt();
       this.forget(handedOver.filter((id) => !stillQueued.includes(id)));
-      this.endTurn();
+      this.pendingReplay = this.pendingReplay.filter((one) => !wasGiven.includes(one) || stillQueued.includes(one.id));
+      // Not when the next agent is at work already.
+      if (this.agent === agent) {
+        this.endTurn();
+        if (this.moving) this.endAgent();
+      }
       return { ok: true, dropped, stillQueued, lastTool };
     } catch (err) {
       console.error(
@@ -770,6 +833,7 @@ export class SdkSession {
     this.clearTurnWatchdog();
     this.turnActive = false;
     this.turnModels = [];
+    this.earlierModels = [];
     this.sawTurnOutput = false;
     this.steerCount = 0;
     this.closeActivity();
@@ -778,8 +842,9 @@ export class SdkSession {
     // The debounce must never outlive the turn, or the tail of a transcript
     // sits in the buffer until the next message arrives.
     void this.outbound.flush();
-    // Names a new thread after its first reply; a no-op on every later turn.
-    void maybeTitleThread(this.target, reply, createTitler(this.provider, () => smallModelFor(this.provider)));
+    // Names a new thread after its first reply; a no-op on every later turn. Never on a
+    // model server: the title comes from the provider's own connection.
+    if (!this.local) void maybeTitleThread(this.target, reply, createTitler(this.provider, () => smallModelFor(this.provider)));
   }
 
   /**
@@ -799,15 +864,8 @@ export class SdkSession {
     this.closeActivity();
     if (notice) this.say(notice);
 
-    const wake = this.wake;
-    this.wake = null;
-    wake?.();
-
-    try {
-      this.abortController.abort();
-    } catch {
-      // already aborted
-    }
+    this.stopped.abort();
+    this.endAgent();
 
     console.log(`[sdk] session for channel ${this.channelId} ${reason}`);
     if (this.loop) {
@@ -834,6 +892,11 @@ export class SdkSession {
     return rows;
   }
 
+  /** Has the agent shown nothing yet that it could have done about this message? */
+  private isUntouched(id: string): boolean {
+    return !this.sawTurnOutput || (this.saysWhatItSaw && !this.seen.has(id));
+  }
+
   private forget(messages: Iterable<string>): void {
     forgetWaiting(this.release(messages));
   }
@@ -845,8 +908,7 @@ export class SdkSession {
    */
   private leaveWaiting(): void {
     if (!isRestarting()) return this.forget([...this.waiting.keys()]);
-    const untouched = (id: string) => !this.sawTurnOutput || (this.saysWhatItSaw && !this.seen.has(id));
-    markNotStarted(this.release([...this.waiting.keys()].filter(untouched)));
+    markNotStarted(this.release([...this.waiting.keys()].filter((id) => this.isUntouched(id))));
     this.release([...this.waiting.keys()]);
   }
 
@@ -854,17 +916,27 @@ export class SdkSession {
   // Streaming input generator
   // -------------------------------------------------------------------------
 
-  private async *messages(): AsyncGenerator<AgentMessage> {
-    while (!this.closed) {
-      while (this.queue.length > 0) {
+  /** Let the agent look at the queue again. */
+  private wakeAgent(): void {
+    const wake = this.wake;
+    this.wake = null;
+    wake?.();
+  }
+
+  /** What one agent is given, until it is ended. */
+  private async *messages(ended: AbortSignal): AsyncGenerator<AgentMessage> {
+    while (!ended.aborted) {
+      while (this.queue.length > 0 && !this.moving && !ended.aborted) {
         const next = this.queue.shift()!;
         this.pendingReplay.push(next);
         if (this.pendingReplay.length > REPLAY_LIMIT) this.pendingReplay.shift();
         // Before it is out of our hands: after a crash the agent can go on for a while.
         if (next.waitingId) markStarted(next.waitingId, this.channelId);
-        yield { id: next.id, text: next.text };
+        const before = this.handover ? `${this.handover.text}\n\n` : "";
+        this.handover = undefined;
+        yield { id: next.id, text: before + next.text };
       }
-      if (this.closed) return;
+      if (ended.aborted) return;
       await new Promise<void>((resolve) => {
         this.wake = resolve;
       });
@@ -924,22 +996,32 @@ export class SdkSession {
     };
   }
 
+  /** An agent is at work, or about to be, and new messages are for it. */
+  private get hasAgent(): boolean {
+    return this.started && !this.moving;
+  }
+
   private refuses(message: SdkIncomingMessage): AgentProvider | undefined {
-    if (!this.started) return refusedProvider(message.userId, this.channelId, this.parentId, message.modelOverride);
-    return this.local || mayUse(message.userId, this.provider) ? undefined : this.provider;
+    if (!this.hasAgent) return refusedProvider(message.userId, this.channelId, this.parentId, message.modelOverride);
+    return this.mayAsk(message) ? undefined : this.provider;
+  }
+
+  /** May this person use the agent that answers now? */
+  private mayAsk({ userId }: { userId: string }): boolean {
+    return this.local !== undefined || mayUse(userId, this.provider);
   }
 
   /**
-   * Settle who answers in this session. Returns the conversation to continue, if
-   * that agent has one here.
+   * Drop the waiting messages of people who may not use the agent that answers now. They
+   * came in while another one did, or was about to.
    */
-  private chooseProvider(): string | undefined {
-    this.provider = plannedProvider(this.channelId, this.parentId, this.modelOverride);
-    const stored = storedProvider(this.channelId);
-    if (!stored || stored === this.provider) return loadSdkSessionId(this.channelId);
-    clearSdkSessionId(this.channelId);
-    this.say(`-# ⚠️ this thread moved to ${this.provider.label}, which starts without the earlier conversation`);
-    return undefined;
+  private turnAway(): void {
+    const refused = this.queue.filter((message) => !this.mayAsk(message));
+    if (refused.length === 0) return;
+    this.queue = this.queue.filter((message) => !refused.includes(message));
+    this.forget(refused.map(({ id }) => id));
+    this.lastUserId = this.queue.at(-1)?.userId ?? this.lastUserId;
+    this.say(`-# ${refusalNote(this.provider)}`);
   }
 
   /**
@@ -948,7 +1030,7 @@ export class SdkSession {
    */
   private async settleWorkDir(): Promise<boolean> {
     try {
-      const { signal } = this.abortController;
+      const { signal } = this.stopped;
       const stopped = new Promise<undefined>((resolve) => signal.addEventListener("abort", () => resolve(undefined), { once: true }));
       // Whoever stops the session does not have to wait for git, which goes on by itself.
       const opened = await Promise.race([
@@ -966,21 +1048,72 @@ export class SdkSession {
     }
   }
 
-  /** Start the agent, on the stored conversation when there is one. */
-  private startAgent(resume: string | undefined): AgentSession {
-    // A resumed conversation's running total includes what it cost before.
-    this.lastCostUsd = resume ? loadSdkCostBaseline(this.channelId) : 0;
-    // The marker goes with the session id, so a cleared fork no longer counts as one.
-    this.forkedFrom = resume ? readForkOrigin(getChannelConfig(this.channelId)?.settings)?.channelId ?? null : null;
-    const { settings } = getChannelConfig(this.channelId) ?? {};
-    const server = channelServer(this.channelId, this.parentId);
-    // Throws when it cannot be used, and the channel is told why. Never the cloud instead.
-    const local = server === undefined ? undefined : getModelServer(server);
-    const lean = local?.lean === true;
+  /**
+   * Settle who answers now. A model server is looked up here: one that cannot be used
+   * throws, and the channel is told why. Never the cloud instead.
+   */
+  private chooseAgent(): Destination {
+    const planned = plannedAgent(this.channelId, this.parentId, this.modelOverride);
+    const local = planned.server === undefined ? undefined : getModelServer(planned.server);
+    const at = destinationOf(planned, this.modelOverride);
+    this.at = at;
+    this.provider = planned.provider;
     this.local = local;
     this.onPlan = !local && this.provider.auth() === "plan";
+    return at;
+  }
+
+  /** Since when (ms) there are messages that no agent has. */
+  private firstWaiting(): number {
+    return Math.min(Date.now(), ...this.queue.map(({ at }) => at));
+  }
+
+  /** What the agent has to be told before its first message. */
+  private async catchUp({ behindSince }: Opened): Promise<Handover | undefined> {
+    if (behindSince === undefined) return undefined;
+    try {
+      return await buildHandover({
+        channelId: this.channelId,
+        settings: getChannelConfig(this.channelId)?.settings,
+        since: behindSince,
+        until: this.firstWaiting(),
+        window: this.at?.window,
+        hasHistoryTool: !this.local?.lean,
+        work: this.work,
+      });
+    } catch (err) {
+      // It can still answer. The channel hears that it knows nothing of what came before.
+      log.error("Could not collect the earlier messages", err, { channelId: this.channelId });
+      return undefined;
+    }
+  }
+
+  /** A line for the channel when it is not simply the same conversation going on. */
+  private sayWhoTakesOver({ resume, moved }: Opened, isLost: boolean): void {
+    const included = this.handover?.included ?? 0;
+    const count = `${included} ${included === 1 ? "message" : "messages"}`;
+    if (isLost && !resume) {
+      const start = included > 0 ? `with the last ${count} of this thread` : "(earlier context is gone)";
+      this.say(`-# ⚠️ couldn't resume the previous session — starting a fresh one ${start}`);
+      return;
+    }
+    if (!moved) return;
+    const who = this.local ? this.local.name : this.provider.label;
+    if (resume) this.say(`-# 🔀 back to ${who}'s own conversation here${included > 0 ? `, with ${count} from meanwhile` : ""}`);
+    else this.say(`-# 🔀 ${who} takes over ${included > 0 ? `with the last ${count} of this thread` : "without the earlier messages"}`);
+  }
+
+  /** Start the agent, on the stored conversation when there is one. */
+  private startAgent({ resume }: Opened, abort: AbortController): AgentSession {
+    // A resumed conversation's running total includes what it cost before.
+    this.lastCostUsd = resume?.sdkCostUsd ?? 0;
+    const { settings } = getChannelConfig(this.channelId) ?? {};
+    // The marker goes with the conversation, so a cleared fork no longer counts as one.
+    this.forkedFrom = resume ? readForkOrigin(settings)?.channelId ?? null : null;
+    const { local } = this;
+    const lean = local?.lean === true;
     this.tuning = this.wantedTuning();
-    const model = resolveSessionModelFor(this.provider, [this.modelOverride, pinnedModel(this.channelId, this.parentId)]);
+    const model = this.at?.model ?? "";
     const instructions = buildSessionPrompt({
       agent: this.provider.label,
       channelId: this.channelId,
@@ -994,15 +1127,15 @@ export class SdkSession {
     // A job that posts in a chat goes on with that chat.
     this.isScheduled = this.scheduled && resume === undefined;
     return this.provider.start({
-      messages: this.messages(),
+      messages: this.messages(abort.signal),
       cwd: this.cwd(),
       workspace: SDK_WORKSPACE_DIR,
-      abort: this.abortController,
+      abort,
       model,
       fallbackModel: resolveFallbackModel(model, pickSdkEnv(process.env, "FALLBACK_MODEL"), undefined, process.env.ANTHROPIC_MODEL),
-      resume,
+      resume: resume?.sdkSessionId,
       instructions,
-      newInstructions: resume !== undefined && settings?.[INSTRUCTIONS_SETTING] !== this.instructions,
+      newInstructions: resume !== undefined && resume.instructionsHash !== this.instructions,
       scheduled: this.isScheduled,
       tools: {
         [BRIDGE_MCP_SERVER_NAME]: this.bridgeTools(lean),
@@ -1014,14 +1147,7 @@ export class SdkSession {
     });
   }
 
-  /**
-   * Run the agent until the session ends.
-   *
-   * A stored session id can go stale (agents prune their own records, or a
-   * restart lands on a different machine). Resuming it then fails, and every
-   * later turn in that thread hits the same wall. So once, forget the id, replay
-   * whatever was never answered, and start fresh.
-   */
+  /** Run one agent after another, until the session ends. */
   private async run(): Promise<void> {
     ensureSdkDirs();
     ensureSdkSessionDir(this.channelId, this.parentId, this.logChannelName);
@@ -1031,72 +1157,115 @@ export class SdkSession {
         this.endTurn();
         return;
       }
-      for (let attempt = 0; attempt < 2; attempt++) {
-        // The second attempt is for a lost conversation, with the same agent.
-        const resume = attempt === 0 ? this.chooseProvider() : undefined;
-        this.activeModel = null;
-
-        // A retry inherits a queue that the previous attempt's endTurn() just
-        // marked idle, so re-arm the turn state before handing it over.
-        if (this.queue.length > 0) {
-          this.beginTurn();
-        }
-
-        console.log(
-          `[sdk] starting ${this.provider.label} session for channel ${this.channelId} (cwd=${this.cwd()}${resume ? `, resume=${resume}` : ""})`,
-        );
-
-        try {
-          const agent = this.startAgent(resume);
-          this.agent = agent;
-          for await (const event of agent) {
-            this.lastActivityAt = Date.now();
-            this.handle(this.withoutAddress(event));
-          }
-          return;
-        } catch (err) {
-          if (this.closed) return;
-          const detail = this.withoutAddress(err instanceof Error ? err.message : String(err));
-          // The log too: /logs shows it in Discord.
-          const logged = this.local ? this.withoutAddress(String((err as Error)?.stack ?? err)) : err;
-          log.error("SDK session error", logged, {
-            channelId: this.channelId,
-            sdkSessionId: this.sdkSessionId,
-            resumed: resume !== undefined,
-            attempt,
-          });
-
-          if (err instanceof ConversationGoneError && attempt === 0) {
-            console.log(
-              `[sdk] resume failed for ${this.channelId} — clearing stored session id and starting fresh`,
-            );
-            clearSdkSessionId(this.channelId);
-            this.sdkSessionId = undefined;
-            // Drop the abandoned generator's waker so a message arriving during
-            // the retry can't be yielded into the dead stream.
-            this.wake = null;
-            this.requeueForReplay();
-            this.say(
-              "-# ⚠️ couldn't resume the previous SDK session — starting a fresh one (earlier context is gone)",
-            );
-            continue;
-          }
-
-          this.say(`⚠️ SDK session error: ${detail.slice(0, 500)}`);
-          return;
-        } finally {
-          this.agent = null;
-          if (!this.closed) cancelQuestionsFor(this.channelId); // crashed: nobody is waiting for an answer
-          this.endTurn();
-        }
-      }
+      let ended = await this.runAgent(false);
+      while (ended !== "over") ended = await this.runAgent(ended === "lost");
     } finally {
       // It ended by itself. The channel was told of an error, so nobody is left waiting.
       if (!this.closed && !isRestarting()) this.forget([...this.waiting.keys()]);
       removeSession(this.channelId, this);
-      // However it ended, nobody listens to the agent any more.
-      this.abortController.abort();
+      this.stopped.abort();
     }
+  }
+
+  /**
+   * Run one agent until it ends. Afterwards another one may have to go on:
+   *
+   * "moved"  the thread was given to another agent, and messages are waiting for it
+   * "lost"   the agent has pruned the stored conversation, or it was on another
+   *          machine. It is forgotten, and what was never answered goes to a new one
+   */
+  private async runAgent(isLost: boolean): Promise<"over" | "moved" | "lost"> {
+    const abort = new AbortController();
+    this.endAgent = () => {
+      abort.abort();
+      this.wakeAgent();
+    };
+    this.running = abort.signal;
+    this.activeModel = null;
+    this.sdkSessionId = undefined;
+    this.saysWhatItSaw = false;
+    // The end of the agent before has just marked the session idle.
+    if (this.queue.length > 0) this.beginTurn();
+
+    let opened: Opened | undefined;
+    try {
+      const at = this.chooseAgent();
+      this.turnAway();
+      if (this.queue.length === 0) return this.closeUnasked();
+      opened = openConversation(this.place(), at, this.firstWaiting());
+      this.sdkSessionId = opened.resume?.sdkSessionId;
+      this.handover = await this.catchUp(opened);
+      if (this.closed) return "over";
+      if (this.moving) return this.moveOn(abort.signal);
+      this.sayWhoTakesOver(opened, isLost);
+      console.log(
+        `[sdk] starting ${this.provider.label} session for channel ${this.channelId} (cwd=${this.cwd()}${this.sdkSessionId ? `, resume=${this.sdkSessionId}` : ""})`,
+      );
+      const agent = this.startAgent(opened, abort);
+      this.agent = agent;
+      for await (const event of agent) {
+        this.lastActivityAt = Date.now();
+        this.handle(this.withoutAddress(event));
+      }
+      return this.moving && !this.closed ? this.moveOn(abort.signal) : "over";
+    } catch (err) {
+      if (this.closed) return "over";
+      // Ended on purpose, which some agents call an error.
+      if (this.moving && abort.signal.aborted) return this.moveOn(abort.signal);
+      this.logFailure(err, opened);
+      if (err instanceof ConversationGoneError && opened?.resume) {
+        loseConversation(this.place(), this.local?.name);
+        this.moving = false; // who goes on is settled anew
+        this.requeueForReplay();
+        return "lost";
+      }
+      const detail = this.withoutAddress(err instanceof Error ? err.message : String(err));
+      this.say(`⚠️ SDK session error: ${detail.slice(0, 500)}`);
+      return this.moving ? this.moveOn(abort.signal) : "over";
+    } finally {
+      this.agent = null;
+      this.at = undefined;
+      if (!this.closed) cancelQuestionsFor(this.channelId); // crashed: nobody is waiting for an answer
+      this.endTurn();
+      // However it ended, nobody listens to the agent any more.
+      this.endAgent();
+    }
+  }
+
+  /** Nobody is waiting for an answer. The next message starts a session of its own. */
+  private closeUnasked(): "over" {
+    void this.stop("closed without a message");
+    return "over";
+  }
+
+  /** The agent before is done. Without a message for the next one, that starts with the next message. */
+  private moveOn(ended: AbortSignal): "over" | "moved" {
+    this.moving = false;
+    this.scheduled = false;
+    // It ended by itself, in the middle of these. Another agent would do again what is done already.
+    if (!ended.aborted) this.dropBegun();
+    for (const taskId of liveTaskIds(this.tasks)) {
+      this.onTaskEvent({ kind: "notification", taskId, status: "stopped", summary: "ended with its agent" });
+    }
+    this.requeueForReplay();
+    return this.queue.length > 0 ? "moved" : this.closeUnasked();
+  }
+
+  /** Forget the messages the agent has begun to work on. */
+  private dropBegun(): void {
+    const begun = this.pendingReplay.filter(({ id }) => !this.isUntouched(id));
+    this.pendingReplay = this.pendingReplay.filter((message) => !begun.includes(message));
+    this.forget(begun.map(({ id }) => id));
+  }
+
+  private logFailure(err: unknown, opened: Opened | undefined): void {
+    // The log too: /logs shows it in Discord.
+    const logged = this.local ? this.withoutAddress(String((err as Error)?.stack ?? err)) : err;
+    log.error("SDK session error", logged, {
+      channelId: this.channelId,
+      sdkSessionId: this.sdkSessionId,
+      resumed: opened?.resume !== undefined,
+    });
   }
 
   /** What comes from the agent, fit for the channel and the database. */
@@ -1105,10 +1274,11 @@ export class SdkSession {
   }
 
   /**
-   * Put messages that were never answered back at the front of the queue, so a
-   * fresh session after a failed resume still does the work that was asked for.
+   * Put the messages an agent was handed and did nothing about back at the front of
+   * the queue, so that the next one does the work that was asked for.
    */
   private requeueForReplay(): void {
+    for (const { id } of this.pendingReplay) this.seen.delete(id);
     this.queue = [...this.pendingReplay, ...this.queue];
     this.pendingReplay = [];
   }
@@ -1124,8 +1294,13 @@ export class SdkSession {
         // Once stopped, never: /clear has just dropped the id.
         if (event.sessionId && !this.closed) {
           this.sdkSessionId = event.sessionId;
-          const instructions = event.missedInstructions ? undefined : this.instructions;
-          saveSdkSessionId(this.channelId, this.parentId, event.sessionId, this.provider, instructions);
+          keepConversation(this.place(), {
+            sdkSessionId: event.sessionId,
+            provider: this.provider.id,
+            server: this.local?.name ?? false,
+            model: this.at?.model,
+            instructionsHash: event.missedInstructions ? undefined : this.instructions,
+          });
           console.log(`[sdk] session id ${event.sessionId} for ${this.channelId}`);
         }
         return;
@@ -1164,9 +1339,10 @@ export class SdkSession {
         this.saysWhatItSaw = true;
         for (const id of event.messages) this.seen.add(id);
         // It came too late for the turn before, and that one's end was not the end.
-        if (!this.turnActive && !this.closed) this.beginTurn();
+        if (!this.turnActive && !this.closed && !this.moving) this.beginTurn();
         return;
       case "answered": {
+        this.pendingReplay = this.pendingReplay.filter(({ id }) => !event.messages.includes(id));
         const rows = this.release(event.messages);
         // Once Discord has the answer, not before: a long one takes a while to send.
         void this.outbound.flush().then(() => forgetWaiting(rows));
@@ -1193,16 +1369,38 @@ export class SdkSession {
 
   private finishTurn(event: { error?: string; usage?: TurnUsage }): void {
     const subagents = this.subagentReport();
-    const models = this.turnModels;
+    const ranOn = { turnModels: this.turnModels, earlierModels: this.earlierModels };
     const lastText = this.turnText.at(-1);
     this.endTurn(event.usage);
-    // Answered, so nothing is left to replay.
-    this.pendingReplay = [];
+    // One that came too late for this turn is still to be answered.
+    this.pendingReplay = this.saysWhatItSaw ? this.pendingReplay.filter(({ id }) => !this.seen.has(id)) : [];
     // A refused request can arrive as a reply as well. Once is enough.
     if (event.error && event.error.trim() !== lastText) this.say(`⚠️ Turn ended with an error: ${event.error.slice(0, 500)}`);
-    const footer = foldSubagentReport(event.usage ? this.formatUsage(event.usage, models) : null, subagents);
+    const footer = foldSubagentReport(event.usage ? this.formatUsage(event.usage, ranOn) : null, subagents);
     if (footer) this.say(footer);
     void this.outbound.flush();
+    this.keepTotals(event);
+    // Before it begins with a message that came too late for this turn.
+    if (this.moving) this.endAgent();
+  }
+
+  /** What is kept of a turn: what it cost, how full the conversation is, and that the agent has caught up. */
+  private keepTotals({ error, usage }: { error?: string; usage?: TurnUsage }): void {
+    const totalUsd = usage?.totalCostUsd ?? 0;
+    const turnCost = computeTurnCost(totalUsd, this.lastCostUsd);
+    if (totalUsd > 0) this.lastCostUsd = totalUsd;
+    // Not after /clear, which has just dropped it.
+    if (!this.sdkSessionId || loadSdkSessionId(this.channelId) !== this.sdkSessionId) return;
+    try {
+      keepTurn(this.place(), {
+        worked: !error,
+        totalUsd,
+        billedUsd: this.local || this.onPlan ? undefined : turnCost,
+        contextTokens: usage?.contextTokens,
+      });
+    } catch (err) {
+      log.warn("Could not keep what the turn used", { channelId: this.channelId, error: String(err) });
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -1341,7 +1539,7 @@ export class SdkSession {
   }
 
   /**
-   * One turn's usage as stored. Called before `formatUsage()` moves the cost
+   * One turn's usage as stored. Called before `keepTotals()` moves the cost
    * baseline on, so the cost is this turn's alone. No cost for a model server
    * (the CLI prices it as Claude) or a plan (no price per turn).
    */
@@ -1349,6 +1547,7 @@ export class SdkSession {
     const { model } = decideTurnModel({
       activeModel: this.activeModel,
       turnModels: this.turnModels,
+      earlierModels: this.earlierModels,
       usageModel: usage.model ?? null,
     });
     const priced = !this.local && !this.onPlan && usage.totalCostUsd !== undefined;
@@ -1370,24 +1569,15 @@ export class SdkSession {
    * The `-# 📊` line at the end of a turn. The provider's cost is a running total,
    * so the one shown is the difference to the previous turn's.
    */
-  private formatUsage(usage: TurnUsage, turnModels: readonly string[]): string | null {
+  private formatUsage(usage: TurnUsage, ranOn: { turnModels: readonly string[]; earlierModels: readonly string[] }): string | null {
     const read = usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
     if (read + usage.outputTokens === 0) return null;
 
-    const total = usage.totalCostUsd ?? 0;
-    const turnCost = computeTurnCost(total, this.lastCostUsd);
-    if (total > 0) {
-      this.lastCostUsd = total;
-      try {
-        saveSdkCostBaseline(this.channelId, total);
-      } catch (err) {
-        console.warn(`[sdk] could not persist cost baseline for ${this.channelId}:`, err);
-      }
-    }
+    const turnCost = computeTurnCost(usage.totalCostUsd ?? 0, this.lastCostUsd);
 
     const { model, failoverFrom } = decideTurnModel({
       activeModel: this.activeModel,
-      turnModels,
+      ...ranOn,
       usageModel: usage.model ?? null,
     });
     if (failoverFrom) console.log(`[sdk] ${this.channelId} turn ran on ${model}, started on ${failoverFrom}`);
@@ -1519,6 +1709,11 @@ export function hasLiveSdkSession(channelId: string): boolean {
   return session !== undefined && !session.isClosed;
 }
 
+/** True when a session runs here whose model is settled, so that nobody has to pick one for the next message. */
+export function hasSdkModel(channelId: string): boolean {
+  return sessions.get(channelId)?.hasModel === true;
+}
+
 /** True when this exact channel's session is in the middle of a turn. */
 export function isSdkSessionBusy(channelId: string): boolean {
   const session = sessions.get(channelId);
@@ -1540,6 +1735,8 @@ export interface SdkLiveSession {
   channelId: string;
   parentId: string | null;
   model: string | null;
+  /** The model server it runs on instead of the provider's own connection. */
+  server?: string;
   /** Started as a scheduled job, see `StartOptions.scheduled`. */
   scheduled: boolean;
 }
@@ -1549,7 +1746,13 @@ export function activeSdkSessions(): SdkLiveSession[] {
   const out: SdkLiveSession[] = [];
   for (const [channelId, session] of sessions) {
     if (session.isClosed) continue;
-    out.push({ channelId, parentId: session.parentId, model: session.model, scheduled: session.isScheduled });
+    out.push({
+      channelId,
+      parentId: session.parentId,
+      model: session.model,
+      server: session.server,
+      scheduled: session.isScheduled,
+    });
   }
   return out;
 }
@@ -1668,6 +1871,23 @@ export async function applySdkTuning(): Promise<TuningResult> {
   return result;
 }
 
+/**
+ * Bring a channel's session in line with the model it was set to, or give it
+ * `chosen`. "anew" when none is running, or it had to be closed for that. Throws when
+ * the agent refuses the model.
+ */
+export async function applySdkModel(channelId: string, chosen?: string): Promise<ModelSwitch> {
+  const session = sessions.get(channelId);
+  if (!session) return "anew";
+  const outcome = await session.applyModel(chosen);
+  if (outcome === "anew") {
+    // This one, not one that a message started meanwhile: that has the new model already.
+    await session.stop("closed for another model");
+    removeSession(channelId, session);
+  }
+  return outcome;
+}
+
 /** Stop the SDK session for one channel. Returns true if one was running. */
 export async function stopSdkSession(channelId: string): Promise<boolean> {
   const session = sessions.get(channelId);
@@ -1690,7 +1910,7 @@ export async function resetSdkSession(channelId: string): Promise<boolean> {
   const stopping = stopSdkSession(channelId);
   // Before the wait: a message that arrives meanwhile starts a new session, and
   // must not find the old id.
-  if (loadSdkSessionId(channelId)) clearSdkSessionId(channelId);
+  forgetConversations(channelId);
   forgetWorkDir(channelId);
   return stopping;
 }
@@ -1707,7 +1927,7 @@ export async function resetSdkSessionScope(
   const ids = new Set([channelId, ...sdkSessionChannelIdsUnder(channelId), ...getThreadIds(channelId)]);
   const reset = await Promise.all(
     [...ids].map(async (id) => {
-      const wasStored = loadSdkSessionId(id) !== undefined;
+      const wasStored = hasConversation(getChannelConfig(id)?.settings);
       return { wasStored, wasRunning: await resetSdkSession(id) };
     }),
   );

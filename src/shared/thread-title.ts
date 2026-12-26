@@ -189,7 +189,7 @@ export async function maybeTitleThread(
     const pending = claimPending(target.id);
     if (!pending) return "none";
 
-    // Rechecked here: the switch, or `/local`, may have changed since creation.
+    // Rechecked here: the switch, or `/model set`, may have changed since creation.
     if (!isAutoTitleEnabled() || isLocal(target.id, target.parentId) || !target.setName) {
       return "skipped";
     }

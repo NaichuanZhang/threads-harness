@@ -491,7 +491,8 @@ describe("command declarations", () => {
     expect(model).toBeDefined();
     const subs = (model!.options ?? []) as Array<Record<string, any>>;
     expect(subs.map((o) => o.name)).toEqual(["show", "set"]);
-    expect(subs[1]!.options).toHaveLength(1);
+    expect(subs[1]!.options).toHaveLength(2);
+    expect(subs[1]!.options[1]).toMatchObject({ name: "where", required: false });
     expect(subs[1]!.options[0]).toMatchObject({ name: "name", autocomplete: true, required: true });
   });
 

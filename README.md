@@ -26,7 +26,7 @@ things and runs scheduled tasks.
 - ⏰ **Scheduled tasks.** Cron jobs that run the agent and post the result.
 - 🌐 **Browser (optional).** Drives a headless Chromium you can watch live and take over.
 - 🎤 **Voice messages (optional).** Transcribed on your machine with whisper.cpp.
-- 🧭 **Model choice.** One model, one per thread, or automatic. Can use a local llama.cpp server, or other model servers.
+- 🧭 **Model choice.** Claude, Codex, a local llama.cpp server or other model servers, for everything, for a channel or for one thread. [Change it in the middle of a conversation](docs/configuration.md#choosing-the-model-model-set), also to another agent.
 
 ## Quick start
 
@@ -87,16 +87,17 @@ account, and answers only the operator until you
 - **More models:** add [model servers](docs/configuration.md#other-model-servers-modelservers) under `modelServers` in `data/config.json`. Whoever runs one sees the whole conversation and decides which commands run on the bot's machine.
 - **Browser:** install Chromium and set `BROWSER_ENABLED=1` in `.env`. It is a plain headless browser and does not hide that from websites.
 - **Voice messages:** run `./scripts/setup-whispercpp.sh` once.
-- **Automatic model choice:** `/model set name:auto` uses a cheaper model for everyday requests. It looks for English keywords.
+- **Automatic model choice:** `/model set name:auto where:everywhere` uses a cheaper model for everyday requests. It looks for English keywords.
 - **Code:** fork the repo and clone your fork instead, so `start.sh` pulls your version.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `/thread` | Start a thread on a model you choose, your local model or another model server from your config included |
+| `/thread` | Start a thread on a model and effort you choose |
 | `/fork` | Copy this thread's conversation into a new thread and carry on there |
-| `/model show`, `/model set` | Show model, effort, cost and cache time (in a channel: the defaults), or change the model |
+| `/model set` | Change the model of this conversation, of a channel's new threads, or everywhere |
+| `/model show` | Show model, effort, cost and cache time (in a channel: the defaults) |
 | `/interrupt` | Stop the current turn, keep the context |
 | `/stop`, `/stopall` | End the sessions here, or everywhere |
 | `/clear` | Forget this conversation; in a channel, its threads too |

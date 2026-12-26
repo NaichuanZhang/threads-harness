@@ -5,6 +5,7 @@ import { ApplicationCommandOptionType, type ApplicationCommandSubCommandData, ty
 import { getChannelConfig, setChannelConfig } from "../db/index.js";
 import { createLogger } from "../logging/logger.js";
 import { checkProject, ownProjectDir, parseProjectDir, readProject, withProject, type Project } from "../sdk/project.js";
+import { hasConversation } from "../sdk/conversations.js";
 import { readWorkDir } from "../sdk/work-dir.js";
 
 const log = createLogger("bot");
@@ -91,6 +92,6 @@ export function describeProject(channelId: string, settingsChannelId: string): s
       : `\`${work.dir}\`\nShared by the threads of this channel`;
   }
   const project = readProject(getChannelConfig(settingsChannelId)?.settings);
-  if (!project || settings?.sdkSessionId) return "_Not set_: each thread works in its own folder";
+  if (!project || hasConversation(settings)) return "_Not set_: each thread works in its own folder";
   return `\`${project.dir}\`\nNew threads ${project.worktrees ? "each get a git worktree of it" : "all work in it"}`;
 }

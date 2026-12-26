@@ -404,7 +404,7 @@ describe("/thread model:", () => {
   it("starts a thread on the server", async () => {
     const { channel, setting, quiet } = textChannel();
     const replies = await slash("thread", channel, { prompt: "hello", model: "gateway" });
-    expect(replies.at(-1)!.content).toContain("🛰️ gateway");
+    expect(replies.at(-1)!.content).toContain("🛰️ `some-model · gateway`");
     expect(setting()).toBe("gateway");
     await quiet();
     expect(started[0]!.env.ANTHROPIC_BASE_URL).toBe("http://gateway:3001");
@@ -420,9 +420,9 @@ describe("/thread model:", () => {
   });
 });
 
-it("/model set does not take a server's name for a model of the main connection", async () => {
+it("/model set where:everywhere does not take a server's name for a model of the main connection", async () => {
   const { id } = place();
-  const replies = await slash("model", { id, parentId: null, isThread: () => false }, { sub: "set", name: "Gateway" });
+  const replies = await slash("model", { id, parentId: null, isThread: () => false }, { sub: "set", name: "Gateway", where: "everywhere" });
   expect(replies.at(-1)!.content).toContain("`/thread model:gateway`");
   expect(getSelectedModel()).toBeFalsy();
 });
@@ -448,7 +448,9 @@ it("offers the servers that can be used in /thread", async () => {
     options: { getFocused: () => ({ name: "model", value: "" }) },
     respond: async (list: typeof choices) => void (choices = list),
   } as never);
-  expect(choices.slice(0, 3).map((c) => c.value)).toEqual(["local", "big-box", "auto"]);
+  expect(choices.slice(0, 3).map((c) => c.value)).toEqual(["auto", "local", "big-box"]);
+  expect(choices[2]!.name).toBe("big · big-box");
+  expect(choices.map((c) => c.name)).toContain("opus-5-5 · Claude");
 });
 
 describe("what Discord gets to see", () => {
@@ -509,7 +511,7 @@ describe("what Discord gets to see", () => {
   it("is in /model show which server a conversation is on, and what is missing", () => {
     const { id } = place({ localModel: "gateway" });
     const view = () => Object.fromEntries(buildConversationView(id).toJSON().fields!.map((f) => [f.name, f.value]));
-    expect(view()).toMatchObject({ Model: "`some-model`\nnot running · on `gateway`", Cost: "gateway, cost not tracked" });
+    expect(view()).toMatchObject({ Model: "`some-model · gateway`\nnot running · on `gateway`", Cost: "gateway, cost not tracked" });
     vi.stubEnv("MY_KEY", "");
     expect(view().Model).toContain("needs `MY_KEY` in .env");
   });

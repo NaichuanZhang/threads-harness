@@ -186,6 +186,7 @@ export class CodexEvents {
         cacheReadTokens: cached,
         cacheWriteTokens: 0,
         durationMs: count(turn.durationMs),
+        ...(this.context ? { contextTokens: this.context.used } : {}),
       },
     };
   }

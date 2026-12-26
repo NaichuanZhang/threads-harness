@@ -8,12 +8,14 @@ const { query } = vi.hoisted(() => {
 });
 vi.mock("@anthropic-ai/claude-agent-sdk", async (original) => ({ ...(await original<object>()), query }));
 
+import { setChannelConfig } from "../../src/db/index.js";
 import { runGuestTurn } from "../../src/guest/turn.js";
 import { askClaude } from "../../src/providers/claude/ask.js";
 import { claudeAuth, claudeStatus, claudeTuningDefault } from "../../src/providers/claude/auth.js";
 import { claude } from "../../src/providers/claude/index.js";
 import { codex } from "../../src/providers/codex/index.js";
 import type { AgentProvider, AgentSession, ProviderAuth, Question } from "../../src/providers/types.js";
+import type { Opened } from "../../src/sdk/conversation-store.js";
 import { formatPlanUsage, rememberPlanUsage } from "../../src/sdk/plan-usage.js";
 import { SdkSession } from "../../src/sdk/session.js";
 import { accessWarnings, isUserAllowed } from "../../src/shared/access.js";
@@ -246,10 +248,11 @@ describe("the footer of a turn that costs more than the soft cap", () => {
     vi.spyOn(provider, "auth").mockReturnValue(auth);
     vi.spyOn(provider, "start").mockReturnValue({} as AgentSession);
     const sent: string[] = [];
+    setChannelConfig(id, { settings: { provider: provider.id } });
     const session = new SdkSession({ id, send: async (text) => void sent.push(text) });
-    const inside = session as unknown as { provider: AgentProvider; startAgent(resume?: string): void };
-    inside.provider = provider;
-    inside.startAgent();
+    const inside = session as unknown as { chooseAgent(): void; startAgent(opened: Opened, abort: AbortController): void };
+    inside.chooseAgent();
+    inside.startAgent({ moved: false }, new AbortController());
     await relayTo(session)({
       type: "result", subtype: "success", is_error: false, result: "ok", total_cost_usd: 0.5,
       usage: { input_tokens: 10, output_tokens: 5 }, modelUsage: {},

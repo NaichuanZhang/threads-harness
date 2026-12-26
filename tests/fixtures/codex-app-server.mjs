@@ -73,7 +73,8 @@ const handlers = {
     return {};
   },
   "turn/start": ({ input }) => {
-    const [{ text }] = input;
+    // What was said before Codex joined is no part of the script.
+    const text = input[0].text.split("</earlier_conversation>\n\n").at(-1);
     const id = begin();
     if (text.includes("wait")) {
       setTimeout(() => say("waiting"), 20);

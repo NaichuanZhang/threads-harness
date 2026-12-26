@@ -414,13 +414,15 @@ export function deleteSession(id: string): void {
 // Message helpers
 // ---------------------------------------------------------------------------
 
+/** Returns the time (ms) it is logged with. */
 export function addMessage(opts: {
   sessionId: string;
   role: string;
   content: string;
   discordMessageId?: string;
   usage?: TokenUsage;
-}): void {
+}): number {
+  const now = Date.now();
   getDb()
     .prepare(
       `INSERT INTO messages (session_id, role, content, discord_message_id, created_at, model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, provider, effort, cost_usd, duration_ms, forked_from)
@@ -431,7 +433,7 @@ export function addMessage(opts: {
       opts.role,
       opts.content,
       opts.discordMessageId ?? null,
-      Date.now(),
+      now,
       opts.usage?.model ?? null,
       opts.usage?.inputTokens ?? null,
       opts.usage?.outputTokens ?? null,
@@ -443,13 +445,15 @@ export function addMessage(opts: {
       opts.usage?.durationMs ?? null,
       opts.usage?.forkedFrom ?? null,
     );
+  return now;
 }
 
-/** Whether a Discord message is logged in this session already. */
-export function hasMessage(sessionId: string, discordMessageId: string): boolean {
-  return getDb()
-    .prepare("SELECT 1 FROM messages WHERE session_id = ? AND discord_message_id = ?")
-    .get(sessionId, discordMessageId) !== undefined;
+/** When (ms) a Discord message was logged in this session. Undefined when it was not. */
+export function messageLoggedAt(sessionId: string, discordMessageId: string): number | undefined {
+  const row = getDb()
+    .prepare("SELECT created_at FROM messages WHERE session_id = ? AND discord_message_id = ?")
+    .get(sessionId, discordMessageId) as { created_at: number } | undefined;
+  return row?.created_at;
 }
 
 // ---------------------------------------------------------------------------

@@ -142,25 +142,32 @@ describe("sessions", () => {
     free();
   });
 
-  it("are reopened, context kept, when a value is taken back", async () => {
+  it("go back to the default while they run", async () => {
+    setTuning("effort", "low", { channelId: threadId });
+    const { applied } = await talk();
+    expect(await command("effort", { level: "default" })).toContain("1 open session");
+    expect(sdk.hasLiveSdkSession(threadId)).toBe(true);
+    expect(applied).toEqual([{ promptCacheTtl: "1h", effortLevel: null }]);
+  });
+
+  it("are reopened, context kept, when the agent refuses", async () => {
     setTuning("effort", "low", { channelId: threadId });
     await talk();
-    expect(await command("effort", { level: "default" })).toContain("1 open session");
+    refuse = true;
+    expect(await command("effort", { level: "high" })).toContain("1 open session");
     expect(sdk.hasLiveSdkSession(threadId)).toBe(false);
     const next = await talk();
     expect(next.options.resume).toBeTruthy();
-    expect(next.options).not.toHaveProperty("effort");
+    expect(next.options.effort).toBe("high");
   });
 
   it("are never cut off mid-turn", async () => {
-    setTuning("effort", "low", { channelId: threadId });
     let free = () => {};
     hold = new Promise((r) => { free = r; });
     await talk();
-    expect(await command("effort", { level: "default" })).toContain("1 busy session");
-    expect(sdk.hasLiveSdkSession(threadId)).toBe(true);
     refuse = true;
-    expect(await command("cache", { time: "1h" })).toContain("busy session");
+    expect(await command("cache", { time: "5m" })).toContain("1 busy session");
+    expect(sdk.hasLiveSdkSession(threadId)).toBe(true);
     free();
   });
 });
