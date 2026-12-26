@@ -427,6 +427,36 @@ it("/model set does not take a server's name for a model of the main connection"
   expect(getSelectedModel()).toBeFalsy();
 });
 
+it("/model server changes only the current thread and drops the old resume id", async () => {
+  const parent = place();
+  const here = place({ sdkSessionId: "old-conversation", provider: "claude", threadModel: "claude-test" });
+  const channel = { id: here.id, parentId: parent.id, isThread: () => true };
+  const replies = await slash("model", channel, { sub: "server", name: "Gateway" });
+  expect(replies.at(-1)!.content).toContain("fresh conversation on `gateway`");
+  expect(here.setting()).toBe("gateway");
+  expect(sdk.loadSdkSessionId(here.id)).toBeUndefined();
+  expect(parent.setting()).toBeUndefined();
+  expect(getSelectedModel()).toBeFalsy();
+  await here.say();
+  expect(started[0]!.env.ANTHROPIC_BASE_URL).toBe("http://gateway:3001");
+  await slash("model", channel, { sub: "server" });
+  expect(here.setting()).toBe(false);
+  expect(sdk.loadSdkSessionId(here.id)).toBeUndefined();
+  expect(getChannelConfig(here.id)?.settings.threadModel).toBe("claude-test");
+});
+
+it("/model server refuses a missing key and a server-wide channel change", async () => {
+  const parent = place();
+  const here = place({ sdkSessionId: "old-conversation" });
+  const channel = { id: here.id, parentId: parent.id, isThread: () => true };
+  vi.stubEnv("MY_KEY", "");
+  expect((await slash("model", channel, { sub: "server", name: "gateway" })).at(-1)!.content).toContain("needs `MY_KEY`");
+  expect(sdk.loadSdkSessionId(here.id)).toBe("old-conversation");
+  expect((await slash("model", { id: parent.id, isThread: () => false }, { sub: "server", name: "big-box" })).at(-1)!.content)
+    .toContain("in a thread");
+  expect(parent.setting()).toBeUndefined();
+});
+
 it("a scheduled job does not either, however it is written down", () => {
   const job = (model?: string) => ({
     name: "daily", schedule: { type: "every", intervalMs: 60_000 }, payload: { kind: "agentTurn", message: "hi", ...(model ? { model } : {}) },

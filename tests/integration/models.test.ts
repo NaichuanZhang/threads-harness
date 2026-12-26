@@ -484,15 +484,16 @@ describe("listModels against a stub proxy", () => {
 // 7. Discord command surface
 // ---------------------------------------------------------------------------
 describe("command declarations", () => {
-  it("declares /model show and /model set, with autocomplete on the name", async () => {
+  it("declares /model show, set and server with autocomplete on their name options", async () => {
     const { slashCommands } = await import("../../src/bot/commands.js");
     const model = slashCommands.find((c) => c.name === "model");
 
     expect(model).toBeDefined();
     const subs = (model!.options ?? []) as Array<Record<string, any>>;
-    expect(subs.map((o) => o.name)).toEqual(["show", "set"]);
+    expect(subs.map((o) => o.name)).toEqual(["show", "set", "server"]);
     expect(subs[1]!.options).toHaveLength(1);
     expect(subs[1]!.options[0]).toMatchObject({ name: "name", autocomplete: true, required: true });
+    expect(subs[2]!.options).toEqual([expect.objectContaining({ name: "name", autocomplete: true, required: false })]);
   });
 
   it("declares an autocompleting model option on /cron add", async () => {

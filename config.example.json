@@ -9,5 +9,12 @@
     "baseUrl": "http://localhost:8080",
     "model": "local-model"
   },
-  "modelServers": {}
+  "modelServers": {
+    "responses-example": {
+      "baseUrl": "http://localhost:3001/v1",
+      "model": "auto",
+      "protocol": "openai-responses",
+      "apiKey": "${EXAMPLE_RESPONSES_API_KEY}"
+    }
+  }
 }

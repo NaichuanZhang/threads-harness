@@ -10,6 +10,7 @@ import { usualEffort } from "./effort.js";
 import { CodexEvents, codexPlanUsage } from "./events.js";
 import { CODEX_PREFIX, codexModelId } from "./models.js";
 import { serveTools, type ToolSocket } from "./tool-socket.js";
+import type { ModelServer } from "../../shared/local-model.js";
 
 const log = createLogger("codex");
 
@@ -75,7 +76,7 @@ async function threadParams(options: StartOptions, sockets: ToolSocket[]): Promi
     const entry = await mcpServer(name, server, sockets);
     if (entry) servers[name] = { ...entry, default_tools_approval_mode: "approve" };
   }
-  const model = codexModelId(options.model);
+  const model = options.local?.model ?? codexModelId(options.model);
   return {
     ...(model ? { model } : {}),
     cwd: options.cwd,
@@ -85,6 +86,7 @@ async function threadParams(options: StartOptions, sockets: ToolSocket[]): Promi
     developerInstructions: options.instructions,
     config: {
       mcp_servers: servers,
+      ...(options.local ? { model_context_window: options.local.contextTokens } : {}),
       // The session's notes file, and the ones above it up to the workspace root
       // (the folder that has `sessions` in it), but not the bot's own source docs.
       project_doc_fallback_filenames: ["CLAUDE.md"],
@@ -143,7 +145,7 @@ export function startCodex(options: StartOptions): AgentSession {
   let onTurnEnd: (() => void)[] = [];
   /** Goes up with every interrupt, so a message still waiting for its turn is dropped. */
   let interrupts = 0;
-  let model = codexModelId(options.model);
+  let model = options.local?.model ?? codexModelId(options.model);
   /** Goes with every turn. Undefined: up to Codex. */
   let effort: string | undefined = options.tuning.effort;
 
@@ -201,10 +203,10 @@ export function startCodex(options: StartOptions): AgentSession {
   };
 
   const run = async () => {
-    if (codexAuth() === "none") {
+    if (!options.local && codexAuth() === "none") {
       throw new Error("Codex is not installed or not signed in. Run `npm run codex:setup` on the bot's machine.");
     }
-    const codex = await startAppServer({ cwd: options.cwd, signal });
+    const codex = await startAppServer({ cwd: options.cwd, signal, modelServer: options.local });
     server = codex;
     void codex.exited.then((reason) => {
       outbox.end(signal.aborted ? undefined : new Error(reason));
@@ -247,7 +249,7 @@ export function startCodex(options: StartOptions): AgentSession {
       outbox.push(...(quiet ? reported.filter(({ type }) => type === "subagent" || type === "plan-usage") : reported));
       if (notification.method === "turn/completed" && notification.params.threadId === threadId) turnEnded();
     });
-    if (codexAuth() === "plan") {
+    if (!options.local && codexAuth() === "plan") {
       const show = ({ rateLimits }: { rateLimits?: unknown }) => {
         const usage = codexPlanUsage(rateLimits);
         if (usage) outbox.push({ type: "plan-usage", usage });
@@ -292,9 +294,9 @@ export function startCodex(options: StartOptions): AgentSession {
   };
 }
 
-export function forkCodexThread(sessionId: string, cwd: string): Promise<string> {
+export function forkCodexThread(sessionId: string, cwd: string, modelServer?: ModelServer): Promise<string> {
   return withAppServer(cwd, async (codex) => {
     const { thread } = await codex.request<OpenedThread>("thread/fork", { threadId: sessionId, cwd, excludeTurns: true });
     return thread.id;
-  });
+  }, undefined, modelServer);
 }

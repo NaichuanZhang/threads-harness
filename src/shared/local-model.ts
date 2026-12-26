@@ -21,6 +21,7 @@
 
 import { getAppConfig, type AppConfig } from "./config.js";
 import { fillVariables, mapStrings, missingVariable } from "./config-variables.js";
+import { codexBinary } from "../providers/codex/install.js";
 
 export const DEFAULT_LOCAL_LLM_BASE_URL = "http://localhost:8080";
 /** llama-server ignores the name; llama-swap needs the real one in config. */
@@ -52,6 +53,7 @@ export interface LocalModelConfig {
 /** A server a conversation can run on instead of the cloud, ready to use. */
 export interface ModelServer extends LocalModelConfig {
   name: string;
+  protocol: "anthropic" | "openai-responses";
   /** Only the basics, for a small context window. */
   lean: boolean;
   emoji: string;
@@ -86,6 +88,12 @@ export function modelServerNames(): string[] {
   return [LOCAL_SERVER, ...Object.keys(getAppConfig().modelServers)];
 }
 
+export function modelServerProtocol(name: string): ModelServer["protocol"] | undefined {
+  if (name === LOCAL_SERVER) return "anthropic";
+  const server = getAppConfig().modelServers[name];
+  return server ? server.protocol ?? "anthropic" : undefined;
+}
+
 /** Why a server cannot be used, in words for the channel. Undefined when it can. */
 export function serverProblem(name: string): string | undefined {
   if (name === LOCAL_SERVER) return undefined;
@@ -93,14 +101,17 @@ export function serverProblem(name: string): string | undefined {
     return `Model server \`${name}\` is not in \`modelServers\` in data/config.json.`;
   }
   const variable = missingVariable(getAppConfig().modelServers[name], process.env);
-  return variable && `Model server \`${name}\` needs \`${variable}\` in .env. Add it there, then restart the bot.`;
+  if (variable) return `Model server \`${name}\` needs \`${variable}\` in .env. Add it there, then restart the bot.`;
+  if (modelServerProtocol(name) === "openai-responses" && !codexBinary()) {
+    return `Model server \`${name}\` needs the Codex CLI to run. Install it on the bot's machine.`;
+  }
 }
 
 /** What to say when a server is given where a model of the main connection belongs. Undefined for any other name. */
 export function serverNotModelNote(model: string): string | undefined {
   const name = model.trim().toLowerCase();
   if (!modelServerNames().includes(name)) return undefined;
-  return `\`${name}\` is a model server. Start a thread on it with \`/thread model:${name}\`.`;
+  return `\`${name}\` is a model server. Start a thread with \`/thread model:${name}\` or use \`/model server\` in a thread.`;
 }
 
 /** The server with this name. Throws its `serverProblem` when it cannot be used. */
@@ -109,6 +120,7 @@ export function getModelServer(name: string): ModelServer {
     return {
       ...getLocalModelConfig(),
       name,
+      protocol: "anthropic",
       lean: isLeanLocal(),
       emoji: "🏠",
       description: "your own hardware, private and free",
@@ -117,10 +129,11 @@ export function getModelServer(name: string): ModelServer {
   const problem = serverProblem(name);
   if (problem) throw new Error(problem);
 
-  const { lean, apiKey, baseUrl, ...rest } = fillVariables(getAppConfig().modelServers[name], process.env);
+  const { lean, apiKey, baseUrl, protocol = "anthropic", ...rest } = fillVariables(getAppConfig().modelServers[name], process.env);
   return {
     ...rest,
     name,
+    protocol,
     baseUrl: serverRoot(baseUrl),
     apiKey: apiKey ?? NO_KEY,
     lean: lean ?? rest.contextTokens < LEAN_CONTEXT_THRESHOLD,
@@ -186,8 +199,9 @@ function privateParts({ host, pathname, search, searchParams, username, password
 }
 
 /** A copy of what an agent said, without the private parts of its server's address: the server's errors can quote them. */
-export function hideAddress<T>(said: T, { baseUrl }: Pick<ModelServer, "baseUrl">): T {
+export function hideAddress<T>(said: T, { baseUrl, apiKey }: Pick<ModelServer, "baseUrl"> & { apiKey?: string }): T {
   const parts = URL.canParse(baseUrl) ? privateParts(new URL(baseUrl)) : [];
+  if (apiKey && apiKey !== NO_KEY) parts.push(literally(apiKey));
   if (parts.length === 0) return said;
   const pattern = new RegExp(parts.join("|"), "g");
   return mapStrings(said, (text) => text.replace(pattern, "…"));
