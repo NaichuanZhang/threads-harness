@@ -3,8 +3,10 @@
 // ---------------------------------------------------------------------------
 
 import { spawn } from "node:child_process";
+import { mkdirSync } from "node:fs";
 import { CODEX_HOME, codexBinary } from "./install.js";
 import { onLine } from "./lines.js";
+import type { ModelServer } from "../../shared/local-model.js";
 
 const REQUEST_TIMEOUT_MS = 60_000;
 const KILL_AFTER_MS = 3_000;
@@ -16,6 +18,22 @@ const METHOD_NOT_FOUND = -32601;
  * files, calendars). Sessions never ask before they act, so those stay off.
  */
 const ARGS = ["app-server", "--disable", "apps", "--listen", "stdio://"];
+const GATEWAY_KEY = "THREADS_HARNESS_CODEX_GATEWAY_KEY";
+
+function gatewayArgs(server: ModelServer): string[] {
+  const url = new URL(server.baseUrl);
+  if (!url.pathname.endsWith("/v1")) url.pathname = `${url.pathname.replace(/\/+$/, "")}/v1`;
+  return [
+    "-c", 'model_provider="threads_harness_gateway"',
+    "-c", 'model_providers.threads_harness_gateway.name="Model server"',
+    "-c", `model_providers.threads_harness_gateway.base_url=${JSON.stringify(url.href)}`,
+    "-c", 'model_providers.threads_harness_gateway.wire_api="responses"',
+    "-c", `model_providers.threads_harness_gateway.env_key="${GATEWAY_KEY}"`,
+    "-c", "model_providers.threads_harness_gateway.requires_openai_auth=false",
+    "-c", "model_providers.threads_harness_gateway.supports_websockets=false",
+    "-c", 'web_search="disabled"',
+  ];
+}
 
 /** How Codex names this app in OpenAI's logs. */
 const CLIENT_INFO = { name: "threads_harness", title: "Threads Harness", version: "0.1.0" };
@@ -36,6 +54,7 @@ export interface AppServer {
 export interface AppServerOptions {
   cwd: string;
   signal?: AbortSignal;
+  modelServer?: ModelServer;
   /** How long an answer may take. Default: a minute. */
   answerWithinMs?: number;
 }
@@ -58,12 +77,19 @@ interface Waiting {
 export async function startAppServer(options: AppServerOptions): Promise<AppServer> {
   const bin = codexBinary();
   if (!bin) throw new Error("Codex is not installed. Run `npm run codex:setup` on the bot's machine.");
+  const { modelServer } = options;
+  if (modelServer) mkdirSync(CODEX_HOME, { recursive: true, mode: 0o700 });
 
   // Its own process group, so closing it also ends the commands it started.
-  const child = spawn(bin, ARGS, {
+  const child = spawn(bin, modelServer ? [...gatewayArgs(modelServer), ...ARGS] : ARGS, {
     cwd: options.cwd,
     // The whole environment, like every session.
-    env: { ...process.env, CODEX_HOME, DISCORDCLAW_SDK: "1" },
+    env: {
+      ...process.env,
+      CODEX_HOME,
+      DISCORDCLAW_SDK: "1",
+      ...(modelServer ? { [GATEWAY_KEY]: modelServer.apiKey } : {}),
+    },
     stdio: ["pipe", "pipe", "pipe"],
     detached: true,
   });
@@ -176,8 +202,9 @@ export async function withAppServer<T>(
   cwd: string,
   work: (codex: AppServer) => Promise<T>,
   answerWithinMs?: number,
+  modelServer?: ModelServer,
 ): Promise<T> {
-  const codex = await startAppServer({ cwd, answerWithinMs });
+  const codex = await startAppServer({ cwd, answerWithinMs, modelServer });
   try {
     return await work(codex);
   } finally {

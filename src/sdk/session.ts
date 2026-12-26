@@ -73,6 +73,7 @@ import {
   LOCAL_SERVER,
   getModelServer,
   hideAddress,
+  modelServerProtocol,
   resolveServerName,
   serverCost,
   serverHost,
@@ -211,7 +212,12 @@ export function storedProvider(channelId: string): AgentProvider | undefined {
  * conversation yet: one job must not cost a thread its history.
  */
 export function plannedProvider(channelId: string, parentId?: string | null, override?: string): AgentProvider {
-  if (channelServer(channelId, parentId)) return LOCAL_PROVIDER;
+  const server = channelServer(channelId, parentId);
+  if (server) {
+    const protocol = modelServerProtocol(server);
+    if (protocol === "openai-responses") return getProvider("codex");
+    return (protocol === undefined && storedProvider(channelId)) || LOCAL_PROVIDER;
+  }
   const pinned = pinnedModel(channelId, parentId);
   // As written, even while that provider cannot run: it comes back, and so should
   // the conversation.

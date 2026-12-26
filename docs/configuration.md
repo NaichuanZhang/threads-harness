@@ -133,10 +133,11 @@ or access to other conversations. Slash commands and other channels stay closed.
 
 ### Other model servers (`modelServers`)
 
-A thread or channel can run on another model server instead of your main one: a
-gateway, a hosted provider, or a second machine of yours. The server must speak
-Anthropic's Messages API (`/v1/messages`), tool calls included. For one that only
-speaks OpenAI's, put a gateway in front.
+A thread or channel can run on another model server, such as a gateway or a hosted
+provider. Claude Code connects through Anthropic Messages (`/v1/messages`).
+Codex connects through OpenAI Responses (`/v1/responses`) and requires the Codex
+CLI. Both servers must support tool calls. The configured gateway key is enough
+to use the Codex connection.
 
 **Whoever runs the server sees the whole conversation**, including the files and command
 output in it. **They also decide which commands run on the bot's machine:** the model
@@ -154,6 +155,13 @@ Only add a server whose owner you would give a shell to.
     "emoji": "🆓",
     "description": "free hosted models, not private"
   },
+  "free-responses": {
+    "baseUrl": "http://localhost:3001/v1",
+    "protocol": "openai-responses",
+    "model": "auto",
+    "apiKey": "${FREE_LLM_API_KEY}",
+    "lean": true
+  },
   "big-box": {
     "baseUrl": "http://gpu-box:8080",
     "model": "my-model",
@@ -165,10 +173,12 @@ Only add a server whose owner you would give a shell to.
 The name is yours: 2 to 32 lowercase letters, digits or `-`. To use the server:
 
 - **New thread:** `/thread model:free`, or start a message in a channel with `[free]`.
+- **Current thread or DM:** `/model server name:free`. Run `/model server` with no name to use the main connection again. Changing servers starts a fresh agent conversation. Discord messages stay in the thread.
 
 | Field | Description |
 |---|---|
 | `baseUrl`, `model` | Required |
+| `protocol` | `anthropic` (default) or `openai-responses` |
 | `apiKey` | Keep the key in `.env` and refer to it as `${NAME}`. Leave the field out if the server needs no key |
 | `contextTokens`, `maxOutputTokens` | How much the model can hold and write, in tokens. Default: 32768 and 8192 |
 | `lean` | `true` = short prompt and a few tools, `false` = everything. Default: `true` below 65536 tokens of context |

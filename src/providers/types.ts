@@ -61,7 +61,7 @@ export interface AgentProvider {
   /** Start or resume a conversation. */
   start(options: StartOptions): AgentSession;
   /** Copy a conversation and return the copy's id. The original is only read, even while it runs. */
-  fork(sessionId: string, cwd: string): Promise<string>;
+  fork(sessionId: string, cwd: string, modelServer?: ModelServer): Promise<string>;
   /** One small question outside any conversation, answered in a fixed shape. Throws without an answer. */
   ask(question: Question): Promise<unknown>;
 }

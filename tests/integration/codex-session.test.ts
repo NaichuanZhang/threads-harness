@@ -42,6 +42,7 @@ const { enableAutoMode, modelFamilyEmoji, planSessionModel, setModelRouterEnable
 const { parseModelPrefix, resolveThreadModelChoice } = await import("../../src/shared/thread-model.js");
 const { mayScheduleJobs } = await import("../../src/shared/access.js");
 const { getChannelConfig, initDb, setChannelConfig } = await import("../../src/db/index.js");
+const { resetAppConfigCache } = await import("../../src/shared/config.js");
 const { dispatchToSdkSession, handleMessage, setMessageClient } = await import("../../src/bot/messages.js");
 const { handleInteraction, setCommandsCronService } = await import("../../src/bot/commands.js");
 const { setCronService, setDiscordClient } = await import("../../src/agent/tools.js");
@@ -97,6 +98,38 @@ afterAll(async () => {
 });
 
 describe("a Codex thread", () => {
+  it("uses the configured Responses server and resumes there without a Codex login", async () => {
+    login({});
+    const file = path.join(DATA_DIR, "gateway-config.json");
+    writeFileSync(file, JSON.stringify({ modelServers: {
+      responses: { baseUrl: "https://gateway.example.com/v1", protocol: "openai-responses", model: "free-model", apiKey: "${GATEWAY_KEY}" },
+    } }));
+    vi.stubEnv("DISCORDCLAW_CONFIG", file);
+    vi.stubEnv("GATEWAY_KEY", "gateway-key");
+    resetAppConfigCache();
+    try {
+      const t = thread({ localModel: "responses" });
+      await t.say("hello");
+      await t.until(/responses, cost not tracked/);
+      const [args] = askedFor("process/start");
+      expect(args).toContain('model_providers.threads_harness_gateway.base_url="https://gateway.example.com/v1"');
+      expect(args).toContain('model_providers.threads_harness_gateway.env_key="THREADS_HARNESS_CODEX_GATEWAY_KEY"');
+      expect(JSON.stringify(args)).not.toContain("gateway-key");
+      expect(askedFor("account/rateLimits/read")).toHaveLength(0);
+      expect(askedFor("thread/start")[0]).toMatchObject({ model: "free-model", config: { model_context_window: 32768 } });
+      expect(t.settings()).toMatchObject({ provider: "codex", sdkSessionId: "thread-1" });
+
+      await session.stopSdkSession(t.id);
+      t.sent.length = 0;
+      await t.say("hello again");
+      await t.until(/answer to \[op\]: hello again/);
+      expect(askedFor("thread/resume")[0]).toMatchObject({ model: "free-model", threadId: "thread-1" });
+    } finally {
+      vi.stubEnv("DISCORDCLAW_CONFIG", undefined);
+      resetAppConfigCache();
+    }
+  });
+
   it("answers, shows the plan instead of a price, and remembers whose conversation it is", async () => {
     const t = thread();
     await t.say("hello");

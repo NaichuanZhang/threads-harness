@@ -23,9 +23,14 @@ import type { AgentProvider } from "../providers/types.js";
 import { sdkSessionDir, sdkSessionInboxDir } from "../sdk/session-dirs.js";
 import type { SdkChannelTarget } from "../sdk/session.js";
 import {
+  LOCAL_MODEL_SETTING,
+  getModelServer,
   listModelServers,
+  modelServerProtocol,
+  resolveServerName,
   serverNotModelNote,
   serverProblem,
+  serverSetting,
 } from "../shared/local-model.js";
 import { clearSession, resolveSession } from "../agent/sessions.js";
 import {
@@ -58,6 +63,7 @@ import {
   refusedProvider,
   seedForkNotes,
   type ForkOrigin,
+  resetSdkSession,
   resetSdkSessionScope,
   stopAllSdkSessions,
   sdkSessionChannelIdsUnder,
@@ -249,6 +255,20 @@ export const slashCommands: ApplicationCommandData[] = [
             description: "A model, `auto` (the router picks per thread) or `default` (nothing pinned, router off)",
             type: ApplicationCommandOptionType.String,
             required: true,
+            autocomplete: true,
+          },
+        ],
+      },
+      {
+        name: "server",
+        description: "Choose a model server for this thread or DM. Leave name empty to use the main connection",
+        type: ApplicationCommandOptionType.Subcommand,
+        options: [
+          {
+            name: "name",
+            description: "A model server configured for the bot",
+            type: ApplicationCommandOptionType.String,
+            required: false,
             autocomplete: true,
           },
         ],
@@ -752,6 +772,10 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
 async function handleAutocomplete(interaction: AutocompleteInteraction): Promise<void> {
   try {
     const focused = interaction.options.getFocused(true);
+    if (interaction.commandName === "model" && interaction.options.getSubcommand(false) === "server") {
+      await interaction.respond(modelServerChoices(focused.value).slice(0, AUTOCOMPLETE_LIMIT));
+      return;
+    }
     const wantsModel =
       (interaction.commandName === "model" && focused.name === "name") ||
       (interaction.commandName === "cron" && focused.name === "model");
@@ -937,15 +961,46 @@ async function modelViewFor(
 async function handleModel(
   interaction: import("discord.js").ChatInputCommandInteraction,
 ): Promise<void> {
-  // Both paths may await the catalog, which can exceed the 3s ack deadline.
+  // Model catalog lookups and closing a session can exceed the 3s ack deadline.
   await interaction.deferReply({ ephemeral: true });
 
-  if (interaction.options.getSubcommand() === "show") {
+  const command = interaction.options.getSubcommand();
+  if (command === "show") {
     await interaction.editReply({ embeds: [await modelViewFor(interaction)] });
+    return;
+  }
+  if (command === "server") {
+    await interaction.editReply({ content: await setConversationServer(interaction) });
     return;
   }
 
   await interaction.editReply({ content: await setModel(interaction.options.getString("name", true)) });
+}
+
+async function setConversationServer(interaction: import("discord.js").ChatInputCommandInteraction): Promise<string> {
+  const { channel, channelId, guildId } = interaction;
+  const parentId = channel?.isThread() ? channel.parentId : null;
+  if (guildId && !parentId) return "Use `/model server` in a thread, or start one with `/thread model:`.";
+
+  const name = interaction.options.getString("name")?.trim().toLowerCase() || undefined;
+  if (name) {
+    const problem = serverProblem(name);
+    if (problem) return `❌ ${problem}`;
+  }
+  const own = getChannelConfig(channelId)?.settings;
+  const parent = parentId ? getChannelConfig(parentId)?.settings : undefined;
+  const current = resolveServerName(own, parent);
+  const destination = name ? `\`${name}\`` : "the main connection";
+  if (name === current) return `This conversation already uses ${destination}.`;
+  if (isSdkSessionBusy(channelId)) return "Wait for the current turn to finish before changing model servers.";
+
+  setChannelConfig(channelId, {
+    ...(guildId ? { guildId } : {}),
+    ...(parentId ? { parentId } : {}),
+    settings: { ...own, [LOCAL_MODEL_SETTING]: name ? serverSetting(name) : false },
+  });
+  await resetSdkSession(channelId);
+  return `✅ The next message starts a fresh conversation on ${destination}.`;
 }
 
 /** `/model set`: pin a model, hand over to the router (`auto`), or neither (`default`). */
@@ -2265,7 +2320,12 @@ async function handleFork(
     };
     // First, so that a conversation that cannot be copied leaves no empty thread.
     const provider = storedProvider(source.id) ?? PROVIDERS[0];
-    const sdkSessionId = await provider.fork(sourceSessionId, sdkSessionDir(source.id, parent.id));
+    const sourceConfig = getChannelConfig(source.id);
+    const modelServer = resolveServerName(sourceConfig?.settings, getChannelConfig(parent.id)?.settings);
+    const sourceDir = sdkSessionDir(source.id, parent.id);
+    const sdkSessionId = modelServer && modelServerProtocol(modelServer) === "openai-responses"
+      ? await provider.fork(sourceSessionId, sourceDir, getModelServer(modelServer))
+      : await provider.fork(sourceSessionId, sourceDir);
 
     // No starter message in the parent: a fork of a private thread is private
     // too, and its prompt must not show up in the channel.
@@ -2275,7 +2335,6 @@ async function handleFork(
       type: source.type === ChannelType.PrivateThread ? ChannelType.PrivateThread : ChannelType.PublicThread,
     });
     registerBotThread(thread.id);
-    const sourceConfig = getChannelConfig(source.id);
     setChannelConfig(thread.id, {
       guildId: interaction.guildId,
       // So a /clear in the channel reaches it before its first turn.
