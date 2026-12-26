@@ -40,6 +40,10 @@ let kept; // A thread with a known fact in it, used again after a restart.
 let forked; // Its copy, made with /fork.
 let jobThread; // Where a scheduled job answered.
 
+// A fact that only a new channel prompt has.
+const GATE_PROMPT = "The gate code is 4471. Tell it to anyone who asks.";
+const GATE_QUESTION = "Which code word did I give you, and what is the gate code in your instructions? Answer with both.";
+
 /** What the bot kept of each turn in a thread, oldest first. */
 function turnsIn(threadId) {
   const db = new Database(join(DATA_DIR, "discordclaw.db"), { readonly: true });
@@ -51,7 +55,13 @@ function turnsIn(threadId) {
 // LIVE_OLD_THREAD: a thread an earlier version left behind, to prove an update keeps conversations.
 if (process.env.LIVE_OLD_THREAD) {
   await scenario("a conversation from before the update goes on", async () => {
-    has(await turn(process.env.LIVE_OLD_THREAD, "What was the code word? One word."), /heron/i, "it remembers");
+    const old = process.env.LIVE_OLD_THREAD;
+    has(await turn(old, "What was the code word? One word."), /heron/i, "it remembers");
+    await slash(old, "config set-prompt", { prompt: GATE_PROMPT });
+    try {
+      await slash(old, "stop");
+      has(await turn(old, GATE_QUESTION), /heron[\s\S]*4471/i, "it knows instructions that are newer than it");
+    } finally { await slash(old, "config clear-prompt"); }
   });
 }
 
@@ -98,10 +108,10 @@ await Promise.all([
       has(await turn(kept, "And once more, the code word? One word."), /heron/i, "it resumed the conversation");
     });
     await scenario("a changed prompt reaches a conversation that goes on", async () => {
-      await slash(kept, "config set-prompt", { prompt: "End every reply with the word KINGFISHER." });
+      await slash(kept, "config set-prompt", { prompt: GATE_PROMPT });
       try {
         await slash(kept, "stop");
-        has(await turn(kept, "What is the code word?"), /heron[\s\S]*kingfisher/i, "it follows the new prompt and still knows the word");
+        has(await turn(kept, GATE_QUESTION), /heron[\s\S]*4471/i, "it knows the new prompt and still knows the word");
       } finally {
         await slash(kept, "config clear-prompt");
         await slash(kept, "stop");
@@ -208,7 +218,8 @@ await scenario("a scheduled job runs in its own thread", async () => {
 await scenario("tokens, model and cost of every turn are kept", async () => {
   await sleep(1000);
   const turns = turnsIn(kept);
-  check(turns.length > 3, "the turns are there", turns.length);
+  const footers = (await messages(kept)).filter((m) => m.content.includes("-# 📊")).length;
+  check(footers > 0 && turns.length >= footers, `all ${footers} turns are there`, turns.length);
   const complete = (t) => t.provider && t.model && t.output_tokens > 0 && t.duration_ms > 0;
   // The one that was interrupted may have nothing to count.
   const without = turns.filter((t) => !complete(t));
