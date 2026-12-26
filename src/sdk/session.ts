@@ -43,6 +43,7 @@ import {
   SDK_SESSIONS_DIR,
   ensureSdkSessionDir,
   sdkSessionDir,
+  workspaceMark,
 } from "./session-dirs.js";
 import { FORKED_FROM_SETTING, readForkOrigin } from "./fork.js";
 import { findOrphans, systemProcSource, type ProcSource, type SweepPlan, type SweepTarget } from "./orphan-sweep.js";
@@ -68,6 +69,7 @@ import { formatPlanUsage, latestPlanUsage, rememberPlanUsage } from "./plan-usag
 import { computeTurnCost } from "./turn-cost.js";
 import { resolveThreadModel } from "../shared/thread-model.js";
 import { sessionTuning, type SessionTuning } from "./tuning.js";
+import { describeWorkDir, forgetWorkDir, openWorkDir, withoutPaths, type WorkDir } from "./work-dir.js";
 import {
   LOCAL_BRIDGE_TOOLS,
   LOCAL_SERVER,
@@ -446,6 +448,8 @@ export class SdkSession {
   private provider: AgentProvider = PROVIDERS[0];
   /** Runs on a subscription, so dollar figures are not a bill. */
   private onPlan = false;
+  /** The channel's project as this session has it. Settled before the agent starts. */
+  private work: WorkDir | undefined;
 
   /** Order-preserving, rate-limited outbound relay to the channel. */
   private outbound: SdkRelayQueue;
@@ -487,6 +491,11 @@ export class SdkSession {
   /** Absolute path to the folder this session owns. */
   private sessionDir(): string {
     return sdkSessionDir(this.channelId, this.parentId);
+  }
+
+  /** Where the agent works: the channel's project, or the session's own folder. */
+  private cwd(): string {
+    return this.work?.dir ?? this.sessionDir();
   }
 
   /** Wall-clock ms since the last message in either direction. */
@@ -876,6 +885,30 @@ export class SdkSession {
     return undefined;
   }
 
+  /**
+   * Make the folder the agent works in ready. False when there is no starting:
+   * in another folder it could change files nobody meant.
+   */
+  private async settleWorkDir(): Promise<boolean> {
+    try {
+      const { signal } = this.abortController;
+      const stopped = new Promise<undefined>((resolve) => signal.addEventListener("abort", () => resolve(undefined), { once: true }));
+      // Whoever stops the session does not have to wait for git, which goes on by itself.
+      const opened = await Promise.race([
+        openWorkDir({ channelId: this.channelId, parentId: this.parentId }, () => !this.closed),
+        stopped,
+      ]);
+      if (!opened || this.closed) return false;
+      this.work = opened.work;
+      if (opened.work && opened.isNew) this.say(`-# 📁 ${describeWorkDir(opened.work)}`);
+      return true;
+    } catch (err) {
+      log.error("Could not open the project folder", err, { channelId: this.channelId });
+      this.say(`⚠️ I did not start. ${withoutPaths(err instanceof Error ? err.message : String(err))}`);
+      return false;
+    }
+  }
+
   /** Start the agent, on the stored conversation when there is one. */
   private startAgent(resume: string | undefined): AgentSession {
     // A resumed conversation's running total includes what it cost before.
@@ -895,6 +928,7 @@ export class SdkSession {
       agent: this.provider.label,
       channelId: this.channelId,
       dir: this.sessionDir(),
+      work: this.work,
       channelPrompt: this.channelSettings((config) => config?.systemPrompt),
       settings,
       local,
@@ -904,7 +938,7 @@ export class SdkSession {
     this.isScheduled = this.scheduled && resume === undefined;
     return this.provider.start({
       messages: this.messages(),
-      cwd: this.sessionDir(),
+      cwd: this.cwd(),
       workspace: SDK_WORKSPACE_DIR,
       abort: this.abortController,
       model,
@@ -936,6 +970,10 @@ export class SdkSession {
     ensureSdkSessionDir(this.channelId, this.parentId, this.logChannelName);
 
     try {
+      if (!(await this.settleWorkDir())) {
+        this.endTurn();
+        return;
+      }
       for (let attempt = 0; attempt < 2; attempt++) {
         // The second attempt is for a lost conversation, with the same agent.
         const resume = attempt === 0 ? this.chooseProvider() : undefined;
@@ -948,7 +986,7 @@ export class SdkSession {
         }
 
         console.log(
-          `[sdk] starting ${this.provider.label} session for channel ${this.channelId} (cwd=${this.sessionDir()}${resume ? `, resume=${resume}` : ""})`,
+          `[sdk] starting ${this.provider.label} session for channel ${this.channelId} (cwd=${this.cwd()}${resume ? `, resume=${resume}` : ""})`,
         );
 
         try {
@@ -1582,6 +1620,7 @@ export async function resetSdkSession(channelId: string): Promise<boolean> {
   // Before the wait: a message that arrives meanwhile starts a new session, and
   // must not find the old id.
   if (loadSdkSessionId(channelId)) clearSdkSessionId(channelId);
+  forgetWorkDir(channelId);
   return stopping;
 }
 
@@ -1651,7 +1690,8 @@ function startIdleReaper(): void {
 // that matters — that have no live bot instance among their ancestors. A claude
 // under a *running* bot is not an orphan: sweeping it is how a second instance
 // booting next to a live one killed the live one's sessions
-// (`exited with code 143`). The decision lives in orphan-sweep.ts so it can be
+// (`exited with code 143`). A session in a channel's project folder is known by
+// the mark on its command line instead. The decision lives in orphan-sweep.ts so it can be
 // tested without /proc; this function only applies it.
 // ---------------------------------------------------------------------------
 
@@ -1696,6 +1736,7 @@ export function sweepOrphanSdkProcesses(openSource = systemProcSource, graceMs =
       // macOS the letter case as it is on disk.
       workspaceDir: realpathSync.native(SDK_WORKSPACE_DIR),
       selfPid: process.pid,
+      mark: workspaceMark(SDK_WORKSPACE_DIR),
     });
   } catch (err) {
     console.warn(
