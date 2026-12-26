@@ -1,21 +1,87 @@
-import { Client, GatewayIntentBits, Partials } from "discord.js";
+import { Client, GatewayIntentBits, Partials, type Message } from "discord.js";
 import { setDiscordClient } from "../agent/tools.js";
 import { handleMessage, setMessageClient } from "./messages.js";
 import { handleInteraction, slashCommands } from "./commands.js";
 import { guestThreadFor, isUserAllowed, whyRefused } from "../shared/access.js";
 import { handleGuestMessage } from "../guest/handler.js";
+import { noteSeen } from "../db/waiting.js";
+import { isRestarting } from "../restart.js";
 
 // ---------------------------------------------------------------------------
-// DM deduplication — raw fallback may fire alongside messageCreate
+// Taking a message
 // ---------------------------------------------------------------------------
 
-const _processedDMIds = new Set<string>();
+/** How long a message is remembered as taken. Looking for missed ones is over by then, however slow Discord is. */
+const TAKEN_MS = 60 * 60_000;
 
-function markProcessed(id: string): boolean {
-  if (_processedDMIds.has(id)) return false;
-  _processedDMIds.add(id);
-  setTimeout(() => _processedDMIds.delete(id), 60_000);
+const taken = new Set<string>();
+
+/**
+ * Claim a message. False when it is taken already: a DM can arrive twice (see the raw
+ * fallback), and a message sent while the bot connects can also be found as a missed one.
+ */
+function take(id: string): boolean {
+  if (taken.has(id)) return false;
+  taken.add(id);
+  setTimeout(() => taken.delete(id), TAKEN_MS).unref();
   return true;
+}
+
+/** Whether this process has dealt with a message, or is doing so. */
+export function wasTaken(id: string): boolean {
+  return taken.has(id);
+}
+
+let held: Promise<void> = Promise.resolve();
+
+/**
+ * Keep messages that arrive from now on waiting, until the returned function is called.
+ * Taking one says that everything older was seen, which is not true before the messages
+ * from while the bot was down are found (recovery.ts).
+ */
+export function holdMessages(): () => void {
+  let release = () => {};
+  held = new Promise((resolve) => (release = resolve));
+  return release;
+}
+
+/**
+ * Every message comes through here, whether it just arrived or was found after a
+ * restart (recovery.ts, which passes `tries`).
+ */
+export async function receiveMessage(message: Message, tries = 0): Promise<void> {
+  // Not taken and not noted as seen, so the next start finds it.
+  if (isRestarting()) return;
+  if (!take(message.id)) {
+    console.log(`[bot] Message ${message.id} is already being handled, skipping`);
+    return;
+  }
+  if (!message.author.bot) noteSeen(message.id);
+
+  // Guest threads come first and never fall through: nobody, not even the
+  // operator, gets a normal session in a thread that guests can read.
+  const guestThread = guestThreadFor(message.channelId);
+  if (guestThread) {
+    await handleGuestMessage(message, guestThread);
+    return;
+  }
+
+  // Access control: only allowlisted users may drive the bot. Dropped
+  // silently — no reply, no reaction — so a stranger (or another server's
+  // member) learns nothing and the bot never posts where it was not asked.
+  if (!message.author.bot && !isUserAllowed(message.author.id)) {
+    const { id } = message.author;
+    const reason = whyRefused(id);
+    const what = reason ? `allowed user ${id}: ${reason}` : `message from non-allowlisted user ${id}`;
+    console.log(`[bot] Ignored ${what} (channel ${message.channelId})`);
+    return;
+  }
+
+  try {
+    await handleMessage(message, tries);
+  } catch (err) {
+    console.error("[bot] Unhandled error in messageCreate:", err);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -78,57 +144,27 @@ export async function startBot(client: Client): Promise<void> {
       }
     }
 
-    // Guest threads come first and never fall through: nobody, not even the
-    // operator, gets a normal session in a thread that guests can read.
-    const guestThread = guestThreadFor(message.channelId);
-    if (guestThread) {
-      await handleGuestMessage(message, guestThread);
-      return;
-    }
-
-    // Access control: only allowlisted users may drive the bot. Dropped
-    // silently — no reply, no reaction — so a stranger (or another server's
-    // member) learns nothing and the bot never posts where it was not asked.
-    if (!message.author.bot && !isUserAllowed(message.author.id)) {
-      const { id } = message.author;
-      const reason = whyRefused(id);
-      const what = reason ? `allowed user ${id}: ${reason}` : `message from non-allowlisted user ${id}`;
-      console.log(`[bot] Ignored ${what} (channel ${message.channelId})`);
-      return;
-    }
-
-    // Dedup DMs: skip if the raw fallback already claimed this message
-    if (message.channel.isDMBased()) {
-      if (!markProcessed(message.id)) {
-        console.log(`[bot] DM ${message.id} already handled by raw fallback, skipping`);
-        return;
-      }
-    }
-
-    try {
-      await handleMessage(message);
-    } catch (err) {
-      console.error("[bot] Unhandled error in messageCreate:", err);
-    }
+    await held;
+    await receiveMessage(message);
   });
 
   // Fallback: handle DMs via raw gateway events.
   // discord.js v14 sometimes fails to emit messageCreate for uncached DM channels.
+  // Whichever way comes first takes the message.
   client.on("raw", async (packet: any) => {
     if (packet.t !== "MESSAGE_CREATE") return;
     if (packet.d.guild_id) return; // Only DMs (no guild)
     if (packet.d.author?.bot) return;
     if (!isUserAllowed(packet.d.author?.id)) return; // see messageCreate
-    if (!markProcessed(packet.d.id)) return; // Already handled by messageCreate
-
-    console.log(`[bot] DM via raw fallback from ${packet.d.author?.username}`);
+    if (wasTaken(packet.d.id)) return;
 
     try {
       const channel = await client.channels.fetch(packet.d.channel_id);
       if (!channel || !("messages" in channel)) return;
 
       const msg = await (channel as any).messages.fetch(packet.d.id);
-      await handleMessage(msg);
+      await held;
+      if (!wasTaken(msg.id)) await receiveMessage(msg);
     } catch (err) {
       console.error("[bot] Raw DM fallback error:", err);
     }

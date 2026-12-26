@@ -32,6 +32,12 @@ export function isUserAllowed(
   return userId === operatorUserId || (allowedUserIds.includes(userId) && servesOthers(providers));
 }
 
+/** Everybody isUserAllowed() lets in. */
+export function allowedUsers(config: AppConfig = getAppConfig()): string[] {
+  const { operatorUserId, allowedUserIds } = config.discord;
+  return [...new Set([operatorUserId, ...allowedUserIds])].filter((id) => isUserAllowed(id, config));
+}
+
 type SignedIn = Pick<AgentProvider, "auth">;
 
 const servesOthers = (providers: readonly SignedIn[]) => providers.some((provider) => !isPersonal(provider.auth()));

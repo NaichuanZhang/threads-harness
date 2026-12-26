@@ -188,6 +188,15 @@ export function initDb(): void {
 
     CREATE INDEX IF NOT EXISTS idx_agent_questions_status ON agent_questions(status);
     CREATE INDEX IF NOT EXISTS idx_agent_questions_channel ON agent_questions(channel_id);
+
+    -- See waiting.ts
+    CREATE TABLE IF NOT EXISTS waiting_messages (
+      message_id TEXT PRIMARY KEY,
+      channel_id TEXT NOT NULL,
+      started_in TEXT,
+      from_command INTEGER NOT NULL DEFAULT 0,
+      tries INTEGER NOT NULL DEFAULT 0
+    );
   `);
 
   // ---------------------------------------------------------------------------
@@ -434,6 +443,13 @@ export function addMessage(opts: {
       opts.usage?.durationMs ?? null,
       opts.usage?.forkedFrom ?? null,
     );
+}
+
+/** Whether a Discord message is logged in this session already. */
+export function hasMessage(sessionId: string, discordMessageId: string): boolean {
+  return getDb()
+    .prepare("SELECT 1 FROM messages WHERE session_id = ? AND discord_message_id = ?")
+    .get(sessionId, discordMessageId) !== undefined;
 }
 
 // ---------------------------------------------------------------------------

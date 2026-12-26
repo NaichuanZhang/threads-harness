@@ -25,7 +25,8 @@ import { stopAllBrowsers, sweepOrphanBrowserProcesses } from "./browser/manager.
 import { viewHost, viewPort } from "./browser/view-config.js";
 import { startBrowserView } from "./browser/view.js";
 import { cleanExpiredSessions, sessionForTarget } from "./agent/sessions.js";
-import { setRestartHandler } from "./restart.js";
+import { goingDown, setRestartHandler } from "./restart.js";
+import { readLeftBehind, recoverMessages } from "./bot/recovery.js";
 import { setHealthDiscordClient, setServicesReady } from "./control/health.js";
 import { pruneLogs } from "./logging/queries.js";
 import { ensureThread } from "./shared/discord-utils.js";
@@ -36,6 +37,9 @@ import { accessWarnings } from "./shared/access.js";
 import { serverNotModelNote } from "./shared/local-model.js";
 import { pinnedModel } from "./shared/thread-model.js";
 import { getAppConfig } from "./shared/config.js";
+
+/** What ends the bot. SIGHUP: the terminal was closed. */
+const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 // Set once the Discord client exists (step 4). The cron agent-turn router needs it.
 let discordClient: any = null;
@@ -188,6 +192,14 @@ async function main(): Promise<void> {
 
   setCommandsSkillService(skillService);
 
+  // From here to the end of the start, a signal ends the bot like this; then
+  // shutdown() takes over.
+  const endEarly = () => {
+    goingDown();
+    void stopAllSdkSessions().finally(() => process.exit(0));
+  };
+  for (const signal of SIGNALS) process.once(signal, endEarly);
+
   // 3.65 Initialize the Claude Agent SDK runtime (workspace dirs, orphan sweep)
   try {
     initSdk();
@@ -204,7 +216,11 @@ async function main(): Promise<void> {
   console.log("[discordclaw] Connecting to Discord...");
   const client = createClient();
   discordClient = client;
+  // Before it connects: from then on, new messages are in there too.
+  const leftBehind = readLeftBehind();
   await startBot(client);
+  // Not awaited: it can take a while, and it never throws.
+  void recoverMessages(client, leftBehind);
 
   // 5. Start cron service. Only now, because a job can be due at once (one that
   // fell due while the bot was down, or waits for its next try).
@@ -303,6 +319,7 @@ async function main(): Promise<void> {
   async function shutdown(signal: string): Promise<void> {
     if (stopping) return; // closing a terminal can signal us more than once
     stopping = true;
+    goingDown(); // SIGHUP: initSdk() does it for the other two
     // Its output is gone too, and a failed log line must not cut this short.
     for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
     console.log(`\n[discordclaw] Received ${signal}, shutting down...`);
@@ -336,9 +353,10 @@ async function main(): Promise<void> {
     process.exit(0);
   }
 
-  process.on("SIGINT", () => shutdown("SIGINT"));
-  process.on("SIGTERM", () => shutdown("SIGTERM"));
-  process.on("SIGHUP", () => shutdown("SIGHUP")); // the terminal was closed
+  for (const signal of SIGNALS) {
+    process.on(signal, () => shutdown(signal));
+    process.off(signal, endEarly);
+  }
 
   // Wire restart: graceful shutdown → exit 100 (daemon handles deploy + restart)
   setRestartHandler(() => {

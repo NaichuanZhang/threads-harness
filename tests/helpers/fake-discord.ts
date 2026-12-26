@@ -1,0 +1,193 @@
+// A Discord that goes on while the bot is down: messages stay, and a bot that
+// connects again finds them. Only what the message path uses.
+import { EventEmitter } from "node:events";
+import { ChannelType, Collection, MessageFlags, SnowflakeUtil } from "discord.js";
+import { compareIds } from "../../src/shared/discord-utils.js";
+
+export const BOT = "100000000000000009";
+export const GUILD = "100000000000000020";
+
+export interface FakeMessage {
+  id: string;
+  content: string;
+  author: { id: string; bot: boolean; tag: string; username: string; displayName: string };
+  replies: string[];
+  [key: string]: unknown;
+}
+
+const HOUR = 60 * 60 * 1000;
+/** What discord.js throws when Discord says no. */
+export const refused = (status: number, code: number) => Object.assign(new Error(`refused with ${code}`), { status, code });
+
+export class FakeDiscord {
+  readonly channels = new Map<string, FakeChannel>();
+  /** The connected bot, or null while it is down. */
+  client: (EventEmitter & Record<string, unknown>) | null = null;
+  /** Lists of messages that were asked for. */
+  historyReads: string[] = [];
+  /** Awaited before a list of messages is returned. */
+  beforeHistory: () => Promise<void> = async () => {};
+  /** Awaited before a channel is returned. */
+  beforeChannel: () => Promise<void> = async () => {};
+  /** Awaited before a reaction is there. */
+  beforeReaction: () => Promise<void> = async () => {};
+  /** The bot's servers. Discord can say at first that one is not available. */
+  servers: { id: string; name: string; available: boolean }[] = [];
+  /** Awaited after a thread was created, before the bot hears of it. */
+  afterThread: () => Promise<void> = async () => {};
+  private clock = Date.now() - HOUR;
+
+  /** A new id. They grow with time, as Discord's do. */
+  nextId(at = (this.clock += 1000)): string {
+    return SnowflakeUtil.generate({ timestamp: at }).toString();
+  }
+
+  channel(type: ChannelType, options: { parentId?: string; guildId?: string | null; id?: string; recipientId?: string } = {}): FakeChannel {
+    const channel = new FakeChannel(this, options.id ?? this.nextId(), type, options);
+    this.channels.set(channel.id, channel);
+    return channel;
+  }
+
+  dm(recipientId: string): FakeChannel {
+    return this.channel(ChannelType.DM, { guildId: null, recipientId });
+  }
+
+  /** A bot that connects: it knows the server's channels and open threads, but no DMs. */
+  connect(): EventEmitter & Record<string, unknown> {
+    const cache = new Collection([...this.channels].filter(([, c]) => !c.isDMBased()));
+    const client: EventEmitter & Record<string, unknown> = Object.assign(new EventEmitter(), {
+      user: { id: BOT, tag: "bot" },
+      application: { commands: { set: async () => {} } },
+      guilds: { cache: new Collection(this.servers.map((server) => [server.id, server])) },
+      channels: {
+        cache,
+        fetch: async (id: string) => {
+          const channel = this.channels.get(id);
+          if (!channel) throw refused(404, 10003);
+          await this.beforeChannel();
+          channel.fail();
+          cache.set(id, channel);
+          return channel;
+        },
+      },
+      users: {
+        /** Opens the DM with somebody, which is the same one every time. */
+        createDM: async (id: string) => {
+          const dm = [...this.channels.values()].find((c) => c.recipientId === id) ?? this.dm(id);
+          dm.fail();
+          return dm;
+        },
+      },
+      login: async () => void setTimeout(() => client.emit("ready")),
+      destroy: () => {},
+    });
+    this.client = client;
+    return client;
+  }
+}
+
+export class FakeChannel {
+  readonly messageList: FakeMessage[] = [];
+  readonly name = "somewhere";
+  readonly parentId: string | null;
+  readonly guildId: string | null;
+  readonly recipientId: string | undefined;
+  readonly ownerId: string | undefined;
+  /** Thrown by everything that reads this channel. */
+  problem: Error | undefined;
+  /** Thrown once each, before it works again. */
+  passingProblems: Error[] = [];
+  /** How the bot hears of a DM: discord.js can miss one in a channel it does not know. */
+  hears: "raw and message" | "raw" = "raw and message";
+
+  constructor(
+    private readonly discord: FakeDiscord,
+    readonly id: string,
+    readonly type: ChannelType,
+    options: { parentId?: string; guildId?: string | null; recipientId?: string },
+  ) {
+    this.parentId = options.parentId ?? null;
+    this.guildId = options.guildId === undefined ? GUILD : options.guildId;
+    this.recipientId = options.recipientId;
+    this.ownerId = this.isThread() ? BOT : undefined;
+  }
+
+  /** Throws when it cannot be read now. */
+  fail(): void {
+    const problem = this.passingProblems.shift() ?? this.problem;
+    if (problem) throw problem;
+  }
+
+  isDMBased = () => this.type === ChannelType.DM;
+  isThread = () => this.type === ChannelType.PublicThread;
+  isTextBased = () => true;
+  isSendable = () => true;
+  sendTyping = async () => {};
+  get lastMessageId(): string | null {
+    return this.messageList.at(-1)?.id ?? null;
+  }
+
+  /** What the bot said here. */
+  get said(): string[] {
+    return this.messageList.filter((m) => m.author.bot).map((m) => m.content);
+  }
+
+  send = async (payload: string | { content?: string }) => {
+    if (this.problem) throw this.problem;
+    const message = this.add(BOT, typeof payload === "string" ? payload : (payload.content ?? ""));
+    return Object.assign(message, { edit: async (next: { content?: string }) => void (message.content = next.content ?? "") });
+  };
+
+  /** Somebody writes here. The bot hears of it when it is connected. */
+  write(authorId: string, content: string, at?: number): FakeMessage {
+    const message = this.add(authorId, content, at);
+    const { client } = this.discord;
+    // The raw packet always comes first. A server's has a guild_id.
+    client?.emit("raw", {
+      t: "MESSAGE_CREATE",
+      d: { id: message.id, channel_id: this.id, guild_id: this.guildId ?? undefined, author: { id: authorId, username: "someone", bot: authorId === BOT } },
+    });
+    if (!this.isDMBased() || this.hears !== "raw") client?.emit("messageCreate", message);
+    return message;
+  }
+
+  messages = {
+    fetch: async (what: string | { after: string; limit: number }): Promise<unknown> => {
+      this.fail();
+      if (typeof what === "string") {
+        const found = this.messageList.find((m) => m.id === what);
+        if (!found) throw refused(404, 10008);
+        return found;
+      }
+      this.discord.historyReads.push(this.id);
+      const newer = this.messageList.filter((m) => compareIds(m.id, what.after) > 0).slice(0, what.limit);
+      await this.discord.beforeHistory();
+      return new Collection(newer.reverse().map((m) => [m.id, m]));
+    },
+  };
+
+  private add(authorId: string, content: string, at?: number): FakeMessage {
+    const { discord } = this;
+    const id = discord.nextId(at);
+    const channel = this;
+    const replies: string[] = [];
+    const message: FakeMessage = {
+      id, content, replies, channel, channelId: this.id, guildId: this.guildId, embeds: [], system: false, partial: false,
+      author: { id: authorId, bot: authorId === BOT, tag: "someone", username: "someone", displayName: "someone" },
+      attachments: new Collection(), mentions: { has: () => content.includes(`<@${BOT}>`) },
+      flags: { has: (flag: number) => flag === MessageFlags.HasThread && discord.channels.has(id) },
+      get hasThread() { return discord.channels.has(id); },
+      get client() { return discord.client; },
+      react: async () => discord.beforeReaction(),
+      reply: async (text: string) => void replies.push(text),
+      startThread: async () => {
+        if (discord.channels.has(id)) throw new Error("The message already has a thread");
+        const thread = discord.channel(ChannelType.PublicThread, { id, parentId: channel.id });
+        await discord.afterThread();
+        return thread;
+      },
+    };
+    this.messageList.push(message);
+    return message;
+  }
+}

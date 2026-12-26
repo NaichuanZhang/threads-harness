@@ -13,13 +13,14 @@
 // ---------------------------------------------------------------------------
 
 import { isMentionOnlyGuild, mayUse, refusalNote } from "../shared/access.js";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { getProvider, LOCAL_PROVIDER, plainModelId, PROVIDERS, providerOf } from "../providers/registry.js";
 import {
   ConversationGoneError,
   type AgentEvent,
+  type AgentMessage,
   type AgentProvider,
   type AgentSession,
   type ToolServer,
@@ -31,6 +32,8 @@ import { connectMcpServers } from "./shared-mcp.js";
 import { DATA_DIR } from "../shared/paths.js";
 import { getChannelConfig, getThreadIds, setChannelConfig, addMessage } from "../db/index.js";
 import type { ChannelConfig, TokenUsage } from "../db/index.js";
+import { forgetWaiting, markNotStarted, markStarted } from "../db/waiting.js";
+import { goingDown, isRestarting } from "../restart.js";
 import { resolveFallbackModel, resolveSessionModel, resolveSessionModelFor } from "../shared/models.js";
 import { modelFamilyEmoji, shortModelName, smallModelFor } from "../shared/model-router.js";
 import { createTitler, maybeTitleThread } from "../shared/thread-title.js";
@@ -301,7 +304,12 @@ export interface SdkIncomingMessage {
   modelOverride?: string;
   /** From a schedule instead of a person. */
   scheduled?: boolean;
+  /** Its row in db/waiting.ts, for a Discord message. From here on the session looks after it. */
+  waitingId?: string;
 }
+
+/** One message on its way to the agent. */
+type Queued = AgentMessage & { waitingId?: string };
 
 /** Outcome of interrupting an SDK session's current turn. */
 export interface SdkInterruptResult {
@@ -381,7 +389,7 @@ export class SdkSession {
   private target: SdkChannelTarget;
   private abortController = new AbortController();
 
-  private queue: string[] = [];
+  private queue: Queued[] = [];
   private wake: (() => void) | null = null;
   private closed = false;
   private started = false;
@@ -432,7 +440,13 @@ export class SdkSession {
    */
   private pendingModelReacts: Array<(emoji: string) => Promise<unknown>> = [];
   /** Messages handed to the agent but not yet answered, for resume replay. */
-  private pendingReplay: string[] = [];
+  private pendingReplay: Queued[] = [];
+  /** The messages not answered yet that have a row in db/waiting.ts: that row's id, by the message's. */
+  private waiting = new Map<string, string>();
+  /** The messages the agent has seen and not answered. */
+  private seen = new Set<string>();
+  /** Whether it says so at all. If it ever stops doing that, it may have seen everything. */
+  private saysWhatItSaw = false;
   /** Conversation row + channel name for logging, from the latest message. */
   private logSessionId?: string;
   private logChannelName?: string;
@@ -554,6 +568,7 @@ export class SdkSession {
     const refused = this.refuses(message);
     if (refused) {
       this.say(`-# ${refusalNote(refused)}`);
+      if (message.waitingId) forgetWaiting([message.waitingId]);
       if (!this.started) removeSession(this.channelId, this);
       return;
     }
@@ -572,7 +587,9 @@ export class SdkSession {
     // they are deliberately not marked.
     const steered = this.turnActive && this.sawTurnOutput;
 
-    this.queue.push(`[${message.userName}]: ${message.text}`);
+    const id = randomUUID();
+    this.queue.push({ id, text: `[${message.userName}]: ${message.text}`, waitingId: message.waitingId });
+    if (message.waitingId) this.waiting.set(id, message.waitingId);
 
     this.beginTurn();
     this.markModel(message.react);
@@ -669,18 +686,23 @@ export class SdkSession {
   async interrupt(): Promise<SdkInterruptResult> {
     const dropped = this.queue.length;
     const lastTool = this.lastToolName;
+    this.forget(this.queue.map(({ id }) => id));
     this.queue = [];
+    // Not what comes in while this waits for the agent.
+    const handedOver = [...this.waiting.keys()];
     this.lastActivityAt = Date.now();
     cancelQuestionsFor(this.channelId);
 
     const agent = this.agent;
     if (this.closed || !agent) {
+      this.forget(handedOver);
       this.endTurn();
       return { ok: false, dropped, stillQueued: [], lastTool };
     }
 
     try {
       const { stillQueued } = await agent.interrupt();
+      this.forget(handedOver.filter((id) => !stillQueued.includes(id)));
       this.endTurn();
       return { ok: true, dropped, stillQueued, lastTool };
     } catch (err) {
@@ -759,6 +781,7 @@ export class SdkSession {
   async stop(reason = "stopped", notice?: string): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.leaveWaiting();
     cancelQuestionsFor(this.channelId); // now: by the time the child is gone, a new session may be asking
     this.stopTyping();
     this.clearTurnWatchdog();
@@ -787,16 +810,50 @@ export class SdkSession {
   }
 
   // -------------------------------------------------------------------------
+  // Messages waiting for their answer
+  // -------------------------------------------------------------------------
+
+  /** The rows of these messages. This session does not look after them any more. */
+  private release(messages: Iterable<string>): string[] {
+    const rows: string[] = [];
+    for (const id of messages) {
+      const row = this.waiting.get(id);
+      if (row) rows.push(row);
+      this.waiting.delete(id);
+      this.seen.delete(id);
+    }
+    return rows;
+  }
+
+  private forget(messages: Iterable<string>): void {
+    forgetWaiting(this.release(messages));
+  }
+
+  /**
+   * The session ends. When the whole bot does, the next start sees to the messages
+   * that are left. Its agent ends with it, so one it has done nothing about can be
+   * answered then. Otherwise somebody ended the session on purpose.
+   */
+  private leaveWaiting(): void {
+    if (!isRestarting()) return this.forget([...this.waiting.keys()]);
+    const untouched = (id: string) => !this.sawTurnOutput || (this.saysWhatItSaw && !this.seen.has(id));
+    markNotStarted(this.release([...this.waiting.keys()].filter(untouched)));
+    this.release([...this.waiting.keys()]);
+  }
+
+  // -------------------------------------------------------------------------
   // Streaming input generator
   // -------------------------------------------------------------------------
 
-  private async *messages(): AsyncGenerator<string> {
+  private async *messages(): AsyncGenerator<AgentMessage> {
     while (!this.closed) {
       while (this.queue.length > 0) {
         const next = this.queue.shift()!;
         this.pendingReplay.push(next);
         if (this.pendingReplay.length > REPLAY_LIMIT) this.pendingReplay.shift();
-        yield next;
+        // Before it is out of our hands: after a crash the agent can go on for a while.
+        if (next.waitingId) markStarted(next.waitingId, this.channelId);
+        yield { id: next.id, text: next.text };
       }
       if (this.closed) return;
       await new Promise<void>((resolve) => {
@@ -996,6 +1053,8 @@ export class SdkSession {
         }
       }
     } finally {
+      // It ended by itself. The channel was told of an error, so nobody is left waiting.
+      if (!this.closed && !isRestarting()) this.forget([...this.waiting.keys()]);
       removeSession(this.channelId, this);
       // However it ended, nobody listens to the agent any more.
       this.abortController.abort();
@@ -1063,6 +1122,18 @@ export class SdkSession {
       case "turn-end":
         this.finishTurn(event);
         return;
+      case "taken":
+        this.saysWhatItSaw = true;
+        for (const id of event.messages) this.seen.add(id);
+        // It came too late for the turn before, and that one's end was not the end.
+        if (!this.turnActive && !this.closed) this.beginTurn();
+        return;
+      case "answered": {
+        const rows = this.release(event.messages);
+        // Once Discord has the answer, not before: a long one takes a while to send.
+        void this.outbound.flush().then(() => forgetWaiting(rows));
+        return;
+      }
     }
   }
 
@@ -1748,6 +1819,7 @@ export function initSdk(): void {
   shutdownHooksInstalled = true;
 
   const shutdown = () => {
+    goingDown(); // before the sessions end, so that they leave their messages for the next start
     void stopAllSdkSessions();
   };
   process.once("SIGINT", shutdown);
