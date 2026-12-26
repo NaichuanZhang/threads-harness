@@ -60,6 +60,7 @@ import { isMentionOnlyGuild, isUserAllowed, mayScheduleJobs, refusalNote, whyRef
 import { guestButtonThread, handleGuestButton } from "../guest/buttons.js";
 import { parseFormCustomId } from "../agent/forms.js";
 import { handleFormInteraction } from "./form-interactions.js";
+import { askCommand, handleAskForm, isAskCustomId, openAskForm } from "./message-ask.js";
 import {
   activeSdkChannelIds,
   applySdkTuning,
@@ -140,6 +141,7 @@ const bootTime = Date.now();
 // ---------------------------------------------------------------------------
 
 export const slashCommands: ApplicationCommandData[] = [
+  askCommand,
   {
     name: "ping",
     description: "Show bot health status, latency, and uptime",
@@ -696,8 +698,12 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
     return;
   }
 
-  // Only handle slash commands from here
-  if (!interaction.isChatInputCommand()) return;
+  // Besides slash commands only "Ask about this message" is left, and the question that goes with it.
+  if (!interaction.isChatInputCommand()) {
+    if (interaction.isMessageContextMenuCommand()) await openAskForm(interaction);
+    else if (interaction.isModalSubmit() && isAskCustomId(interaction.customId)) await handleAskForm(interaction);
+    return;
+  }
 
   const { commandName } = interaction;
 

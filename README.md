@@ -95,6 +95,7 @@ account, and answers only the operator until you
 | Command | What it does |
 |---|---|
 | `/thread` | Start a thread on a model and effort you choose |
+| Right-click a message → **Apps** → **Ask about this message** | Hand any message to the bot, whoever wrote it, with a question about it |
 | `/fork` | Copy this thread's conversation into a new thread and carry on there |
 | `/model set` | Change the model of this conversation, of a channel's new threads, or everywhere |
 | `/model show` | Show model, effort, cost and cache time (in a channel: the defaults) |

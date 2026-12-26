@@ -243,6 +243,7 @@ threads-harness/
 │   │   ├── model-choices.ts   # The one list of models: autocomplete, and what somebody typed
 │   │   ├── model-switch.ts    # /model set for a thread, DM or channel
 │   │   ├── model-show.ts      # /model show
+│   │   ├── message-ask.ts     # Right-click a message: "Ask about this message"
 │   │   └── commands.ts        # Slash commands: /ping /config /clear /soul /skills /cron /restart /stop /interrupt
 │   ├── agent/                 # Tool definitions + session bookkeeping (bridged into SDK sessions)
 │   │   ├── tools.ts           # Discord tools (send_message, send_file, add_reaction, get_channel_history, create_thread, ask_user, ask_form)

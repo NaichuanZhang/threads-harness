@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
-import { complete, control, DATA_DIR, discord, exitOf, log, messages, newThread, onSocket, OPERATOR, pick, press, say, sayWhileDown, slash, sleep, startBot, stopBot, submit, textOf, turn, until } from "./bot.mjs";
+import { askAbout, complete, control, DATA_DIR, discord, exitOf, log, messages, newThread, onSocket, OPERATOR, pick, press, say, sayWhileDown, slash, sleep, startBot, stopBot, submit, textOf, turn, until } from "./bot.mjs";
 
 const only = process.argv.slice(2);
 const CHEAP = process.env.LIVE_MODEL ?? "haiku";
@@ -231,6 +231,17 @@ await Promise.all([
       check(ended, "Discord closed it");
       check((await planned()) === 0, "the planned turn is gone");
       return `thread ${thread}`;
+    });
+    await scenario("asking about a message, from its right-click menu", async () => {
+      const { id } = await say(channel, "The door opens with HERON and a number.", { file: { name: "number.txt", text: "The number is 58." } });
+      await sleep(3000);
+      check((await messages(id)).length === 0, "the message alone is not answered");
+      const answer = await askAbout(channel, id, "What opens the door? The number is in the file. Reply with exactly: DOOR- followed by the word and the number.");
+      has(answer.text, new RegExp(`<#${id}>`), "it starts a thread on the message");
+      has(await until(id, "the answer", (l) => l.some((m) => m.content.includes("-# 📊")) && l), /DOOR-\W*HERON\W*58/i, "it read the message and its file");
+      await askAbout(id, (await messages(id)).at(-1).id, "Reply with exactly: AGAIN");
+      await until(id, "an answer in the same thread", (l) => l.filter((m) => m.content.includes("-# 📊")).length === 2 && /^AGAIN/m.test(textOf(l)));
+      return `thread ${id}`;
     });
     await scenario("subagents show on a board", async () => {
       const { first } = await newThread(channel, "Start two subagents in parallel with the Agent tool. One must reply APPLE, the other PEAR. Wait for both, then reply with both words.", { seconds: 180 });

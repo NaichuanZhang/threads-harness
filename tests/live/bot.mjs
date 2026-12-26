@@ -104,6 +104,15 @@ export const submit = async (channelId, messageId, modal, inputs, { as = OPERATO
   const components = modal.components.map((label, i) => ({ type: 18, id: i + 1, component: { id: 50 + i, type: label.component.type, custom_id: label.component.custom_id, ...inputs[i] } }));
   return answer(await onSocket(SOCKET, "/interact", { channelId, messageId, userId: as, type: 5, data: { custom_id: modal.custom_id, components, resolved: {} } }));
 };
+/** Right-click a message, choose "Ask about this message", and send in the form that opens. */
+export async function askAbout(channelId, messageId, question, { as = OPERATOR } = {}) {
+  const message = await discord(`/channels/${channelId}/messages/${messageId}`);
+  const data = { id: "1", name: "Ask about this message", type: 3, target_id: messageId, resolved: { messages: { [messageId]: message } } };
+  const opened = answer(await onSocket(SOCKET, "/interact", { channelId, userId: as, type: 2, data }));
+  const modal = opened.payloads.find((p) => p.type === 9);
+  if (!modal) throw new Error(`No form opened: ${opened.text}`);
+  return submit(channelId, undefined, modal, [{ value: question }], { as });
+}
 export const complete = (channelId, command, option, typed) => {
   const [name, sub] = command.split(" ");
   const focused = [{ name: option, type: 3, value: typed, focused: true }];

@@ -118,7 +118,7 @@ function hasAudioAttachments(message: DiscordMessage): boolean {
  * Fully local (whisper.cpp, see ../audio/transcribe.ts).
  * Returns transcribed text or null if transcription isn't possible.
  */
-async function transcribeVoiceMessage(message: DiscordMessage): Promise<string | null> {
+export async function transcribeVoiceMessage(message: DiscordMessage): Promise<string | null> {
   // Get audio attachments
   const audioAttachments = message.attachments.filter((att) =>
     AUDIO_EXTENSIONS.test(att.name || ""),
@@ -760,7 +760,7 @@ async function passOn(message: DiscordMessage): Promise<boolean> {
 }
 
 
-const attachmentsOf = (message: DiscordMessage) =>
+export const attachmentsOf = (message: DiscordMessage) =>
   [...message.attachments.values()].map(({ name, url, size, contentType }) => ({ name, url, size, contentType }));
 
 /** The files sent along with a typed answer, saved where the session that asked can read them. */
