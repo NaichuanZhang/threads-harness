@@ -123,15 +123,14 @@ sudo systemctl daemon-reload && sudo systemctl enable --now discordclaw
 journalctl -u discordclaw -f
 ```
 
-**On a Mac** there is no systemd. Run `./start.sh` in a terminal window and leave
-the window open: closing it stops the bot. While the watchdog runs, a Mac on AC
-power does not go to sleep by itself. A laptop still sleeps on battery, and with its
-lid closed unless it has both power and an external display. The bot is offline until
-it wakes up.
+**On a Mac**, follow [Hosting on a Mac](docs/mac.md) instead. `npm run start:mac` runs the
+same watchdog and hides your home folder from the bot, and the guide shows how to start
+it when you log in. `./start.sh` works too, without that protection. Either way, leave
+the terminal window open: closing it stops the bot.
 
-If you use that Mac yourself too, `npm run start:mac` is safer: it hides your home folder
-from the bot. [Hosting on a Mac](docs/mac.md) explains it, and how to start it when you
-log in.
+While the watchdog runs, a Mac on AC power does not go to sleep by itself. A laptop still
+sleeps on battery, and with its lid closed unless it has both power and an external
+display. The bot is offline until it wakes up.
 
 The project was called Discordclaw before release. The service, the database file
 and the `DISCORDCLAW_*` variables keep that name so existing installs keep working.

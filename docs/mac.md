@@ -4,8 +4,10 @@
 home folder, except the checkout and the folders you share with them. Use it when the
 bot lives on a Mac that you also use yourself.
 
+Do steps 1 and 2 of the [quick start](../README.md#quick-start) first. Then, in the
+checkout:
+
 ```bash
-npm run setup       # once
 npm run start:mac
 ```
 
@@ -13,6 +15,9 @@ It starts the same watchdog as `./start.sh`, which restarts the bot when it cras
 [keeps the Mac awake](../README.md#run-it-permanently) while it has power. Leave the
 window open. Ctrl+C or closing the window stops the bot and everything its
 sessions started. Tested on macOS 26.
+
+Do not use `kill -9`: the bot and its helper then go on. The next `npm run start:mac`
+says how to stop that bot. Start once more after that, and it ends the old helper too.
 
 ## What the sandbox does
 
@@ -50,7 +55,8 @@ scripts/mac/sandbox.sh ls ~/Documents     # Operation not permitted
 
 ## Settings
 
-They go in `.env`. Put each value in quotes, and start the bot again after a change:
+They go in `.env`. Put each value in single quotes: an update reads the file as shell
+code, where double quotes let `$(...)` run. Start the bot again after a change, because
 `/restart` does not apply it.
 
 | Setting | |
@@ -63,8 +69,8 @@ They go in `.env`. Put each value in quotes, and start the bot again after a cha
 **Folders** are full paths, separated by colons:
 
 ```bash
-MAC_SHARE_READONLY="/Users/you/Documents/Notes:/Users/you/Music"
-MAC_SHARE_WRITABLE="/Users/you/Projects/website"
+MAC_SHARE_READONLY='/Users/you/Documents/Notes:/Users/you/Music'
+MAC_SHARE_WRITABLE='/Users/you/Projects/website'
 ```
 
 They have to exist, and your whole home folder is refused. If one folder is inside
@@ -76,8 +82,9 @@ proxy with the login of your cloud account: see [LiteLLM](litellm.md).
 - It runs in `data/helper`, which sessions cannot read or change. Keep its files there.
   A session could change a script that is anywhere else in the checkout.
 - It has to stay in the foreground. When it ends, it is started again after 5 seconds.
-- The bot starts when `MAC_HELPER_URL` answers. If nothing does for about two minutes,
-  everything stops. If something already answers there, no helper is started.
+- The bot starts when `MAC_HELPER_URL` answers. An error such as 401 does not count, so
+  take an address that needs no login. If there is no good answer within about two
+  minutes, everything stops. If there already is one, no helper is started.
 - Its output is in `data/helper/helper.log`.
 
 ## A home folder of its own
@@ -150,7 +157,7 @@ The checkout has to be a normal clone. A git worktree keeps its history in anoth
 
   ```bash
   BROWSER_NO_SANDBOX=1
-  BROWSER_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+  BROWSER_BIN='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   ```
 
 - **`git push -u` from a worktree of the checkout** says it could not write

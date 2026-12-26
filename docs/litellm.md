@@ -57,15 +57,20 @@ model ids: see [LiteLLM's list of providers](https://docs.litellm.ai/docs/provid
 
 ## Connect the bot
 
+If you have not run `npm run setup` yet, do it now, in the checkout. When it asks for an
+Anthropic API key, type `skip`. It ends by saying that the bot cannot answer yet. The
+lines below take care of that.
+
 Add the helper to `.env`:
 
 ```bash
-MAC_HELPER_COMMAND="./litellm.sh"
-MAC_HELPER_URL="http://127.0.0.1:4000/health/liveliness"
+MAC_HELPER_COMMAND='./litellm.sh'
+MAC_HELPER_URL='http://127.0.0.1:4000/health/liveliness'
 ```
 
 And these two lines, with the key from `data/helper/litellm-key`. Leave
-`ANTHROPIC_API_KEY` empty.
+`ANTHROPIC_API_KEY` empty, and do not set `CLAUDE_CODE_USE_BEDROCK` or a switch like it:
+the bot would then go to the cloud itself, without LiteLLM.
 
 ```bash
 ANTHROPIC_BASE_URL=http://127.0.0.1:4000
