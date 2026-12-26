@@ -2,6 +2,7 @@
 // See docs/live-test.md. Costs money, writes in the channel, and needs a bot nobody else is running.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import Database from "better-sqlite3";
 import { complete, control, DATA_DIR, discord, exitOf, log, messages, newThread, onSocket, OPERATOR, press, say, slash, sleep, startBot, stopBot, textOf, turn, until } from "./bot.mjs";
 
 const only = process.argv.slice(2);
@@ -36,6 +37,16 @@ const channel = process.env.LIVE_CHANNEL_ID ?? (await (async () => {
 console.log(`Starting the bot as ${me.username}…`);
 await startBot();
 let kept; // A thread with a known fact in it, used again after a restart.
+let forked; // Its copy, made with /fork.
+let jobThread; // Where a scheduled job answered.
+
+/** What the bot kept of each turn in a thread, oldest first. */
+function turnsIn(threadId) {
+  const db = new Database(join(DATA_DIR, "discordclaw.db"), { readonly: true });
+  try {
+    return db.prepare("SELECT m.* FROM messages m JOIN sessions s ON s.id = m.session_id WHERE s.discord_key = ? AND m.role = 'assistant' ORDER BY m.id").all(`thread:${threadId}`);
+  } finally { db.close(); }
+}
 
 // LIVE_OLD_THREAD: a thread an earlier version left behind, to prove an update keeps conversations.
 if (process.env.LIVE_OLD_THREAD) {
@@ -86,11 +97,24 @@ await Promise.all([
       has((await slash(kept, "stop")).text, /stop/i, "/stop answers");
       has(await turn(kept, "And once more, the code word? One word."), /heron/i, "it resumed the conversation");
     });
+    await scenario("a changed prompt reaches a conversation that goes on", async () => {
+      await slash(kept, "config set-prompt", { prompt: "End every reply with the word KINGFISHER." });
+      try {
+        await slash(kept, "stop");
+        has(await turn(kept, "What is the code word?"), /heron[\s\S]*kingfisher/i, "it follows the new prompt and still knows the word");
+      } finally {
+        await slash(kept, "config clear-prompt");
+        await slash(kept, "stop");
+      }
+    });
     await scenario("/fork copies the conversation", async () => {
       const answer = await slash(kept, "fork", { prompt: "What is the code word here? One word." }, { waitMs: 40000 });
       const id = answer.text.match(/<#(\d+)>/)?.[1];
       check(id, "/fork links the new thread", answer.text);
-      await until(id, "the fork's answer", (l) => /heron/i.test(textOf(l.filter((m) => m.author.id === me.id && !/code word/i.test(m.content)))));
+      await until(id, "the fork's answer", (l) => /heron/i.test(textOf(l.filter((m) => m.author.id === me.id && !/code word/i.test(m.content)))) && /📊/.test(textOf(l)));
+      forked = id;
+      const told = await turn(id, "Your instructions say whether this thread is a fork. If it is, reply with only the id of the thread it was copied from, else with NO. Do not use tools.");
+      has(told, new RegExp(kept), "the fork knows that it is one, and of what");
     });
   })(),
   (async () => {
@@ -148,6 +172,9 @@ await Promise.all([
       await sleep(4000);
       const { first: second } = await newThread(channel, "Search your memory: what is the project's test animal? Reply with its full name.");
       has(second, new RegExp(fact), `it found the note. First thread said: ${textOf(first).slice(-250)}`);
+      // No note has all of these words, and one has some of them.
+      const { first: third } = await newThread(channel, 'Call memory_search once, with exactly this query: "Do you remember which animal we picked for the tests back then?" Use no other tool. Reply with the full name of the animal in the results, or with NOTHING.');
+      has(third, new RegExp(fact), "a question in plain words finds it");
     });
   })(),
 ]);
@@ -172,9 +199,25 @@ await scenario("a scheduled job runs in its own thread", async () => {
     let thread;
     for (let i = 0; i < 60 && !thread; i++) { thread = (await discord(`/guilds/${guild_id}/threads/active`)).threads.find((t) => t.name.includes(name)); await sleep(1500); }
     check(thread, "a thread for the job appeared");
+    jobThread = thread.id;
     await control(`/cron/${job.id}`, undefined, "DELETE");
     await until(thread.id, "the job's answer", (l) => /TICK/.test(textOf(l)));
   } finally { await control(`/cron/${job.id}`, undefined, "DELETE").catch(() => {}); }
+});
+
+await scenario("tokens, model and cost of every turn are kept", async () => {
+  await sleep(1000);
+  const turns = turnsIn(kept);
+  check(turns.length > 3, "the turns are there", turns.length);
+  const complete = (t) => t.provider && t.model && t.output_tokens > 0 && t.duration_ms > 0;
+  // The one that was interrupted may have nothing to count.
+  const without = turns.filter((t) => !complete(t));
+  check(without.length <= 1, "with what they used", JSON.stringify(without));
+  if (forked) check(turnsIn(forked).every((t) => complete(t) && t.forked_from === kept), "a fork's say where they came from", JSON.stringify(turnsIn(forked)));
+  if (jobThread) check(turnsIn(jobThread).some(complete), "a scheduled job's too", JSON.stringify(turnsIn(jobThread)));
+  const sum = (key) => turns.reduce((total, t) => total + (t[key] ?? 0), 0);
+  const read = sum("cache_read_tokens");
+  return `$${sum("cost_usd").toFixed(3)} for ${turns.length} turns, ${Math.round((100 * read) / (read + sum("cache_creation_tokens") + sum("input_tokens")))}% from the cache`;
 });
 
 // Parts that only some versions or setups have. Each is skipped when it is not there.

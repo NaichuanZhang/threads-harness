@@ -32,6 +32,14 @@ export interface Message {
   outputTokens?: number;
   cacheCreationTokens?: number;
   cacheReadTokens?: number;
+  /** `claude`, `codex`, or `local:<server>` for a model server. */
+  provider?: string;
+  effort?: string;
+  /** What this turn cost, when the provider prices its work. */
+  costUsd?: number;
+  durationMs?: number;
+  /** Set on the turns of a `/fork` copy: the thread the conversation came from. */
+  forkedFrom?: string;
 }
 
 /** A message with session context for cross-session queries */
@@ -47,6 +55,11 @@ export interface TokenUsage {
   outputTokens: number;
   cacheCreationTokens: number;
   cacheReadTokens: number;
+  provider?: string;
+  effort?: string;
+  costUsd?: number;
+  durationMs?: number;
+  forkedFrom?: string;
 }
 
 export interface ChannelConfig {
@@ -122,7 +135,12 @@ export function initDb(): void {
       input_tokens INTEGER,
       output_tokens INTEGER,
       cache_creation_tokens INTEGER,
-      cache_read_tokens INTEGER
+      cache_read_tokens INTEGER,
+      provider TEXT,
+      effort TEXT,
+      cost_usd REAL,
+      duration_ms INTEGER,
+      forked_from TEXT
     );
 
     CREATE TABLE IF NOT EXISTS channel_configs (
@@ -141,12 +159,18 @@ export function initDb(): void {
       value TEXT NOT NULL
     );
 
-    CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
-      path,
-      chunk_text,
+    -- Filled from the memory files at every boot. words is the text in the form
+    -- that is searched, see memory/query.ts.
+    CREATE VIRTUAL TABLE IF NOT EXISTS memory_index USING fts5(
+      path UNINDEXED,
+      chunk_text UNINDEXED,
       start_line UNINDEXED,
-      end_line UNINDEXED
+      end_line UNINDEXED,
+      words,
+      tokenize = 'porter unicode61 remove_diacritics 2'
     );
+    -- The one before it.
+    DROP TABLE IF EXISTS memory_fts;
 
     CREATE TABLE IF NOT EXISTS agent_questions (
       id TEXT PRIMARY KEY,
@@ -193,7 +217,12 @@ export function initDb(): void {
         cache_creation_tokens INTEGER,
         cache_read_tokens INTEGER,
         archived_at INTEGER NOT NULL DEFAULT (unixepoch() * 1000),
-        guild_id TEXT
+        guild_id TEXT,
+        provider TEXT,
+        effort TEXT,
+        cost_usd REAL,
+        duration_ms INTEGER,
+        forked_from TEXT
       );
 
       CREATE INDEX idx_message_history_created_at ON message_history(created_at);
@@ -278,6 +307,11 @@ function rowToMessage(row: Record<string, unknown>): Message {
     outputTokens: (row.output_tokens as number) ?? undefined,
     cacheCreationTokens: (row.cache_creation_tokens as number) ?? undefined,
     cacheReadTokens: (row.cache_read_tokens as number) ?? undefined,
+    provider: (row.provider as string) ?? undefined,
+    effort: (row.effort as string) ?? undefined,
+    costUsd: (row.cost_usd as number) ?? undefined,
+    durationMs: (row.duration_ms as number) ?? undefined,
+    forkedFrom: (row.forked_from as string) ?? undefined,
   };
 }
 
@@ -354,8 +388,8 @@ export function deleteSession(id: string): void {
   const del = d.transaction(() => {
     // Archive messages before deleting
     d.prepare(`
-      INSERT INTO message_history (session_id, discord_key, guild_id, channel_id, user_id, role, content, discord_message_id, created_at, model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, archived_at)
-      SELECT m.session_id, s.discord_key, s.guild_id, s.channel_id, s.user_id, m.role, m.content, m.discord_message_id, m.created_at, m.model, m.input_tokens, m.output_tokens, m.cache_creation_tokens, m.cache_read_tokens, ?
+      INSERT INTO message_history (session_id, discord_key, guild_id, channel_id, user_id, role, content, discord_message_id, created_at, model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, provider, effort, cost_usd, duration_ms, forked_from, archived_at)
+      SELECT m.session_id, s.discord_key, s.guild_id, s.channel_id, s.user_id, m.role, m.content, m.discord_message_id, m.created_at, m.model, m.input_tokens, m.output_tokens, m.cache_creation_tokens, m.cache_read_tokens, m.provider, m.effort, m.cost_usd, m.duration_ms, m.forked_from, ?
       FROM messages m
       JOIN sessions s ON m.session_id = s.id
       WHERE m.session_id = ?
@@ -380,8 +414,8 @@ export function addMessage(opts: {
 }): void {
   getDb()
     .prepare(
-      `INSERT INTO messages (session_id, role, content, discord_message_id, created_at, model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO messages (session_id, role, content, discord_message_id, created_at, model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, provider, effort, cost_usd, duration_ms, forked_from)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       opts.sessionId,
@@ -394,6 +428,11 @@ export function addMessage(opts: {
       opts.usage?.outputTokens ?? null,
       opts.usage?.cacheCreationTokens ?? null,
       opts.usage?.cacheReadTokens ?? null,
+      opts.usage?.provider ?? null,
+      opts.usage?.effort ?? null,
+      opts.usage?.costUsd ?? null,
+      opts.usage?.durationMs ?? null,
+      opts.usage?.forkedFrom ?? null,
     );
 }
 
@@ -434,6 +473,8 @@ const READABLE_MESSAGES = `
     LEFT JOIN channel_configs parent ON parent.channel_id = COALESCE(own.parent_id, placed.channel_id)
     WHERE (@all = 1 OR placed.guild_id = @guildId OR placed.place_id = @channelId)
       AND placed.created_at > MAX(COALESCE(own.cleared_at, 0), COALESCE(parent.cleared_at, 0))
+      -- A turn that only used tools is logged for its usage, with nothing to read.
+      AND placed.content <> ''
   )
 `;
 

@@ -24,7 +24,7 @@ import { stopSharedMcpServers } from "./sdk/shared-mcp.js";
 import { stopAllBrowsers, sweepOrphanBrowserProcesses } from "./browser/manager.js";
 import { viewHost, viewPort } from "./browser/view-config.js";
 import { startBrowserView } from "./browser/view.js";
-import { cleanExpiredSessions } from "./agent/sessions.js";
+import { cleanExpiredSessions, sessionForTarget } from "./agent/sessions.js";
 import { setRestartHandler } from "./restart.js";
 import { setHealthDiscordClient, setServicesReady } from "./control/health.js";
 import { pruneLogs } from "./logging/queries.js";
@@ -43,6 +43,16 @@ let discordClient: any = null;
 // ---------------------------------------------------------------------------
 // Cron agent turns
 // ---------------------------------------------------------------------------
+
+/** Undefined when it cannot be had: the job must run, logged or not. */
+function jobSessionId(target: any, userId: string): string | undefined {
+  try {
+    return sessionForTarget(target, userId).id;
+  } catch (err) {
+    console.error(`[cron] Cannot log the turns of ${target.id}:`, err instanceof Error ? err.message : err);
+    return undefined;
+  }
+}
 
 /**
  * Run a cron `agentTurn` job on a Claude Agent SDK session.
@@ -111,12 +121,16 @@ async function runCronAgentTurn(
       )
     : channel;
 
+  // Not always the operator: the session refuses an agent this person may not
+  // use, whatever changed since they added the job.
+  const userId = context?.userId || getAppConfig().discord.operatorUserId || "cron";
   submitToSdkSession(target, {
     text: message,
-    // Not always the operator: the session refuses an agent this person may not
-    // use, whatever changed since they added the job.
-    userId: context?.userId || getAppConfig().discord.operatorUserId || "cron",
+    userId,
     userName: "cron",
+    scheduled: true,
+    // So that what the job said and used is kept, as for a typed message.
+    logSessionId: jobSessionId(target, userId),
     channelName: context?.jobName ? `cron:${context.jobName}` : "cron",
     // The job's own model, else the one pinned to the thread, as for a typed
     // message. Without the pin, a thread first woken by a job would start on

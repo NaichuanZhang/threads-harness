@@ -78,12 +78,23 @@ function fillArchiveGuilds(d: Database.Database): void {
   for (const [channel, guild] of guilds) fill.run(guild, channel);
 }
 
+/** What a turn ran on and what it cost, next to its token counts. Older rows keep NULL. */
+const TURN_COLUMNS = [
+  ["provider", "TEXT"],
+  ["effort", "TEXT"],
+  ["cost_usd", "REAL"],
+  ["duration_ms", "INTEGER"],
+  ["forked_from", "TEXT"],
+] as const;
+const TURN_TABLES = ["messages", "message_history"] as const;
+
 export function upgradeTables(d: Database.Database): void {
   const missing = (table: string, column: string) => !hasColumn(d, table, column);
   if (
     !missing("channel_configs", "parent_id") &&
     !missing("channel_configs", "cleared_at") &&
-    !missing("message_history", "guild_id")
+    !missing("message_history", "guild_id") &&
+    TURN_TABLES.every((table) => TURN_COLUMNS.every(([column]) => !missing(table, column)))
   ) return;
 
   // All or nothing: a column without its values would never be filled later.
@@ -96,6 +107,11 @@ export function upgradeTables(d: Database.Database): void {
     if (missing("message_history", "guild_id")) {
       d.exec("ALTER TABLE message_history ADD COLUMN guild_id TEXT");
       fillArchiveGuilds(d);
+    }
+    for (const table of TURN_TABLES) {
+      for (const [column, type] of TURN_COLUMNS) {
+        if (missing(table, column)) d.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+      }
     }
   }).immediate();
 }

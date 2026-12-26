@@ -71,7 +71,17 @@ export function signInProblem(env: Env = process.env): string {
   return "The key or token for Claude was refused. Use another one, or a cloud account.";
 }
 
-export function claudeTuningDefault(kind: TuningKind, env: Env = process.env): TuningDefault {
+/**
+ * What applies while `/cache` and `/effort` are not set. An hour: people often
+ * answer after more than five minutes, and then the whole conversation is written
+ * to the cache again, which costs more than the higher price of the longer time.
+ * Nobody answers most scheduled jobs, so they get the five minutes.
+ */
+export function claudeTuningDefault(kind: TuningKind, env: Env = process.env, scheduled = false): TuningDefault {
   if (kind === "effort") return {};
-  return isOn(env.ENABLE_PROMPT_CACHING_1H) ? { value: "1h", source: "`ENABLE_PROMPT_CACHING_1H` env" } : { value: "5m" };
+  // In the order the CLI looks at them.
+  if (isOn(env.FORCE_PROMPT_CACHING_5M)) return { value: "5m", source: "`FORCE_PROMPT_CACHING_5M` env" };
+  const hour = env.ENABLE_PROMPT_CACHING_1H?.trim();
+  if (hour) return { value: isOn(hour) ? "1h" : "5m", source: "`ENABLE_PROMPT_CACHING_1H` env" };
+  return scheduled ? { value: "5m", source: "started by a scheduled job" } : { value: "1h" };
 }

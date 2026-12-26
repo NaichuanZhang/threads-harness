@@ -48,6 +48,7 @@ const { setCronService, setDiscordClient } = await import("../../src/agent/tools
 const { CronService } = await import("../../src/cron/service.js");
 const { setTuning } = await import("../../src/sdk/tuning.js");
 const { buildConversationView, buildDefaultsView } = await import("../../src/bot/model-show.js");
+const { forkSettings } = await import("../../src/sdk/fork.js");
 const session = await import("../../src/sdk/session.js");
 const models = await import("../../src/shared/models.js");
 
@@ -311,6 +312,61 @@ describe("when Codex will not start", () => {
     const t = thread({ sdkSessionId: "gone", provider: "codex" });
     await t.say("still there?");
     await t.until(/couldn't resume[\s\S]*answer to \[op\]: still there\?/);
+  });
+
+  it("is told once when its instructions changed since the last start", async () => {
+    // Codex goes on with those the conversation started with, whatever a resume passes.
+    const told = () => askedFor("thread/inject_items");
+    const t = thread();
+    const visit = async (text: string) => {
+      await t.say(text);
+      await t.until(new RegExp(`answer to \\[op\\]: ${text}[\\s\\S]*📊`));
+      await session.stopSdkSession(t.id);
+    };
+    await visit("one");
+    await visit("two");
+    expect(told()).toEqual([]);
+
+    setChannelConfig(t.id, { systemPrompt: "Answer in French." });
+    await visit("three");
+    await visit("four");
+    expect(told()).toEqual([{
+      threadId: "thread-1",
+      items: [{ type: "message", role: "developer", content: [{ type: "input_text", text: expect.stringContaining("Answer in French.") }] }],
+    }]);
+  });
+
+  it("is told at the next start when that failed", async () => {
+    const told = () => askedFor("thread/inject_items").length;
+    const t = thread();
+    const visit = async (text: string) => {
+      await t.say(text);
+      await t.until(new RegExp(`answer to \\[op\\]: ${text}[\\s\\S]*📊`));
+      await session.stopSdkSession(t.id);
+    };
+    await visit("one");
+    setChannelConfig(t.id, { systemPrompt: "Answer in French." });
+    vi.stubEnv("CODEX_REFUSES_ITEMS", "1");
+    try { await visit("two"); } finally { vi.stubEnv("CODEX_REFUSES_ITEMS", ""); }
+    expect(told()).toBe(1); // and the conversation went on
+    await visit("three");
+    expect(told()).toBe(2);
+    await visit("four");
+    expect(told()).toBe(2);
+  });
+
+  it("is told that it is a fork", async () => {
+    const t = thread();
+    await t.say("hello");
+    await t.until(/📊/);
+    const origin = { channelId: t.id, parentId: t.target.parentId, midTurn: false };
+    const fork = thread(forkSettings(t.settings(), await codex.fork("thread-1", "/tmp"), origin));
+    await fork.say("and here?");
+    await fork.until(/answer to/);
+    const [{ threadId, items }] = askedFor("thread/inject_items");
+    expect(threadId).toBe("thread-1-copy");
+    expect(items[0].content[0].text).toContain("## This thread is a fork");
+    expect(items[0].content[0].text).toContain(`wired directly to Discord channel ${fork.id}`);
   });
 
   it("cleans up after a crash", async () => {

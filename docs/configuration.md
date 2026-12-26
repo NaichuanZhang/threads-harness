@@ -352,12 +352,32 @@ only knows `/effort`.
   messages. After that the whole conversation is billed at the full input price
   again. Writing to the 1-hour cache costs 2x the input price instead of 1.25x,
   so it pays off for conversations with pauses of 5 to 60 minutes, and costs
-  more for steady work or pauses longer than an hour. Default: 5 minutes, or 1
-  hour with `ENABLE_PROMPT_CACHING_1H=1` in `.env`.
+  more for steady work or pauses longer than an hour. Default: 1 hour, or 5
+  minutes with `FORCE_PROMPT_CACHING_5M=1` in `.env`. Scheduled jobs that open
+  their own thread, and subagents, use 5 minutes: nobody goes on with those.
 - **`/effort level:low|medium|high|xhigh|max`**: how hard the model thinks. Not
   every model has every level. Default: the model's own.
 
 Changing either makes an open session reload its conversation once.
+
+What every turn used is kept in `data/discordclaw.db`, scheduled jobs included.
+This shows the last week by model:
+
+```bash
+sqlite3 -header -column data/discordclaw.db "
+  WITH turns AS (
+    SELECT created_at, model, cost_usd, input_tokens AS fresh, cache_creation_tokens AS written, cache_read_tokens AS cached FROM messages
+    UNION ALL
+    SELECT created_at, model, cost_usd, input_tokens, cache_creation_tokens, cache_read_tokens FROM message_history
+  )
+  SELECT model, COUNT(*) AS turns, ROUND(SUM(cost_usd), 2) AS usd,
+         ROUND(100.0 * SUM(cached) / SUM(fresh + written + cached)) AS percent_from_cache
+  FROM turns WHERE model IS NOT NULL AND created_at > (unixepoch() - 7 * 86400) * 1000
+  GROUP BY model"
+```
+
+`cost_usd` is empty where the price is not known: on a plan, a model server or
+Codex. Guest threads are not in there.
 
 ## Long conversations
 

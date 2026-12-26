@@ -49,8 +49,11 @@ export interface AgentProvider {
   /** What the account offers. Undefined when there is no way to ask. Throws when asking fails. */
   listModels(): Promise<ProviderModel[] | undefined>;
 
-  /** What applies while `/cache` or `/effort` is not set. Undefined when it has no such setting. */
-  tuningDefault(kind: TuningKind): TuningDefault | undefined;
+  /**
+   * What applies while `/cache` or `/effort` is not set, for a chat or for work a
+   * schedule started. Undefined when it has no such setting.
+   */
+  tuningDefault(kind: TuningKind, scheduled?: boolean): TuningDefault | undefined;
 
   /** False when it does not say what its work costs. */
   readonly reportsCost: boolean;
@@ -132,6 +135,16 @@ export interface StartOptions {
   resume?: string;
   /** Who the agent is here and how to behave, on top of the provider's own instructions. */
   instructions: string;
+  /**
+   * With `resume`: the conversation has not been given these instructions yet. It
+   * got others, or it is a copy of another one. They must reach the agent.
+   */
+  newInstructions?: boolean;
+  /**
+   * Started by a schedule, with nobody there to go on with it. What pays off only
+   * when a conversation continues is not worth its price.
+   */
+  scheduled?: boolean;
   tools: Record<string, ToolServer>;
   /** Shrink the conversation once it fills this share of the context window. Absent: when the provider sees fit. */
   compactAtPercent?: number;
@@ -168,7 +181,13 @@ export class ConversationGoneError extends Error {}
 
 export type AgentEvent =
   /** The agent is up. Nothing else comes before this. May repeat. */
-  | { type: "ready"; sessionId?: string; model: string | null }
+  | {
+      type: "ready";
+      sessionId?: string;
+      model: string | null;
+      /** `newInstructions` did not arrive, so they are due again at the next start. */
+      missedInstructions?: boolean;
+    }
   /** The main agent's next words and tool calls are from this model. */
   | { type: "model"; model: string }
   | { type: "text"; text: string }

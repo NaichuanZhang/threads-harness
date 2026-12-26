@@ -13,6 +13,7 @@
 // ---------------------------------------------------------------------------
 
 import { isMentionOnlyGuild, mayUse, refusalNote } from "../shared/access.js";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { getProvider, LOCAL_PROVIDER, plainModelId, PROVIDERS, providerOf } from "../providers/registry.js";
@@ -29,7 +30,7 @@ import { resolveMcpServers } from "../shared/mcp-servers.js";
 import { connectMcpServers } from "./shared-mcp.js";
 import { DATA_DIR } from "../shared/paths.js";
 import { getChannelConfig, getThreadIds, setChannelConfig, addMessage } from "../db/index.js";
-import type { ChannelConfig } from "../db/index.js";
+import type { ChannelConfig, TokenUsage } from "../db/index.js";
 import { resolveFallbackModel, resolveSessionModel, resolveSessionModelFor } from "../shared/models.js";
 import { modelFamilyEmoji, shortModelName, smallModelFor } from "../shared/model-router.js";
 import { createTitler, maybeTitleThread } from "../shared/thread-title.js";
@@ -43,7 +44,7 @@ import {
   ensureSdkSessionDir,
   sdkSessionDir,
 } from "./session-dirs.js";
-import { FORKED_FROM_SETTING } from "./fork.js";
+import { FORKED_FROM_SETTING, readForkOrigin } from "./fork.js";
 import { findOrphans, systemProcSource, type ProcSource, type SweepPlan, type SweepTarget } from "./orphan-sweep.js";
 import { BRIDGE_MCP_SERVER_NAME, createBridgeMcpServer } from "./bridge.js";
 import { closeBrowserFor } from "../browser/manager.js";
@@ -129,6 +130,8 @@ const REPLAY_LIMIT = 20;
 
 /** Setting beside the session id: whose conversation that is. */
 const PROVIDER_SETTING = "provider";
+/** Setting beside the session id: fingerprint of the instructions that conversation got. */
+const INSTRUCTIONS_SETTING = "instructionsHash";
 
 /** Earlier boards kept editable so background subagents can still report in. */
 const MAX_LIVE_BOARDS = 4;
@@ -147,12 +150,15 @@ function saveSdkSessionId(
   parentId: string | null,
   sdkSessionId: string,
   provider: AgentProvider,
+  /** Undefined when they did not arrive: then the ones stored are still what it goes by. */
+  instructions: string | undefined,
 ): void {
   const config = getChannelConfig(channelId);
   const settings: Record<string, unknown> = {
     ...(config?.settings ?? {}),
     sdkSessionId,
     [PROVIDER_SETTING]: provider.id,
+    ...(instructions ? { [INSTRUCTIONS_SETTING]: instructions } : {}),
   };
   setChannelConfig(channelId, { settings, ...(parentId ? { parentId } : {}) });
 }
@@ -167,6 +173,7 @@ function clearSdkSessionId(channelId: string): void {
   const settings: Record<string, unknown> = { ...(config?.settings ?? {}) };
   delete settings.sdkSessionId;
   delete settings[PROVIDER_SETTING];
+  delete settings[INSTRUCTIONS_SETTING];
   // The cost baseline belongs to that session; a fresh one counts from 0.
   delete settings.sdkCostUsd;
   // A fork that lost its copied conversation is an ordinary thread.
@@ -292,6 +299,8 @@ export interface SdkIncomingMessage {
    * this the override was logged and thrown away.
    */
   modelOverride?: string;
+  /** From a schedule instead of a person. */
+  scheduled?: boolean;
 }
 
 /** Outcome of interrupting an SDK session's current turn. */
@@ -362,6 +371,12 @@ export class SdkSession {
   parentId: string | null;
   /** Model for the child, captured from the first message (see submit()). */
   private modelOverride: string | undefined;
+  /** The first message came from a schedule. */
+  private scheduled = false;
+  /** So did the whole conversation: nobody has talked in it yet. */
+  isScheduled = false;
+  /** Fingerprint of the instructions the agent was started with. */
+  private instructions = "";
 
   private target: SdkChannelTarget;
   private abortController = new AbortController();
@@ -403,6 +418,12 @@ export class SdkSession {
    * resume or an escalate-restart. Every model indicator reads this field only.
    */
   private activeModel: string | null = null;
+  /**
+   * The thread this conversation was copied from by `/fork`, read when the agent
+   * starts. Logged with each turn, so a fork's metrics can be told apart from
+   * (or added to) the original's: its first turns pay to cache the copied context.
+   */
+  private forkedFrom: string | null = null;
   /** `message.model` of each main-agent assistant reply this turn; reset in endTurn(). */
   private turnModels: string[] = [];
   /**
@@ -542,6 +563,7 @@ export class SdkSession {
     if (!this.started && message.modelOverride) {
       this.modelOverride = message.modelOverride;
     }
+    if (!this.started) this.scheduled = message.scheduled === true;
     if (message.logSessionId) this.logSessionId = message.logSessionId;
     if (message.channelName) this.logChannelName = message.channelName;
 
@@ -709,11 +731,11 @@ export class SdkSession {
     }
   }
 
-  private endTurn(): void {
+  private endTurn(usage?: TurnUsage): void {
     // Before the flags reset: an interrupted or errored turn still said things,
     // and logTurn() clears its own buffer, so this is safe to call on every path.
     const reply = this.turnText.join("\n\n");
-    this.logTurn();
+    this.logTurn(usage);
     this.clearTurnWatchdog();
     this.turnActive = false;
     this.turnModels = [];
@@ -858,6 +880,9 @@ export class SdkSession {
   private startAgent(resume: string | undefined): AgentSession {
     // A resumed conversation's running total includes what it cost before.
     this.lastCostUsd = resume ? loadSdkCostBaseline(this.channelId) : 0;
+    // The marker goes with the session id, so a cleared fork no longer counts as one.
+    this.forkedFrom = resume ? readForkOrigin(getChannelConfig(this.channelId)?.settings)?.channelId ?? null : null;
+    const { settings } = getChannelConfig(this.channelId) ?? {};
     const server = channelServer(this.channelId, this.parentId);
     // Throws when it cannot be used, and the channel is told why. Never the cloud instead.
     const local = server === undefined ? undefined : getModelServer(server);
@@ -866,6 +891,17 @@ export class SdkSession {
     this.onPlan = !local && this.provider.auth() === "plan";
     this.tuning = this.wantedTuning();
     const model = resolveSessionModelFor(this.provider, [this.modelOverride, pinnedModel(this.channelId, this.parentId)]);
+    const instructions = buildSessionPrompt({
+      agent: this.provider.label,
+      channelId: this.channelId,
+      dir: this.sessionDir(),
+      channelPrompt: this.channelSettings((config) => config?.systemPrompt),
+      settings,
+      local,
+    });
+    this.instructions = createHash("sha256").update(instructions).digest("base64url");
+    // A job that posts in a chat goes on with that chat.
+    this.isScheduled = this.scheduled && resume === undefined;
     return this.provider.start({
       messages: this.messages(),
       cwd: this.sessionDir(),
@@ -874,14 +910,9 @@ export class SdkSession {
       model,
       fallbackModel: resolveFallbackModel(model, pickSdkEnv(process.env, "FALLBACK_MODEL"), undefined, process.env.ANTHROPIC_MODEL),
       resume,
-      instructions: buildSessionPrompt({
-        agent: this.provider.label,
-        channelId: this.channelId,
-        dir: this.sessionDir(),
-        channelPrompt: this.channelSettings((config) => config?.systemPrompt),
-        settings: getChannelConfig(this.channelId)?.settings,
-        local,
-      }),
+      instructions,
+      newInstructions: resume !== undefined && settings?.[INSTRUCTIONS_SETTING] !== this.instructions,
+      scheduled: this.isScheduled,
       tools: {
         [BRIDGE_MCP_SERVER_NAME]: this.bridgeTools(lean),
         ...(lean ? {} : this.configuredTools()),
@@ -996,7 +1027,8 @@ export class SdkSession {
         // Once stopped, never: /clear has just dropped the id.
         if (event.sessionId && !this.closed) {
           this.sdkSessionId = event.sessionId;
-          saveSdkSessionId(this.channelId, this.parentId, event.sessionId, this.provider);
+          const instructions = event.missedInstructions ? undefined : this.instructions;
+          saveSdkSessionId(this.channelId, this.parentId, event.sessionId, this.provider, instructions);
           console.log(`[sdk] session id ${event.sessionId} for ${this.channelId}`);
         }
         return;
@@ -1054,7 +1086,7 @@ export class SdkSession {
     const subagents = this.subagentReport();
     const models = this.turnModels;
     const lastText = this.turnText.at(-1);
-    this.endTurn();
+    this.endTurn(event.usage);
     // Answered, so nothing is left to replay.
     this.pendingReplay = [];
     // A refused request can arrive as a reply as well. Once is enough.
@@ -1165,18 +1197,22 @@ export class SdkSession {
    * is visible to /history, the archive and `get_conversation_history` like any
    * other channel. Best-effort: logging must never break a turn.
    *
-   * What is stored is what the channel saw — relayed text, not tool detail.
+   * What is stored is what the channel saw — relayed text, not tool detail —
+   * with the turn's usage and what it ran on. A turn that only used tools still
+   * gets a row with empty content, so its tokens are counted; the history tools
+   * leave such rows out.
    */
-  private logTurn(): void {
+  private logTurn(usage?: TurnUsage): void {
     const text = this.turnText.join("\n\n").trim();
     this.turnText = [];
-    if (!this.logSessionId || !text) return;
+    if (!this.logSessionId || (!text && !usage)) return;
 
     try {
       addMessage({
         sessionId: this.logSessionId,
         role: "assistant",
         content: text,
+        ...(usage ? { usage: this.turnMetrics(usage) } : {}),
       });
     } catch (err) {
       console.error(
@@ -1193,6 +1229,32 @@ export class SdkSession {
       const oldest = this.toolNames.keys().next().value;
       if (oldest !== undefined) this.toolNames.delete(oldest);
     }
+  }
+
+  /**
+   * One turn's usage as stored. Called before `formatUsage()` moves the cost
+   * baseline on, so the cost is this turn's alone. No cost for a model server
+   * (the CLI prices it as Claude) or a plan (no price per turn).
+   */
+  private turnMetrics(usage: TurnUsage): TokenUsage {
+    const { model } = decideTurnModel({
+      activeModel: this.activeModel,
+      turnModels: this.turnModels,
+      usageModel: usage.model ?? null,
+    });
+    const priced = !this.local && !this.onPlan && usage.totalCostUsd !== undefined;
+    return {
+      model,
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      cacheCreationTokens: usage.cacheWriteTokens,
+      cacheReadTokens: usage.cacheReadTokens,
+      provider: this.local ? `local:${this.local.name}` : this.provider.id,
+      ...(this.tuning.effort ? { effort: this.tuning.effort } : {}),
+      ...(priced ? { costUsd: computeTurnCost(usage.totalCostUsd ?? 0, this.lastCostUsd) } : {}),
+      ...(usage.durationMs > 0 ? { durationMs: usage.durationMs } : {}),
+      ...(this.forkedFrom ? { forkedFrom: this.forkedFrom } : {}),
+    };
   }
 
   /**
@@ -1369,6 +1431,8 @@ export interface SdkLiveSession {
   channelId: string;
   parentId: string | null;
   model: string | null;
+  /** Started as a scheduled job, see `StartOptions.scheduled`. */
+  scheduled: boolean;
 }
 
 /** Live sessions with the model each is actually running. */
@@ -1376,7 +1440,7 @@ export function activeSdkSessions(): SdkLiveSession[] {
   const out: SdkLiveSession[] = [];
   for (const [channelId, session] of sessions) {
     if (session.isClosed) continue;
-    out.push({ channelId, parentId: session.parentId, model: session.model });
+    out.push({ channelId, parentId: session.parentId, model: session.model, scheduled: session.isScheduled });
   }
   return out;
 }

@@ -196,7 +196,7 @@ describe("a session on a server", () => {
       CLAUDE_CODE_MAX_CONTEXT_TOKENS: "32768",
     });
     expect(JSON.stringify(started[0]!.env)).not.toContain("cloud-secret");
-    expect(started[0]!.systemPrompt).toContain("the model `some-model`");
+    expect(JSON.stringify(started[0]!.systemPrompt)).toContain("the model `some-model`");
   });
 
   it("has every tool when there is room for them", async () => {

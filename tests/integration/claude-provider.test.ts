@@ -38,7 +38,7 @@ describe("what Claude's CLI is started with", () => {
     expect(options).toMatchObject({
       cwd: "/tmp/session",
       settingSources: ["project"],
-      systemPrompt: { type: "preset", preset: "claude_code", append: "You are a Discord agent" },
+      systemPrompt: { type: "preset", preset: "claude_code", append: "You are a Discord agent", snapshot: false },
       fallbackModel: "claude-sonnet-5-5",
       resume: "abc",
     });
@@ -58,7 +58,7 @@ describe("what Claude's CLI is started with", () => {
   it("keeps a lean local model small, and never falls back to the cloud", () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "cloud-key");
     const options = claudeOptions(start({ local: { ...local, lean: true }, fallbackModel: "claude-sonnet-5-5" }));
-    expect(options).toMatchObject({ settingSources: [], systemPrompt: "You are a Discord agent" });
+    expect(options).toMatchObject({ settingSources: [], systemPrompt: { type: "custom", prompt: "You are a Discord agent", snapshot: false } });
     expect(options.tools).toContain("Bash");
     expect(options.fallbackModel).toBeUndefined();
     expect(options.env?.ANTHROPIC_API_KEY).toBe("sk-local");
@@ -70,9 +70,11 @@ describe("what Claude's CLI is started with", () => {
 });
 
 describe("/cache and /effort on Claude", () => {
-  it("go to the CLI only when they are set", () => {
+  it("go to the CLI, which gets an hour for a chat while /cache is not set", () => {
     expect(claudeOptions(start())).not.toHaveProperty("effort");
-    expect(claudeOptions(start()).settings).not.toHaveProperty("promptCacheTtl");
+    expect(claudeOptions(start()).settings).toMatchObject({ promptCacheTtl: "1h" });
+    expect(claudeOptions(start({ scheduled: true })).settings).toMatchObject({ promptCacheTtl: "5m" });
+    expect(claudeOptions(start({ scheduled: true, tuning: { cache: "1h" } })).settings).toMatchObject({ promptCacheTtl: "1h" });
     const options = claudeOptions(start({ tuning: { cache: "1h", effort: "low" } }));
     expect(options).toMatchObject({ effort: "low", settings: { promptCacheTtl: "1h" } });
   });

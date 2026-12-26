@@ -33,14 +33,18 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async (orig) => ({
         child.heard.push(JSON.stringify(message.message.content));
         yield { type: "system", subtype: "init", ...base, model: "claude-opus-5-5", tools: [], capabilities: [] };
         await working;
-        yield { type: "result", subtype: "success", is_error: false, ...base, result: "ok" };
+        yield {
+          type: "result", subtype: "success", is_error: false, ...base, result: "ok",
+          duration_ms: 1200, total_cost_usd: 0.25,
+          usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 300, cache_creation_input_tokens: 40 },
+        };
       }
     })();
     return Object.assign(gen, { interrupt: async () => undefined, close: () => {} });
   },
 }));
 
-const { getChannelConfig, initDb, setChannelConfig } = await import("../../src/db/index.js");
+const { getChannelConfig, getDb, initDb, setChannelConfig } = await import("../../src/db/index.js");
 const { handleInteraction } = await import("../../src/bot/commands.js");
 const { claudeProjectDir } = await import("../../src/providers/claude/transcripts.js");
 const { sdkSessionDir } = await import("../../src/sdk/session-dirs.js");
@@ -151,6 +155,31 @@ describe("/fork", () => {
 
     expect(readFileSync(transcript(sessionId, threadId), "utf8")).toBe(before);
     expect(getChannelConfig(threadId)?.settings.sdkSessionId).toBe(sessionId);
+    await sdk.stopSdkSession(forkId);
+  });
+
+  it("logs the copy's turns as its own, marked with where they came from", async () => {
+    haveConversation();
+    await fork({ prompt: "and the metrics?" });
+    const turns = () => getDb().prepare(`
+      SELECT m.* FROM messages m JOIN sessions s ON s.id = m.session_id
+      WHERE s.discord_key = ? AND m.role = 'assistant'
+    `).all(`thread:${forkId}`) as Array<Record<string, unknown>>;
+    await until(() => turns().length);
+    // The turn only used tools, so it has no text, but its usage is kept.
+    expect(turns()).toEqual([expect.objectContaining({
+      content: "",
+      provider: "claude",
+      model: "claude-opus-5-5",
+      input_tokens: 10,
+      output_tokens: 20,
+      cache_read_tokens: 300,
+      cache_creation_tokens: 40,
+      // From zero: the original's cost is not the copy's.
+      cost_usd: 0.25,
+      duration_ms: 1200,
+      forked_from: threadId,
+    })]);
     await sdk.stopSdkSession(forkId);
   });
 

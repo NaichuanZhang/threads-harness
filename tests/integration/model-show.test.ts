@@ -40,10 +40,10 @@ const sdk = await import("../../src/sdk/session.js");
 let n = 0;
 let guildId: string, channelId: string, threadId: string;
 
-async function talk(id: string, parentId: string | null) {
+async function talk(id: string, parentId: string | null, scheduled = false) {
   sdk.submitToSdkSession(
     { id, parentId, guildId, send: async () => ({ id: "m", edit: async () => {} }), sendTyping: async () => {} } as never,
-    { text: "hello", userId: OPERATOR, userName: "someone" },
+    { text: "hello", userId: OPERATOR, userName: "someone", scheduled },
   );
   for (let i = 0; !getChannelConfig(id)?.settings.sdkSessionId || sdk.isSdkSessionBusy(id); i++) {
     if (i > 2_000) throw new Error("the session never settled");
@@ -113,6 +113,16 @@ describe("/model show in a thread", () => {
     vi.stubEnv("ENABLE_PROMPT_CACHING_1H", "");
   });
 
+  it("shows the shorter cache time of a scheduled job, until a chat resumes it", async () => {
+    await talk(threadId, channelId, true);
+    expect((await show()).fields["Cache time"]).toBe("**5 minutes**\nstarted by a scheduled job");
+    await sdk.stopSdkSession(threadId);
+    expect((await show()).fields["Cache time"]).toBe("**1 hour**\nnothing set");
+    // A job in a conversation that is already there goes on with it.
+    await talk(threadId, channelId, true);
+    expect((await show()).fields["Cache time"]).toBe("**1 hour**\nnothing set");
+  });
+
   it("reports the running model, not the one picked since, and says what comes next", async () => {
     await talk(threadId, channelId);
     setSelectedModel("claude-sonnet-5-5");
@@ -166,7 +176,7 @@ describe("/model show in a channel", () => {
     expect(description).toBeUndefined();
     expect(fields.Model).toContain("Built-in default");
     expect(fields.Effort).toContain("**high**\nset here (elsewhere: the model's own default)");
-    expect(fields["Cache time"]).toBe("**5 minutes**\nnothing set");
+    expect(fields["Cache time"]).toBe("**1 hour**\nnothing set");
     expect(fields["Local model"]).toBe("**off**");
     expect(fields.Router).toContain("**off**");
     expect(fields.Available).toBe("3 models");

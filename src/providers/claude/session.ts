@@ -4,6 +4,7 @@ import path from "node:path";
 import { query, type McpServerConfig, type Options, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { createLogger } from "../../logging/logger.js";
 import { ConversationGoneError, type AgentEvent, type AgentSession, type StartOptions, type ToolServer } from "../types.js";
+import { claudeTuningDefault } from "./auth.js";
 import { buildClaudeEnv } from "./env.js";
 import { claudeEvents } from "./events.js";
 import { buildLocalModelEnv, LOCAL_BUILTIN_TOOLS } from "./local.js";
@@ -25,10 +26,30 @@ function mcpServer(server: ToolServer): McpServerConfig {
 /** Whose notes a conversation gets: the workspace's and the session's own. */
 const notesFrom = ({ workspace, cwd }: StartOptions): string[] => [workspace, cwd];
 
+/**
+ * `snapshot: false`, because the CLI otherwise records the prompt of the first
+ * request and sends that at every resume and in every fork, whatever it is given:
+ * a fork was never told that it is one, and a changed soul, channel prompt or
+ * skill list never arrived. While nothing changed, the prompt comes out the same
+ * without the record, so it is still read from the cache.
+ */
+function systemPrompt(instructions: string, lean: boolean): Options["systemPrompt"] {
+  return lean
+    ? { type: "custom", prompt: instructions, snapshot: false }
+    : { type: "preset", preset: "claude_code", append: instructions, snapshot: false };
+}
+
+/** How long the conversation stays cached. Undefined on a model server, which has no such thing. */
+function cacheTtl({ tuning, local, scheduled }: StartOptions): "5m" | "1h" | undefined {
+  if (tuning.cache || local) return tuning.cache;
+  return claudeTuningDefault("cache", process.env, scheduled).value as "5m" | "1h";
+}
+
 /** Everything the CLI is started with. Exported for tests. */
 export function claudeOptions(options: StartOptions): Options {
   const { local, model, instructions } = options;
   const lean = local?.lean === true;
+  const promptCacheTtl = cacheTtl(options);
   return {
     // No cloud fallback for a local model: its address is the local server.
     ...(options.fallbackModel && !local ? { fallbackModel: options.fallbackModel } : {}),
@@ -55,12 +76,13 @@ export function claudeOptions(options: StartOptions): Options {
       // Also in the environment, see env.ts. The CLI puts the `env` of
       // ~/.claude.json and of settings files over that, but not over this.
       env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
-      ...(options.tuning.cache ? { promptCacheTtl: options.tuning.cache } : {}),
+      // Of the conversation itself. Subagents, which nobody goes on with, stay at five minutes.
+      ...(promptCacheTtl ? { promptCacheTtl } : {}),
     },
     ...(options.tuning.effort ? { effort: options.tuning.effort } : {}),
     mcpServers: Object.fromEntries(Object.entries(options.tools).map(([name, server]) => [name, mcpServer(server)])),
     ...(lean ? { tools: [...LOCAL_BUILTIN_TOOLS] } : {}),
-    systemPrompt: lean ? instructions : { type: "preset", preset: "claude_code", append: instructions },
+    systemPrompt: systemPrompt(instructions, lean),
     ...(options.resume ? { resume: options.resume } : {}),
     stderr: (data: string) => {
       const trimmed = data.trim();

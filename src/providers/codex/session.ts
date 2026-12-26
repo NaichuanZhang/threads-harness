@@ -2,6 +2,7 @@
 //
 // A message starts a turn when Codex is idle and joins the running one otherwise.
 
+import { createLogger } from "../../logging/logger.js";
 import { ConversationGoneError, type AgentEvent, type AgentSession, type StartOptions, type ToolServer } from "../types.js";
 import { startAppServer, withAppServer, type AppServer } from "./app-server.js";
 import { codexAuth } from "./auth.js";
@@ -9,6 +10,8 @@ import { usualEffort } from "./effort.js";
 import { CodexEvents, codexPlanUsage } from "./events.js";
 import { CODEX_PREFIX, codexModelId } from "./models.js";
 import { serveTools, type ToolSocket } from "./tool-socket.js";
+
+const log = createLogger("codex");
 
 /** A tool can wait for a person (a question, a browser takeover). */
 const TOOL_TIMEOUT_SEC = 1800;
@@ -109,6 +112,20 @@ async function openThread(codex: AppServer, params: object, resume: string | und
   }
 }
 
+/**
+ * Codex keeps the instructions a conversation started with, also when a resume or
+ * a fork passes others. So the new ones go into the conversation, behind what was
+ * said, which also leaves everything before them in the cache. When Codex compacts
+ * the conversation, it uses the ones from the resume itself.
+ */
+async function tellNewInstructions(codex: AppServer, threadId: string, instructions: string): Promise<void> {
+  const text = `Your instructions have changed. These replace the earlier ones:\n\n${instructions}`;
+  await codex.request("thread/inject_items", {
+    threadId,
+    items: [{ type: "message", role: "developer", content: [{ type: "input_text", text }] }],
+  });
+}
+
 const atMost = (ms: number, work: Promise<void>) =>
   Promise.race([work, new Promise<void>((resolve) => void setTimeout(resolve, ms).unref())]);
 
@@ -200,6 +217,14 @@ export function startCodex(options: StartOptions): AgentSession {
     const opened = await openThread(codex, params, options.resume);
     threadId = opened.thread.id;
     model = opened.model ?? model;
+    let missedInstructions = false;
+    if (options.resume && options.newInstructions) {
+      // Not worth losing the conversation for.
+      await tellNewInstructions(codex, threadId, options.instructions).catch((err: unknown) => {
+        missedInstructions = true;
+        log.error(`Conversation ${threadId} goes on with its old instructions for now`, err);
+      });
+    }
     if (options.resume && opened.reasoningEffort && !effort) {
       // Possibly from an `/effort` that was cleared since.
       effort = await usualEffort(codex, options.cwd, model).catch((err: unknown) => {
@@ -209,7 +234,12 @@ export function startCodex(options: StartOptions): AgentSession {
     }
     const state = new CodexEvents(threadId);
     events = state;
-    outbox.push({ type: "ready", sessionId: threadId, model: opened.model ? `${CODEX_PREFIX}${opened.model}` : options.model });
+    outbox.push({
+      type: "ready",
+      sessionId: threadId,
+      model: opened.model ? `${CODEX_PREFIX}${opened.model}` : options.model,
+      ...(missedInstructions ? { missedInstructions } : {}),
+    });
 
     codex.onNotification((notification) => {
       const reported = state.translate(notification);
