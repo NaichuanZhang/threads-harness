@@ -78,6 +78,7 @@ account, and answers only the operator until you
 
 - **Personality:** edit `data/SOUL.md`, or send a new one with `/soul file:`.
 - **No mention needed:** `/config answer-all` makes the bot answer everything in a channel.
+- **A channel per project:** `/config set-project` lets the threads of a channel [work in one folder](docs/configuration.md#project-folders-config-set-project), or each in a git worktree of it.
 - **Skills:** add folders to `data/skills/`, or use `/skills add-github`.
 - **More tools:** add MCP servers under `mcpServers` in `data/config.json`.
 - **More models:** add [model servers](docs/configuration.md#other-model-servers-modelservers) under `modelServers` in `data/config.json`. Whoever runs one sees the whole conversation and decides which commands run on the bot's machine.

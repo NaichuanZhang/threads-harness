@@ -73,6 +73,9 @@ MAC_SHARE_READONLY='/Users/you/Documents/Notes:/Users/you/Music'
 MAC_SHARE_WRITABLE='/Users/you/Projects/website'
 ```
 
+A channel's [project folder](configuration.md#project-folders-config-set-project) has to
+be in one that sessions may change.
+
 They have to exist, and your whole home folder is refused. If one folder is inside
 another, the setting of the inner one counts for it.
 

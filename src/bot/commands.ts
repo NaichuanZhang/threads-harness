@@ -21,6 +21,8 @@ import { formatAttachmentBlock, saveSdkAttachments } from "../sdk/attachments.js
 import { PROVIDERS, setUpProviders } from "../providers/registry.js";
 import type { AgentProvider } from "../providers/types.js";
 import { sdkSessionDir, sdkSessionInboxDir } from "../sdk/session-dirs.js";
+import { forkWorkDir, readWorkDir, withWorkDir } from "../sdk/work-dir.js";
+import { describeProject, handleClearProject, handleSetProject, projectOptions } from "./project-config.js";
 import type { SdkChannelTarget } from "../sdk/session.js";
 import {
   listModelServers,
@@ -180,6 +182,7 @@ export const slashCommands: ApplicationCommandData[] = [
           },
         ],
       },
+      ...projectOptions,
     ],
   },
   {
@@ -1134,6 +1137,10 @@ async function handleConfig(
             inline: true,
           },
           {
+            name: "Project",
+            value: fitEmbedField(describeProject(channelId, settingsChannelId(interaction))),
+          },
+          {
             name: "System Prompt",
             value: fitEmbedField(config?.systemPrompt || "_Not set_"),
           },
@@ -1214,6 +1221,14 @@ async function handleConfig(
       console.log(`[bot] Channel ${target} answers ${monitor ? "every message" : "mentions only"}`);
       break;
     }
+
+    case "set-project":
+      await handleSetProject(interaction, settingsChannelId(interaction));
+      break;
+
+    case "clear-project":
+      await handleClearProject(interaction, settingsChannelId(interaction));
+      break;
 
     default:
       await interaction.reply({
@@ -2258,14 +2273,16 @@ async function handleFork(
     : user.displayName ?? user.username;
 
   try {
+    const work = readWorkDir(getChannelConfig(source.id)?.settings);
     const origin: ForkOrigin = {
       channelId: source.id,
       parentId: parent.id,
+      ...(work ? { dir: work.dir } : {}),
       midTurn: isSdkSessionBusy(source.id),
     };
     // First, so that a conversation that cannot be copied leaves no empty thread.
     const provider = storedProvider(source.id) ?? PROVIDERS[0];
-    const sdkSessionId = await provider.fork(sourceSessionId, sdkSessionDir(source.id, parent.id));
+    const sdkSessionId = await provider.fork(sourceSessionId, work?.dir ?? sdkSessionDir(source.id, parent.id));
 
     // No starter message in the parent: a fork of a private thread is private
     // too, and its prompt must not show up in the channel.
@@ -2275,13 +2292,14 @@ async function handleFork(
       type: source.type === ChannelType.PrivateThread ? ChannelType.PrivateThread : ChannelType.PublicThread,
     });
     registerBotThread(thread.id);
+    const ownWork = await forkWorkDir(work, { channelId: thread.id, parentId: parent.id });
     const sourceConfig = getChannelConfig(source.id);
     setChannelConfig(thread.id, {
       guildId: interaction.guildId,
       // So a /clear in the channel reaches it before its first turn.
       parentId: parent.id,
       systemPrompt: sourceConfig?.systemPrompt,
-      settings: forkSettings(sourceConfig?.settings, sdkSessionId, origin),
+      settings: withWorkDir(forkSettings(sourceConfig?.settings, sdkSessionId, origin), ownWork),
     });
     seedForkNotes(origin, { channelId: thread.id, parentId: parent.id, name: thread.name });
     await thread.members.add(user.id).catch((err) => {

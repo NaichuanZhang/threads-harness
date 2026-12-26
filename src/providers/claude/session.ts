@@ -11,6 +11,7 @@ import { buildLocalModelEnv, LOCAL_BUILTIN_TOOLS } from "./local.js";
 import { notesOutside } from "./notes.js";
 import { dropNotesOutside } from "./old-notes.js";
 import { claudeProjectDir, migrateTranscript } from "./transcripts.js";
+import { workspaceMark } from "../../sdk/session-dirs.js";
 
 const log = createLogger("claude");
 
@@ -77,7 +78,11 @@ export function claudeOptions(options: StartOptions): Options {
       claudeMdExcludes: [notesOutside(notesFrom(options))],
       // Also in the environment, see env.ts. The CLI puts the `env` of
       // ~/.claude.json and of settings files over that, but not over this.
-      env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
+      env: {
+        CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+        // For the boot sweep: settings are on the command line, where it looks.
+        DISCORDCLAW_WORKSPACE: workspaceMark(options.workspace),
+      },
       // Of the conversation itself. Subagents, which nobody goes on with, stay at five minutes.
       ...(promptCacheTtl ? { promptCacheTtl } : {}),
     },
