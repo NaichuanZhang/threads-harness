@@ -371,12 +371,13 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             .string()
             .optional()
             .describe("Discord channel ID (defaults to the current channel)"),
+          reply_to: z
+            .string()
+            .optional()
+            .describe("ID of a message to reply to. In a server channel the answer goes into the thread on that message"),
+          silent: z.boolean().optional().describe("Post it without a notification"),
         },
-        async (args) =>
-          runDiscordTool("send_message", {
-            text: args.text,
-            channel_id: args.channel_id ?? channelId,
-          }),
+        async (args) => runDiscordTool("send_message", { ...args, channel_id: args.channel_id ?? channelId }),
       ),
 
       tool(
@@ -396,14 +397,12 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             .string()
             .optional()
             .describe("Optional custom filename for the attachment"),
+          voice: z
+            .boolean()
+            .optional()
+            .describe("Send an audio file as a voice message, which plays in the chat. It has no text and no name of its own"),
         },
-        async (args) =>
-          runDiscordTool("send_file", {
-            file_path: args.file_path,
-            channel_id: args.channel_id ?? channelId,
-            message: args.message,
-            filename: args.filename,
-          }),
+        async (args) => runDiscordTool("send_file", { ...args, channel_id: args.channel_id ?? channelId }),
       ),
 
       tool(
@@ -620,7 +619,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
 
       tool(
         "create_thread",
-        "Create a new thread in a Discord channel. Returns the thread's channel ID, which you can pass to send_message to post inside it.",
+        "Create a new thread in a Discord channel, or a post in a forum channel. Returns the thread's channel ID, which you can pass to send_message to post inside it.",
         {
           name: z.string().describe("Thread name (max 100 characters)"),
           channel_id: z
@@ -630,14 +629,10 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
           message: z
             .string()
             .optional()
-            .describe("Optional initial message to send in the thread"),
+            .describe("Initial message to send in the thread. A forum post needs one"),
+          tags: z.array(z.string()).optional().describe("Names of the forum's tags for this post (up to 5)"),
         },
-        async (args) =>
-          runDiscordTool("create_thread", {
-            name: args.name,
-            channel_id: args.channel_id ?? channelId,
-            message: args.message,
-          }),
+        async (args) => runDiscordTool("create_thread", { ...args, channel_id: args.channel_id ?? channelId }),
       ),
 
       tool(

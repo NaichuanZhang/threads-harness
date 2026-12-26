@@ -240,6 +240,30 @@ await Promise.all([
       check(card.components[2].items[0].media.width >= 200, "Discord shows the picture", JSON.stringify(card.components[2]));
       return `thread ${id}`;
     });
+    await scenario("a silent reply, a voice message, an event and a pin", async () => {
+      const day = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+      const { guild_id: guild } = await discord(`/channels/${channel}`);
+      const eventsPath = `/guilds/${guild}/scheduled-events`;
+      const before = new Set((await discord(eventsPath)).map((e) => e.id));
+      const newEvents = async () => (await discord(eventsPath)).filter((e) => !before.has(e.id) && e.name === "Live test event");
+      try {
+        const { id, first } = await newThread(channel, `Use only the tools I name, in this order. 1: send_message "FIRST". 2: send_message "SECOND" with reply_to the message_id you got for FIRST, and silent true. 3: in the shell, make tone.wav in your session folder: ffmpeg -f lavfi -i sine=frequency=440:duration=2 tone.wav. Send it with send_file and voice true. 4: create_event with name "Live test event", start ${day}T23:30:00-08:00, location "Nowhere", repeat weekly. 5: send_message with the url of the event. 6: pin_message on FIRST. If that is refused, quote the error. Then reply ALL-DONE.`, { seconds: 240 });
+        has(first, /ALL-DONE/, "it got through");
+        const said = (text) => first.find((m) => m.content === text);
+        check(said("SECOND")?.message_reference?.message_id === said("FIRST")?.id, "the second is a reply to the first", JSON.stringify(said("SECOND")));
+        check(said("SECOND").flags & (1 << 12), "and silent", String(said("SECOND").flags));
+        const voice = first.find((m) => m.flags & (1 << 13))?.attachments[0];
+        check(Math.round(voice?.duration_secs) === 2 && voice.waveform, "the voice message has its length and wave", JSON.stringify(voice));
+        const [event] = await newEvents();
+        check(event?.recurrence_rule?.frequency === 2, "there is an event for every week", JSON.stringify(event));
+        // Whether the bot may pin is up to the server it is tested on.
+        const pinned = (await discord(`/channels/${id}/messages/${said("FIRST").id}`)).pinned;
+        check(pinned || /"Pin Messages" permission/.test(textOf(first)), "it is pinned, or the permission is named", textOf(first));
+        return `thread ${id}, ${pinned ? "pinned" : "not allowed to pin here"}`;
+      } finally {
+        for (const event of await newEvents()) await discord(`${eventsPath}/${event.id}`, { method: "DELETE" });
+      }
+    });
     await scenario("asking about a message, from its right-click menu", async () => {
       const { id } = await say(channel, "The door opens with HERON and a number.", { file: { name: "number.txt", text: "The number is 58." } });
       await sleep(3000);

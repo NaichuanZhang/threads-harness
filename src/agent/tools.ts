@@ -2,9 +2,6 @@
 // Discord tool handlers. The model-facing definitions are in sdk/bridge.ts.
 // ---------------------------------------------------------------------------
 
-import { existsSync, statSync } from "fs";
-import { formatForwardedBlock, forwardChannelLabel, snapshotsFromMessage } from "../bot/forwarded.js";
-import { basename } from "path";
 import {
   ActionRowBuilder,
   ButtonBuilder,
@@ -12,17 +9,7 @@ import {
   EmbedBuilder,
   StringSelectMenuBuilder,
 } from "discord.js";
-import { registerBotThread } from "../bot/messages.js";
 import { getClearCutoff } from "../db/index.js";
-import {
-  isGuildTextChannel,
-  ensureThread,
-  generateThreadName,
-  sendChunked,
-  formatFileSize,
-  uploadLimitBytes,
-  MAX_THREAD_NAME_LENGTH,
-} from "../shared/discord-utils.js";
 import {
   createQuestion,
   setQuestionMessageId,
@@ -37,7 +24,12 @@ import {
 } from "./questions.js";
 import { askForm } from "./ask-form.js";
 import { sendCard } from "./cards.js";
+import { createEvent } from "./events.js";
+import { sendFile } from "./files.js";
+import { pinMessage } from "./pins.js";
 import { createPoll, pollResults } from "./polls.js";
+import { openThread, sendText } from "./posts.js";
+import { historyText } from "../shared/message-text.js";
 import { channelRefusal, resolveScope, type ConversationPlace } from "../shared/conversation-history.js";
 import { shortRead } from "../shared/short-read.js";
 import type { CronService } from "../cron/service.js";
@@ -93,111 +85,13 @@ export async function handleDiscordTool(
 
   try {
     switch (name) {
-      case "send_message": {
-        const channelId = input.channel_id as string;
-        const text = input.text as string;
-        console.log(`[agent] send_message -> channel ${channelId}`);
-        const channel: any = await discordClient.channels.fetch(channelId);
-        if (!channel || !channel.send) {
-          return JSON.stringify({
-            error: `Channel ${channelId} not found or not a text channel`,
-          });
-        }
+      case "send_message":
+        console.log(`[agent] send_message -> channel ${input.channel_id}`);
+        return JSON.stringify(await sendText(discordClient, input));
 
-        // If targeting a guild text channel, route to existing thread or create one
-        let sendTarget = channel;
-        let threadId: string | undefined;
-        if (isGuildTextChannel(channel)) {
-          const threadName = generateThreadName(text);
-          sendTarget = await ensureThread(channel, threadName, "agent");
-          threadId = sendTarget.id;
-        }
-
-        // Use sendChunked to automatically split messages exceeding 2000 chars
-        const sent = await sendChunked(sendTarget, text);
-        return JSON.stringify({
-          success: true,
-          message_id: sent.id,
-          channel_id: threadId ?? channelId,
-          ...(threadId ? { thread_id: threadId, parent_channel_id: channelId } : {}),
-        });
-      }
-
-      case "send_file": {
-        const channelId = input.channel_id as string;
-        const filePath = input.file_path as string;
-        const message = (input.message as string) || undefined;
-        const customFilename = (input.filename as string) || undefined;
-
-        console.log(
-          `[agent] send_file -> channel ${channelId}, file ${filePath}`,
-        );
-
-        // Validate the file exists
-        if (!existsSync(filePath)) {
-          return JSON.stringify({
-            error: `File not found: ${filePath}`,
-          });
-        }
-
-        // Check file size
-        const stats = statSync(filePath);
-        const filename = customFilename || basename(filePath);
-
-        const channel: any = await discordClient.channels.fetch(channelId);
-        if (!channel || !channel.send) {
-          return JSON.stringify({
-            error: `Channel ${channelId} not found or not a text channel`,
-          });
-        }
-        const limit = uploadLimitBytes(channel);
-        if (stats.size > limit) {
-          return JSON.stringify({
-            error: `File too large (${formatFileSize(stats.size)}). Discord takes ${formatFileSize(limit)} here.`,
-          });
-        }
-
-        // Enforce thread-only policy for files: if targeting a guild text
-        // channel, create a thread so
-        // files stay organized and don't clutter the main channel.
-        let sendTarget = channel;
-        let threadId: string | undefined;
-        if (isGuildTextChannel(channel)) {
-          const threadName = generateThreadName(
-            message || filename,
-            `File: ${filename}`,
-          );
-          sendTarget = await ensureThread(channel, threadName, "agent:send_file");
-          threadId = sendTarget.id;
-        }
-
-        const attachment: { attachment: string; name?: string } = {
-          attachment: filePath,
-        };
-        if (customFilename) {
-          attachment.name = customFilename;
-        }
-
-        const sendPayload: { files: typeof attachment[]; content?: string } = {
-          files: [attachment],
-        };
-        if (message) {
-          sendPayload.content = message;
-        }
-
-        const sent = await sendTarget.send(sendPayload);
-        const sentAttachment = sent.attachments?.first();
-
-        return JSON.stringify({
-          success: true,
-          message_id: sent.id,
-          channel_id: threadId ?? channelId,
-          filename: sentAttachment?.name ?? filename,
-          size: formatFileSize(stats.size),
-          size_bytes: stats.size,
-          ...(threadId ? { thread_id: threadId, parent_channel_id: channelId } : {}),
-        });
-      }
+      case "send_file":
+        console.log(`[agent] send_file -> channel ${input.channel_id}, file ${input.file_path}`);
+        return JSON.stringify(await sendFile(discordClient, input));
 
       case "add_reaction": {
         const channelId = input.channel_id as string;
@@ -271,38 +165,7 @@ export async function handleDiscordTool(
         }[] = [];
 
         for (const msg of visible) {
-          // Mirror the thread-history reader: messages with no text still
-          // carry meaning via embeds/attachments (the bot sends replies that
-          // way), so describe them instead of returning an empty content
-          // string that reads as "said nothing".
-          let content: string = msg.content || "";
-
-          const attachmentNames = msg.attachments?.size
-            ? msg.attachments
-                .map((att: any) => att.name)
-                .filter(Boolean)
-                .join(", ")
-            : "";
-          if (attachmentNames) {
-            content = content
-              ? `${content}\n\n[Attachments: ${attachmentNames}]`
-              : `[Attachments: ${attachmentNames}]`;
-          }
-
-          if (!content && msg.embeds?.length) {
-            const embedText = msg.embeds
-              .map((e: any) =>
-                [e.title, e.description].filter(Boolean).join(" — "),
-              )
-              .filter(Boolean)
-              .join("\n");
-            content = embedText || `[Embed x${msg.embeds.length}]`;
-          }
-
-          const fwd = formatForwardedBlock(snapshotsFromMessage(msg), {
-            channelLabel: forwardChannelLabel(msg),
-          });
-          if (fwd) content = content ? `${content}\n\n${fwd}` : fwd;
+          const content = historyText(msg);
 
           // Truly empty (system messages, joins) — nothing to report.
           if (!content) continue;
@@ -339,46 +202,17 @@ export async function handleDiscordTool(
         });
       }
 
-      case "create_thread": {
-        const channelId = input.channel_id as string;
-        const threadName = (input.name as string).slice(
-          0,
-          MAX_THREAD_NAME_LENGTH,
-        );
-        const initialMessage = (input.message as string) || undefined;
+      case "create_thread":
+        console.log(`[agent] create_thread -> channel ${input.channel_id}, name "${input.name}"`);
+        return JSON.stringify(await openThread(discordClient, input));
 
-        console.log(
-          `[agent] create_thread -> channel ${channelId}, name "${threadName}"`,
-        );
+      case "pin_message":
+        console.log(`[agent] pin_message -> channel ${input.channel_id}, message ${input.message_id}`);
+        return JSON.stringify(await pinMessage(discordClient, input));
 
-        const channel: any = await discordClient.channels.fetch(channelId);
-        if (!channel || !channel.threads) {
-          return JSON.stringify({
-            error: `Channel ${channelId} not found or doesn't support threads`,
-          });
-        }
-
-        const thread = await channel.threads.create({
-          name: threadName,
-          // ChannelType.PublicThread = 11
-          type: 11,
-        });
-
-        // Register as bot-created thread
-        registerBotThread(thread.id);
-
-        // Send initial message if provided, using chunking for long messages
-        if (initialMessage) {
-          await sendChunked(thread, initialMessage);
-        }
-
-        return JSON.stringify({
-          success: true,
-          thread_id: thread.id,
-          thread_name: thread.name,
-          parent_channel_id: channelId,
-        });
-      }
+      case "create_event":
+        console.log(`[agent] create_event -> "${input.name}"`);
+        return JSON.stringify(await createEvent(discordClient, input));
 
       case "ask_user": {
         const question = (input.question as string)?.trim();

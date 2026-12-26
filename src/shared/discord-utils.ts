@@ -155,6 +155,21 @@ export function formatFileSize(bytes: number): string {
 // ---------------------------------------------------------------------------
 
 /**
+ * Posts in a channel or thread. In a server's text channel that opens a thread, which
+ * goes again when Discord refuses the message: nobody needs one with nothing in it.
+ */
+export async function postIn(channel: any, threadName: string, source: string, payload: object): Promise<{ sent: any; place: Record<string, string> }> {
+  if (!isGuildTextChannel(channel)) return { sent: await channel.send(payload), place: { channel_id: channel.id } };
+  const thread = await ensureThread(channel, threadName, source);
+  try {
+    return { sent: await thread.send(payload), place: { channel_id: thread.id, thread_id: thread.id, parent_channel_id: channel.id } };
+  } catch (err) {
+    await thread.delete().catch(() => {});
+    throw err;
+  }
+}
+
+/**
  * Generate a short thread name from a text string.
  * Takes the first line, falls back to a default if too short,
  * and truncates with ellipsis if too long.
