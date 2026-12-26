@@ -3,8 +3,8 @@
 //
 // Binary order: BROWSER_BIN, then a Playwright/Puppeteer-cached Chromium, then
 // chromium-browser / chromium / google-chrome on PATH. The cached builds come
-// first because /usr/bin/chromium-browser on this board is a snap shim, and
-// snap-confine refuses to start under the bot's RLIMIT_MEMLOCK.
+// first because /usr/bin/chromium-browser can be a snap shim, and snap-confine
+// refuses to start under a low RLIMIT_MEMLOCK.
 //
 // Each browser gets a throwaway profile under data/browser/profiles/<id> (not
 // os.tmpdir(): a snap build sees a private /tmp) and its own process group,

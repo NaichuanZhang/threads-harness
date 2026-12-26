@@ -6,7 +6,7 @@
  *
  * No external network dependency: the catalog is served by a loopback stub
  * server (success path) or a closed port (fallback path), so this passes in CI
- * sandboxes that cannot reach the real proxy.
+ * sandboxes without a proxy.
  */
 
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
@@ -79,7 +79,7 @@ afterAll(() => {
 // 1. Response parsing — pure
 // ---------------------------------------------------------------------------
 describe("parseModelsResponse", () => {
-  it("parses the real LiteLLM /v1/models shape", () => {
+  it("parses the shape of LiteLLM's /v1/models", () => {
     const models = parseModelsResponse({
       object: "list",
       data: [
@@ -347,7 +347,7 @@ describe("self-healing with a cold cache", () => {
 // ---------------------------------------------------------------------------
 describe("listModels against a stub proxy", () => {
   /**
-   * Mirrors the live proxy's shape. Padded so more than AUTOCOMPLETE_LIMIT
+   * The shape of a LiteLLM proxy's list, with made-up entries. Padded so more than AUTOCOMPLETE_LIMIT
    * entries survive filtering — that is the case the 25-cap has to handle.
    */
   const CATALOG = {

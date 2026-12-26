@@ -120,8 +120,8 @@ function startWatcher(): void {
   // The indexer only reads MEMORY.md and memory/*.md, so watch exactly those
   // two directories, non-recursively (one inotify watch each). A recursive
   // watch of DATA_DIR costs one watch per file/dir, and session folders under
-  // data/sdk/ hold 100k+ entries (node_modules etc.), which exhausts
-  // fs.inotify.max_user_watches and used to crash the bot at boot (ENOSPC).
+  // data/sdk/ can hold very many (node_modules etc.), which exhausts
+  // fs.inotify.max_user_watches and crashes the bot at boot (ENOSPC).
   const onChange = (_event: string, filename: string | Buffer | null) => {
     const name = filename?.toString();
     if (!name || !name.endsWith(".md")) return;

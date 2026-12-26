@@ -3,9 +3,7 @@
 # One-time setup for the local whisper.cpp transcription backend.
 #
 # Requires only: git, cmake, g++/make, ffmpeg, curl — no Python, no pip,
-# no root. This exists because the NeMo/Parakeet backend needs a working
-# Python packaging stack, which some hosts simply don't have (e.g. an ARM board
-# with no pip/ensurepip and no passwordless sudo).
+# no root.
 #
 # Usage:
 #   ./scripts/setup-whispercpp.sh [model]
