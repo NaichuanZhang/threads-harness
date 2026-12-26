@@ -163,4 +163,4 @@ The checkout has to be a normal clone. A git worktree keeps its history in anoth
 - **`git push -u` from a worktree of the checkout** says it could not write
   `.git/config`. The push itself works.
 
-Codex threads have not been tried in the sandbox.
+Codex threads work in the sandbox.
