@@ -155,3 +155,8 @@ export function generateThreadName(text: string, fallback = "Bot message"): stri
 
   return name;
 }
+
+/** Order for Discord ids, oldest first. They are numbers too large for `Number`. */
+export function compareIds(a: string, b: string): number {
+  return a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
+}

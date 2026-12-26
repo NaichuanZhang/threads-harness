@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
-import { complete, control, DATA_DIR, discord, exitOf, log, messages, newThread, onSocket, OPERATOR, press, say, slash, sleep, startBot, stopBot, textOf, turn, until } from "./bot.mjs";
+import { complete, control, DATA_DIR, discord, exitOf, log, messages, newThread, onSocket, OPERATOR, press, say, sayWhileDown, slash, sleep, startBot, stopBot, textOf, turn, until } from "./bot.mjs";
 
 const only = process.argv.slice(2);
 const CHEAP = process.env.LIVE_MODEL ?? "haiku";
@@ -162,7 +162,9 @@ await Promise.all([
       const question = await until(thread, "the question", (l) => l.find((m) => m.components?.length && /red/i.test(JSON.stringify(m.components))));
       const button = question.components.flatMap((r) => r.components).find((b) => /blue/i.test(b.label ?? ""));
       check(button, "there is a Blue button", JSON.stringify(question.components));
-      await press(thread, question.id, button.custom_id);
+      await sleep(1000); // The bot starts to listen just after it has posted the question. Nobody presses faster.
+      const { text } = await press(thread, question.id, button.custom_id);
+      check(!/no longer waiting/.test(text), "the button is accepted", text);
       await until(thread, "the answer", (l) => /CHOSE-\s*\**blue/i.test(textOf(l)));
     });
     await scenario("subagents show on a board", async () => {
@@ -377,6 +379,29 @@ await scenario("a channel prompt reaches new threads", async () => {
   await slash(channel, "config set-prompt", { prompt: "End every reply with the word OKAPI." });
   try { has((await newThread(channel, "Say hi.")).first, /OKAPI/, "the prompt was followed"); }
   finally { await slash(channel, "config set-prompt", { prompt: "Be helpful." }); }
+});
+
+await scenario("messages around a restart: cut off, not started, sent while down", async () => {
+  const cutOff = await say(kept, `Use Bash to run exactly: node -e "setTimeout(() => console.log('SLEPT'), 45000)"\nReply with only its output.`);
+  const after = (id, list) => list.filter((m) => BigInt(m.id) > BigInt(id));
+  await until(kept, "the command to run", (l) => /⚙️/.test(textOf(after(cutOff.id, l))));
+  const waiting = await say(kept, "What is the code word? One word.");
+  await sleep(3000);
+  await slash(kept, "restart").catch(() => {});
+  const code = await Promise.race([exitOf(), sleep(30000).then(() => "still running")]);
+  check(code === 100, "exit code 100", code);
+
+  const inThread = await sayWhileDown(forked, "What is the code word? One word.");
+  const inChannel = await sayWhileDown(channel, `<@${me.id}> Reply with exactly this and nothing else: PONG-77`);
+  await startBot();
+
+  const answered = (id) => (l) => /📊/.test(textOf(after(id, l))) && after(id, l);
+  const cut = await until(kept, "the answer to the message that waited", answered(waiting.id));
+  has(cut, /heron/i, "the one that waited is answered");
+  const notices = textOf(cut).match(/I restarted before finishing this/g) ?? [];
+  check(notices.length === 1, "the thread says once that the first was cut off", textOf(cut));
+  has(await until(forked, "the answer to the missed message in a thread", answered(inThread.id)), /heron/i, "the missed one in a thread is answered");
+  has(await until(inChannel.id, "a thread for the missed mention", (l) => /📊/.test(textOf(l)) && l), /PONG-77/, "the missed mention is answered in a thread");
 });
 
 await scenario("/restart exits for the watchdog, and threads resume", async () => {

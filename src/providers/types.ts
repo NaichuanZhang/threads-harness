@@ -111,12 +111,18 @@ export interface ProviderModel {
 // Conversations
 // ---------------------------------------------------------------------------
 
+export interface AgentMessage {
+  /** A UUID, by which the agent's side says what became of the message. */
+  id: string;
+  text: string;
+}
+
 export interface StartOptions {
   /**
    * What the user says. Stays open for the whole session: a message that comes
    * while the agent works joins the running turn.
    */
-  messages: AsyncIterable<string>;
+  messages: AsyncIterable<AgentMessage>;
   cwd: string;
   /**
    * The folder all sessions are in. Notes for the agent (CLAUDE.md and the like)
@@ -158,7 +164,7 @@ export interface AgentSession extends AsyncIterable<AgentEvent> {
   /**
    * Stop the running turn and keep the conversation. Settles when that turn has
    * ended, so what comes next belongs to the next one. Ending this way is not an
-   * error. Returns messages that will run anyway.
+   * error. Returns the ids of messages that will run anyway.
    */
   interrupt(): Promise<{ stillQueued: string[] }>;
   stopSubagent(id: string): Promise<void>;
@@ -198,6 +204,16 @@ export type AgentEvent =
   | { type: "plan-usage"; usage: PlanUsage }
   /** `error` is for the channel, in words. */
   | { type: "turn-end"; error?: string; usage?: TurnUsage }
+  /**
+   * The agent has seen these messages, and works on them until the next `turn-end`.
+   * One that came too late for the running turn is seen in the next.
+   */
+  | { type: "taken"; messages: string[] }
+  /**
+   * The turn that took these messages in is over, however it ended. Comes after its
+   * `turn-end`. A message can be answered without having been `taken` first.
+   */
+  | { type: "answered"; messages: string[] }
   /** Still working, with nothing to show. */
   | { type: "activity" };
 

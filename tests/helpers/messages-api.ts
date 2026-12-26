@@ -36,13 +36,13 @@ function stream(res: http.ServerResponse, answer: Answer): void {
 }
 
 /** `answer` gets each request as sent, and says what the model does with it. */
-export function messagesApi(answer: (body: string) => Answer) {
+export function messagesApi(answer: (body: string) => Answer | Promise<Answer>) {
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => (body += chunk));
-    req.on("end", () => {
+    req.on("end", async () => {
       if (req.method !== "POST" || !req.url?.startsWith("/v1/messages?")) return void res.writeHead(404).end("{}");
-      stream(res, answer(body));
+      stream(res, await answer(body));
     });
   });
   return {

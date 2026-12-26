@@ -90,20 +90,50 @@ describe("/cache and /effort on Claude", () => {
 });
 
 describe("interrupting Claude", () => {
-  const session = (capabilities: string[]) => {
-    const messages = (async function* () {
-      yield { type: "system", subtype: "init", session_id: "s", model: "m", capabilities };
-    })();
-    const query = Object.assign(messages, { interrupt: async () => ({ still_queued: ["a", "b"] }), stopTask: async () => {} });
-    return startClaude(start(), (() => query) as never);
-  };
-
   it("reports messages that still run, only when the CLI says it knows", async () => {
-    for (const [capabilities, expected] of [[[], []], [["interrupt_receipt_v1"], ["a", "b"]]] as const) {
-      const conversation = session([...capabilities]);
-      await conversation[Symbol.asyncIterator]().next();
+    for (const [capabilities, expected] of [[[], []], [["interrupt_receipt_v1"], ["b"]]] as const) {
+      const messages = (async function* () {
+        yield { id: "a", text: "one" };
+        yield { id: "b", text: "two" };
+      })();
+      const conversation = startClaude({ ...start(), messages }, (({ prompt }: { prompt: AsyncIterable<unknown> }) => {
+        const events = (async function* () {
+          yield { type: "system", subtype: "init", session_id: "s", model: "m", capabilities };
+          for await (const _ of prompt);
+        })();
+        // The CLI can also list messages of its own.
+        return Object.assign(events, { interrupt: async () => ({ still_queued: ["b", "its own"] }), stopTask: async () => {} });
+      }) as never);
+      const events = conversation[Symbol.asyncIterator]();
+      await events.next();
+      await events.next();
       expect(await conversation.interrupt()).toEqual({ stillQueued: expected });
     }
+  });
+});
+
+describe("interrupting Claude while it starts", () => {
+  it("reports what it was given: that still runs", async () => {
+    const messages = (async function* () {
+      yield { id: "a", text: "one" };
+    })();
+    let given = () => {};
+    const reading = new Promise<void>((resolve) => (given = resolve));
+    const conversation = startClaude({ ...start(), messages }, (({ prompt }: { prompt: AsyncIterable<unknown> }) => {
+      const events = (async function* () {
+        for await (const _ of prompt) given();
+        yield* [] as unknown[];
+      })();
+      return Object.assign(events, { interrupt: async () => given(), stopTask: async () => {} });
+    }) as never);
+    void conversation[Symbol.asyncIterator]().next();
+    await reading;
+    // The turn does not end here, so give up waiting for that.
+    vi.useFakeTimers();
+    const result = conversation.interrupt();
+    await vi.advanceTimersByTimeAsync(60_000);
+    vi.useRealTimers();
+    expect(await result).toEqual({ stillQueued: ["a"] });
   });
 });
 

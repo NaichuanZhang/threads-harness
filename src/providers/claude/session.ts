@@ -1,7 +1,7 @@
 // One conversation with Claude: one CLI process, for as long as the session lasts.
 
 import path from "node:path";
-import { query, type McpServerConfig, type Options, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { query, type McpServerConfig, type Options, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { createLogger } from "../../logging/logger.js";
 import { ConversationGoneError, type AgentEvent, type AgentSession, type StartOptions, type ToolServer } from "../types.js";
 import { claudeTuningDefault } from "./auth.js";
@@ -67,6 +67,8 @@ export function claudeOptions(options: StartOptions): Options {
     allowDangerouslySkipPermissions: true,
     abortController: options.abort,
     includePartialMessages: false,
+    // The CLI repeats each message once the model gets it, see `taken`.
+    extraArgs: { "replay-user-messages": null },
     // 'project' loads the workspace CLAUDE.md and .claude/settings.json — the
     // workspace conventions are written there, and without this the SDK never
     // reads them. 'user' is still omitted, so the operator's own ~/.claude
@@ -134,6 +136,13 @@ function checkTranscriptLocation(actual: unknown, cwd: string): void {
   );
 }
 
+/** The end of a turn, as far as it is about the messages. */
+interface TurnResult {
+  user_message_uuids?: string[];
+  is_error?: boolean;
+  queued_turn_count?: number;
+}
+
 export function startClaude(options: StartOptions, run: typeof query = query): AgentSession {
   const { resume, cwd } = options;
   if (resume) prepareTranscript(resume, options);
@@ -143,6 +152,8 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
   let ready = false;
   let refused = false;
   let interrupted = false;
+  /** Messages the CLI was given and has not answered, by id. */
+  const unanswered = new Set<string>();
   /** The running turn, and how to say that it is over. */
   let turn: { over: Promise<void>; end: () => void } | undefined;
 
@@ -158,11 +169,20 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
   };
 
   async function* messages(): AsyncGenerator<SDKUserMessage> {
-    for await (const content of options.messages) {
+    for await (const { id, text } of options.messages) {
       beginTurn();
-      yield { type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: sessionId } as SDKUserMessage;
+      unanswered.add(id);
+      yield { type: "user", uuid: id, message: { role: "user", content: text }, parent_tool_use_id: null, session_id: sessionId } as SDKUserMessage;
     }
   }
+
+  /** The messages a turn has dealt with, now that it is over. */
+  const settle = (result: SDKMessage): string[] => {
+    const { user_message_uuids: named, is_error, queued_turn_count: queued } = result as TurnResult;
+    // A turn that failed before it began names none. A turn that no message started does not either.
+    const done = named ?? (is_error && !queued ? [...unanswered] : []);
+    return done.filter((id) => unanswered.delete(id));
+  };
 
   const stream = run({ prompt: messages(), options: claudeOptions(options) });
 
@@ -183,6 +203,10 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
           refused ||= message.type === "result";
           continue;
         }
+        if (message.type === "user" && "isReplay" in message && message.uuid && unanswered.has(message.uuid)) {
+          yield { type: "taken", messages: [message.uuid] };
+          continue;
+        }
         for (const event of claudeEvents(message)) {
           if (event.type !== "turn-end") {
             yield event;
@@ -192,6 +216,8 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
           const ended = interrupted ? { ...event, error: undefined } : event;
           endTurn();
           yield ended;
+          const answered = settle(message);
+          if (answered.length > 0) yield { type: "answered", messages: answered };
         }
       }
     } catch (err) {
@@ -216,8 +242,11 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
       if (running) {
         await Promise.race([running.over, new Promise((resolve) => setTimeout(resolve, INTERRUPT_WAIT_MS).unref())]);
       }
+      // It is still starting, and goes on with what it was given.
+      if (!ready) return { stillQueued: [...unanswered] };
       const queued = capabilities.includes(INTERRUPT_RECEIPT) ? receipt?.still_queued : undefined;
-      return { stillQueued: Array.isArray(queued) ? queued : [] };
+      // It can also list what it had queued by itself.
+      return { stillQueued: Array.isArray(queued) ? queued.filter((id) => unanswered.has(id)) : [] };
     },
     stopSubagent: (id) => stream.stopTask(id),
     /**

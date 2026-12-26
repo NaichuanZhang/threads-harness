@@ -4,7 +4,7 @@
 
 import { createLogger } from "../../logging/logger.js";
 import { isInsideDir } from "../../sdk/session-dirs.js";
-import { ConversationGoneError, type AgentEvent, type AgentSession, type StartOptions, type ToolServer } from "../types.js";
+import { ConversationGoneError, type AgentEvent, type AgentMessage, type AgentSession, type StartOptions, type ToolServer } from "../types.js";
 import { startAppServer, withAppServer, type AppServer } from "./app-server.js";
 import { codexAuth } from "./auth.js";
 import { usualEffort } from "./effort.js";
@@ -143,6 +143,9 @@ export function startCodex(options: StartOptions): AgentSession {
   /** Settles when the message being handed over belongs to a turn. */
   let handover: Promise<void> = Promise.resolve();
   let onTurnEnd: (() => void)[] = [];
+  /** The messages in the running turn, by id. */
+  let inTurn: string[] = [];
+  let lastEnded = "";
   /** Goes up with every interrupt, so a message still waiting for its turn is dropped. */
   let interrupts = 0;
   let model = codexModelId(options.model);
@@ -158,6 +161,18 @@ export function startCodex(options: StartOptions): AgentSession {
     const waiting = onTurnEnd;
     onTurnEnd = [];
     for (const resolve of waiting) resolve();
+  };
+
+  /** Codex has a message in this turn. That can be over by the time we hear so. */
+  const joined = (turnId: string, message: string): void => {
+    if (turnId === lastEnded) return void outbox.push({ type: "answered", messages: [message] });
+    inTurn = [...inTurn, message];
+    outbox.push({ type: "taken", messages: [message] });
+  };
+  const settle = (turnId: string) => {
+    if (inTurn.length > 0) outbox.push({ type: "answered", messages: inTurn });
+    inTurn = [];
+    lastEnded = turnId;
   };
 
   const compactIfFull = async (codex: AppServer, state: CodexEvents) => {
@@ -178,13 +193,15 @@ export function startCodex(options: StartOptions): AgentSession {
     }
   };
 
-  const deliver = async (codex: AppServer, state: CodexEvents, content: string) => {
-    const input = [{ type: "text", text: content, text_elements: [] }];
+  const deliver = async (codex: AppServer, state: CodexEvents, message: AgentMessage) => {
+    const input = [{ type: "text", text: message.text, text_elements: [] }];
     const before = interrupts;
     if (state.activeTurn) {
       const over = nextTurnEnd();
+      const running = state.activeTurn;
       try {
-        await codex.request("turn/steer", { threadId, expectedTurnId: state.activeTurn, input });
+        await codex.request("turn/steer", { threadId, expectedTurnId: running, input });
+        joined(running, message.id);
         return;
       } catch {
         // The turn was just ending, so this message starts the next one.
@@ -200,6 +217,7 @@ export function startCodex(options: StartOptions): AgentSession {
     });
     // Now rather than at `turn/started`, so a message right behind this one joins the turn.
     if (state.latestTurn !== turn.id) state.activeTurn = turn.id;
+    joined(turn.id, message.id);
   };
 
   const run = async () => {
@@ -247,7 +265,10 @@ export function startCodex(options: StartOptions): AgentSession {
       const reported = state.translate(notification);
       // Subagents and plan limits are not part of the hidden turn.
       outbox.push(...(quiet ? reported.filter(({ type }) => type === "subagent" || type === "plan-usage") : reported));
-      if (notification.method === "turn/completed" && notification.params.threadId === threadId) turnEnded();
+      if (notification.method === "turn/completed" && notification.params.threadId === threadId) {
+        settle((notification.params.turn as { id?: string } | undefined)?.id ?? "");
+        turnEnded();
+      }
     });
     if (codexAuth() === "plan") {
       const show = ({ rateLimits }: { rateLimits?: unknown }) => {

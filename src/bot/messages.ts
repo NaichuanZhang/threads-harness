@@ -9,7 +9,8 @@ import {
 } from "discord.js";
 import { basename, extname } from "path";
 import { resolveSession } from "../agent/sessions.js";
-import { getChannelConfig, setChannelConfig, addMessage } from "../db/index.js";
+import { getChannelConfig, setChannelConfig, addMessage, hasMessage } from "../db/index.js";
+import { addWaiting, addWaitingCommand, forgetWaiting } from "../db/waiting.js";
 import {
   findLiveQuestionForMessage,
   resolveQuestion,
@@ -335,10 +336,14 @@ async function createThreadForReply(
       message.author.displayName ?? message.author.username,
     );
 
-    const thread = await message.startThread({
-      name: threadName,
-      autoArchiveDuration: 1440, // 24 hours
-    });
+    // It has one already when a restart came before the answer.
+    const existing = message.hasThread ? await message.client.channels.fetch(message.id) : null;
+    const thread = existing?.isThread()
+      ? existing
+      : await message.startThread({
+          name: threadName,
+          autoArchiveDuration: 1440, // 24 hours
+        });
 
     // Track this as a bot-created thread
     botCreatedThreads.add(thread.id);
@@ -453,25 +458,35 @@ function isMonitoredChannel(message: DiscordMessage): boolean {
 // Main message handler
 // ---------------------------------------------------------------------------
 
-export async function handleMessage(message: DiscordMessage): Promise<void> {
-  // 0. Filter: ignore messages during restart (prevents double replies)
+/**
+ * Answer a message, if it is for the bot. `tries` counts the restarts that have
+ * brought it back (recovery.ts).
+ */
+export async function handleMessage(message: DiscordMessage, tries = 0): Promise<void> {
+  // The next start answers it. Doing it now as well would answer it twice.
   if (isRestarting()) return;
+  if (!isForBot(message)) return;
 
+  addWaiting({ messageId: message.id, channelId: message.channelId, tries });
+  let passedOn = false;
+  try {
+    passedOn = await passOn(message);
+  } finally {
+    if (!passedOn && !isRestarting()) forgetWaiting([message.id]);
+  }
+}
+
+/** Is this a message to answer? Who may write to the bot at all is checked before, in client.ts. */
+export function isForBot(message: DiscordMessage): boolean {
   // 1. Filter: skip bot messages and Discord's own notices (rename, pin, …)
-  if (message.author.bot || message.system) return;
+  if (message.author.bot || message.system) return false;
 
   const isDM = message.channel.isDMBased();
-  const isVoice = isVoiceMessage(message);
-  const hasAudio = hasAudioAttachments(message);
-  const hasImages = hasImageAttachments(message);
-  const hasTextFiles = hasTextFileAttachments(message);
-  const hasPdfs = hasPdfAttachments(message);
-  const hasDocuments = hasTextFiles || hasPdfs;
   const inBotThread = isBotCreatedThread(message);
   const inMonitoredChannel = !isDM && isMonitoredChannel(message);
 
   console.log(
-    `[bot] Message from ${message.author.tag} isDM=${isDM} isVoice=${isVoice} hasAudio=${hasAudio} hasImages=${hasImages} hasTextFiles=${hasTextFiles} hasPdfs=${hasPdfs} inBotThread=${inBotThread} monitored=${inMonitoredChannel} content="${message.content.slice(0, 80)}"`,
+    `[bot] Message from ${message.author.tag} isDM=${isDM} isVoice=${isVoiceMessage(message)} attachments=${message.attachments.size} inBotThread=${inBotThread} monitored=${inMonitoredChannel} content="${message.content.slice(0, 80)}"`,
   );
 
   // 2. Filter: in guild channels, respond when mentioned OR when in a bot-created thread OR when in a monitored channel
@@ -479,13 +494,13 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
     const botUser = botClient?.user;
     if (!botUser) {
       console.log("[bot] Skipping — botClient.user is null");
-      return;
+      return false;
     }
     // Mention-only servers: a direct @mention every time, no exceptions for
     // bot-created threads or monitored channels.
     if (isMentionOnlyGuild(message.guildId) && !isDirectMention(message.content, botUser.id)) {
       console.log("[bot] Skipping — mention-only server and bot not directly mentioned");
-      return;
+      return false;
     }
     // In bot-created threads, monitored channels (and their threads), respond to all messages (no mention needed)
     // In other channels/threads, require a mention
@@ -495,17 +510,29 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
       !message.mentions.has(botUser)
     ) {
       console.log("[bot] Skipping — bot not mentioned and not in bot thread or monitored channel");
-      return;
+      return false;
     }
   }
 
   // 3. Filter: check channel config
-  // For threads, check the parent channel's config
-  const configChannelId = isThreadChannel(message)
+  return getChannelConfig(configChannelId(message))?.enabled !== false;
+}
+
+/** Whose settings count for a message: for threads, the parent channel's. */
+function configChannelId(message: DiscordMessage): string {
+  return isThreadChannel(message)
     ? (message.channel as ThreadChannel).parentId ?? message.channelId
     : message.channelId;
-  const channelConfig = getChannelConfig(configChannelId);
-  if (channelConfig?.enabled === false) return;
+}
+
+/** Hand a message to its session. False when it was settled without one. */
+async function passOn(message: DiscordMessage): Promise<boolean> {
+  const isDM = message.channel.isDMBased();
+  const isVoice = isVoiceMessage(message);
+  const hasAudio = hasAudioAttachments(message);
+  const hasImages = hasImageAttachments(message);
+  const hasDocuments = hasTextFileAttachments(message) || hasPdfAttachments(message);
+  const channelConfig = getChannelConfig(configChannelId(message));
 
   // Strip bot mention from content before sending to the agent
   let cleanContent = message.content.replace(/<@!?\d+>/g, "").trim();
@@ -523,7 +550,7 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
         `⚠️ This conversation is not on \`${server}\`, so I did not pass this message on. ` +
           `Start a new thread on it with \`/thread model:${server}\`.`,
       );
-      return;
+      return false;
     }
     // On its own the name has nothing to send, so it stays text.
     if (rest || message.attachments.size > 0) cleanContent = rest;
@@ -541,8 +568,10 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
         console.log(
           `[bot] Routed message as answer to question ${liveQuestion.id}`,
         );
+        // Now: after a restart it would be a message like any other.
+        forgetWaiting([message.id]);
         await message.react("✅").catch(() => {});
-        return;
+        return false;
       }
     }
   }
@@ -614,7 +643,7 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
       await message.reply(
         "🎤 I couldn't transcribe that voice message, so please type it instead. If this always happens, voice messages may not be set up on this bot.",
       );
-      return;
+      return false;
     }
   }
 
@@ -622,7 +651,7 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
   // act on, so we never leave an empty thread behind. Placed after
   // transcription so voice messages still work.
   if (!cleanContent && !forwardBlock && allAttachments.length === 0) {
-    return;
+    return false;
   }
 
   // 7. Create thread if needed (before resolving session so session uses thread ID)
@@ -638,7 +667,7 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
       const problem = notSetUpNote(prefix.token);
       if (problem) {
         await message.reply(problem);
-        return;
+        return false;
       }
       const ids = knownModelIds();
       warmModelCache();
@@ -660,7 +689,7 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
     if (threadChoice?.kind === "server" && !saved) {
       // Going on would take the message to the cloud.
       await message.reply(`⚠️ I could not start a thread on \`${threadChoice.name}\`, so I did not pass this message on.`);
-      return;
+      return false;
     }
     if (thread) {
       replyTarget = thread;
@@ -729,7 +758,7 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
     attachmentNames: allAttachments.map((a) => a.name ?? "attachment"),
     react: (emoji) => message.react(emoji),
   });
-
+  return true;
 }
 
 
@@ -766,8 +795,10 @@ export async function dispatchToSdkSession(input: DispatchInput): Promise<void> 
   const refused = refusedProvider(input.userId, target.id, target.parentId);
   if (refused) {
     note(`-# ${refusalNote(refused)}`);
+    if (input.discordMessageId) forgetWaiting([input.discordMessageId]);
     return;
   }
+  if (input.discordMessageId) addWaitingCommand(input.discordMessageId, target.id);
 
   // Log the human side into the normal conversation tables so the thread is
   // visible to /history, the archive and get_conversation_history. The assistant
@@ -782,12 +813,15 @@ export async function dispatchToSdkSession(input: DispatchInput): Promise<void> 
       isDM: input.isDM,
     });
     logSessionId = sessionRow.id;
-    addMessage({
-      sessionId: sessionRow.id,
-      role: "user",
-      content: text,
-      ...(input.discordMessageId ? { discordMessageId: input.discordMessageId } : {}),
-    });
+    // A message that a restart brought back is there already.
+    if (!input.discordMessageId || !hasMessage(sessionRow.id, input.discordMessageId)) {
+      addMessage({
+        sessionId: sessionRow.id,
+        role: "user",
+        content: text,
+        ...(input.discordMessageId ? { discordMessageId: input.discordMessageId } : {}),
+      });
+    }
   } catch (err) {
     console.error(
       `[bot] Failed to log message for ${target.id}:`,
@@ -837,8 +871,12 @@ export async function dispatchToSdkSession(input: DispatchInput): Promise<void> 
     );
   }
 
+  // The sessions are ending while this was being prepared. Its row stays, so the next start sees to it.
+  if (isRestarting()) return;
+
   submitToSdkSession(target, {
     text,
+    waitingId: input.discordMessageId,
     userId: input.userId,
     userName: input.userName,
     logSessionId,

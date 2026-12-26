@@ -1,6 +1,7 @@
 // What every provider has to do, whichever agent is behind it. A new provider
 // adds a Rig: a stand-in for its agent that follows the script below.
 
+import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -13,6 +14,7 @@ import { PROVIDERS, providerOf } from "../../src/providers/registry.js";
 import {
   ConversationGoneError,
   type AgentEvent,
+  type AgentMessage,
   type AgentSession,
   type StartOptions,
 } from "../../src/providers/types.js";
@@ -27,7 +29,9 @@ vi.mock("../../src/shared/paths.js", async (original) => ({
  * The script the stand-in follows:
  *   "work"  a failing command, then the text "done", then the turn ends
  *   "fail"  the turn ends with the error "No more plan"
- *   "wait"  the text "waiting", then nothing until the turn is interrupted
+ *   "wait"  the text "waiting", then nothing until the turn is interrupted or a
+ *           message comes: "late" finds the turn just over, any other joins it and
+ *           ends it
  * Resuming "gone" fails, because there is no such conversation.
  */
 interface Rig {
@@ -40,21 +44,38 @@ const claudeRig: Rig = {
   start: (options) =>
     startClaude(options, (({ prompt }: { prompt: AsyncIterable<SDKUserMessage> }) => {
       let interrupted = () => {};
-      const stopped = new Promise<void>((resolve) => (interrupted = resolve));
+      const stopped = new Promise<undefined>((resolve) => (interrupted = () => resolve(undefined)));
       const say = (content: object) => ({ type: "assistant", parent_tool_use_id: null, message: { model: "m-1", content: [content] } });
-      const end = (more: object = {}) => ({ type: "result", subtype: "success", is_error: false, usage, duration_ms: 5, total_cost_usd: 0.5, ...more });
       const messages = (async function* () {
         if (options.resume === "gone") {
-          yield end({ subtype: "error_during_execution", is_error: true });
+          yield { type: "result", subtype: "error_during_execution", is_error: true };
           throw new Error("No conversation found with session ID: gone");
         }
-        yield { type: "system", subtype: "init", session_id: options.resume ?? "new-id", model: "m-1" };
-        for await (const { message } of prompt) {
-          if (message.content === "wait") {
+        const input = prompt[Symbol.asyncIterator]();
+        let next = input.next();
+        for (;;) {
+          const { value: message, done } = await next;
+          if (done) return;
+          next = input.next();
+          const taken = [message.uuid];
+          const end = (more: object = {}) => ({
+            type: "result", subtype: "success", is_error: false, usage, duration_ms: 5, total_cost_usd: 0.5, user_message_uuids: taken, ...more,
+          });
+          yield { type: "system", subtype: "init", session_id: options.resume ?? "new-id", model: "m-1" };
+          yield { ...message, isReplay: true };
+          if (message.message.content === "wait") {
             yield say({ type: "text", text: "waiting" });
-            await stopped;
-            yield end({ subtype: "error_during_execution", is_error: true });
-          } else if (message.content === "fail") {
+            const more = (await Promise.race([stopped, next]))?.value as SDKUserMessage | undefined;
+            if (!more) yield end({ subtype: "error_during_execution", is_error: true });
+            else if (more.message.content === "late") yield end();
+            else {
+              next = input.next();
+              taken.push(more.uuid);
+              yield { ...more, isReplay: true };
+              yield say({ type: "text", text: `also ${more.message.content}` });
+              yield end();
+            }
+          } else if (message.message.content === "fail") {
             yield end({ is_error: true, result: "No more plan" });
           } else {
             yield say({ type: "tool_use", id: "t1", name: "Bash", input: { command: "false" } });
@@ -75,7 +96,7 @@ const RIGS: Record<string, Rig> = { claude: claudeRig, codex: codexRig };
 
 /** A conversation driven from the test: say something, read what is reported. */
 function open(rig: Rig, resume?: string) {
-  const waiting: string[] = [];
+  const waiting: AgentMessage[] = [];
   let wake = () => {};
   const abort = new AbortController();
   abort.signal.addEventListener("abort", () => wake());
@@ -100,9 +121,12 @@ function open(rig: Rig, resume?: string) {
   const events = session[Symbol.asyncIterator]();
   return {
     session,
-    say(text: string) {
-      waiting.push(text);
+    /** Returns the message's id. */
+    say(text: string): string {
+      const id = randomUUID();
+      waiting.push({ id, text });
       wake();
+      return id;
     },
     /** Everything reported up to and including the next event of this type. */
     async until(type: AgentEvent["type"]): Promise<AgentEvent[]> {
@@ -183,6 +207,44 @@ describe.each(PROVIDERS.map((provider) => [provider.id, provider] as const))("%s
 
     chat.say("work");
     expect((await chat.until("turn-end")).some((event) => event.type === "text" && event.text === "done")).toBe(true);
+    chat.stop();
+  });
+
+  it("says which messages the agent has seen, and which are answered, after the turn that did", async () => {
+    const chat = open(rig);
+    const work = chat.say("work");
+    const events = await chat.until("answered");
+    expect(events.at(-1)).toEqual({ type: "answered", messages: [work] });
+    const at = (type: AgentEvent["type"]) => events.findIndex((event) => event.type === type);
+    expect(events[at("taken")]).toEqual({ type: "taken", messages: [work] });
+    expect(at("taken")).toBeLessThan(at("tool"));
+    expect(at("turn-end")).toBeLessThan(at("answered"));
+    chat.stop();
+  });
+
+  it("answers a message that joins the running turn together with it", async () => {
+    const chat = open(rig);
+    const first = chat.say("wait");
+    await chat.until("text");
+    const second = chat.say("more");
+    const events: AgentEvent[] = [];
+    const about = (type: "taken" | "answered") => events.flatMap((event) => (event.type === type ? event.messages : []));
+    // Codex can confirm the second message after the turn's end.
+    while (about("answered").length < 2) events.push(...(await chat.until("answered")));
+    expect(about("answered")).toEqual([first, second]);
+    expect(events.filter((event) => event.type === "turn-end")).toHaveLength(1);
+    chat.stop();
+  });
+
+  it("does not call a message answered that came when the turn was just over", async () => {
+    const chat = open(rig);
+    const first = chat.say("wait");
+    await chat.until("text");
+    const late = chat.say("late");
+    const events = await chat.until("answered");
+    expect(events.at(-1)).toEqual({ type: "answered", messages: [first] });
+    expect(events.some((event) => event.type === "taken" && event.messages.includes(late))).toBe(false);
+    expect((await chat.until("answered")).at(-1)).toEqual({ type: "answered", messages: [late] });
     chat.stop();
   });
 

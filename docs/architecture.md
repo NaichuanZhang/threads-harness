@@ -58,7 +58,7 @@ All logging functions (`appLog()`, `errorLog()`) are non-blocking and never thro
 
 **Watchdog Daemon** — Standalone process (`src/daemon/index.ts`) that spawns the bot, monitors health, handles crash recovery with backoff, and sends Discord webhook notifications. Exit code 100 from the bot triggers a deploy-restart (git pull + rebuild) rather than a simple respawn. It reads `.env` again before each start; variables set elsewhere win over it. If `.env` cannot be read then, it logs that and uses the values it read last. Zero imports from the main bot.
 
-**Restart** — The bot can restart itself via the `/restart` command, which also deploys the latest `main`. On restart, a stale instance of the same checkout is automatically detected and killed to prevent duplicate bots. An idempotent startup script (`start.sh`) handles deploy: `git pull` → install dependencies if needed → build → start. There is no automatic rollback.
+**Restart** — The bot can restart itself via the `/restart` command, which also deploys the latest `main`. On restart, a stale instance of the same checkout is automatically detected and killed to prevent duplicate bots. A message that was not answered yet, or that was sent while the bot was down (up to a day, the newest 20), is answered after the start (`src/bot/recovery.ts`). One the agent was already working on is not run again, because part of it may be done: the thread says so, and "continue" picks it up. An idempotent startup script (`start.sh`) handles deploy: `git pull` → install dependencies if needed → build → start. There is no automatic rollback.
 
 ## Architecture
 
@@ -237,6 +237,7 @@ threads-harness/
 │   ├── bot/                   # Discord bot (discord.js v14)
 │   │   ├── client.ts          # Client setup, intents, event routing, DM raw fallback
 │   │   ├── messages.ts        # Message pipeline: filter → voice-message transcribe → thread create → session dispatch
+│   │   ├── recovery.ts        # After a restart: answers what is unanswered or was missed, reports what was cut off
 │   │   └── commands.ts        # Slash commands: /ping /config /clear /soul /skills /cron /restart /stop /interrupt
 │   ├── agent/                 # Tool definitions + session bookkeeping (bridged into SDK sessions)
 │   │   ├── tools.ts           # Discord tools (send_message, send_file, add_reaction, get_channel_history, create_thread, ask_user)

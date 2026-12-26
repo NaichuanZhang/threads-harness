@@ -25,9 +25,10 @@ const GUEST = "100000000000000002";
 const FRIEND = "100000000000000003";
 const client = Object.assign(new EventEmitter(), { login: () => new Promise(() => {}) });
 
+let sent = 0;
 async function send(authorId: string, channelId: string): Promise<void> {
   client.emit("messageCreate", {
-    id: "1", channelId, author: { id: authorId, bot: false }, channel: { isDMBased: () => false },
+    id: String(++sent), channelId, author: { id: authorId, bot: false }, channel: { isDMBased: () => false },
   });
   await new Promise((r) => setTimeout(r, 5));
 }
