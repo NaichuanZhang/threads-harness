@@ -1673,6 +1673,18 @@ function formatPayload(payload: CronPayload): string {
   return "Unknown";
 }
 
+/** The line under a job in /cron list that says what went wrong, or nothing. */
+function formatJobProblem(job: CronJob): string {
+  const { lastRunStatus, lastError, retry } = job.state;
+  if (!lastRunStatus || lastRunStatus === "ok") return "";
+  const reason = lastError ? `: \`${lastError.slice(0, 100)}\`` : "";
+  if (retry) {
+    return `\n  ⚠️ No connection, tried ${retry.attempts} time${retry.attempts === 1 ? "" : "s"} so far${reason}`;
+  }
+  if (job.enabled) return `\n  ❌ Last run failed${reason}`;
+  return `\n  ❌ ${lastRunStatus === "skipped" ? "Skipped" : "Failed"}${reason}`;
+}
+
 /** Model a job will run on, distinguishing a per-job override from the global one. */
 function formatJobModel(job: CronJob): string {
   if (job.payload.kind !== "agentTurn") return "—";
@@ -1778,12 +1790,12 @@ async function handleCron(
             ? ` · Model: \`${job.payload.model}\``
             : "";
         const agent = isAgentJob(job) ? " · agent" : "";
-        return `${status} **${job.name}** (\`${job.id}\`)\n  Schedule: ${schedule} · Next: ${nextRun}${model}${agent}`;
+        return `${status} **${job.name}** (\`${job.id}\`)\n  Schedule: ${schedule} · Next: ${nextRun}${model}${agent}${formatJobProblem(job)}`;
       });
 
       const embed = new EmbedBuilder()
         .setTitle("⏰ Cron Jobs")
-        .setDescription(lines.join("\n\n"))
+        .setDescription(lines.join("\n\n").slice(0, 4096)) // Discord's limit
         .setFooter({ text: `${jobs.length} job(s)` })
         .setColor(0x5865f2);
 
@@ -1982,6 +1994,15 @@ async function handleCron(
       if (!job) {
         await interaction.reply({
           content: `Job \`${id}\` not found.`,
+          ephemeral: true,
+        });
+        return;
+      }
+
+      // The service switches a one-shot job without a run left off again.
+      if (!job.enabled) {
+        await interaction.reply({
+          content: `🔴 Job **${job.name}** stays off: its time has passed. Use \`/cron run\` to run it now.`,
           ephemeral: true,
         });
         return;

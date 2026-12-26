@@ -29,7 +29,9 @@ things and runs scheduled tasks.
 
 You need **Node.js 20+**, **git**, an **Anthropic API key** (or
 [a proxy or a cloud account](docs/configuration.md#what-claude-runs-on), or
-[Codex](docs/configuration.md#using-codex)), and Linux. Other systems are untested.
+[Codex](docs/configuration.md#using-codex)), and Linux or macOS.
+[Run it permanently](#run-it-permanently) says what is different on a Mac. Other systems
+are untested.
 
 ### 1. Get the code
 
@@ -110,14 +112,21 @@ account, and answers only the operator until you
 ```
 
 This pulls the latest code, installs dependencies if needed, builds, and starts a watchdog that
-restarts the bot if it crashes or stops responding. To start it at boot with
-systemd, run this from the repo as the user the bot should run as:
+restarts the bot if it crashes or stops responding.
+
+**On Linux**, to start it at boot with systemd, run this from the repo as the user
+the bot should run as:
 
 ```bash
 bash scripts/render-service.sh | sudo tee /etc/systemd/system/discordclaw.service
 sudo systemctl daemon-reload && sudo systemctl enable --now discordclaw
 journalctl -u discordclaw -f
 ```
+
+**On a Mac** there is no systemd. Run `./start.sh` in a terminal window and leave
+the window open: closing it stops the bot. While the watchdog runs, a Mac on AC
+power does not go to sleep by itself. A laptop still sleeps on battery or with its
+lid closed, and the bot is offline until it wakes up.
 
 The project was called Discordclaw before release. The service, the database file
 and the `DISCORDCLAW_*` variables keep that name so existing installs keep working.

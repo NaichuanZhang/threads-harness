@@ -115,6 +115,12 @@ export interface StartOptions {
    */
   messages: AsyncIterable<string>;
   cwd: string;
+  /**
+   * The folder all sessions are in. Notes for the agent (CLAUDE.md and the like)
+   * count from here down to `cwd`. Those above it are for people changing the bot,
+   * or private to the person hosting it, and must not reach the agent.
+   */
+  workspace: string;
   abort: AbortController;
   model: string;
   /** Used while `model` is overloaded, where the provider supports that. */

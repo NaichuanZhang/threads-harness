@@ -2,15 +2,16 @@
 
 import path from "node:path";
 import { query, type McpServerConfig, type Options, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { PROJECT_ROOT } from "../../shared/paths.js";
+import { createLogger } from "../../logging/logger.js";
 import { ConversationGoneError, type AgentEvent, type AgentSession, type StartOptions, type ToolServer } from "../types.js";
 import { buildClaudeEnv } from "./env.js";
 import { claudeEvents } from "./events.js";
 import { buildLocalModelEnv, LOCAL_BUILTIN_TOOLS } from "./local.js";
+import { notesOutside } from "./notes.js";
+import { dropNotesOutside } from "./old-notes.js";
 import { claudeProjectDir, migrateTranscript } from "./transcripts.js";
 
-/** The bot's own developer docs, which sessions read only when they need them. */
-const REPO_AGENT_DOCS = ["CLAUDE.md", "AGENTS.md"].map((name) => path.join(PROJECT_ROOT, name));
+const log = createLogger("claude");
 
 /** The CLI says which messages survive an interrupt only when it lists this. */
 const INTERRUPT_RECEIPT = "interrupt_receipt_v1";
@@ -20,6 +21,9 @@ const INTERRUPT_WAIT_MS = 10_000;
 function mcpServer(server: ToolServer): McpServerConfig {
   return server.type === "in-process" ? server.create() : server;
 }
+
+/** Whose notes a conversation gets: the workspace's and the session's own. */
+const notesFrom = ({ workspace, cwd }: StartOptions): string[] => [workspace, cwd];
 
 /** Everything the CLI is started with. Exported for tests. */
 export function claudeOptions(options: StartOptions): Options {
@@ -46,11 +50,11 @@ export function claudeOptions(options: StartOptions): Options {
     // reads them. 'user' is still omitted, so the operator's own ~/.claude
     // settings stay un-inherited. Lean has no room for either.
     settingSources: lean ? [] : ["project"],
-    // Session folders sit inside the bot's checkout, so the CLI would also walk
-    // up to these. They are notes for people changing the bot, and at ~80 KB
-    // they cost every conversation far more than they tell it.
     settings: {
-      claudeMdExcludes: REPO_AGENT_DOCS,
+      claudeMdExcludes: [notesOutside(notesFrom(options))],
+      // Also in the environment, see env.ts. The CLI puts the `env` of
+      // ~/.claude.json and of settings files over that, but not over this.
+      env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
       ...(options.tuning.cache ? { promptCacheTtl: options.tuning.cache } : {}),
     },
     ...(options.tuning.effort ? { effort: options.tuning.effort } : {}),
@@ -68,14 +72,21 @@ export function claudeOptions(options: StartOptions): Options {
 /**
  * Make a stored transcript reachable from this session's folder. The CLI files
  * transcripts by folder, so one from before sessions had their own is elsewhere.
- * When it has been pruned, the resume fails and says so itself.
+ * When it has been pruned, the resume fails and says so itself. One from an older
+ * version can also hold notes that a new conversation would not get.
  */
-function ensureTranscriptVisible(sessionId: string, cwd: string): void {
-  const result = migrateTranscript({ sessionId, toCwd: cwd });
+function prepareTranscript(sessionId: string, options: StartOptions): void {
+  const result = migrateTranscript({ sessionId, toCwd: options.cwd });
   if (result.status === "copied") {
     console.log(`[claude] copied transcript ${sessionId} into ${result.to} (from ${result.from})`);
   } else if (result.status === "failed") {
     console.error(`[claude] could not relocate transcript ${sessionId}: ${result.detail}`);
+  }
+  if (!result.to) return;
+  try {
+    dropNotesOutside(notesFrom(options), result.to, sessionId);
+  } catch (err) {
+    log.error(`Could not take old private notes out of conversation ${sessionId}, which may still have them`, err);
   }
 }
 
@@ -98,7 +109,7 @@ function checkTranscriptLocation(actual: unknown, cwd: string): void {
 
 export function startClaude(options: StartOptions, run: typeof query = query): AgentSession {
   const { resume, cwd } = options;
-  if (resume) ensureTranscriptVisible(resume, cwd);
+  if (resume) prepareTranscript(resume, options);
   let sessionId = resume ?? "";
   let capabilities: unknown[] = [];
   let { tuning } = options;

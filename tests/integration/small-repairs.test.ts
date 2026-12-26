@@ -118,13 +118,6 @@ beforeAll(() => { initDb(); setMessageClient({ user: { id: "bot1" } } as never);
 afterEach(async () => { await sdk.stopAllSdkSessions(); script = "listen"; reports = undefined; });
 afterAll(() => rmSync(DATA_DIR, { recursive: true, force: true }));
 
-it("a conversation does not load the bot's own developer docs", async () => {
-  await thread("t-docs").say("hello");
-  const { claudeMdExcludes } = last().options.settings as { claudeMdExcludes: string[] };
-  const root = path.resolve(import.meta.dirname, "../..");
-  expect(claudeMdExcludes).toEqual([path.join(root, "CLAUDE.md"), path.join(root, "AGENTS.md")]);
-});
-
 it("a conversation gets the MCP servers from config.json next to the bot's own", async () => {
   const file = path.join(DATA_DIR, "config-with-mcp.json");
   writeFileSync(file, JSON.stringify({ mcpServers: { notes: { command: "notes-mcp" }, docs: { command: "docs-mcp", env: { KEY: "${NOT_SET_ANYWHERE}" } } } }));

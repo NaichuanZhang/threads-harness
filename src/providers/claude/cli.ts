@@ -35,7 +35,7 @@ export function askClaudeCli(question: Question): Promise<unknown> {
       options: {
         abortController: abort,
         cwd: tmpdir(),
-        env: buildClaudeEnv({ overrides: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } }),
+        env: buildClaudeEnv(),
         tools: [],
         settingSources: [],
         persistSession: false,

@@ -13,7 +13,7 @@
 // ---------------------------------------------------------------------------
 
 import { isMentionOnlyGuild, mayUse, refusalNote } from "../shared/access.js";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { getProvider, LOCAL_PROVIDER, plainModelId, PROVIDERS, providerOf } from "../providers/registry.js";
 import {
@@ -44,7 +44,7 @@ import {
   sdkSessionDir,
 } from "./session-dirs.js";
 import { FORKED_FROM_SETTING } from "./fork.js";
-import { findOrphans, linuxProcSource } from "./orphan-sweep.js";
+import { findOrphans, systemProcSource, type ProcSource, type SweepPlan, type SweepTarget } from "./orphan-sweep.js";
 import { BRIDGE_MCP_SERVER_NAME, createBridgeMcpServer } from "./bridge.js";
 import { closeBrowserFor } from "../browser/manager.js";
 import { SdkRelayQueue } from "./relay-queue.js";
@@ -880,6 +880,7 @@ export class SdkSession {
     return this.provider.start({
       messages: this.messages(),
       cwd: this.sessionDir(),
+      workspace: SDK_WORKSPACE_DIR,
       abort: this.abortController,
       model,
       fallbackModel: resolveFallbackModel(model, pickSdkEnv(process.env, "FALLBACK_MODEL"), undefined, process.env.ANTHROPIC_MODEL),
@@ -1646,17 +1647,54 @@ function startIdleReaper(): void {
 // tested without /proc; this function only applies it.
 // ---------------------------------------------------------------------------
 
+/** Time an orphan gets to end on SIGTERM before SIGKILL. */
+const ORPHAN_GRACE_MS = 5_000;
+
+/**
+ * SIGKILL the orphans that ignored SIGTERM. A pid may belong to someone else by
+ * now, so the command line has to be the same. The parent need not be: a shell
+ * that ended leaves its command with a new one.
+ */
+function killStubbornOrphans(swept: SweepTarget[], openSource: () => ProcSource | null): void {
+  let source: ProcSource | null;
+  try {
+    source = openSource();
+  } catch (err) {
+    console.warn(`[sdk] could not check whether swept processes have ended: ${err instanceof Error ? err.message : err}`);
+    return;
+  }
+  for (const { pid, cmdline } of swept) {
+    if (source?.read(pid)?.cmdline !== cmdline) continue;
+    try {
+      process.kill(pid, "SIGKILL");
+      console.log(`[sdk] killed orphan SDK process ${pid}, which ignored SIGTERM: ${cmdline.slice(0, 120)}`);
+    } catch {
+      // ended just now
+    }
+  }
+}
+
 /**
  * Kill leftover SDK child processes from a previous run. Processes that belong
  * to another live bot instance are left alone.
  */
-export function sweepOrphanSdkProcesses(): number {
-  if (process.platform !== "linux" || !existsSync("/proc")) return 0;
-
-  const plan = findOrphans(linuxProcSource, {
-    workspaceDir: SDK_WORKSPACE_DIR,
-    selfPid: process.pid,
-  });
+export function sweepOrphanSdkProcesses(openSource = systemProcSource, graceMs = ORPHAN_GRACE_MS): number {
+  let plan: SweepPlan;
+  try {
+    const source = openSource();
+    if (!source) return 0;
+    plan = findOrphans(source, {
+      // The path the system reports for a process: symlinks resolved, and on
+      // macOS the letter case as it is on disk.
+      workspaceDir: realpathSync.native(SDK_WORKSPACE_DIR),
+      selfPid: process.pid,
+    });
+  } catch (err) {
+    console.warn(
+      `[sdk] boot sweep skipped, commands of an earlier run may still be running: ${err instanceof Error ? err.message : err}`,
+    );
+    return 0;
+  }
 
   if (plan.kept.length > 0) {
     // Not an error, but never silent: it means two bot instances are running.
@@ -1666,18 +1704,19 @@ export function sweepOrphanSdkProcesses(): number {
     );
   }
 
-  let killed = 0;
+  const swept: SweepTarget[] = [];
   for (const target of plan.sweep) {
     try {
       process.kill(target.pid, "SIGTERM");
-      killed += 1;
+      swept.push(target);
       console.log(`[sdk] swept orphan SDK process ${target.pid}: ${target.cmdline.slice(0, 120)}`);
     } catch {
       // already gone
     }
   }
+  if (swept.length > 0) setTimeout(() => killStubbornOrphans(swept, openSource), graceMs).unref();
 
-  return killed;
+  return swept.length;
 }
 
 // ---------------------------------------------------------------------------

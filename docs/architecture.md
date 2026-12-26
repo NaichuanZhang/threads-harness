@@ -10,7 +10,7 @@ How the pieces fit together. `CLAUDE.md` has the implementation-level notes.
 
 **Sessions** — Per-thread/DM/channel conversation tracking. The context the model reads lives inside its own SDK child process; our `messages` rows are the durable transcript, archived so `get_conversation_history` and `get_conversation_stats` can query across sessions. Those tools, and `get_channel_history` for Discord scrollback, read the current server, or in a DM only that DM. The operator can read everything by asking for it (`scope: "all"`) in their own DM with the bot, and nowhere else. Ordering is handled by the session itself rather than a lock: a message arriving mid-turn is injected into the running turn (see Agent Runtime), so nothing has to wait for a mutex.
 
-**Cron** — Scheduled tasks with three schedule types: one-shot (`at`), interval (`every`), cron expression (`cron`). `agentTurn` jobs run the agent and deliver results inside threads (the agent handles all delivery via tools — no duplicate top-level messages). Each one gets a fresh session in a thread of its own, so a scheduled run starts with clean context and a per-job `/cron set-model` override actually applies. `systemEvent` jobs deliver results directly to the configured channel. Auto-disables after 3 consecutive failures. Hot-reloads `jobs.json` on each tick cycle (up to every 60s) so externally-added jobs are picked up without a restart.
+**Cron** — Scheduled tasks with three schedule types: one-shot (`at`), interval (`every`), cron expression (`cron`). `agentTurn` jobs run the agent and deliver results inside threads (the agent handles all delivery via tools — no duplicate top-level messages). Each one gets a fresh session in a thread of its own, so a scheduled run starts with clean context and a per-job `/cron set-model` override actually applies. `systemEvent` jobs deliver results directly to the configured channel. A run that fails because there is no connection is tried again, after 30 seconds and then less often, until the next regular run or for at most a day. This does not move the schedule and does not count as a failure. A run is not tried again once its message is on its way, so it is never posted twice. A one-shot job that fell due while the bot was down runs at the next start. One that failed for good is switched off, and `/cron list` shows why. Other jobs are switched off after 3 failures in a row. Hot-reloads `jobs.json` on each tick cycle (up to every 60s) so externally-added jobs are picked up without a restart.
 
 **Skills** — Modular capabilities defined as SKILL.md files with YAML frontmatter. Install from GitHub URL or upload a SKILL.md; for a skill that is already there, an upload replaces only that file. Uses SDK progressive loading pattern: only skill metadata (name, description, path) is injected into the system prompt; the agent reads full skill content on demand via `read_skill` tool. Skills can include companion files (scripts, references). Managed with the `/skills` command.
 
@@ -42,7 +42,7 @@ The transcribed text is passed to the agent as the message content. If whisper.c
 
 **Per-session folders.** Each session owns `data/sdk/workspace/sessions/<channel-id>/`, or `sessions/<parent-id>/threads/<thread-id>/` when the session keys to a thread — nested rather than concatenated, because a thread's snowflake is already globally unique so the parent id buys hierarchy rather than uniqueness. Created on session start with a seeded `CLAUDE.md` (session id, parent, status, notes) that is never overwritten, since it outlives the CLI transcript.
 
-**That folder is the session's cwd**, so artifacts land in it by default instead of by convention, attachments download to `<session-folder>/inbox/`, and `CLAUDE.md` discovery walks up — the session's file, the workspace one and the repo one all load. Two consequences were handled with it. The CLI keys transcripts by cwd, so a session id stored before this change points at a directory the CLI no longer reads: `migrateTranscript()` **copies** (never moves) the `.jsonl` and its subagent directory into the new location before a resume, and `session.ts` cross-checks the derived path against `transcript_path` from the init handshake so a wrong derivation is loud rather than silent. And the orphan sweep compares cwd by `root + separator` prefix instead of exactly — every session cwd is now *below* the workspace root, so the old exact match would have swept nothing, while the separator keeps a sibling like `<workspace>-old` from matching.
+**That folder is the session's cwd**, so artifacts land in it by default instead of by convention, attachments download to `<session-folder>/inbox/`, and `CLAUDE.md` discovery walks up — the session's file and the workspace one load. Notes and `.claude/rules` in the folders above the workspace are left out: the repo's are for developers, and the home folder's are private to the person hosting the bot. So is Claude Code's own memory of the checkout, which is switched off for sessions. A conversation that started before this has them taken out of its stored transcript the next time it is resumed, and keeps everything that was said. Only notes, rules and memory are left out. Claude Code still picks up a `.mcp.json` from every folder above a session and starts its servers, and skills, commands and agents up to the top of the git checkout, or higher when the data folder is not in one. Two consequences were handled with it. The CLI keys transcripts by cwd, so a session id stored before this change points at a directory the CLI no longer reads: `migrateTranscript()` **copies** (never moves) the `.jsonl` and its subagent directory into the new location before a resume, and `session.ts` cross-checks the derived path against `transcript_path` from the init handshake so a wrong derivation is loud rather than silent. And the orphan sweep compares cwd by `root + separator` prefix instead of exactly — every session cwd is now *below* the workspace root, so the old exact match would have swept nothing, while the separator keeps a sibling like `<workspace>-old` from matching.
 
 **Attachments** are handed over as paths, not content blocks: an image or document is downloaded to `data/sdk/workspace/inbox/<messageId>/`, size-capped (`SDK_ATTACHMENT_MAX_BYTES`, default 25 MB) with sanitised filenames, pruned after 24 h (`SDK_INBOX_MAX_AGE_MS`), and its absolute path is appended to the message so the session reads it with its own tools.
 
@@ -202,6 +202,7 @@ sequenceDiagram
 
     T->>CS: tick() — check due jobs
     CS->>ST: getJobs() where nextRunAtMs <= now
+    CS->>D: fetch the delivery channel (is there a connection?)
 
     alt agentTurn payload
         CS->>R: planSdkCronRoute(delivery channel, job)
@@ -213,13 +214,14 @@ sequenceDiagram
     else systemEvent payload
         CS->>CS: log event text
         opt delivery configured
-            CS->>D: channel.send(result)
+            CS->>D: ensureThread, send(result)
         end
     end
 
     CS->>ST: updateJobState(lastRun, status)
     CS->>ST: appendRunEntry(history)
-    CS->>CS: computeNextRun() + armTimer()
+    CS->>CS: computeNextRun(), or a retry if there was no connection
+    CS->>CS: armTimer()
 ```
 
 ## Project Structure
@@ -245,7 +247,7 @@ threads-harness/
 │   ├── providers/             # The agents that can be behind a conversation, all with one interface
 │   │   ├── types.ts           # AgentProvider, AgentSession, AgentEvent: the contract
 │   │   ├── registry.ts        # The providers there are
-│   │   ├── claude/            # Claude Agent SDK: sign-in, models, session, events, transcripts
+│   │   ├── claude/            # Claude Agent SDK: sign-in, models, session, notes, events, transcripts
 │   │   └── codex/             # Codex app-server: sign-in, models, session, events, setup
 │   ├── sdk/                   # The Discord side: one session per thread/DM/channel
 │   │   ├── session.ts         # Message queue, relay, usage footer, resume self-heal, idle reap, orphan sweep
@@ -285,6 +287,8 @@ threads-harness/
 │   ├── cron/
 │   │   ├── types.ts           # Job, schedule, payload, delivery types
 │   │   ├── store.ts           # JSON persistence + JSONL run history + hot-reload
+│   │   ├── errors.ts          # Which failures are temporary
+│   │   ├── deliver.ts         # Checks the channel, posts a systemEvent
 │   │   └── service.ts         # Timer loop, execution, retry, auto-disable, thread-only delivery for agentTurn
 │   ├── control/
 │   │   ├── health.ts          # Bot health: database, Discord, services

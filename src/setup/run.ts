@@ -41,6 +41,7 @@ const SETTINGS = [
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_BASE_URL",
   "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_MODEL",
 ];
 
 /** What shared/config.ts accepts as a Discord id. */

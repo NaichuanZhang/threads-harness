@@ -19,18 +19,21 @@
 // parent chain".
 // ---------------------------------------------------------------------------
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
   findOrphans,
   linuxProcSource,
+  macProcSource,
   parseProcStat,
+  systemProcSource,
   type ProcInfo,
   type ProcSource,
 } from "../../src/sdk/orphan-sweep.js";
+import { SDK_WORKSPACE_DIR, ensureSdkDirs, sweepOrphanSdkProcesses } from "../../src/sdk/session.js";
 
 const WORKSPACE = "/home/bot/repo/data/sdk/workspace";
 const SESSION_CWD = `${WORKSPACE}/sessions/100000000000000001`;
@@ -44,16 +47,18 @@ const DAEMON_CMD =
   "/usr/bin/node --require /home/bot/repo/node_modules/tsx/dist/preflight.cjs --import file:///home/bot/repo/node_modules/tsx/dist/loader.mjs src/daemon/index.ts";
 const SHELL_CMD = "/usr/bin/zsh -c source /home/bot/.claude/shell-snapshots/snapshot-zsh-1.sh && eval 'ls'";
 
-function table(rows: Record<number, ProcInfo>): ProcSource {
+type Row = Omit<ProcInfo, "leader"> & { leader?: boolean };
+
+function table(rows: Record<number, Row>): ProcSource {
   return {
     pids: () => Object.keys(rows).map(Number),
-    read: (pid) => rows[pid] ?? null,
+    read: (pid) => (rows[pid] ? { leader: false, ...rows[pid] } : null),
   };
 }
 
-const init: ProcInfo = { ppid: 0, cwd: "/", cmdline: "/sbin/init" };
+const init: Row = { ppid: 0, cwd: "/", cmdline: "/sbin/init" };
 
-function sweptPids(rows: Record<number, ProcInfo>): number[] {
+function sweptPids(rows: Record<number, Row>): number[] {
   return findOrphans(table(rows), { workspaceDir: WORKSPACE, selfPid: SELF })
     .sweep.map((p) => p.pid)
     .sort((a, b) => a - b);
@@ -150,6 +155,62 @@ describe("sdk orphan sweep: who gets killed", () => {
     expect(swept).toEqual([]);
   });
 
+  it("sweeps what a leftover shell was running, which SIGTERM to the shell leaves behind", () => {
+    // What a killed bot leaves: its claude is dead too, and the shell of the
+    // command that was running hangs from init. Only the shell's command line
+    // mentions Claude (it sources a file in ~/.claude).
+    const swept = sweptPids({
+      1: init,
+      200: { ppid: 1, cwd: SESSION_CWD, cmdline: SHELL_CMD, leader: true },
+      201: { ppid: 200, cwd: SESSION_CWD, cmdline: "npm run watch" },
+      202: { ppid: 201, cwd: `${SESSION_CWD}/app`, cmdline: "node watch.js" },
+      203: { ppid: 200, cwd: "/srv/elsewhere", cmdline: "node server.js" }, // not in the workspace: not ours to judge
+    });
+    expect(swept).toEqual([200, 201, 202]);
+  });
+
+  it("leaves alone a job that a session detached, even below a copy of the CLI's shell", () => {
+    // `cd app && nohup job &`: the tool call is over and its shell has ended,
+    // but the shell forked a copy of itself for the job. Its command line is the
+    // same, and it is not the leader of the process session the CLI started.
+    const swept = sweptPids({
+      1: init,
+      200: { ppid: 1, cwd: SESSION_CWD, cmdline: SHELL_CMD },
+      201: { ppid: 200, cwd: `${SESSION_CWD}/app`, cmdline: "npm run long-job" },
+      // "claude" in the command line of the job itself says nothing, also not
+      // when it was started with setsid:
+      210: { ppid: 1, cwd: SESSION_CWD, cmdline: "bash /home/bot/.claude/job.sh --out /tmp/claude" },
+      211: { ppid: 1, cwd: SESSION_CWD, cmdline: "python3 /home/bot/claude-bot/job.py", leader: true },
+    });
+    expect(swept).toEqual([]);
+  });
+
+  it("knows the CLI itself, which never leads a process session", () => {
+    for (const cli of [
+      CLAUDE_CMD,
+      "claude --output-format stream-json",
+      "/srv/my bots/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude --output-format stream-json",
+      "node /home/bot/repo/node_modules/@anthropic-ai/claude-agent-sdk/cli.js --output-format stream-json",
+    ]) {
+      expect(sweptPids({ 1: init, 200: { ppid: 1, cwd: SESSION_CWD, cmdline: cli } }), cli).toEqual([200]);
+    }
+  });
+
+  it("leaves alone what a live bot's session is running", () => {
+    const plan = findOrphans(
+      table({
+        1: init,
+        102: { ppid: 1, cwd: "/home/bot/repo", cmdline: BOT_CMD },
+        200: { ppid: 102, cwd: SESSION_CWD, cmdline: CLAUDE_CMD },
+        201: { ppid: 200, cwd: SESSION_CWD, cmdline: SHELL_CMD },
+        202: { ppid: 201, cwd: SESSION_CWD, cmdline: "node watch.js" },
+      }),
+      { workspaceDir: WORKSPACE, selfPid: SELF },
+    );
+    expect(plan.sweep).toEqual([]);
+    expect(plan.kept.map((k) => [k.pid, k.ownerPid])).toEqual([[200, 102], [201, 102], [202, 102]]);
+  });
+
   it("the daemon is not a bot: its cmdline must not shield orphans from the sweep", () => {
     // src/daemon/index.ts shares the `index.ts` name; only src/index.ts and
     // dist/index.js are bot entry points.
@@ -204,7 +265,7 @@ describe("sdk orphan sweep: who gets killed", () => {
   });
 
   it("is not fooled by a very deep process chain", () => {
-    const rows: Record<number, ProcInfo> = { 1: init };
+    const rows: Record<number, Row> = { 1: init };
     // bot at the top of a 100-deep chain: further than the walk is willing to go,
     // which must resolve to a decision rather than a hang.
     rows[1000] = { ppid: 1, cwd: "/home/bot/repo", cmdline: BOT_CMD };
@@ -240,6 +301,7 @@ describe.skipIf(process.platform !== "linux")("linuxProcSource (real /proc)", ()
     expect(me!.ppid).toBe(process.ppid);
     expect(me!.cwd).toBe(readlinkSync(`/proc/${process.pid}/cwd`));
     expect(me!.cmdline).toContain(path.basename(process.execPath));
+    expect(me!.leader).toBe(readFileSync(`/proc/${process.pid}/stat`, "utf8").split(") ").pop()!.split(" ")[3] === `${process.pid}`);
     expect(me!.cmdline.length).toBe(
       readFileSync(`/proc/${process.pid}/cmdline`, "utf8").replace(/\0/g, " ").length,
     );
@@ -260,6 +322,89 @@ describe.skipIf(process.platform !== "linux")("linuxProcSource (real /proc)", ()
   });
 });
 
+describe("macProcSource", () => {
+  const PS = [
+    "    1     0 Ss   /sbin/launchd",
+    `${process.pid}     1 S+   node vitest`,
+    `  200     1 Ss   ${SHELL_CMD}`,
+    "  201   200 S    sleep 60",
+    `  210     1 SN   ${SHELL_CMD}`, // a detached job's
+    "  211   210 SN   sleep 60",
+    "  300     1 Ss   /bin/zsh -l",
+    "  301   300 S+   vim notes.md",
+    "",
+  ].join("\n");
+  const LSOF = `p200\nfcwd\nn${SESSION_CWD}\np201\nfcwd\nn${SESSION_CWD}/app\n`;
+
+  /** `ps` and `lsof`, answered from text. */
+  function tools(ps: string, lsof: string) {
+    const calls: string[][] = [];
+    const run = (file: string, args: string[]) => {
+      calls.push([file, ...args]);
+      return file.endsWith("/ps") ? ps : lsof;
+    };
+    return { run, calls };
+  }
+
+  it("runs ps once, and lsof once for just the processes the sweep could pick", () => {
+    const { run, calls } = tools(PS, LSOF);
+    const plan = findOrphans(macProcSource(run), { workspaceDir: WORKSPACE, selfPid: process.pid });
+    expect(plan.sweep.map((p) => p.pid)).toEqual([200, 201]);
+    expect(calls.map(([file]) => file)).toEqual(["/bin/ps", "/usr/sbin/lsof"]);
+    expect(calls[1].at(-1)).toBe("200,201");
+  });
+
+  it("does not run lsof when no process looks like a session's", () => {
+    const { run, calls } = tools(`${process.pid} 1 S node vitest\n`, "");
+    expect(findOrphans(macProcSource(run), { workspaceDir: WORKSPACE, selfPid: process.pid }).sweep).toEqual([]);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("refuses to answer from a list that is not complete", () => {
+    // Without the whole list, a live bot above a session could be missed.
+    expect(() => macProcSource(tools("", "").run)).toThrow(/ps/);
+    expect(() => macProcSource(tools("1 0 Ss /sbin/launchd\n", "").run)).toThrow(/ps/);
+    expect(() => macProcSource(tools(PS, "").run)).toThrow(/lsof/);
+  });
+});
+
+describe("sweepOrphanSdkProcesses", () => {
+  it("does nothing but say so when the processes cannot be listed (a sandbox)", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
+    try {
+      const swept = sweepOrphanSdkProcesses(() => {
+        throw new Error("spawnSync /bin/ps EPERM");
+      });
+      expect(swept).toBe(0);
+      expect(kill).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/boot sweep skipped.*EPERM/));
+    } finally {
+      warn.mockRestore();
+      kill.mockRestore();
+    }
+  });
+
+  it("only kills what is still the same process after the grace period", async () => {
+    ensureSdkDirs();
+    const cwd = realpathSync.native(SDK_WORKSPACE_DIR);
+    const before = { 200: { ppid: 1, cwd, cmdline: CLAUDE_CMD }, 201: { ppid: 200, cwd, cmdline: "node watch.js" } };
+    // 200 ended and its pid went to someone else. 201 lost its parent.
+    const after = { 200: { ppid: 1, cwd, cmdline: "vim notes.md" }, 201: { ppid: 1, cwd, cmdline: "node watch.js" } };
+    const listings = [before, after];
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
+    try {
+      expect(sweepOrphanSdkProcesses(() => table(listings.shift()!), 20)).toBe(2);
+      await vi.waitFor(() => expect(kill).toHaveBeenCalledWith(201, "SIGKILL"));
+      expect(kill).not.toHaveBeenCalledWith(200, "SIGKILL");
+    } finally {
+      log.mockRestore();
+      kill.mockRestore();
+    }
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Real processes
 //
@@ -273,10 +418,23 @@ describe.skipIf(process.platform !== "linux")("linuxProcSource (real /proc)", ()
 
 // `exec -a` (rename argv[0]) is a bash feature; a busybox/dash-only image has
 // no bash and this test has nothing to stand in for the SDK's claude with.
-const HAS_BASH =
-  process.platform === "linux" && spawnSync("bash", ["-c", "exec -a x true"]).status === 0;
+const HAS_BASH = spawnSync("bash", ["-c", "exec -a x true"]).status === 0;
 
-describe.skipIf(!HAS_BASH)("findOrphans against real processes", () => {
+/**
+ * False in a sandbox on macOS, which does not let `ps` run, and on a system the
+ * sweep does not support. On the two it does, no list is a failure, not a skip.
+ */
+const HAS_PROCESS_LIST = (() => {
+  try {
+    return systemProcSource() !== null || ["darwin", "linux"].includes(process.platform);
+  } catch {
+    return false;
+  }
+})();
+
+describe.skipIf(!HAS_BASH || !HAS_PROCESS_LIST)("findOrphans against real processes", () => {
+  const readProcess = (pid: number) => systemProcSource()!.read(pid);
+
   const cleanup: Array<() => void> = [];
   afterEach(() => {
     while (cleanup.length) {
@@ -346,13 +504,13 @@ describe.skipIf(!HAS_BASH)("findOrphans against real processes", () => {
 
     childPid = Number(await firstLine(bot));
     await until(() => {
-      const info = linuxProcSource.read(childPid);
+      const info = readProcess(childPid);
       return !!info && info.cwd === sessionDir && /claude-fake/.test(info.cmdline);
     });
     const opts = { workspaceDir: workspace, selfPid: process.pid };
 
     // 1. The bot is alive: its child is owned, not an orphan.
-    const live = findOrphans(linuxProcSource, opts);
+    const live = findOrphans(systemProcSource()!, opts);
     expect(live.sweep.map((p) => p.pid)).not.toContain(childPid);
     expect(live.kept.map((k) => [k.pid, k.ownerPid])).toContainEqual([childPid, botPid]);
 
@@ -361,12 +519,81 @@ describe.skipIf(!HAS_BASH)("findOrphans against real processes", () => {
     bot.kill("SIGKILL");
     await new Promise<void>((resolve) => bot.once("exit", () => resolve()));
     await until(() => {
-      const info = linuxProcSource.read(childPid);
+      const info = readProcess(childPid);
       return !!info && info.ppid !== botPid;
     });
 
-    const orphaned = findOrphans(linuxProcSource, opts);
+    const orphaned = findOrphans(systemProcSource()!, opts);
     expect(orphaned.sweep.map((p) => p.pid)).toContain(childPid);
     expect(orphaned.kept.map((k) => k.pid)).not.toContain(childPid);
+  });
+
+  /**
+   * Runs `command` like the CLI does, in a shell that leads a process session
+   * and has ~/.claude in its command line, and then loses the process above it.
+   */
+  function leftover(name: string, command: string): string {
+    // Through SDK_WORKSPACE_DIR as configured: the tests' data folder is in the
+    // temp folder, which macOS reports under another path (/private/var/…).
+    ensureSdkDirs();
+    const sessionDir = path.join(SDK_WORKSPACE_DIR, "sessions", name);
+    mkdirSync(sessionDir, { recursive: true });
+    cleanup.push(() => rmSync(sessionDir, { recursive: true, force: true }));
+
+    const cli = [
+      "const { spawn } = require('node:child_process');",
+      "spawn('bash', ['-c', process.argv[1]], { detached: true, stdio: 'ignore' }).unref();",
+    ].join(" ");
+    const shell = `source /none/.claude/snapshot.sh 2>/dev/null || true\n${command}`;
+    expect(spawnSync(process.execPath, ["-e", cli, shell], { cwd: sessionDir }).status).toBe(0);
+    return sessionDir;
+  }
+
+  /** Empty when it has ended, also when nobody has collected its exit code yet. */
+  const commandLine = (pid: number) => readProcess(pid)?.cmdline.replace(/<defunct>/, "") ?? "";
+  const read = (dir: string, file: string) =>
+    existsSync(path.join(dir, file)) ? readFileSync(path.join(dir, file), "utf8").trim() : "";
+
+  it("stops a leftover shell and the command it runs", async () => {
+    const dir = leftover("sweep-test", "echo $$ > shell.pid; sleep 60 & echo $! > command.pid; wait");
+    await until(() => read(dir, "command.pid") !== "");
+    const pids = ["shell.pid", "command.pid"].map((file) => Number(read(dir, file)));
+    const running = () => pids.filter((pid) => /\.claude|sleep 60/.test(commandLine(pid)));
+    cleanup.push(() => running().forEach((pid) => process.kill(pid, "SIGKILL")));
+    await until(() => running().length === 2);
+
+    expect(sweepOrphanSdkProcesses()).toBe(2);
+    await until(() => running().length === 0);
+  });
+
+  it("kills a command that ignores SIGTERM, also when its shell did end", async () => {
+    const dir = leftover(
+      "sweep-stubborn",
+      `bash -c 'trap "" TERM; echo $$ > command.pid; for i in {1..60}; do sleep 1; done'; true`,
+    );
+    await until(() => read(dir, "command.pid") !== "");
+    const pid = Number(read(dir, "command.pid"));
+    cleanup.push(() => commandLine(pid).includes("trap") && process.kill(pid, "SIGKILL"));
+
+    expect(sweepOrphanSdkProcesses(undefined, 500)).toBeGreaterThanOrEqual(2);
+    await until(() => !commandLine(pid).includes("trap"));
+  });
+
+  it("lets a job that was detached on purpose finish", async () => {
+    // Two ways to write it. In the second one the job has its own process group.
+    const dir = leftover(
+      "sweep-detached",
+      [
+        "mkdir app",
+        "cd app && (sleep 1; echo finished > ../first) > log 2>&1 &",
+        "set -m",
+        "(sleep 1; echo finished > second) > /dev/null 2>&1 &",
+        "echo $$ > shell.pid",
+      ].join("\n"),
+    );
+    await until(() => read(dir, "shell.pid") !== "" && commandLine(Number(read(dir, "shell.pid"))) === "");
+
+    expect(sweepOrphanSdkProcesses()).toBe(0);
+    await until(() => read(dir, "first") === "finished" && read(dir, "second") === "finished");
   });
 });

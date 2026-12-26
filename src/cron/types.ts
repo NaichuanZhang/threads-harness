@@ -15,6 +15,16 @@ export type CronDelivery = {
 
 export type CronRunStatus = "ok" | "error" | "skipped";
 
+/** A run that failed on a connection problem and waits for its next try, at `nextRunAtMs`. */
+export type CronRetry = {
+  /** Tries so far. */
+  attempts: number;
+  /** No more tries from this time on. */
+  untilMs: number;
+  /** The next run by the schedule, which the tries do not move. Not set for a one-shot job. */
+  regularMs?: number;
+};
+
 export type CronJob = {
   id: string;
   name: string;
@@ -31,7 +41,9 @@ export type CronJob = {
     lastRunAtMs?: number;
     lastRunStatus?: CronRunStatus;
     lastError?: string;
+    /** Failures in a row. Connection problems do not count. */
     consecutiveErrors?: number;
+    retry?: CronRetry;
   };
   createdAt: number;
   updatedAt: number;

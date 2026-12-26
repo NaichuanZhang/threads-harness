@@ -25,6 +25,9 @@ export function askCodex(question: Question): Promise<unknown> {
       approvalPolicy: "never",
       sandbox: "read-only",
       baseInstructions: question.system,
+      // No notes from folders. The temp folder can be inside a checkout, or in a home
+      // folder that is in git, and Codex would read those above it.
+      config: { project_doc_max_bytes: 0 },
     });
     await codex.request("turn/start", {
       threadId: thread.id,
