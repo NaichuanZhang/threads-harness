@@ -63,7 +63,7 @@ A script or monitor that called `/api/...` on the dashboard's port can use the
 | `discord.allowedUserIds` | Other people who may use the bot. Each one gets full shell access: see [SECURITY.md](../SECURITY.md) |
 | `discord.mentionOnlyGuildIds` | Servers where the bot only answers a direct @mention |
 | `discord.guestThreads` | Threads where people who are *not* on the allowlist get a limited assistant, see below. Empty = off |
-| `localLlm.baseUrl`, `localLlm.model` | Local llama.cpp server used by `/local` |
+| `localLlm.baseUrl`, `localLlm.model` | Local llama.cpp server, used with `/thread model:local` |
 | `modelServers` | Other model servers a thread can run on, see below |
 | `mcpServers` | Extra tools for every session, see below |
 
@@ -165,8 +165,6 @@ Only add a server whose owner you would give a shell to.
 The name is yours: 2 to 32 lowercase letters, digits or `-`. To use the server:
 
 - **New thread:** `/thread model:free`, or start a message in a channel with `[free]`.
-- **The thread, channel or DM you are in:** `/local server:free`. This starts the
-  conversation over. `/local mode:off` goes back.
 
 | Field | Description |
 |---|---|
@@ -178,23 +176,23 @@ The name is yours: 2 to 32 lowercase letters, digits or `-`. To use the server:
 
 - **A message that starts with a name in this list never goes to your main model.** In a
   thread or DM that is not on that server, the bot does not pass it on, and tells you to
-  use `/local` first. But a name that is not in the list is plain text, and that message
+  start a thread on it with `/thread model:<name>` instead. But a name that is not in the list is plain text, and that message
   goes wherever the others go. Only the start of a message counts, not the `prompt:` of a
   command.
 - **A server that cannot be used is never replaced by your main model.** While its key is
-  missing, `/thread` and `/local` refuse and name the variable, and a thread started with
+  missing, `/thread` refuses and name the variable, and a thread started with
   `[free]` says what is missing instead of answering. The same goes for a thread whose
   server you remove from the list.
 - **This is no wall between conversations.** With the history tools, a conversation on
   another model can read what was said elsewhere in the same Discord server, also what the
   bot did not pass on.
 - **A scheduled job runs on a server when the thread or channel it posts in does:** use
-  `/local server:free` there. A job cannot have a server as its `model:`. If one in
+  a thread on it, such as one opened with `/thread model:free`. A job cannot have a server as its `model:`. If one in
   `jobs.json` does, it fails, and `/cron show` says why.
 - **The server is sent its own key, not your Anthropic one.** What you set for the main
   connection stays there: `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_EXTRA_BODY`,
   `CLAUDE_CODE_EXTRA_METADATA`, `ANTHROPIC_UNIX_SOCKET` and switches such as
-  `CLAUDE_CODE_USE_BEDROCK`. This is also true for `/local`.
+  `CLAUDE_CODE_USE_BEDROCK`. This is also true for the local model.
 - **Discord shows the host of `baseUrl` and nothing else of it.** Where a reply or an error
   quotes the rest, you see `…`. This can miss a key that is quoted in another form, so
   keep keys in `apiKey` wherever the server allows it.
@@ -234,7 +232,7 @@ a current folder), or conversations will get in each other's way. A shared serve
 offers its tools only, not prompts or resources, and gets just the basic
 environment (`PATH`, `HOME` and the like) plus its own `env`.
 
-A change applies to sessions started after it. Lean sessions, on `/local` or another
+A change applies to sessions started after it. Lean sessions, on the local model or another
 model server, do not get these tools.
 
 ## What Claude runs on
@@ -347,7 +345,7 @@ subagent board and plan usage in the footer. The differences:
 Both can be set for a thread, for a channel (its threads inherit it) or, with
 `where:everywhere`, for all sessions. The closest setting wins, `default` clears
 that level, and without a value the command shows what applies. Open sessions
-switch at once. Threads on `/local` or another model server are not affected, and Codex
+switch at once. Threads on the local model or another model server are not affected, and Codex
 only knows `/effort`.
 
 - **`/cache time:5m|1h`**: how long the API remembers a conversation between two
@@ -378,7 +376,7 @@ one: with only the window at `0`, a 1M model waits until 784,000 tokens.
 | 1M model, behind a proxy | 304,000 | 367,000 |
 | 200K model | 144,000 | 200,000, when the API refuses the message |
 
-Sessions on a local model (`/local`) use the window in `LOCAL_LLM_CONTEXT` instead, and
+Sessions on the local model use the window in `LOCAL_LLM_CONTEXT` instead, and
 those on another model server its `contextTokens`.
 Codex threads use the percentage too, but always of their model's own window. At `0`,
 Codex decides itself.

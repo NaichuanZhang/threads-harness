@@ -511,8 +511,8 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
   let cleanContent = message.content.replace(/<@!?\d+>/g, "").trim();
 
   // 3a. `[<server>] …` says who may read the message, so nobody else gets it. In a
-  // channel it opens a thread there (6c). Anywhere else only /local can switch, because
-  // that starts the conversation over.
+  // channel it opens a thread there (6c). Anywhere else it cannot switch: a
+  // conversation does not move between servers, so a new thread is needed.
   const shouldCreateThread = !isDM && isGuildTextChannel(message);
   const serverPrefix = parseServerPrefix(cleanContent);
   if (serverPrefix && !shouldCreateThread) {
@@ -521,7 +521,7 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
     if (resolveServerName(own, channelConfig?.settings) !== server) {
       await message.reply(
         `⚠️ This conversation is not on \`${server}\`, so I did not pass this message on. ` +
-          `\`/local server:${server}\` moves it there and starts it over.`,
+          `Start a new thread on it with \`/thread model:${server}\`.`,
       );
       return;
     }

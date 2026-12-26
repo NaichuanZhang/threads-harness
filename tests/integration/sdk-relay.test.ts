@@ -50,7 +50,6 @@ interface SessionInternals {
   outbound: SdkRelayQueue;
   lastUserId: string | undefined;
   currentUserId: () => string | undefined;
-  turnProgressMode: "concise" | "verbose" | "off" | null;
 }
 
 function makeSession(id: string) {
@@ -261,10 +260,10 @@ describe("session relay", () => {
     expect(sent).toEqual([]);
   });
 
-  it("surfaces a failed tool result, labelled with the tool that failed (verbose)", async () => {
+  it("surfaces a failed tool result, labelled with the tool that failed", async () => {
     const { sent, internals } = makeSession("chan-relay-4");
-    internals.turnProgressMode = "verbose";
 
+    // A failure with no status line open (its tool was relayed in an earlier turn).
     await internals.relay({
       type: "assistant",
       message: {
@@ -273,6 +272,7 @@ describe("session relay", () => {
         ],
       },
     });
+    (internals as unknown as { closeActivity: () => void }).closeActivity();
     await internals.relay({
       type: "user",
       message: {
@@ -288,10 +288,9 @@ describe("session relay", () => {
     });
     await internals.outbound.flush();
 
-    const joined = sent.join("\n");
-    expect(joined).toContain("⚙️ **Bash**");
-    expect(joined).toContain("⚠️ **Bash** failed · ls: /nope: No such file or directory");
+    expect(sent.join("\n")).toContain("⚠️ **Bash** failed · ls: /nope: No such file or directory");
   });
+
 
   it("ignores successful tool results", async () => {
     const { sent, internals } = makeSession("chan-relay-5");

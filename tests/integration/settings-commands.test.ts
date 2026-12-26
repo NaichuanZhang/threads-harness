@@ -177,6 +177,16 @@ describe("/config show", () => {
   it("leaves one that fits alone", async () => {
     expect(await shown("x".repeat(1024))).toBe("x".repeat(1024));
   });
+
+  it("shows the model, effort and cache time of the place next to the channel settings", async () => {
+    setChannelConfig("c1", { settings: { effort: "low" } });
+    const thread = { channel: { isThread: () => true, parentId: null } };
+    const embeds = (await run("config", { subcommand: "show" }, OPERATOR, thread)).embeds as unknown as Array<{ toJSON(): { title: string; fields: Array<{ name: string; value: string }> } }>;
+    expect(embeds).toHaveLength(2);
+    const fields = Object.fromEntries(embeds[1].toJSON().fields.map((f) => [f.name, f.value]));
+    expect(Object.keys(fields)).toEqual(expect.arrayContaining(["Model", "Effort", "Cache time"]));
+    expect(fields.Effort).toMatch(/low/);
+  });
 });
 
 describe("/config clear-prompt", () => {

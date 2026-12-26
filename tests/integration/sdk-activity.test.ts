@@ -6,30 +6,10 @@
 // ---------------------------------------------------------------------------
 
 import { describe, it, expect } from "vitest";
-import {
-  ActivityTracker,
-  DEFAULT_PROGRESS_MODE,
-  describeActivity,
-  getProgressMode,
-} from "../../src/sdk/activity.js";
+import { ActivityTracker, describeActivity } from "../../src/sdk/activity.js";
 import { SdkSession } from "../../src/sdk/session.js";
 import { relayTo } from "../helpers/relay.js";
 import type { SdkRelayQueue } from "../../src/sdk/relay-queue.js";
-import type { ChannelConfig } from "../../src/db/index.js";
-
-const config = (settings: Record<string, unknown>) =>
-  ({ channelId: "c", settings }) as unknown as ChannelConfig;
-
-describe("getProgressMode", () => {
-  it("reads a valid mode and ignores junk", () => {
-    expect(getProgressMode(config({ toolProgress: "verbose" }))).toBe("verbose");
-    expect(getProgressMode(config({ toolProgress: "loud" }))).toBeUndefined();
-    expect(getProgressMode(config({}))).toBeUndefined();
-    expect(getProgressMode(undefined)).toBeUndefined();
-    expect(DEFAULT_PROGRESS_MODE).toBe("concise");
-  });
-});
-
 describe("describeActivity", () => {
   it("phrases common tools in plain words, without exact commands", () => {
     expect(describeActivity("Read", { file_path: "/a/b/session.ts" })).toEqual({
@@ -98,7 +78,6 @@ describe("ActivityTracker", () => {
 interface Internals {
   relay: (message: unknown) => Promise<void>;
   outbound: SdkRelayQueue;
-  turnProgressMode: "concise" | "verbose" | "off" | null;
   endTurn: () => void;
 }
 
@@ -129,7 +108,6 @@ const toolUse = (id: string, name: string, input: Record<string, unknown>) => ({
 describe("concise progress in a session", () => {
   it("collapses many tool calls into one status message and a summary", async () => {
     const { sent, internals } = makeSession("chan-activity-1");
-    internals.turnProgressMode = "concise";
 
     await internals.relay(toolUse("t1", "Read", { file_path: "/a/one.ts" }));
     await internals.relay(toolUse("t2", "Read", { file_path: "/a/two.ts" }));
@@ -155,7 +133,6 @@ describe("concise progress in a session", () => {
 
   it("starts a new status message after the agent speaks", async () => {
     const { sent, internals } = makeSession("chan-activity-2");
-    internals.turnProgressMode = "concise";
 
     await internals.relay(toolUse("t1", "Grep", {}));
     await internals.relay({ type: "assistant", message: { content: [{ type: "text", text: "found it" }] } });
@@ -169,18 +146,4 @@ describe("concise progress in a session", () => {
     expect(finals.some((c) => c.startsWith("-# ✅ 1 edit"))).toBe(true);
   });
 
-  it("off mode relays no tool activity at all", async () => {
-    const { sent, internals } = makeSession("chan-activity-3");
-    internals.turnProgressMode = "off";
-
-    await internals.relay(toolUse("t1", "Bash", { command: "ls" }));
-    await internals.relay({
-      type: "user",
-      message: { content: [{ type: "tool_result", tool_use_id: "t1", is_error: true, content: "x" }] },
-    });
-    await internals.relay({ type: "assistant", message: { content: [{ type: "text", text: "hi" }] } });
-    await internals.outbound.flush();
-
-    expect(sent.map((s) => s.content)).toEqual(["hi"]);
-  });
 });

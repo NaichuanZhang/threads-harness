@@ -3,34 +3,20 @@
 //
 // Relaying every tool call as its own `-# ⚙️ **Bash** \`…\`` line floods a
 // thread: a normal coding turn makes 15–30 calls, and the exact commands are
-// noise to someone reading a chat. Concise mode (the default) shows *what the
+// noise to someone reading a chat. So the channel is shown *what the
 // agent is doing* instead, in one status message per stretch of tool work that
 // is edited in place and collapses into a one-line tally when the agent speaks.
 //
 // The pattern is the one messaging-first harnesses settled on (Hermes Agent's
 // `display.tool_progress: off | new | all | verbose`, per platform, with
-// consolidated progress messages): a mode switch, a human-phrased live line,
+// consolidated progress messages): a human-phrased live line,
 // and a summary instead of a log. Labels come from a fixed table — no model
 // call, so it costs nothing and adds no latency.
 //
 // Pure: no Discord or SDK side effects. `session.ts` owns the wiring.
 // ---------------------------------------------------------------------------
 
-import type { ChannelConfig } from "../db/index.js";
 import { fmtDuration } from "../shared/format.js";
-
-/** How tool activity is relayed to the channel. */
-export const PROGRESS_MODES = ["concise", "verbose", "off"] as const;
-export type ProgressMode = (typeof PROGRESS_MODES)[number];
-export const DEFAULT_PROGRESS_MODE: ProgressMode = "concise";
-
-/** The `/progress` mode stored on a channel, if any. */
-export function getProgressMode(config?: ChannelConfig): ProgressMode | undefined {
-  const raw = config?.settings?.toolProgress;
-  return typeof raw === "string" && (PROGRESS_MODES as readonly string[]).includes(raw)
-    ? (raw as ProgressMode)
-    : undefined;
-}
 
 /** Buckets the tally is kept in, in the order they are listed. */
 export type ActivityCategory =

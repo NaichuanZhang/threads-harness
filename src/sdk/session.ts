@@ -48,12 +48,7 @@ import { findOrphans, systemProcSource, type ProcSource, type SweepPlan, type Sw
 import { BRIDGE_MCP_SERVER_NAME, createBridgeMcpServer } from "./bridge.js";
 import { closeBrowserFor } from "../browser/manager.js";
 import { SdkRelayQueue } from "./relay-queue.js";
-import {
-  ActivityTracker,
-  DEFAULT_PROGRESS_MODE,
-  getProgressMode,
-} from "./activity.js";
-import type { ProgressMode } from "./activity.js";
+import { ActivityTracker } from "./activity.js";
 import type { EditableHandle } from "./relay-queue.js";
 import {
   applyTaskEvent,
@@ -104,9 +99,6 @@ const SDK_IDLE_MS = Number(pickSdkEnv(process.env, "IDLE_MS") || 30 * 60 * 1000)
 
 /** How often to check for idle sessions. */
 const IDLE_SWEEP_INTERVAL_MS = 60_000;
-
-/** Max characters of a tool input we echo into the channel. */
-const TOOL_PREVIEW_CHARS = 160;
 
 /**
  * How long a single turn may run before it is interrupted. A wedged turn used
@@ -396,9 +388,7 @@ export class SdkSession {
   private sawTurnOutput = false;
   /** How many times the running turn has been steered mid-flight. */
   private steerCount = 0;
-  /** `/progress` mode for the running turn; read lazily, reset in endTurn(). */
-  private turnProgressMode: ProgressMode | null = null;
-  /** Concise mode: the live status line for the current stretch of tool work. */
+  /** The live status line for the current stretch of tool work. */
   private activity: { tracker: ActivityTracker; handle: EditableHandle } | null = null;
 
   /** The running agent, to interrupt it or stop a subagent. */
@@ -730,7 +720,6 @@ export class SdkSession {
     this.sawTurnOutput = false;
     this.steerCount = 0;
     this.closeActivity();
-    this.turnProgressMode = null;
     this.closeTurnBoard();
     this.stopTyping();
     // The debounce must never outlive the turn, or the tail of a transcript
@@ -1051,9 +1040,7 @@ export class SdkSession {
    */
   private relayToolFailure(event: { id?: string; detail: string }): void {
     this.sawTurnOutput = true;
-    const mode = this.progressMode();
-    if (mode === "off") return;
-    if (mode === "concise" && this.activity) {
+    if (this.activity) {
       // Folded into the tally rather than a line of its own.
       this.activity.tracker.fail();
       this.activity.handle.update(statusPayload(this.activity.tracker.renderLive()));
@@ -1255,51 +1242,8 @@ export class SdkSession {
     return turnCost === undefined ? [] : [`$${turnCost.toFixed(4)}`];
   }
 
-  private formatToolUse({ name, input }: ToolUse): string {
-    let preview = "";
-    if (input) {
-      const candidate =
-        (typeof input.command === "string" && input.command) ||
-        (typeof input.file_path === "string" && input.file_path) ||
-        (typeof input.path === "string" && input.path) ||
-        (typeof input.pattern === "string" && input.pattern) ||
-        (typeof input.query === "string" && input.query) ||
-        (typeof input.url === "string" && input.url) ||
-        "";
-      preview = candidate
-        ? String(candidate).replace(/\s+/g, " ").slice(0, TOOL_PREVIEW_CHARS)
-        : "";
-    }
-    const shortName = name.replace(/^mcp__discordclaw__/, "");
-    return preview
-      ? `-# ⚙️ **${shortName}** \`${preview}\``
-      : `-# ⚙️ **${shortName}**`;
-  }
-
-  /**
-   * The channel's `/progress` mode (thread first, then parent), read once per
-   * turn — unlike the prompt settings it needs no new session to apply.
-   */
-  private progressMode(): ProgressMode {
-    if (this.turnProgressMode) return this.turnProgressMode;
-    let mode: ProgressMode | undefined;
-    try {
-      mode = this.channelSettings((config) => getProgressMode(config));
-    } catch {
-      // No DB (tests) or a bad row: fall back to the default.
-    }
-    this.turnProgressMode = mode ?? DEFAULT_PROGRESS_MODE;
-    return this.turnProgressMode;
-  }
-
-  /** Relay one tool call according to the channel's progress mode. */
+  /** Relay one tool call: one live status line per stretch of tool work. */
   private relayToolUse(tool: ToolUse): void {
-    const mode = this.progressMode();
-    if (mode === "off") return;
-    if (mode === "verbose") {
-      this.sayProgress(this.formatToolUse(tool));
-      return;
-    }
     if (!this.activity) {
       const tracker = new ActivityTracker();
       tracker.record(tool.name, tool.input);
