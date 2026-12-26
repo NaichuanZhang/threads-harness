@@ -34,6 +34,7 @@ import {
   DEFAULT_WAIT_SECONDS,
 } from "./questions.js";
 import { askForm } from "./ask-form.js";
+import { createPoll, pollResults } from "./polls.js";
 import { channelRefusal, resolveScope, type ConversationPlace } from "../shared/conversation-history.js";
 import { shortRead } from "../shared/short-read.js";
 import type { CronService } from "../cron/service.js";
@@ -531,6 +532,14 @@ export async function handleDiscordTool(
 
       case "ask_form":
         return JSON.stringify(await askForm(discordClient, input));
+
+      case "create_poll":
+        if (!place) return JSON.stringify({ error: "create_poll needs to know where the session lives" });
+        return JSON.stringify(await createPoll(discordClient, cronService, input, place));
+
+      case "poll_results":
+        if (!place) return JSON.stringify({ error: "poll_results needs to know where the session lives" });
+        return JSON.stringify(await pollResults(discordClient, cronService, input, place));
 
       case "schedule_followup": {
         if (!cronService) {

@@ -21,6 +21,7 @@ import { handleConversationHistoryTool, type ConversationPlace } from "../shared
 import { handleBrowserTool } from "../browser/tools.js";
 import { browserFeatureEnabled } from "../browser/launch.js";
 import { handleThreadTool, type AskingSession } from "./find-threads.js";
+import { discordBridgeTools } from "./bridge-discord.js";
 import type { EditableHandle } from "./relay-queue.js";
 
 export interface SdkBridgeOptions {
@@ -348,7 +349,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
     instructions:
       "Tools from the host Discord bot. Use send_message to post to a channel, " +
       "ask_user to ask the human a question with buttons, ask_form for several " +
-      "questions at once, uploads or longer answers, and the memory tools " +
+      "questions at once, uploads or longer answers, create_poll to let a group vote, and the memory tools " +
       "to recall or store durable facts. read_skill/list_skill_files load the " +
       "host bot's skill library on demand. get_channel_history / " +
       "get_conversation_history / get_conversation_stats read Discord scrollback and " +
@@ -483,6 +484,8 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             session_dir: options.sessionDir,
           }),
       ),
+
+      ...discordBridgeTools(options, runDiscordTool),
 
       tool(
         "schedule_followup",

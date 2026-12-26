@@ -14,7 +14,7 @@ What `npm run setup` does, step by step:
 
 1. Create an application in the [Discord developer portal](https://discord.com/developers/applications).
 2. **Bot** page: turn on **Message Content Intent**, and copy the token.
-3. **OAuth2 → URL Generator**: pick the scopes `bot` and `applications.commands`, and the permissions View Channels, Send Messages, Embed Links, Send Messages in Threads, Create Public Threads, Manage Threads, Read Message History, Add Reactions and Attach Files. Open the URL and add the bot to your server.
+3. **OAuth2 → URL Generator**: pick the scopes `bot` and `applications.commands`, and the permissions View Channels, Send Messages, Embed Links, Send Messages in Threads, Create Public Threads, Manage Threads, Read Message History, Add Reactions, Attach Files and Create Polls. Open the URL and add the bot to your server.
 4. Copy the templates:
 
    ```bash

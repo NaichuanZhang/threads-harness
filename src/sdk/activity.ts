@@ -109,10 +109,11 @@ function describeBridgeTool(
   name: string,
   input: Record<string, unknown> | undefined,
 ): Activity {
-  if (/^(send_message|send_file|add_reaction|create_thread)$/.test(name)) {
+  if (/^(send_message|send_file|add_reaction|create_thread|create_poll)$/.test(name)) {
     return { category: "discord", phrase: "Posting to Discord" };
   }
   if (name === "ask_user" || name === "ask_form") return { category: "discord", phrase: "Waiting for your answer" };
+  if (name === "poll_results") return { category: "other", phrase: "Counting the votes" };
   if (/^(get_channel_history|get_conversation_history|get_conversation_stats)$/.test(name)) {
     return { category: "read", phrase: "Reading chat history" };
   }
