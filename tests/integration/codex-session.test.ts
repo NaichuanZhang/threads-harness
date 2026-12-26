@@ -777,6 +777,27 @@ describe("scheduled jobs while Codex has an API key and Claude is not set up", (
     expect(await cron("run", "1", FRIEND, { id: job(channelId, { payload: { kind: "agentTurn", message: "x", model } }).id })).toBe(NOT_SET_UP);
   });
 
+  it("tells the operator when a job runs as somebody who may not use the agent", async () => {
+    vi.spyOn(codex, "listModels").mockRejectedValue(new Error("no answer")); // So any Claude model is accepted.
+    const model = "claude-opus-5-5";
+    const theirs = (changes: object = {}) =>
+      job("100000000000000078", { delivery: { channelId: "100000000000000078", mentionUser: FRIEND }, ...changes });
+    const plain = theirs();
+    const refusal = await cron("set-model", "1", OPERATOR, { id: plain.id, model });
+    expect(refusal).toContain(`runs as <@${FRIEND}>`);
+    expect(refusal).toContain("Claude");
+    expect(jobs.get(plain.id)?.payload).not.toHaveProperty("model");
+
+    const pinned = theirs({ payload: { kind: "agentTurn", message: "x", model } });
+    for (const subcommand of ["enable", "run"]) {
+      expect(await cron(subcommand, "1", OPERATOR, { id: pinned.id })).toContain(`runs as <@${FRIEND}>`);
+    }
+    expect(ran).not.toHaveBeenCalled();
+    expect(jobs.get(pinned.id)?.enabled).toBe(false);
+    // Their own agent is no problem.
+    expect(await cron("enable", "1", OPERATOR, { id: plain.id })).toContain("enabled");
+  });
+
   it("lets others use jobs that Codex runs, or no agent at all", async () => {
     const added = await cron("add", thread().id, FRIEND, NEW);
     expect(added).toMatch(/created[\s\S]*Each run gets its own thread and session\./);
