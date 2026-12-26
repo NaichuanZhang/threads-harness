@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="assets/logo.svg" width="256" alt="Threads Harness">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo.svg" width="520" alt="Threads Harness">
+  </picture>
 </p>
 
 # Threads Harness

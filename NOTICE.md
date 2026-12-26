@@ -25,6 +25,11 @@ Threads Harness began as a simplified take on
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 > SOFTWARE.
 
+The logo's lettering is Red Hat Display ExtraBold (weight 800). The font is in
+[`design/`](design/), under the [SIL Open Font License 1.1](design/OFL.txt):
+Copyright 2024 The Red Hat Project Authors
+(https://github.com/RedHatOfficial/RedHatFont).
+
 Dependencies installed by npm keep their own licenses. In particular,
 `@anthropic-ai/claude-agent-sdk` is **not** open source: its use is governed by
 Anthropic's terms, linked from that package.
