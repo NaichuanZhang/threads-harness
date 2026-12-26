@@ -6,12 +6,15 @@ import { claudeOptions, startClaude } from "../../src/providers/claude/session.j
 import { claude } from "../../src/providers/claude/index.js";
 import { ConversationGoneError, type StartOptions } from "../../src/providers/types.js";
 import { initDb } from "../../src/db/index.js";
+import { getModelServer } from "../../src/shared/local-model.js";
 import { clearSelectedModel, resolveSessionModel, setSelectedModel } from "../../src/shared/models.js";
 import { PROJECT_ROOT } from "../../src/shared/paths.js";
 import { compactAtPercent } from "../../src/sdk/env.js";
 import { buildSessionPrompt } from "../../src/sdk/session-prompt.js";
 import { SdkSession } from "../../src/sdk/session.js";
 import { relayTo } from "../helpers/relay.js";
+
+const local = getModelServer("local");
 
 const start = (more: Partial<StartOptions> = {}): StartOptions => ({
   messages: (async function* () {})(),
@@ -56,13 +59,13 @@ describe("what Claude's CLI is started with", () => {
 
   it("keeps a lean local model small, and never falls back to the cloud", () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "cloud-key");
-    const options = claudeOptions(start({ local: { lean: true }, fallbackModel: "claude-sonnet-5-5" }));
+    const options = claudeOptions(start({ local: { ...local, lean: true }, fallbackModel: "claude-sonnet-5-5" }));
     expect(options).toMatchObject({ settingSources: [], systemPrompt: "You are a Discord agent" });
     expect(options.tools).toContain("Bash");
     expect(options.fallbackModel).toBeUndefined();
     expect(options.env?.ANTHROPIC_API_KEY).toBe("sk-local");
 
-    const full = claudeOptions(start({ local: { lean: false } }));
+    const full = claudeOptions(start({ local: { ...local, lean: false } }));
     expect(full.settingSources).toEqual(["project"]);
     expect(full.tools).toBeUndefined();
   });
@@ -168,7 +171,7 @@ describe("the session's side", () => {
     const full = buildSessionPrompt(context);
     expect(full).toContain("running as a Claude Agent SDK session");
     for (const part of ["channel 42", "/tmp/session", "## Channel Instructions\n\nAnswer in French.", "memory_search"]) expect(full).toContain(part);
-    const lean = buildSessionPrompt({ ...context, local: { lean: true } });
+    const lean = buildSessionPrompt({ ...context, local: { ...local, lean: true } });
     expect(lean.length).toBeLessThan(full.length);
     expect(lean).toContain("Answer in French.");
   });

@@ -15,7 +15,7 @@ describe("local model sessions", () => {
   it("is off by default", () => {
     expect(resolveLocalModelFlag(undefined, undefined)).toBe(false);
     expect(resolveLocalModelFlag({}, {})).toBe(false);
-    expect(resolveLocalModelFlag({ localModel: "yes" }, undefined)).toBe(false);
+    expect(resolveLocalModelFlag({ localModel: 1 }, undefined)).toBe(false);
   });
 
   it("resolves thread first, then parent", () => {
@@ -59,7 +59,7 @@ describe("local model sessions", () => {
     expect(env.ENABLE_TOOL_SEARCH).toBe("false");
   });
 
-  it("does not follow the bot to a cloud account, and leaves a proxy's headers behind", () => {
+  it("does not follow the bot to a cloud account or a socket, and leaves a proxy's headers and fields behind", () => {
     // Written out, so that one dropped from CLOUD_SWITCHES is noticed.
     const main = {
       CLAUDE_CODE_USE_BEDROCK: "1",
@@ -69,7 +69,10 @@ describe("local model sessions", () => {
       CLAUDE_CODE_USE_ANTHROPIC_AWS: "1",
       CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD: "1",
       CLAUDE_CODE_USE_GATEWAY: "1",
+      ANTHROPIC_UNIX_SOCKET: "/run/proxy.sock",
       ANTHROPIC_CUSTOM_HEADERS: "x-proxy-key: secret",
+      CLAUDE_CODE_EXTRA_BODY: '{"proxy_key":"secret"}',
+      CLAUDE_CODE_EXTRA_METADATA: '{"proxy_key":"secret"}',
     };
     expect(Object.keys(main)).toEqual(expect.arrayContaining([...CLOUD_SWITCHES]));
     const env = buildClaudeEnv({ source: main, overrides: buildLocalModelEnv(getLocalModelConfig({})) });

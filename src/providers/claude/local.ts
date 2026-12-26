@@ -1,14 +1,22 @@
-// Claude's CLI on a local model server, which speaks the same API at another address.
+// Claude's CLI on another model server, which speaks the same API at another address.
 
-import { getLocalModelConfig, type LocalModelConfig } from "../../shared/local-model.js";
+import type { LocalModelConfig } from "../../shared/local-model.js";
 import { CLOUD_SWITCHES } from "./auth.js";
 
 /**
  * What the CLI would take along from the bot's own connection: the switches to a
- * cloud account, which beat the address, the one for a gateway, and a proxy's
- * headers, which can hold a secret. The CLI reads an empty value as not set.
+ * cloud account and a socket, which beat the address, the switch for a gateway, and
+ * a proxy's headers, body fields and metadata, which can hold a secret. The CLI
+ * reads an empty value as not set.
  */
-const BOT_CONNECTION: readonly string[] = [...CLOUD_SWITCHES, "CLAUDE_CODE_USE_GATEWAY", "ANTHROPIC_CUSTOM_HEADERS"];
+const BOT_CONNECTION: readonly string[] = [
+  ...CLOUD_SWITCHES,
+  "CLAUDE_CODE_USE_GATEWAY",
+  "ANTHROPIC_UNIX_SOCKET",
+  "ANTHROPIC_CUSTOM_HEADERS",
+  "CLAUDE_CODE_EXTRA_BODY",
+  "CLAUDE_CODE_EXTRA_METADATA",
+];
 
 /**
  * Lean tool set for local sessions. A 32K window cannot hold the full Claude
@@ -17,17 +25,16 @@ const BOT_CONNECTION: readonly string[] = [...CLOUD_SWITCHES, "CLAUDE_CODE_USE_G
 export const LOCAL_BUILTIN_TOOLS: readonly string[] = ["Bash", "Read", "Write", "Edit", "Grep", "Glob"];
 
 /**
- * Env overrides that point an SDK child at the local server. Applied last by
+ * Env overrides that point an SDK child at the server. Applied last by
  * `buildClaudeEnv`, so they beat `SDK_ANTHROPIC_*` and the cloud credentials.
- * The cloud auth token is replaced (not just shadowed) so it is never sent to
- * the local box.
+ * Whoever runs the server must not get the cloud's key, so that is replaced.
  */
-export function buildLocalModelEnv(cfg: LocalModelConfig = getLocalModelConfig()): Record<string, string> {
+export function buildLocalModelEnv(cfg: LocalModelConfig): Record<string, string> {
   return {
     ...Object.fromEntries(BOT_CONNECTION.map((name) => [name, ""])),
     ANTHROPIC_BASE_URL: cfg.baseUrl,
-    ANTHROPIC_API_KEY: "sk-local",
-    ANTHROPIC_AUTH_TOKEN: "sk-local",
+    ANTHROPIC_API_KEY: cfg.apiKey,
+    ANTHROPIC_AUTH_TOKEN: cfg.apiKey,
     ANTHROPIC_MODEL: cfg.model,
     // Background calls (titles, summaries, compaction helpers) ask for these
     // aliases; the local server only knows one model id.

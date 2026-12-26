@@ -31,7 +31,7 @@ export function claudeOptions(options: StartOptions): Options {
     cwd: options.cwd,
     env: buildClaudeEnv({
       overrides: {
-        ...(local ? buildLocalModelEnv() : { ANTHROPIC_MODEL: model }),
+        ...(local ? buildLocalModelEnv(local) : { ANTHROPIC_MODEL: model }),
         // The CLI takes "0" as not set.
         CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(options.compactAtPercent ?? 0),
       },

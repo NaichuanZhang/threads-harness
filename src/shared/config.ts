@@ -17,6 +17,7 @@ import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { mcpServersSchema } from "./mcp-servers.js";
+import { modelServersSchema } from "./model-servers.js";
 import { DATA_DIR } from "./paths.js";
 
 type Env = Record<string, string | undefined>;
@@ -98,6 +99,8 @@ const schema = z.strictObject({
       model: z.string().default(""),
     })
     .prefault({}),
+  /** More servers a conversation can run on, by name. `${NAME}` in a value is read from the environment. */
+  modelServers: modelServersSchema,
   /** Extra tools for every session. `${NAME}` in a value is read from the environment. */
   mcpServers: mcpServersSchema,
 });

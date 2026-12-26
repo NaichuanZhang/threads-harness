@@ -3,6 +3,7 @@
 
 import { Cron } from "croner";
 import { z } from "zod";
+import { serverNotModelNote } from "../shared/local-model.js";
 import type { CronJobCreate, CronJobPatch } from "./types.js";
 
 const schedule = z.discriminatedUnion("type", [
@@ -19,12 +20,18 @@ const schedule = z.discriminatedUnion("type", [
     .refine(({ expression, tz }) => isCronExpression(expression, tz), "not a valid cron expression or time zone"),
 ]);
 
+/** A model server is not a model: the job would run on the main one. */
+const model = z.string().superRefine((name, ctx) => {
+  const note = serverNotModelNote(name);
+  if (note) ctx.addIssue(note);
+});
+
 const payload = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("systemEvent"), text: z.string().min(1) }),
   z.object({
     kind: z.literal("agentTurn"),
     message: z.string().min(1),
-    model: z.string().optional(),
+    model: model.optional(),
   }),
 ]);
 

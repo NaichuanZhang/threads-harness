@@ -17,6 +17,7 @@
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import type { TaskEvent } from "../sdk/subagent-board.js";
 import type { SessionTuning, TuningKind } from "../sdk/tuning.js";
+import type { ModelServer } from "../shared/local-model.js";
 
 export type ProviderId = "claude" | "codex";
 
@@ -130,8 +131,8 @@ export interface StartOptions {
   compactAtPercent?: number;
   /** `/cache` and `/effort`. What is not set is up to the provider. */
   tuning: SessionTuning;
-  /** Run on the local model server. `lean`: only the basics, for a small context window. */
-  local?: { lean: boolean };
+  /** Run on this model server instead of the provider's own. `lean`: only the basics, for a small context window. */
+  local?: ModelServer;
 }
 
 export interface AgentSession extends AsyncIterable<AgentEvent> {

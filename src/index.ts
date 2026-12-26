@@ -32,6 +32,7 @@ import { warmModelCache } from "./shared/models.js";
 import { hasDirectApi } from "./providers/claude/auth.js";
 import { startupReport } from "./providers/registry.js";
 import { accessWarnings } from "./shared/access.js";
+import { serverNotModelNote } from "./shared/local-model.js";
 import { pinnedModel } from "./shared/thread-model.js";
 import { getAppConfig } from "./shared/config.js";
 
@@ -69,6 +70,9 @@ async function runCronAgentTurn(
   if (!discordClient) {
     throw new Error("Discord client not ready; cannot host an SDK session");
   }
+  // jobs.json can be edited by hand. The job would run on the main model instead.
+  const serverNote = model && serverNotModelNote(model);
+  if (serverNote) throw new Error(serverNote);
 
   // Read the delivery channel from the client cache (no API call) so a job
   // pointed at a thread keeps its session in that thread, and a DM target is

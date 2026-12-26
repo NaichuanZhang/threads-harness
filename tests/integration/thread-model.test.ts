@@ -23,10 +23,12 @@ describe("thread model prefix", () => {
     expect(parseModelPrefix("  [opus-5-5]hi")).toEqual({ token: "opus-5-5", rest: "hi" });
     expect(parseModelPrefix("no prefix [local]")).toBeUndefined();
     expect(parseModelPrefix("[a] too short")).toBeUndefined();
+    expect(parseModelPrefix("<@&42> @here [local] hi")).toEqual({ token: "local", rest: "hi" });
+    expect(parseModelPrefix("<@&42> hi [local]")).toBeUndefined();
   });
 
   it("resolves local, auto, families, short and exact ids", () => {
-    expect(resolveThreadModelChoice("local", IDS)).toEqual({ kind: "local" });
+    expect(resolveThreadModelChoice("local", IDS)).toEqual({ kind: "server", name: "local" });
     expect(resolveThreadModelChoice("auto", IDS)).toEqual({ kind: "auto" });
     expect(resolveThreadModelChoice("opus", IDS)).toEqual({ kind: "model", id: "bedrock-claude-opus-5-5" });
     expect(resolveThreadModelChoice("fable", IDS)).toEqual({ kind: "model", id: "anthropic.claude-fable-5-2" });
@@ -46,7 +48,7 @@ describe("thread model prefix", () => {
 
 describe("thread model settings", () => {
   it("local sets the local flag and clears a pin", () => {
-    const s = applyThreadModelChoice({ threadModel: "x" }, { kind: "local" });
+    const s = applyThreadModelChoice({ threadModel: "x" }, { kind: "server", name: "local" });
     expect(resolveLocalModelFlag(s, undefined)).toBe(true);
     expect(resolveThreadModel(s, undefined)).toBeUndefined();
   });
@@ -65,7 +67,7 @@ describe("thread model settings", () => {
 
   it("does not mutate the input", () => {
     const input = { keep: 1 };
-    applyThreadModelChoice(input, { kind: "local" });
+    applyThreadModelChoice(input, { kind: "server", name: "local" });
     expect(input).toEqual({ keep: 1 });
   });
 });

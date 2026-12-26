@@ -117,6 +117,10 @@ describe("control socket", () => {
     expect((await call("POST", "/cron", "{nope")).status).toBe(400);
     expect((await call("POST", "/cron", "[]")).status).toBe(400);
     expect((await call("POST", "/cron", { name: "x" })).status).toBe(400);
+    const onServer = { payload: { kind: "agentTurn", message: "hi", model: "local" } };
+    for (const [method, path] of [["POST", "/cron"], ["PUT", "/cron/j1"]] as const) {
+      expect(await call(method, path, { ...JOB, ...onServer })).toMatchObject({ status: 400, body: { error: expect.stringContaining("/local server:local") } });
+    }
     expect((await call("GET", "/")).status).toBe(404);
     expect((await call("GET", "/cron/a/b")).status).toBe(404);
     expect((await call("DELETE", "/cron/%zz")).status).toBe(500);

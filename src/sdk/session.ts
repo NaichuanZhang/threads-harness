@@ -74,9 +74,13 @@ import { resolveThreadModel } from "../shared/thread-model.js";
 import { sessionTuning, type SessionTuning } from "./tuning.js";
 import {
   LOCAL_BRIDGE_TOOLS,
-  isLeanLocal,
-  getLocalModelConfig,
-  resolveLocalModelFlag,
+  LOCAL_SERVER,
+  getModelServer,
+  hideAddress,
+  resolveServerName,
+  serverCost,
+  serverHost,
+  type ModelServer,
 } from "../shared/local-model.js";
 
 // ---------------------------------------------------------------------------
@@ -208,7 +212,7 @@ export function storedProvider(channelId: string): AgentProvider | undefined {
  * conversation yet: one job must not cost a thread its history.
  */
 export function plannedProvider(channelId: string, parentId?: string | null, override?: string): AgentProvider {
-  if (isLocalChannel(channelId, parentId)) return LOCAL_PROVIDER;
+  if (channelServer(channelId, parentId)) return LOCAL_PROVIDER;
   const pinned = pinnedModel(channelId, parentId);
   // As written, even while that provider cannot run: it comes back, and so should
   // the conversation.
@@ -231,15 +235,15 @@ export function refusedProvider(
   parentId?: string | null,
   override?: string,
 ): AgentProvider | undefined {
-  // The local server is nobody's subscription.
-  if (isLocalChannel(channelId, parentId)) return undefined;
+  // Another model server is nobody's subscription.
+  if (channelServer(channelId, parentId)) return undefined;
   const provider = plannedProvider(channelId, parentId, override);
   return mayUse(userId, provider) ? undefined : provider;
 }
 
-/** The `/local` flag: the thread's own row first, then the parent channel's. Default off. */
-function isLocalChannel(channelId: string, parentId?: string | null): boolean {
-  return resolveLocalModelFlag(
+/** The `/local` choice: the thread's own row first, then the parent channel's. Undefined is the cloud. */
+function channelServer(channelId: string, parentId?: string | null): string | undefined {
+  return resolveServerName(
     getChannelConfig(channelId)?.settings,
     parentId ? getChannelConfig(parentId)?.settings : undefined,
   );
@@ -374,10 +378,8 @@ export class SdkSession {
   private wake: (() => void) | null = null;
   private closed = false;
   private started = false;
-  /** Runs on the local model server. Decided when the agent starts. */
-  private local = false;
-  /** Local and lean (short prompt, minimal tools) — below 64K context by default. */
-  private lean = false;
+  /** The model server it runs on instead of the cloud. Decided when the agent starts. */
+  private local: ModelServer | undefined;
 
   private turnActive = false;
   /** Watchdog for the turn in flight — see SDK_TURN_TIMEOUT_MS. */
@@ -496,7 +498,7 @@ export class SdkSession {
 
   /** The current `/cache` and `/effort`, without what this agent has no setting for. */
   private wantedTuning(): SessionTuning {
-    // The local server knows neither.
+    // Other model servers know neither.
     if (this.local) return {};
     const { cache, effort } = sessionTuning(this.channelId, this.parentId);
     const { provider } = this;
@@ -607,10 +609,12 @@ export class SdkSession {
     const before = this.activeModel;
     this.activeModel = model;
     const label = this.activeModel ? `\`${shortModelName(this.activeModel)}\`` : "unknown";
+    const { local } = this;
     if (!before || before !== this.activeModel) {
       this.say(
-        this.local
-          ? `-# 🏠 running locally on ${label} (${getLocalModelConfig().baseUrl}) — ${this.lean ? "lean mode, no skills" : "full tools"}`
+        local
+          ? `-# ${local.emoji} running ${local.name === LOCAL_SERVER ? "locally on" : `on ${local.name},`} ${label} ` +
+              `(${serverHost(local)}) — ${local.lean ? "lean mode, no skills" : "full tools"}`
           : `-# ${modelFamilyEmoji(this.activeModel)} running on ${label}`,
       );
       console.log(`[sdk] ${this.channelId} running on ${this.activeModel ?? "unknown"}`);
@@ -795,7 +799,7 @@ export class SdkSession {
   // -------------------------------------------------------------------------
 
   private modelEmoji(): string {
-    return this.local && this.activeModel ? "🏠" : modelFamilyEmoji(this.activeModel);
+    return this.local && this.activeModel ? this.local.emoji : modelFamilyEmoji(this.activeModel);
   }
 
   /**
@@ -865,9 +869,11 @@ export class SdkSession {
   private startAgent(resume: string | undefined): AgentSession {
     // A resumed conversation's running total includes what it cost before.
     this.lastCostUsd = resume ? loadSdkCostBaseline(this.channelId) : 0;
-    const local = isLocalChannel(this.channelId, this.parentId) ? { lean: isLeanLocal() } : undefined;
-    this.local = local !== undefined;
-    this.lean = local?.lean === true;
+    const server = channelServer(this.channelId, this.parentId);
+    // Throws when it cannot be used, and the channel is told why. Never the cloud instead.
+    const local = server === undefined ? undefined : getModelServer(server);
+    const lean = local?.lean === true;
+    this.local = local;
     this.onPlan = !local && this.provider.auth() === "plan";
     this.tuning = this.wantedTuning();
     const model = resolveSessionModelFor(this.provider, [this.modelOverride, pinnedModel(this.channelId, this.parentId)]);
@@ -887,8 +893,8 @@ export class SdkSession {
         local,
       }),
       tools: {
-        [BRIDGE_MCP_SERVER_NAME]: this.bridgeTools(this.lean),
-        ...(this.lean ? {} : this.configuredTools()),
+        [BRIDGE_MCP_SERVER_NAME]: this.bridgeTools(lean),
+        ...(lean ? {} : this.configuredTools()),
       },
       compactAtPercent: compactAtPercent(),
       tuning: this.tuning,
@@ -929,13 +935,15 @@ export class SdkSession {
           this.agent = agent;
           for await (const event of agent) {
             this.lastActivityAt = Date.now();
-            this.handle(event);
+            this.handle(this.withoutAddress(event));
           }
           return;
         } catch (err) {
           if (this.closed) return;
-          const detail = err instanceof Error ? err.message : String(err);
-          log.error("SDK session error", err, {
+          const detail = this.withoutAddress(err instanceof Error ? err.message : String(err));
+          // The log too: /logs shows it in Discord.
+          const logged = this.local ? this.withoutAddress(String((err as Error)?.stack ?? err)) : err;
+          log.error("SDK session error", logged, {
             channelId: this.channelId,
             sdkSessionId: this.sdkSessionId,
             resumed: resume !== undefined,
@@ -971,6 +979,11 @@ export class SdkSession {
       // However it ended, nobody listens to the agent any more.
       this.abortController.abort();
     }
+  }
+
+  /** What comes from the agent, fit for the channel and the database. */
+  private withoutAddress<T>(said: T): T {
+    return this.local ? hideAddress(said, this.local) : said;
   }
 
   /**
@@ -1236,7 +1249,7 @@ export class SdkSession {
 
   /** What the turn used up: money, a share of a subscription, or nothing we were told. */
   private spent(turnCost: number | undefined): string[] {
-    if (this.local) return ["local, $0"];
+    if (this.local) return [serverCost(this.local.name)];
     if (this.onPlan) return [formatPlanUsage(latestPlanUsage(this.provider.id))];
     return turnCost === undefined ? [] : [`$${turnCost.toFixed(4)}`];
   }

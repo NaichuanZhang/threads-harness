@@ -31,12 +31,13 @@ import {
   refusedProvider,
 } from "../sdk/index.js";
 import { describeDecision, planSessionModel, shortModelName } from "../shared/model-router.js";
-import { resolveLocalModelFlag } from "../shared/local-model.js";
+import { resolveLocalModelFlag, resolveServerName } from "../shared/local-model.js";
 import {
   type ThreadModelChoice,
   applyThreadModelChoice,
   notSetUpNote,
   parseModelPrefix,
+  parseServerPrefix,
   resolveThreadModel,
   resolveThreadModelChoice,
 } from "../shared/thread-model.js";
@@ -353,6 +354,21 @@ async function createThreadForReply(
   }
 }
 
+/** Keep the model chosen with a `[model]` prefix. False when that failed. */
+function saveThreadChoice(thread: ThreadChannel, choice: ThreadModelChoice): boolean {
+  try {
+    setChannelConfig(thread.id, {
+      guildId: thread.guildId ?? undefined,
+      settings: applyThreadModelChoice(getChannelConfig(thread.id)?.settings, choice),
+    });
+    console.log(`[bot] Thread ${thread.id} started with model choice ${JSON.stringify(choice)}`);
+    return true;
+  } catch (err) {
+    console.error("[bot] Failed to save thread model choice:", err);
+    return false;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Channel type helpers
 // ---------------------------------------------------------------------------
@@ -491,17 +507,36 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
   const channelConfig = getChannelConfig(configChannelId);
   if (channelConfig?.enabled === false) return;
 
+  // Strip bot mention from content before sending to the agent
+  let cleanContent = message.content.replace(/<@!?\d+>/g, "").trim();
+
+  // 3a. `[<server>] …` says who may read the message, so nobody else gets it. In a
+  // channel it opens a thread there (6c). Anywhere else only /local can switch, because
+  // that starts the conversation over.
+  const shouldCreateThread = !isDM && isGuildTextChannel(message);
+  const serverPrefix = parseServerPrefix(cleanContent);
+  if (serverPrefix && !shouldCreateThread) {
+    const { server, rest } = serverPrefix;
+    const own = getChannelConfig(message.channelId)?.settings;
+    if (resolveServerName(own, channelConfig?.settings) !== server) {
+      await message.reply(
+        `⚠️ This conversation is not on \`${server}\`, so I did not pass this message on. ` +
+          `\`/local server:${server}\` moves it there and starts it over.`,
+      );
+      return;
+    }
+    // On its own the name has nothing to send, so it stays text.
+    if (rest || message.attachments.size > 0) cleanContent = rest;
+  }
+
   // 3b. If a pending ask_user question is waiting in this channel, this
   // message IS the answer — hand it to the blocked agent turn instead of
-  // starting a new one.
-  const liveQuestion = findLiveQuestionForMessage(
-    message.channelId,
-    message.author.id,
-  );
+  // starting a new one. Unless it is meant for a thread on another server.
+  const liveQuestion =
+    serverPrefix && shouldCreateThread ? null : findLiveQuestionForMessage(message.channelId, message.author.id);
   if (liveQuestion) {
-    const answerText = message.content.replace(/<@!?\d+>/g, "").trim();
-    if (answerText) {
-      const recorded = resolveQuestion(liveQuestion.id, answerText, "message");
+    if (cleanContent) {
+      const recorded = resolveQuestion(liveQuestion.id, cleanContent, "message");
       if (recorded !== null) {
         console.log(
           `[bot] Routed message as answer to question ${liveQuestion.id}`,
@@ -511,10 +546,6 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
       }
     }
   }
-
-  // 4. Determine if we need to create a thread
-  // Create thread for guild text channel messages (not DMs, not already in threads)
-  const shouldCreateThread = !isDM && isGuildTextChannel(message);
 
   // 5. Session resolve — use thread ID for isolation
   const isThread = isThreadChannel(message);
@@ -529,9 +560,6 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
   // If shouldCreateThread, we'll set this after thread creation
 
   // 6. Build context
-  // Strip bot mention from content before sending to the agent
-  let cleanContent = message.content.replace(/<@!?\d+>/g, "").trim();
-
   // Forwarded messages carry their payload in messageSnapshots, not in
   // content/attachments (both empty on a bare forward).
   const forwardSnaps = snapshotsFromMessage(message);
@@ -600,9 +628,9 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
   // 7. Create thread if needed (before resolving session so session uses thread ID)
   let replyTarget: DiscordMessage["channel"] | ThreadChannel = message.channel;
 
-  // 6c. `[local] …` / `[opus] …` / `[<model>] …` on a message that opens a
-  // thread: start that thread on the chosen model. Unknown tokens stay as text,
-  // but one that names an agent must not quietly go to another one.
+  // 6c. `[local] …` / `[<server>] …` / `[opus] …` / `[<model>] …` on a message
+  // that opens a thread: start that thread on the chosen model. Unknown tokens stay
+  // as text, but one that names an agent must not quietly go to another one.
   let threadChoice: ThreadModelChoice | undefined;
   if (shouldCreateThread) {
     const prefix = parseModelPrefix(cleanContent);
@@ -614,11 +642,12 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
       }
       const ids = knownModelIds();
       warmModelCache();
-      // A bare "[local]" with nothing after it has nothing to send — leave it.
-      if (prefix.rest.trim() || allAttachments.length > 0 || forwardBlock) {
-        threadChoice = resolveThreadModelChoice(prefix.token, ids);
-        if (threadChoice) cleanContent = prefix.rest.trim();
-      }
+      const choice = resolveThreadModelChoice(prefix.token, ids);
+      // A bare "[opus]" has nothing to send, so it stays text. So does a bare
+      // "[local]", but it counts: what follows must not go to the cloud.
+      const hasMore = Boolean(prefix.rest.trim() || allAttachments.length > 0 || forwardBlock);
+      if (hasMore || choice?.kind === "server") threadChoice = choice;
+      if (threadChoice && hasMore) cleanContent = prefix.rest.trim();
     }
   }
 
@@ -627,20 +656,15 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
       message,
       cleanContent || (forwardBlock ? `Fwd: ${forwardedTitleText(forwardSnaps) || "forwarded message"}` : "") || "[Attachment]",
     );
+    const saved = thread !== null && (!threadChoice || saveThreadChoice(thread, threadChoice));
+    if (threadChoice?.kind === "server" && !saved) {
+      // Going on would take the message to the cloud.
+      await message.reply(`⚠️ I could not start a thread on \`${threadChoice.name}\`, so I did not pass this message on.`);
+      return;
+    }
     if (thread) {
       replyTarget = thread;
       sessionThreadId = thread.id;
-      if (threadChoice) {
-        try {
-          setChannelConfig(thread.id, {
-            guildId: message.guildId ?? undefined,
-            settings: applyThreadModelChoice(getChannelConfig(thread.id)?.settings, threadChoice),
-          });
-          console.log(`[bot] Thread ${thread.id} started with model choice ${JSON.stringify(threadChoice)}`);
-        } catch (err) {
-          console.error("[bot] Failed to save thread model choice:", err);
-        }
-      }
       // After the model choice: a local thread is never sent out for a title.
       markThreadForTitle({
         threadId: thread.id,

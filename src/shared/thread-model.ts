@@ -7,6 +7,7 @@
 // its session starts:
 //
 //   local      → settings.localModel = true        (see shared/local-model.ts)
+//   <server>   → settings.localModel = "<server>"  (a name from `modelServers`)
 //   <model id> → settings.threadModel = <id>, localModel = false
 //   auto       → neither pinned; localModel = false (router decides)
 //
@@ -15,19 +16,26 @@
 // outranks the bot-wide `/model` pin and `SDK_ANTHROPIC_MODEL` — it is the most
 // specific explicit choice there is. The router stands down for pinned threads.
 //
-// Pure: no db, no network. Catalog ids are passed in.
+// No db, no network. Catalog ids are passed in.
 // ---------------------------------------------------------------------------
 
 import { plainModelId, PROVIDERS } from "../providers/registry.js";
 import { pickByFamily, resolveModelFor } from "./models.js";
-import { LOCAL_MODEL_SETTING, resolveLocalModelFlag } from "./local-model.js";
+import {
+  LOCAL_MODEL_SETTING,
+  getModelServer,
+  modelServerNames,
+  resolveLocalModelFlag,
+  serverProblem,
+  serverSetting,
+} from "./local-model.js";
 
 export const THREAD_MODEL_SETTING = "threadModel";
 
 const FAMILIES = ["opus", "sonnet", "haiku", "fable", "mythos"];
 
 export type ThreadModelChoice =
-  | { kind: "local" }
+  | { kind: "server"; name: string }
   | { kind: "auto" }
   | { kind: "model"; id: string };
 
@@ -36,8 +44,8 @@ function short(id: string): string {
 }
 
 /**
- * Turn a user token (`local`, `auto`, `codex`, `codex/<model>`, `opus`, `opus-5-5`,
- * an exact catalog id) into a choice. Undefined when it names nothing we know —
+ * Turn a user token (`local`, a server's name, `auto`, `codex`, `codex/<model>`, `opus`,
+ * `opus-5-5`, an exact catalog id) into a choice. Undefined when it names nothing we know —
  * callers must then leave the text alone (a `[urgent]` prefix is just text).
  */
 export function resolveThreadModelChoice(
@@ -46,7 +54,9 @@ export function resolveThreadModelChoice(
 ): ThreadModelChoice | undefined {
   const t = token.trim().toLowerCase();
   if (!t) return undefined;
-  if (t === "local") return { kind: "local" };
+  // Also a server that cannot be used right now. Taken for plain text, its name would
+  // send the message to the cloud.
+  if (modelServerNames().includes(t)) return { kind: "server", name: t };
   if (t === "auto" || t === "router") return { kind: "auto" };
 
   // "claude", "codex": that agent, on the model it would pick itself.
@@ -94,12 +104,20 @@ export function notSetUpNote(token: string): string | undefined {
 
 /**
  * A leading `[token]` on a message. Returns the token and the remaining text,
- * or undefined when the message does not start with a bracketed token.
+ * or undefined when the message does not start with a bracketed token. A mention
+ * may come first, because a role or @everyone can call the bot too.
  */
 export function parseModelPrefix(text: string): { token: string; rest: string } | undefined {
-  const m = /^\s*\[([A-Za-z0-9._:/-]{2,80})\]\s*/.exec(text);
+  const m = /^(?:\s|<@&\d+>|@everyone|@here)*\[([A-Za-z0-9._:/-]{2,80})\]\s*/.exec(text);
   if (!m) return undefined;
   return { token: m[1], rest: text.slice(m[0].length) };
+}
+
+/** A leading `[token]` that names a model server, usable or not. */
+export function parseServerPrefix(text: string): { server: string; rest: string } | undefined {
+  const prefix = parseModelPrefix(text);
+  const server = prefix?.token.toLowerCase() ?? "";
+  return prefix && modelServerNames().includes(server) ? { server, rest: prefix.rest.trim() } : undefined;
 }
 
 /** Settings with the choice applied. Never mutates the input. */
@@ -108,8 +126,8 @@ export function applyThreadModelChoice(
   choice: ThreadModelChoice,
 ): Record<string, unknown> {
   const next = { ...(settings ?? {}) };
-  if (choice.kind === "local") {
-    next[LOCAL_MODEL_SETTING] = true;
+  if (choice.kind === "server") {
+    next[LOCAL_MODEL_SETTING] = serverSetting(choice.name);
     delete next[THREAD_MODEL_SETTING];
   } else if (choice.kind === "model") {
     next[THREAD_MODEL_SETTING] = choice.id;
@@ -133,7 +151,7 @@ export function resolveThreadModel(
   return undefined;
 }
 
-/** What a new child of the thread starts on: its pin, unless the thread is local. */
+/** What a new child of the thread starts on: its pin, unless the thread is on a model server. */
 export function pinnedModel(
   own: Record<string, unknown> | undefined,
   parent: Record<string, unknown> | undefined,
@@ -143,7 +161,9 @@ export function pinnedModel(
 
 /** Human label for a choice, for confirmations. */
 export function describeThreadModelChoice(choice: ThreadModelChoice): string {
-  if (choice.kind === "local") return "🏠 local";
+  if (choice.kind === "server") {
+    return `${serverProblem(choice.name) ? "⚠️" : getModelServer(choice.name).emoji} ${choice.name}`;
+  }
   if (choice.kind === "auto") return "🧭 auto";
   return `📌 \`${short(choice.id)}\``;
 }
