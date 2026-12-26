@@ -33,6 +33,7 @@ import {
   MAX_WAIT_SECONDS,
   DEFAULT_WAIT_SECONDS,
 } from "./questions.js";
+import { askForm } from "./ask-form.js";
 import { channelRefusal, resolveScope, type ConversationPlace } from "../shared/conversation-history.js";
 import type { CronService } from "../cron/service.js";
 
@@ -430,8 +431,10 @@ export async function handleDiscordTool(
             : `Reply in this channel to answer · waiting up to ${waitSeconds}s`,
         });
 
+        // Buttons take one answer, so picking several needs the menu.
+        const multiple = input.multiple === true && options.length > 1;
         const components: any[] = [];
-        if (options.length > 0 && options.length <= MAX_BUTTON_OPTIONS) {
+        if (options.length > 0 && options.length <= MAX_BUTTON_OPTIONS && !multiple) {
           const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
             options.map((opt, i) =>
               new ButtonBuilder()
@@ -441,10 +444,11 @@ export async function handleDiscordTool(
             ),
           );
           components.push(row);
-        } else if (options.length > MAX_BUTTON_OPTIONS) {
+        } else if (options.length > 0) {
           const menu = new StringSelectMenuBuilder()
             .setCustomId(encodeQuestionSelectCustomId(record.id))
-            .setPlaceholder("Choose an answer")
+            .setPlaceholder(multiple ? "Choose one or more" : "Choose an answer")
+            .setMaxValues(multiple ? options.length : 1)
             .addOptions(
               options.map((opt, i) => ({
                 label: opt.slice(0, 100),
@@ -499,6 +503,9 @@ export async function handleDiscordTool(
             : `No answer within ${waitSeconds}s. Do NOT keep waiting — either proceed with a stated default assumption or tell the user you'll wait for their reply.`,
         });
       }
+
+      case "ask_form":
+        return JSON.stringify(await askForm(discordClient, input));
 
       case "schedule_followup": {
         if (!cronService) {
