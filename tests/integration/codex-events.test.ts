@@ -22,6 +22,11 @@ describe("Codex items as tools", () => {
     expect(command([{ type: "read", path: "/a/b.ts" }])).toEqual({ name: "Read", input: { file_path: "/a/b.ts" } });
     expect(command([{ type: "search", query: "foo" }])?.name).toBe("Grep");
     expect(describeItem({ type: "fileChange", changes: [{ path: "/a.ts" }] })).toEqual({ name: "Edit", input: { file_path: "/a.ts" } });
+    const moved = { path: "/b.ts", kind: { type: "update", move_path: "/c.ts" } };
+    expect(describeItem({ type: "fileChange", changes: [{ path: "/a.ts" }, moved, {}] })).toEqual({
+      name: "Edit",
+      input: { file_path: "/a.ts", file_paths: ["/a.ts", "/b.ts", "/c.ts"] },
+    });
     expect(describeItem({ type: "mcpToolCall", server: "discordclaw", tool: "ask_user", arguments: { q: 1 } })).toEqual({
       name: "mcp__discordclaw__ask_user",
       input: { q: 1 },
@@ -79,6 +84,18 @@ describe("a Codex turn", () => {
 });
 
 describe("Codex subagents", () => {
+  it("shows the files one edits, and when that failed", () => {
+    const events = make();
+    const item = { type: "fileChange", id: "f1", changes: [{ path: "/a.ts" }] };
+    const from = (method: string, more: object = {}) => events.translate({ method, params: { threadId: "agent-1", item: { ...item, ...more } } });
+    expect(from("item/started")).toEqual(QUIET); // nobody this conversation knows
+    events.translate(note("item/completed", { item: { type: "subAgentActivity", kind: "started", agentThreadId: "agent-1", agentPath: "/root/fix" } }));
+    expect(from("item/started")).toEqual([{ type: "tool", id: "f1", name: "Edit", input: { file_path: "/a.ts" } }]);
+    expect(from("item/completed", { status: "completed" })).toEqual(QUIET);
+    expect(from("item/completed", { status: "failed" })).toEqual([{ type: "tool-failed", id: "f1", detail: "" }]);
+    expect(events.translate({ method: "item/started", params: { threadId: "agent-1", item: { type: "commandExecution", id: "c", command: "ls" } } })).toEqual(QUIET);
+  });
+
   const activity = (kind: string, threadId = THREAD, agent = "agent-1", path = "/root/check_tests") =>
     ({ method: "item/completed", params: { threadId, item: { type: "subAgentActivity", kind, agentThreadId: agent, agentPath: path } } });
 

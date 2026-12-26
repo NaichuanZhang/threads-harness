@@ -19,6 +19,7 @@ import { handleSkillTool } from "../skills/tools.js";
 import { handleConversationHistoryTool, type ConversationPlace } from "../shared/conversation-history.js";
 import { handleBrowserTool } from "../browser/tools.js";
 import { browserFeatureEnabled } from "../browser/launch.js";
+import { handleThreadTool, type AskingSession } from "./find-threads.js";
 import type { EditableHandle } from "./relay-queue.js";
 
 export interface SdkBridgeOptions {
@@ -28,6 +29,12 @@ export interface SdkBridgeOptions {
   guildId?: string | null;
   /** The person on the other side, when the channel is a DM. */
   dmUserId?: string | null;
+  /** The channel its thread is in. */
+  parentId?: string | null;
+  /** The model server its agent runs on. Unset for a provider's own. */
+  server?: string;
+  /** Is this thread's session in the middle of a turn? */
+  isBusy?: (threadId: string) => boolean;
   /**
    * Who the session is talking to *right now*, as a getter rather than a value.
    * The MCP server is built once per session, so a captured string would freeze
@@ -119,6 +126,45 @@ const historyScope = z
   .describe(
     "'current' (default): this server, or this DM. 'all': every server and DM. 'all' works only in the operator's own DM with the bot; use it only when they ask to search everything.",
   );
+
+/** Finding the other threads of a channel, and who edited a file. */
+function threadBridgeTools(session: AskingSession) {
+  const run = async (name: Parameters<typeof handleThreadTool>[0], args: Record<string, unknown>) =>
+    textResult(await handleThreadTool(name, args, session));
+  const limits = {
+    scope: z
+      .enum(["channel", "server", "all"])
+      .optional()
+      .describe(
+        "'channel' (default): the threads of this channel. 'server': of every channel of this server. 'all': of every server, only in the operator's own DM with the bot and only when they ask for it.",
+      ),
+    other_servers: z
+      .boolean()
+      .optional()
+      .describe("Also threads that are or were on another model server than this one. Only when the user asks for them (default: false)"),
+    limit: z.number().optional().describe("How many threads (max 50)"),
+  };
+  return [
+    tool(
+      "list_threads",
+      "List the other threads of this channel, the last used first: title, link, whether its agent is busy, waiting for an answer or idle, and its git branch or folder when the channel has a project. Use it to see what else is being worked on. Read one with get_channel_history.",
+      limits,
+      async (args) => run("list_threads", args),
+    ),
+    tool(
+      "search_threads",
+      "Search what was said in the other threads of this channel. Returns threads with short excerpts, the best match first. Any of the words is enough. Use it to find earlier work, decisions or a thread the user mentions.",
+      { query: z.string().describe("Words to look for"), ...limits },
+      async (args) => run("search_threads", args),
+    ),
+    tool(
+      "who_edited",
+      "Which threads last edited a file, this one included. Ask before you change, undo or commit something in a project folder that you did not write. Sees the edit tools only, not shell commands, git or people.",
+      { file: z.string().describe("Path of the file, full or from your working directory"), ...limits },
+      async (args) => run("who_edited", args),
+    ),
+  ];
+}
 
 /** mem9 cloud memory, only when data/skills/mem9/auth.json configures it. */
 function mem9BridgeTools() {
@@ -304,7 +350,8 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
       "to recall or store durable facts. read_skill/list_skill_files load the " +
       "host bot's skill library on demand. get_channel_history / " +
       "get_conversation_history / get_conversation_stats read Discord scrollback and " +
-      "past sessions of this server or DM. schedule_followup schedules a real future agent turn — " +
+      "past sessions of this server or DM. list_threads / search_threads / who_edited find " +
+      "the other threads of this channel. schedule_followup schedules a real future agent turn — " +
       "use it instead of telling the user 'I'll let you know when it's done', since a " +
       "background job cannot post to Discord once your turn ends. " +
       "The browser_* tools (when present) drive a headless Chromium: browser_snapshot " +
@@ -517,7 +564,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
 
       tool(
         "get_channel_history",
-        "Read recent Discord messages from a channel. Use for scrollback that is not already in this session's context: messages older than what you have seen, or a different channel of this server. Defaults to the current channel.",
+        "Read recent Discord messages from a channel. Use for scrollback that is not already in this session's context: messages older than what you have seen, or a different channel or thread of this server. Defaults to the current channel. Another thread comes in short: what people wrote and how each turn of the agent ended.",
         {
           channel_id: z
             .string()
@@ -527,6 +574,10 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             .number()
             .optional()
             .describe("Number of messages (default 20, max 100)"),
+          full: z
+            .boolean()
+            .optional()
+            .describe("Another thread with its progress messages too (default: false)"),
           scope: historyScope.describe(
             "'current' (default): channels of this server, or this DM. 'all': any channel the bot can see. 'all' works only in the operator's own DM with the bot; use it only when they ask for a channel somewhere else.",
           ),
@@ -535,6 +586,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
           runDiscordTool("get_channel_history", {
             channel_id: args.channel_id ?? channelId,
             limit: args.limit,
+            full: args.full,
             scope: args.scope,
           }, options),
       ),
@@ -601,6 +653,8 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
         async (args) =>
           runHistoryTool("get_conversation_stats", { hours: args.hours, scope: args.scope }, options),
       ),
+
+      ...threadBridgeTools(options),
 
       ...browserBridgeTools(options),
     ], options.onlyTools),

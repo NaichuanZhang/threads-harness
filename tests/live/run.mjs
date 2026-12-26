@@ -338,6 +338,31 @@ if (offers("config", "set-project")) await scenario("/config set-project: one fo
   }
 });
 
+if (offers("config", "set-project")) await scenario("threads of a channel find each other", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "live-find-"));
+  // New in every run: the threads of earlier ones are in the channel too.
+  const [topic, name] = ["zq", "tapir"].map((word) => word + Math.random().toString(36).replace(/[^a-z]/g, "").slice(0, 6));
+  try {
+    await slash(channel, "config set-project", { path: folder });
+    const { id: one } = await newThread(channel, `The ${topic} release is called ${name}. Create plan.txt in your working directory with the Write tool, with the text: ready. Then reply with exactly: PLANNED`);
+    check(existsSync(join(folder, "plan.txt")), "the first thread wrote the file");
+
+    const { id: two, first } = await newThread(channel, `What is the ${topic} release called? Another thread knows: use search_threads. Reply with the name and that thread's id.`);
+    has(first, new RegExp(name), "the search finds what was said");
+    has(first, new RegExp(one), "and in which thread");
+    const listed = textOf(await turn(two, "Use list_threads with limit 5. Reply with the id and the status of each thread, one per line."));
+    check(listed.includes(one) && !listed.includes(two), "the list has the other thread and not this one", listed);
+    has(await turn(two, "Which thread edited plan.txt in your working directory? Use who_edited and reply with its id."), new RegExp(one), "it knows who edited the file");
+    has(await turn(two, `Read thread ${one} with get_channel_history. Reply with the last thing its agent said, word for word.`), /PLANNED/, "the thread can be read");
+
+    await slash(one, "clear");
+    has(await turn(two, `Use search_threads for "${topic}" once more, now. Reply with FOUND or NOTHING, for what this new search returns.`), /NOTHING/, "what /clear hides is not found");
+  } finally {
+    await slash(channel, "config clear-project");
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 if (offers("soul", "file")) await scenario("/soul file replaces the personality", async () => {
   const old = readFileSync(join(DATA_DIR, "SOUL.md"), "utf8");
   const upload = async (text) => {

@@ -185,7 +185,8 @@ The name is yours: 2 to 32 lowercase letters, digits or `-`. To use the server:
   server you remove from the list.
 - **This is no wall between conversations.** With the history tools, a conversation on
   another model can read what was said elsewhere in the same Discord server, also what the
-  bot did not pass on.
+  bot did not pass on. The tools that [find threads](#how-threads-find-each-other) leave out
+  those that are or were on another server unless you ask for them.
 - **A scheduled job runs on a server when the thread or channel it posts in does:** use
   a thread on it, such as one opened with `/thread model:free`. A job cannot have a server
   as its `model:`. If one in `jobs.json` does, it fails, and `/cron show` says why.
@@ -413,6 +414,31 @@ are left out.
 **Only use folders you trust.** With Claude, the hooks in the project's
 `.claude/settings.json` run without asking, and so do the servers in its `.mcp.json` and
 in those of the folders above it.
+
+### How threads find each other
+
+An agent can look for the other threads of its channel, for example before it starts
+something that another one may be working on. Ask for it in your own words: "is another
+thread on this?", "find the thread about the login page", "who changed this file?"
+
+| It can | And gets |
+|---|---|
+| List the threads | Title, link, last message, branch or folder, and whether the agent is busy, waits for an answer or is idle |
+| Search what was said | The threads with short excerpts |
+| Ask who edited a file | The threads that did in the last 30 days. In worktrees, the same file counts as one |
+| Read a thread | What people wrote and how each turn ended, or everything on request |
+
+Agents only look; nothing gets from one thread into another by itself, and they cannot
+give each other work.
+
+- **Only the channel, unless you ask for the whole Discord server.** Other servers and DMs
+  stay out. Only you, the operator, can search everything, in your own DM with the bot.
+- **What `/clear` hides is not found**, neither messages nor edits.
+- **Private threads are not found**, except when you ask in a private thread of the same
+  channel. An agent that already has the id of one, or reads the history of the whole
+  Discord server, can still read it.
+- **Only edits made with the agent's edit tools are known**, not those made by a shell
+  command, by git or by you.
 
 **When the folder is missing**, or git cannot make the worktree, the thread says so and
 does nothing. It never works in another folder instead.

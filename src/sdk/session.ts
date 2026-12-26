@@ -62,6 +62,7 @@ import {
 } from "./conversation-store.js";
 import { conversationFor, currentConversation, hasConversation, type Destination } from "./conversations.js";
 import { destinationOf, plannedAgent, routerDecides } from "./destination.js";
+import { dropFileEdits, noteFileEdits } from "./file-edits.js";
 import { readForkOrigin } from "./fork.js";
 import { buildHandover, type Handover } from "./handover.js";
 import { findOrphans, systemProcSource, type ProcSource, type SweepPlan, type SweepTarget } from "./orphan-sweep.js";
@@ -984,6 +985,9 @@ export class SdkSession {
           channelId: this.channelId,
           guildId: this.target.guildId,
           dmUserId: this.target.recipientId,
+          parentId: this.parentId,
+          server: this.local?.name,
+          isBusy: isSdkSessionBusy,
           // A getter, not a value: the server is built once but the person
           // talking changes, and ask_user must follow them.
           getUserId: this.currentUserId,
@@ -1322,9 +1326,11 @@ export class SdkSession {
         this.lastToolName = event.name.replace(/^mcp__discordclaw__/, "");
         if (event.id) this.rememberToolName(event.id, this.lastToolName);
         this.relayToolUse(event);
+        noteFileEdits(event, { ...this.place(), guildId: this.target.guildId, cwd: this.cwd(), work: this.work });
         return;
       case "tool-failed":
         this.relayToolFailure(event);
+        dropFileEdits(this.channelId, event.id);
         return;
       case "subagent":
         this.onTaskEvent(event.event);

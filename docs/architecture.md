@@ -34,7 +34,7 @@ The transcribed text is passed to the agent as the message content. If whisper.c
 
 **Mid-conversation injection** — the SDK prompt is an async iterable, so a message arriving mid-turn is handed to the turn already running instead of queueing behind it. When that happens the bot reacts ↩️ on the message and posts a marker line naming the tool it interrupted, so the transcript shows where the course changed.
 
-**Tools** — an in-process MCP server (`createSdkMcpServer`) bridges `send_message`, `send_file`, `add_reaction`, `ask_user`, the memory tools, the context tools `get_channel_history` / `create_thread` / `get_conversation_history` / `get_conversation_stats`, the skill tools `read_skill` / `list_skill_files` (which refuse a disabled skill).
+**Tools** — an in-process MCP server (`createSdkMcpServer`) bridges `send_message`, `send_file`, `add_reaction`, `ask_user`, the memory tools, the context tools `get_channel_history` / `create_thread` / `get_conversation_history` / `get_conversation_stats`, `list_threads` / `search_threads` / `who_edited` to find the other threads of a channel, the skill tools `read_skill` / `list_skill_files` (which refuse a disabled skill).
 
 **No sandbox, by operator choice** — `permissionMode: 'bypassPermissions'` with `allowDangerouslySkipPermissions: true`: no permission prompts, no `canUseTool` gate. cwd is the session's own folder under `data/sdk/workspace/sessions/`, or its channel's project, but nothing confines a session to it — paths and shell commands are unrestricted (a session can edit `src/**`, read `.env`, run `git push`) — and the child inherits the **full** environment (`src/providers/claude/env.ts`), so `DISCORD_BOT_TOKEN`, `GH_TOKEN` and every provider key are readable with one `Bash` call. Only convention holds: the system prompt says to change the bot's code on a branch, never in the running checkout — and since `settingSources: ['project']`, the workspace's own `CLAUDE.md` is loaded too, which is where the artifact-placement conventions live (`'user'` is still omitted, so the operator's `~/.claude` settings stay un-inherited). To restore a boundary, filter the child env in `env.ts` and set `permissionMode: 'default'` with a `canUseTool` gate or a `PreToolUse` hook.
 
@@ -271,6 +271,8 @@ threads-harness/
 │   │   ├── work-dir.ts        # Where one thread works: own folder, project folder or git worktree
 │   │   ├── git.ts             # Runs git for the bot itself
 │   │   ├── bridge.ts          # In-process MCP server re-exporting Discord/memory/skill/history tools
+│   │   ├── find-threads.ts    # list_threads, search_threads, who_edited: which threads a session may find
+│   │   ├── file-edits.ts      # Notes which files a session edits
 │   │   ├── cron-route.ts      # Routes a cron agentTurn to a session: fresh thread, the thread itself, or the DM
 │   │   ├── env.ts             # Session settings from the environment
 │   │   └── index.ts           # Public surface
@@ -301,6 +303,7 @@ threads-harness/
 │   │   ├── format.ts          # Token/duration formatting for the -# usage footer
 │   │   ├── prompt-fragments.ts # Memory-recall prompt text
 │   │   ├── discord-utils.ts   # Channel/guild helpers
+│   │   ├── short-read.ts      # Another thread in short: prompts and the end of each turn
 │   │   └── conversation-history.ts # Conversation history tools + the rule for what a session may read
 │   ├── cron/
 │   │   ├── types.ts           # Job, schedule, payload, delivery types

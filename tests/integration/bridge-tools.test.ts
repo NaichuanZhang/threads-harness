@@ -20,6 +20,7 @@ const CORE = [
   "send_message", "send_file", "add_reaction", "ask_user", "schedule_followup",
   "memory_search", "memory_get", "read_skill", "list_skill_files",
   "get_channel_history", "create_thread", "get_conversation_history", "get_conversation_stats",
+  "list_threads", "search_threads", "who_edited",
 ];
 
 describe("bridged tools", () => {
