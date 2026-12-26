@@ -30,9 +30,13 @@ setting() {
     sed -E -e 's/^"([^"]*)".*$/\1/' -e t -e "s/^'([^']*)'.*\$/\1/" -e t -e 's/[[:space:]]*(#.*)?$//'
 }
 
-# check_folder SETTING /a/folder: stops with the reason if it cannot be shared.
+# There are two ways to write a letter with an accent, and macOS takes both for the same name.
+one_spelling() { /usr/bin/iconv -f UTF-8-MAC -t UTF-8 <<< "$1" 2> /dev/null || echo "$1"; }
+
+# check_folder SETTING /a/folder: stops with the reason if it cannot be shared. Sets REAL to the path
+# as the disk has it, which is the one the sandbox goes by.
 check_folder() {
-  local name="$1" dir="$2" home="$HOME_DIR" real
+  local name="$1" dir="$2" home="$HOME_DIR"
   case "$dir" in
     /*) ;;
     *) fail "$name: \"$dir\" has to be a full path that starts with /. A ~ or \$HOME is not filled in." ;;
@@ -44,8 +48,9 @@ check_folder() {
     home="$(dirname "$home")"
   done
   # A session could make a link point somewhere else.
-  real="$(realpath "$dir")"
-  [ "$dir" = "$real" ] || [ "$dir" = "$real/" ] || fail "$name: $dir is not the real path of that folder. Use $real"
+  REAL="$(realpath "$dir")"
+  [ "$(one_spelling "${dir%/}")" = "$(one_spelling "$REAL")" ] ||
+    fail "$name: $dir is not the real path of that folder. Copy it from here: $REAL"
 }
 
 # share_folders SETTING ro|rw: adds every folder in the list, which is separated by colons.
@@ -57,7 +62,7 @@ share_folders() {
     dir="${list%%:*}"; list="${list#*:}"
     [ -n "$dir" ] || continue
     check_folder "$1" "$dir"
-    SHARED+=("${dir%/} $2")
+    SHARED+=("$REAL $2")
   done
 }
 
@@ -65,9 +70,11 @@ share_folders() {
 read_settings() {
   HOME_DIR="$(realpath "$HOME")"
   DATA="$(setting DISCORDCLAW_DATA_DIR)"
+  case "$DATA" in "~"* | *'$'*) fail "DISCORDCLAW_DATA_DIR: \"$DATA\" has a ~ or \$, which is not filled in. Write the full path." ;; esac
   case "$DATA" in "") DATA="$REPO/data" ;; /*) DATA="${DATA%/}" ;; *) DATA="$REPO/${DATA%/}" ;; esac
   mkdir -p "$DATA"
   check_folder DISCORDCLAW_DATA_DIR "$DATA"
+  DATA="$REAL"
   SHARED+=("$REPO rw" "$DATA rw")
   share_folders MAC_SHARE_READONLY ro
   share_folders MAC_SHARE_WRITABLE rw
@@ -81,7 +88,7 @@ prepare() {
   NODE_BIN="${node%/*}"
   # Version managers such as nvm keep it in the home folder.
   check_folder "The folder of Node.js" "$(dirname "$NODE_BIN")"
-  SHARED+=("$(dirname "$NODE_BIN") ro")
+  SHARED+=("$REAL ro")
   BOT_HOME="$DATA/mac-home"
   # Not in the home folder: macOS allows 103 characters for the path of a socket, and tsx makes one here.
   BOT_TEMP="$(realpath "$(getconf DARWIN_USER_TEMP_DIR)")/threads-harness"

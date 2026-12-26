@@ -6,8 +6,9 @@
 // ---------------------------------------------------------------------------
 
 import { spawn, spawnSync, execFileSync, type ChildProcess } from "node:child_process";
+import { createServer as createHttpServer } from "node:http";
 import {
-  cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
+  cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
@@ -19,12 +20,17 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const NODE_MODULES = realpathSync(join(ROOT, "node_modules"));
 const onMac = process.platform === "darwin";
 
+/** A script that should have refused goes on and never ends. SIGTERM makes it stop what it started. */
+const RUN_TIMEOUT_MS = 25_000;
+
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
   while (cleanup.length) await cleanup.pop()!();
 });
 
 interface Checkout {
+  /** Where the scripts are run from. The home folder is in it. */
+  base: string;
   home: string;
   repo: string;
   /** Replaces .env, which always shares the dependencies this checkout borrows. */
@@ -57,6 +63,7 @@ function checkout(): Checkout {
     const { status, stdout, stderr } = spawnSync("/bin/bash", [join(repo, "scripts/mac", script), ...args], {
       cwd: base,
       encoding: "utf8",
+      timeout: RUN_TIMEOUT_MS,
       env: { PATH: `${join(repo, "node_modules/.bin")}:${process.env.PATH}`, HOME: home, SECRET_OF_THE_SHELL: "1" },
     });
     return { status, output: stdout + stderr };
@@ -69,7 +76,7 @@ function checkout(): Checkout {
       return { status: Number(status), output };
     });
   };
-  return { home, repo, configure, run, inside };
+  return { base, home, repo, configure, run, inside };
 }
 
 const refused = { status: 1, output: expect.stringMatching(/not permitted/i) };
@@ -101,7 +108,7 @@ describe("start:mac checks its settings", () => {
     ["the whole home folder", "MAC_SHARE_READONLY=HOME", /contains your whole home folder/],
     ["a folder above it", "MAC_SHARE_WRITABLE=HOME/..", /contains your whole home folder/],
     ["the whole disk", "MAC_SHARE_READONLY=/", /contains your whole home folder/],
-    ["a link", "MAC_SHARE_READONLY=HOME/link", /is not the real path of that folder. Use .*\/home\/code\n/],
+    ["a link", "MAC_SHARE_READONLY=HOME/link", /is not the real path of that folder. Copy it from here: .*\/home\/code\n/],
     ["the home folder as data folder", "DISCORDCLAW_DATA_DIR=HOME", /DISCORDCLAW_DATA_DIR: .*contains your whole home folder/],
     ["an address that is none", "MAC_HELPER_URL=localhost:4000", /MAC_HELPER_URL has to start with http/],
   ])("refuses %s", (_name, line, message) => {
@@ -113,17 +120,65 @@ describe("start:mac checks its settings", () => {
     expect(status).toBe(1);
   });
 
-  it("reads .env without running it", () => {
+  it.each(["~/botdata", "$HOME/botdata", "/data/$USER"])("refuses the data folder %s, and creates nothing", (dir) => {
     const { repo, configure, run } = checkout();
-    configure('MAC_SHARE_READONLY="$(touch ran)"', "touch ran");
-    expect(run("start.sh").output).toContain('"$(touch ran)" has to be a full path');
-    expect(existsSync(join(repo, "ran"))).toBe(false);
+    configure(`DISCORDCLAW_DATA_DIR=${dir}`);
+    const { status, output } = run("start.sh");
+    expect(output).toContain(`DISCORDCLAW_DATA_DIR: "${dir}" has a ~ or $`);
+    expect(status).toBe(1);
+    expect(readdirSync(repo).sort()).toEqual([".env", "data", "node_modules", "package.json", "scripts", "src"]);
   });
 
-  it("refuses arguments, a missing .env, and a sandbox without a command", () => {
+  it("reads .env without running it", () => {
+    const { base, repo, configure, run } = checkout();
+    configure('MAC_SHARE_READONLY="$(touch ran)"', "touch ran");
+    expect(run("start.sh").output).toContain('"$(touch ran)" has to be a full path');
+    expect([base, repo].map((dir) => existsSync(join(dir, "ran")))).toEqual([false, false]);
+  });
+
+  // deploy.sh sources .env, so bash itself says which of these lines are wrong.
+  it("warns about a line in .env that deploy.sh could not run, without showing it", () => {
+    const { repo, configure, run } = checkout();
+    rmSync(join(repo, "node_modules")); // start.sh ends there
+    const lines = [
+      `A='KEY="$(cat hunter2)" ./run'`, 'A="./run --port 1" # a note', "export A=1", "  A=a#b", "A=", 'A="a \\"b\\""', `A='a'"b"c`,
+      "# A=$(hunter2)", "", "A=https://example.com/?a=1",
+      'A="KEY=$(cat hunter2) ./run"', "A=`cat hunter2`", "A=./run hunter2", "A = hunter2", 'A="$HUNTER2"', "A='it's hunter2'", 'A="hunter2',
+      "A=a;hunter2", "A=a&hunter2", "hunter2",
+    ];
+    const warned = lines.map((line) => {
+      configure("FIRST=1", line);
+      const { output } = run("start.sh");
+      expect(output).toContain("npm install");
+      expect(output).not.toContain("hunter2");
+      return output.includes("line 2");
+    });
+    const failed = lines.map((line) => {
+      configure("FIRST=1", line);
+      return spawnSync("/bin/bash", ["-euc", ". ./.env"], { cwd: repo }).status !== 0;
+    });
+    expect(Object.fromEntries(lines.map((line, i) => [line, warned[i]]))).toEqual(
+      Object.fromEntries(lines.map((line, i) => [line, failed[i]])),
+    );
+    expect(failed.filter(Boolean)).toHaveLength(10);
+  });
+
+  it("does not warn about the examples in .env.example", () => {
+    const { configure, run } = checkout();
+    const examples = readFileSync(join(ROOT, ".env.example"), "utf8").replace(/^# ?(?=[A-Z_]+=)/gm, "");
+    expect(examples).toMatch(/^MAC_HELPER_COMMAND='/m);
+    configure(examples);
+    const { output } = run("start.sh");
+    expect(output).toContain("there is no folder /Users/you/");
+    expect(output).not.toContain("Warning");
+  });
+
+  it("refuses arguments, missing dependencies, a missing .env, and a sandbox without a command", () => {
     const { repo, run } = checkout();
     expect(run("start.sh", "--port", "1")).toMatchObject({ status: 1, output: expect.stringContaining("no arguments") });
     expect(run("sandbox.sh")).toMatchObject({ status: 1, output: expect.stringContaining("Usage:") });
+    rmSync(join(repo, "node_modules"));
+    expect(run("start.sh")).toMatchObject({ status: 1, output: expect.stringContaining("npm install") });
     rmSync(join(repo, ".env"));
     expect(run("start.sh")).toMatchObject({ status: 1, output: expect.stringContaining("npm run setup") });
   });
@@ -157,6 +212,18 @@ describe.runIf(onMac)("the macOS sandbox", () => {
     expect([existsSync(join(docs, "Writable/new")), existsSync(join(repo, "new"))]).toEqual([true, true]);
   });
 
+  it("takes a path that writes its accents in another way than the disk does", () => {
+    const { home, configure, inside } = checkout();
+    const onDisk = join(home, "Caf\u00e9", "Re\u0301sume\u0301s");
+    const typed = join(home, "Cafe\u0301", "R\u00e9sum\u00e9s");
+    mkdirSync(join(onDisk, "data"), { recursive: true });
+    writeFileSync(join(onDisk, "note"), "hello");
+    configure(`MAC_SHARE_READONLY='${typed}'`, `DISCORDCLAW_DATA_DIR='${typed}/data'`);
+    expect(inside(`cat '${typed}/note'`, `cat '${onDisk}/note'`, `touch ~/new '${typed}/data/new'`, `touch '${typed}/new'`)).toEqual([
+      { status: 0, output: "hello" }, { status: 0, output: "hello" }, { status: 0, output: "" }, refused,
+    ]);
+  });
+
   it("starts with a clean environment, a home folder of its own and the data folder from .env", () => {
     const { home, configure, inside } = checkout();
     const data = join(home, "bot data");
@@ -177,7 +244,7 @@ describe.runIf(onMac)("the macOS sandbox", () => {
 
     const commands = [
       "echo x >> .env", "rm -f .env", "echo x > other && mv -f other .env",
-      "echo x >> .git/config", "echo x > .git/hooks/post-merge", "echo x > .git/commondir",
+      "echo x >> .git/config", "echo x > .git/config.worktree", "echo x > .git/hooks/post-merge", "echo x > .git/commondir",
       "echo x >> scripts/mac/start.sh", "ln scripts/mac/start.sh same", "touch scripts/mac/new",
       "mv scripts away", "mv .git away", "mv data away", "cat data/helper/key", "touch data/helper/new",
     ];
@@ -197,7 +264,8 @@ describe.runIf(onMac)("the macOS sandbox", () => {
   });
 
   it("lets deploy.sh update the checkout, unless the update changes the sandbox", () => {
-    const { repo, run } = checkout();
+    const { repo, configure, run } = checkout();
+    configure(`MAC_SHARE_READONLY='${NODE_MODULES}'`, `MAC_HELPER_COMMAND='KEY="$(cat litellm-key)" ./run'`);
     const git = (cwd: string, ...args: string[]) =>
       execFileSync("git", ["-c", "user.name=bot", "-c", "user.email=user@example.com", ...args], { cwd, encoding: "utf8", stdio: "pipe" });
     const publish = (file: string) => {
@@ -274,7 +342,7 @@ const STAND_IN_BOT = `
 const STAND_IN_HELPER = `
   import { appendFileSync } from "node:fs";
   import { createServer } from "node:http";
-  createServer((req, res) => res.end("ready")).listen(Number(process.argv[2]), "127.0.0.1", () =>
+  createServer((req, res) => res.end("ready")).listen(Number(process.env.PORT), "127.0.0.1", () =>
     appendFileSync("pids", process.pid + "\\n"));
 `;
 
@@ -286,65 +354,102 @@ const freePort = async (): Promise<number> => {
   return port;
 };
 
-interface Running {
-  child: ChildProcess;
-  output: () => string;
+/** A checkout with both stand-ins. It can be started more than once. */
+interface Host extends Checkout {
+  /** Starts npm run start:mac in a terminal, or start.sh with its output in a file in the home folder. */
+  launch(how: "terminal" | "file"): Launched;
   botPids: () => number[];
   helperPids: () => number[];
-  /** The watchdog's caffeinate, which keeps the Mac awake. */
-  caffeinate: () => number[];
-  repo: string;
-  home: string;
   /** Resolves when start.sh and everything it started are gone. */
   gone: () => Promise<void>;
 }
 
-/** Runs it with both stand-ins: npm run start:mac in a terminal, or start.sh with its output in a file in the home folder. */
-async function start(how: "terminal" | "file"): Promise<Running> {
-  const { home, repo, configure } = checkout();
-  const port = await freePort();
-  configure(
-    `MAC_SHARE_READONLY="${NODE_MODULES}"`,
-    `MAC_HELPER_COMMAND="node helper.mjs ${port}"`,
-    `MAC_HELPER_URL="http://127.0.0.1:${port}/"`,
+interface Launched {
+  child: ChildProcess;
+  output: () => string;
+  exitCode: Promise<number | null>;
+  /** Resolves when the bot runs, with the pid of its watchdog and that of the caffeinate that keeps the Mac awake. */
+  runs: () => Promise<{ watchdog: number; caffeinate: number }>;
+}
+
+const pgrep = (...args: string[]): number[] =>
+  spawnSync("pgrep", args, { encoding: "utf8" }).stdout.split("\n").filter(Boolean).map(Number);
+
+/** The helper answers on `port`. start.sh waits for `url`, and for `wait` seconds if that is given. */
+function host({ port, url = `http://127.0.0.1:${port}/`, wait }: { port: number; url?: string; wait?: number }): Host {
+  const place = checkout();
+  const { home, repo } = place;
+  place.configure(
+    `MAC_SHARE_READONLY='${NODE_MODULES}'`,
+    `MAC_HELPER_COMMAND='PORT="$(cat port)" node helper.mjs'`,
+    `MAC_HELPER_URL='${url}'`,
   );
   writeFileSync(join(repo, "src/index.ts"), STAND_IN_BOT);
   mkdirSync(join(repo, "data/helper"));
   writeFileSync(join(repo, "data/helper/helper.mjs"), STAND_IN_HELPER);
-
-  const log = join(home, "bot.log");
+  writeFileSync(join(repo, "data/helper/port"), String(port));
   const { scripts } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
   writeFileSync(join(repo, "package.json"), JSON.stringify({ type: "module", scripts: { "start:mac": scripts["start:mac"] } }));
-  // script(1) runs a command in a terminal of its own. It cannot read from the kind of pipe Node makes.
-  const args = how === "terminal" ? ["-c", "cat | script -q /dev/null npm run start:mac"] : [join(repo, "scripts/mac/start.sh")];
-  const out = how === "terminal" ? "pipe" : openSync(log, "w");
-  const child = spawn("/bin/bash", args, {
-    cwd: repo,
-    stdio: ["pipe", out, out],
-    env: { PATH: process.env.PATH, HOME: home },
-    detached: true,
-  });
-  let printed = "";
-  child.stdout?.on("data", (data: Buffer) => (printed += data));
-  const output = () => (how === "terminal" ? printed : readFileSync(log, "utf8"));
+  const script = join(repo, "scripts/mac/start.sh");
+  if (wait) {
+    const text = readFileSync(script, "utf8");
+    expect(text).toContain("\nHELPER_WAIT=120 ");
+    writeFileSync(script, text.replace("\nHELPER_WAIT=120 ", `\nHELPER_WAIT=${wait} `));
+  }
+
   const numbers = (path: string) =>
     existsSync(join(repo, path)) ? readFileSync(join(repo, path), "utf8").split(/\s+/).filter(Boolean).map(Number) : [];
   const botPids = () => numbers("data/pids");
   const helperPids = () => numbers("data/helper/pids");
-  const matching = (pattern: string) => spawnSync("pgrep", ["-f", pattern], { encoding: "utf8" }).stdout.split("\n").filter(Boolean).map(Number);
-  let watchdog = 0;
-  const caffeinate = () => (watchdog ? matching(`caffeinate -s -w ${watchdog}$`) : []);
-  // Whatever names a file of this checkout: start.sh, the watchdog, their shells.
-  const all = () => [...botPids(), ...helperPids(), ...caffeinate(), ...matching(repo)];
+  const caffeinates: number[] = [];
+  // Whatever names a file of this checkout is start.sh, the watchdog or one of their shells.
+  const all = () => [...botPids(), ...helperPids(), ...caffeinates, ...pgrep("-f", repo)];
   cleanup.push(() => all().forEach((pid) => signal(pid, "SIGKILL")));
+  let output = () => "";
 
-  await until("the bot", () => output().includes("stand-in bot runs"), output);
-  expect([...botPids(), ...helperPids()].map(alive)).toEqual([true, true, true, true]);
-  [watchdog] = numbers("data/daemon.pid");
-  return {
-    child, output, botPids, helperPids, caffeinate, repo, home,
-    gone: () => until("everything to end", () => !all().some(alive), () => `${output()}\nstill there: ${all().filter(alive)}`),
+  const launch = (how: "terminal" | "file"): Launched => {
+    const log = join(home, "bot.log");
+    // script(1) runs a command in a terminal of its own. It cannot read from the kind of pipe Node makes.
+    const args = how === "terminal" ? ["-c", "cat | script -q /dev/null npm run start:mac"] : [script];
+    const out = how === "terminal" ? "pipe" : openSync(log, "w");
+    const child = spawn("/bin/bash", args, {
+      cwd: repo,
+      stdio: ["pipe", out, out],
+      env: { PATH: process.env.PATH, HOME: home },
+      detached: true,
+    });
+    let printed = "";
+    child.stdout?.on("data", (data: Buffer) => (printed += data));
+    output = () => (how === "terminal" ? printed : readFileSync(log, "utf8"));
+    const runs = async () => {
+      await until("the bot", () => output().includes("stand-in bot runs"), output);
+      const [watchdog] = numbers("data/daemon.pid");
+      // By its parent, which is gone later on: one that outlives the watchdog must not be missed.
+      await until("caffeinate", () => pgrep("-P", String(watchdog), "-x", "caffeinate").length === 1, output);
+      const [caffeinate] = pgrep("-P", String(watchdog), "-x", "caffeinate");
+      caffeinates.push(caffeinate);
+      return { watchdog, caffeinate };
+    };
+    return { child, output, runs, exitCode: new Promise((resolve) => child.once("exit", resolve)) };
   };
+  const gone = () => until("everything to end", () => !all().some(alive), () => `${output()}\nstill there: ${all().filter(alive)}`);
+  return { ...place, launch, botPids, helperPids, gone };
+}
+
+/** Runs it with both stand-ins. */
+async function start(how: "terminal" | "file") {
+  const running = host({ port: await freePort() });
+  const launched = running.launch(how);
+  const pids = await launched.runs();
+  expect([...running.botPids(), ...running.helperPids()].map(alive)).toEqual([true, true, true, true]);
+  return { ...running, ...launched, ...pids };
+}
+
+/** Something of the user that has nothing to do with the bot, in a process group of its own. */
+function otherProgram(cwd: string): number {
+  const { pid } = spawn("/bin/sleep", ["300"], { cwd, detached: true, stdio: "ignore" });
+  cleanup.push(() => signal(pid!, "SIGKILL"));
+  return pid!;
 }
 
 describe.runIf(onMac)("start:mac", () => {
@@ -362,42 +467,114 @@ describe.runIf(onMac)("start:mac", () => {
   }, 60_000);
 
   it("leaves nothing running after SIGTERM, and can write to a file the sandbox hides", async () => {
-    const { child, gone, output } = await start("file");
-    const exitCode = new Promise((resolve) => child.once("exit", resolve));
+    const { child, gone, output, exitCode, repo } = await start("file");
     child.kill("SIGTERM");
     await gone();
     expect(await exitCode).toBe(0);
     expect(output()).toContain("stand-in bot stops");
+    expect(readdirSync(join(repo, "data/helper")).sort()).toEqual(["helper.log", "helper.mjs", "pids", "port"]);
   }, 60_000);
 
   it("keeps the Mac awake from inside the sandbox, for as long as the watchdog runs", async () => {
     const { child, gone, caffeinate, output } = await start("file");
-    await until("caffeinate", () => caffeinate().length === 1, output);
-    const [pid] = caffeinate();
     const assertions = () => execFileSync("pmset", ["-g", "assertions"], { encoding: "utf8" });
-    await until("the Mac to be kept awake", () => assertions().includes(`pid ${pid}(caffeinate)`), assertions);
+    await until("the Mac to be kept awake", () => assertions().includes(`pid ${caffeinate}(caffeinate)`), assertions);
     expect(output()).not.toContain("may go to sleep");
 
     child.kill("SIGTERM");
     await gone();
-    expect(alive(pid)).toBe(false);
+    expect(alive(caffeinate)).toBe(false);
   }, 60_000);
 
   it("starts the helper again when it ends, and refuses to start twice", async () => {
-    const { child, gone, helperPids, botPids, output, repo, home } = await start("file");
+    const { child, gone, helperPids, botPids, output, run } = await start("file");
     signal(helperPids()[0], "SIGKILL");
     await until("the next helper", () => helperPids().length === 2, output);
     expect(alive(helperPids()[1])).toBe(true);
     expect(botPids().every(alive)).toBe(true);
 
-    const second = spawnSync("/bin/bash", [join(repo, "scripts/mac/start.sh")], {
-      encoding: "utf8",
-      env: { PATH: process.env.PATH, HOME: home },
-    });
-    expect(second.stderr).toContain("already running");
-    expect(second.status).toBe(1);
-
+    expect(run("start.sh")).toMatchObject({ status: 1, output: expect.stringContaining(`already running from this folder. To stop it: kill ${child.pid}\n`) });
     child.kill("SIGTERM");
+    await gone();
+  }, 60_000);
+
+  it("refuses to start twice while the first start still waits for the helper", async () => {
+    const { launch, helperPids, run, gone } = host({ port: await freePort(), url: `http://127.0.0.1:${await freePort()}/` });
+    const { child, output, exitCode } = launch("file");
+    await until("the helper", () => output().includes("Waiting for the helper") && helperPids().length === 1, output);
+
+    expect(run("start.sh")).toMatchObject({ status: 1, output: expect.stringContaining(`already running from this folder. To stop it: kill ${child.pid}\n`) });
+    expect([child.pid!, ...helperPids()].map(alive)).toEqual([true, true]);
+    child.kill("SIGTERM");
+    await gone();
+    expect(await exitCode).toBe(0);
+  }, 60_000);
+
+  it("refuses to start while a bot answers on the control socket", async () => {
+    const { configure, launch } = host({ port: await freePort() });
+    // A short path: a socket may have 103 characters.
+    const data = mkdtempSync("/private/tmp/mac-hosting-");
+    cleanup.push(() => rmSync(data, { recursive: true, force: true }));
+    const bot = createHttpServer((_req, res) => res.end("ok")).listen(join(data, "control.sock"));
+    cleanup.push(() => bot.close());
+    await new Promise((resolve) => bot.once("listening", resolve));
+    configure(`DISCORDCLAW_DATA_DIR='${data}'`);
+    const { exitCode, output } = launch("file");
+    expect(await exitCode).toBe(1);
+    expect(output()).toContain("already running from this folder. Stop it first.");
+  });
+
+  it("gives up when the helper has no successful answer in time, and leaves other programs alone", async () => {
+    const locked = createHttpServer((_req, res) => res.writeHead(401).end()).listen(0, "127.0.0.1");
+    cleanup.push(() => locked.close());
+    await new Promise((resolve) => locked.once("listening", resolve));
+    const { port } = locked.address() as { port: number };
+    const { home, repo, launch, helperPids, gone } = host({ port: await freePort(), url: `http://127.0.0.1:${port}/`, wait: 3 });
+    // What an earlier start left behind, with pids that other programs have by now.
+    const others = [otherProgram(home), otherProgram(home)];
+    writeFileSync(join(repo, "data/helper/start.pid"), `${others[0]}\n`);
+    writeFileSync(join(repo, "data/helper/helper.pid"), `${others[1]}\n`);
+
+    const { exitCode, output } = launch("file");
+    expect(await exitCode).toBe(1);
+    expect(output()).toContain("No successful answer from MAC_HELPER_URL");
+    expect(output()).not.toContain("Starting the bot");
+    expect(helperPids()).toHaveLength(1);
+    await gone();
+    expect(others.map(alive)).toEqual([true, true]);
+  });
+
+  it("goes by the clock when the address takes a connection and never answers", async () => {
+    const silent = createServer().listen(0, "127.0.0.1");
+    cleanup.push(() => silent.close());
+    await new Promise((resolve) => silent.once("listening", resolve));
+    const { port } = silent.address() as { port: number };
+    const { launch, gone } = host({ port: await freePort(), url: `http://127.0.0.1:${port}/`, wait: 6 });
+    const before = Date.now();
+    expect(await launch("file").exitCode).toBe(1);
+    expect(Date.now() - before).toBeLessThan(20_000); // six tries of 5 seconds would take 36
+    await gone();
+  });
+
+  it.each(["start.sh", "start.sh and the loop that restarts the helper"])("cleans up at the next start after kill -9 of %s", async (what) => {
+    const { child, watchdog, exitCode, launch, run, gone, botPids, helperPids } = await start("file");
+    const [inSandbox, [helper]] = [botPids(), helperPids()];
+    const loop = Number(execFileSync("ps", ["-o", "pgid=", "-p", String(helper)], { encoding: "utf8" }));
+    if (what !== "start.sh") signal(loop, "SIGKILL");
+    child.kill("SIGKILL");
+    await exitCode;
+
+    // The bot goes on without start.sh, and still needs its helper.
+    expect(run("start.sh")).toMatchObject({ status: 1, output: expect.stringContaining(`To stop it: kill ${watchdog}\n`) });
+    expect([...inSandbox, helper].map(alive)).toEqual([true, true, true, true]);
+    process.kill(watchdog, "SIGTERM");
+    await until("the bot and what a session left running to end", () => !inSandbox.some(alive), () => `still there: ${inSandbox.filter(alive)}`);
+
+    const next = launch("file");
+    await next.runs();
+    expect([helper, loop].map(alive)).toEqual([false, false]);
+    expect(helperPids().map(alive)).toEqual([false, true]);
+    next.child.kill("SIGTERM");
     await gone();
   }, 60_000);
 });
