@@ -31,7 +31,7 @@ import { DATA_DIR } from "../shared/paths.js";
  */
 export const SDK_INBOX_DIR = path.join(DATA_DIR, "sdk", "workspace", "inbox");
 
-/** Per-file download cap. Discord's own limit is 25 MB for most uploads. */
+/** Per-file download cap. */
 const DEFAULT_MAX_BYTES = Number(
   process.env.SDK_ATTACHMENT_MAX_BYTES || 25 * 1024 * 1024,
 );

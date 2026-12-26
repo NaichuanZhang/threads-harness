@@ -20,7 +20,7 @@ How the pieces fit together. `CLAUDE.md` has the implementation-level notes.
 
 **Thread-First Replies** — In guild text channels, every bot response creates a thread on the user's message. Bot-created threads don't require @mentions for follow-up. Monitored channels auto-respond to all messages without @mention. DMs bypass threading entirely.
 
-**File Attachments** — The agent can send files (PDFs, images, HTML, etc.) to Discord channels via the `send_file` tool. Files up to 25 MB are supported (Discord bot default tier).
+**File Attachments** — The agent can send files (PDFs, images, HTML, etc.) to Discord channels via the `send_file` tool. Files up to 20 MB are supported, more in a boosted server.
 
 **Image Support** — When the agent's response contains markdown images (`![alt](url)`), they are automatically extracted and rendered as Discord embeds (for web URLs) or file attachments (for local files). Image markdown is stripped from the text to avoid showing raw URLs.
 
@@ -34,7 +34,7 @@ The transcribed text is passed to the agent as the message content. If whisper.c
 
 **Mid-conversation injection** — the SDK prompt is an async iterable, so a message arriving mid-turn is handed to the turn already running instead of queueing behind it. When that happens the bot reacts ↩️ on the message and posts a marker line naming the tool it interrupted, so the transcript shows where the course changed.
 
-**Tools** — an in-process MCP server (`createSdkMcpServer`) bridges `send_message`, `send_file`, `add_reaction`, `ask_user`, `ask_form`, `create_poll`, `poll_results`, the memory tools, the context tools `get_channel_history` / `create_thread` / `get_conversation_history` / `get_conversation_stats`, `list_threads` / `search_threads` / `who_edited` to find the other threads of a channel, the skill tools `read_skill` / `list_skill_files` (which refuse a disabled skill).
+**Tools** — an in-process MCP server (`createSdkMcpServer`) bridges `send_message`, `send_file`, `add_reaction`, `ask_user`, `ask_form`, `send_card`, `create_poll`, `poll_results`, the memory tools, the context tools `get_channel_history` / `create_thread` / `get_conversation_history` / `get_conversation_stats`, `list_threads` / `search_threads` / `who_edited` to find the other threads of a channel, the skill tools `read_skill` / `list_skill_files` (which refuse a disabled skill).
 
 **No sandbox, by operator choice** — `permissionMode: 'bypassPermissions'` with `allowDangerouslySkipPermissions: true`: no permission prompts, no `canUseTool` gate. cwd is the session's own folder under `data/sdk/workspace/sessions/`, or its channel's project, but nothing confines a session to it — paths and shell commands are unrestricted (a session can edit `src/**`, read `.env`, run `git push`) — and the child inherits the **full** environment (`src/providers/claude/env.ts`), so `DISCORD_BOT_TOKEN`, `GH_TOKEN` and every provider key are readable with one `Bash` call. Only convention holds: the system prompt says to change the bot's code on a branch, never in the running checkout — and since `settingSources: ['project']`, the workspace's own `CLAUDE.md` is loaded too, which is where the artifact-placement conventions live (`'user'` is still omitted, so the operator's `~/.claude` settings stay un-inherited). To restore a boundary, filter the child env in `env.ts` and set `permissionMode: 'default'` with a `canUseTool` gate or a `PreToolUse` hook.
 
@@ -250,6 +250,7 @@ threads-harness/
 │   │   ├── questions.ts       # Pending ask_user questions (embed + buttons, answer routing)
 │   │   ├── forms.ts           # What a question form (ask_form) looks like, and what its answers say
 │   │   ├── ask-form.ts        # Posts a form, waits for it, saves its uploads
+│   │   ├── cards.ts           # Messages with a layout (send_card)
 │   │   ├── polls.ts           # Discord polls (create_poll, poll_results)
 │   │   └── sessions.ts        # Per-thread/DM session tracking + TTL + message archiving
 │   ├── audio/                 # Voice message handling

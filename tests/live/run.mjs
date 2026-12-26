@@ -232,6 +232,14 @@ await Promise.all([
       check((await planned()) === 0, "the planned turn is gone");
       return `thread ${thread}`;
     });
+    await scenario("a card with details that fold away", async () => {
+      const { id, first } = await newThread(channel, `In your session folder, write report.txt with the text "42 passed" and make a small bar chart chart.png with python3 (standard library only is fine, any valid PNG of at least 200x100 pixels). Then call send_card once: title "Nightly tests", text "All green.", color green, a section "The report is new" with a link button "Docs" to https://example.com/docs, the picture as an image, details "Output" with note "42 passed" and the text "ok 1 to ok 42", report.txt as a file, and a link "Open" to https://example.com. Then reply CARD-SENT.`, { seconds: 240 });
+      const card = first.find((m) => m.flags & (1 << 15))?.components[0];
+      check(card, "there is a card", textOf(first));
+      check(card.components.map((c) => c.type).join() === "10,9,12,24,13,1", "it has all its parts", JSON.stringify(card.components.map((c) => c.type)));
+      check(card.components[2].items[0].media.width >= 200, "Discord shows the picture", JSON.stringify(card.components[2]));
+      return `thread ${id}`;
+    });
     await scenario("asking about a message, from its right-click menu", async () => {
       const { id } = await say(channel, "The door opens with HERON and a number.", { file: { name: "number.txt", text: "The number is 58." } });
       await sleep(3000);
