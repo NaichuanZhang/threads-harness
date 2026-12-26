@@ -1,0 +1,72 @@
+; What the bot and its sessions may do on this Mac. sandbox.sh fills in the folders. Later rules win.
+(version 1)
+(allow default)
+
+(define repo (param "REPO"))
+(define data (param "DATA"))
+; Applies a rule to NAME_1, NAME_2 and so on.
+(define (each name rule)
+  (let next ((i 1))
+    (let ((path (param (string-append name (number->string i)))))
+      (if path (begin (rule path) (next (+ i 1)))))))
+
+; Files: nothing of the people who use this Mac and nothing on other disks, except the checkout and
+; the shared folders. Only those and the temporary folders can be written to.
+(deny file-write*)
+(allow file-write* (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders")
+  (regex #"^/dev/(null|zero|dtracehelper|fd/.*|stdout|stderr)$"))
+(deny file-read* file-write* (subpath "/Users") (subpath "/Volumes") (subpath (param "HOME_DIR")))
+; Other agents and tmux keep their work, and ways to give them commands, in /tmp.
+(deny file-read* file-write* (regex #"^/private/tmp/(claude|cc-|tmux)"))
+; A terminal would let a session read what you type in it, or type for you.
+(deny file-read* file-write* (regex #"^/dev/tty"))
+; A folder comes after the one it is in, so what is said about the inner one counts.
+(each "SHARE_" (lambda (folder)
+  (let ((path (substring folder 3 (string-length folder))))
+    (allow file-read* (subpath path))
+    (if (string=? (substring folder 0 3) "rw ")
+      (allow file-write* (subpath path))
+      (deny file-write* (subpath path))))))
+(each "ABOVE_" (lambda (path) (allow file-read-metadata (literal path))))
+
+; What runs outside this sandbox, or decides what it allows, cannot be changed from inside: the
+; helper, these scripts, .env, and the git hooks and settings that apply when you use git here.
+(deny file-read* file-write* (subpath (string-append data "/helper")))
+(deny file-write*
+  (subpath (string-append repo "/scripts/mac"))
+  (subpath (string-append repo "/.git/hooks"))
+  (literal (string-append repo "/.git/config"))
+  (literal (string-append repo "/.git/config.worktree"))
+  (literal (string-append repo "/.git/commondir"))
+  (literal (string-append repo "/.env")))
+; Nor by putting another folder in the place of one that holds them.
+(define (stays path) (deny file-write-unlink (literal path)))
+(stays (string-append repo "/scripts"))
+(stays (string-append repo "/.git"))
+(stays data)
+(each "ABOVE_" stays)
+
+; Other programs: no sockets (Docker, the SSH agent, tmux), no signals, and no look at their
+; environment, where the helper may have its login.
+(deny network-outbound (remote unix-socket))
+(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))
+(allow network-outbound (remote unix-socket (subpath repo)))
+(allow network-outbound (remote unix-socket (subpath data)))
+(allow network-outbound (remote unix-socket (subpath (param "TEMP"))))
+(deny network-outbound (remote unix-socket (subpath (string-append data "/helper"))))
+(deny signal)
+(allow signal (target same-sandbox))
+(deny process-info-pidinfo)
+(allow process-info-pidinfo (target same-sandbox))
+(deny sysctl-read (sysctl-name-prefix "kern.procargs"))
+
+; The keychain, the clipboard, Spotlight's index of your files, and ways to start a program outside.
+(deny lsopen job-creation appleevent-send)
+(deny mach-lookup
+  (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc")
+  (global-name "com.apple.pasteboard.1") (global-name-prefix "com.apple.metadata.mds")
+  (global-name "com.apple.coreservices.appleevents")
+  (global-name-prefix "com.apple.siri") (global-name-prefix "com.apple.shortcuts"))
+(deny process-exec
+  (literal "/usr/bin/security") (literal "/usr/bin/open") (literal "/usr/bin/osascript")
+  (literal "/usr/bin/shortcuts") (literal "/bin/launchctl"))

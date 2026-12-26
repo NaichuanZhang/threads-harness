@@ -33,6 +33,14 @@ notify() {
 # ---------------------------------------------------------------------------
 # 1. Pull latest
 # ---------------------------------------------------------------------------
+# In the Mac sandbox scripts/mac cannot be changed, see docs/mac.md. A pull that tries stops halfway,
+# and what it leaves behind blocks every later one. So look first.
+if [ ! -w scripts/mac ] && git fetch -q origin main && ! git diff --quiet HEAD...FETCH_HEAD -- scripts/mac; then
+  notify "❌ threads-harness: this update changes the Mac sandbox, so it cannot be installed from inside. On the Mac, stop the bot, run git pull && npm ci yourself and start it again."
+  echo "[deploy] ERROR: this update changes scripts/mac. Stop the bot, run git pull && npm ci yourself and start it again"
+  exit 1
+fi
+
 echo "[deploy] Pulling latest from origin/main..."
 if ! git pull origin main; then
   notify "❌ threads-harness: git pull failed on $(hostname)"

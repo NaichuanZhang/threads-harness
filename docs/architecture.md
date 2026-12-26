@@ -310,6 +310,7 @@ threads-harness/
 │   ├── cron/                  # Job store + run history (gitignored)
 │   └── skills/                # Installed skills (SKILL.md + companion files)
 ├── start.sh                   # Production startup: pull → build → start the daemon
+├── scripts/mac/               # npm run start:mac: the daemon in a macOS sandbox
 ├── config.example.json        # Template for data/config.json (who and where)
 ├── .env                       # Secrets and runtime tuning (template: .env.example)
 ├── package.json

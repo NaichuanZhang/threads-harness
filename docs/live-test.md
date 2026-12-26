@@ -26,7 +26,7 @@ npm run test:live -- fork cron    # only the checks whose name contains one of t
 |---|---|
 | `LIVE_CHANNEL_ID` | The channel to use. Default: the first text channel, if the bot is in one server |
 | `LIVE_MODEL` | Part of a model name for everything after the first answer (default: `haiku`) |
-| `LIVE_BOT_COMMAND` | A command to start the bot through, such as a sandbox |
+| `LIVE_BOT_COMMAND` | A command to start the bot through, such as `scripts/mac/sandbox.sh` on a Mac |
 | `LIVE_BOT_ENV` | Extra variables for the bot, as `A=1 B=2` |
 | `LIVE_BROWSER=1` | Also test the browser. Needs `BROWSER_ENABLED=1` in `LIVE_BOT_ENV` or `.env` |
 | `LIVE_CODEX=1` | Also test Codex threads. Needs `npm run codex:setup` |
