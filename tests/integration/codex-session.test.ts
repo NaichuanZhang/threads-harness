@@ -127,6 +127,18 @@ describe("a Codex thread", () => {
     expect(path.basename(session.SDK_SESSIONS_DIR)).toBe("sessions");
   });
 
+  it("works in the channel's project, and is shown the notes of that folder only", async () => {
+    const t = thread();
+    const site = path.join(session.SDK_DIR, "website");
+    mkdirSync(site, { recursive: true });
+    const { settings } = getChannelConfig(t.id) ?? {};
+    setChannelConfig(t.id, { settings: { ...settings, project: { dir: site } } });
+    await t.say("hello");
+    await t.until(/📊/);
+    const [start] = askedFor("thread/start");
+    expect(start).toMatchObject({ cwd: site, config: { project_root_markers: [] } });
+  });
+
   it("is not shown notes from folders in a small question outside a conversation", async () => {
     const question = { system: "s", prompt: "p", answer: { name: "a", description: "d", schema: { type: "object" as const } }, timeoutMs: 5000, maxTokens: 10, maxRetries: 0 };
     await codex.ask(question).catch(() => {}); // the stand-in answers in plain text

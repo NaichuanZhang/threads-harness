@@ -6,6 +6,7 @@
 // applies from the next one.
 // ---------------------------------------------------------------------------
 
+import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { describeServerModel, modelServerNote, type ModelServer } from "../shared/local-model.js";
 import { DATA_DIR, PROJECT_ROOT } from "../shared/paths.js";
@@ -14,6 +15,7 @@ import { getSkillService } from "../skills/service.js";
 import { getSoul } from "../soul/soul.js";
 import { buildForkPrompt } from "./fork.js";
 import { SDK_SESSIONS_DIR } from "./session-dirs.js";
+import type { WorkDir } from "./work-dir.js";
 
 export interface SessionPromptContext {
   /** Who runs the session, for the model to know: "Claude". */
@@ -21,6 +23,8 @@ export interface SessionPromptContext {
   channelId: string;
   /** The session's own folder. */
   dir: string;
+  /** The channel's project, when that is where it works. */
+  work?: WorkDir;
   /** From `/config set-prompt`. */
   channelPrompt?: string;
   /** The thread's settings row. */
@@ -59,15 +63,13 @@ function skills(): string {
   ].join("\n");
 }
 
-function full(context: SessionPromptContext): string {
+const WORKSPACE_DIR = path.join(DATA_DIR, "sdk", "workspace");
+
+/** A session that works in its own folder. */
+function ownFolder(dir: string): string[] {
   return [
-    `You are a Discord agent (Threads Harness), running as a ${context.agent} session`,
-    `wired directly to Discord channel ${context.channelId}. Your normal text output`,
-    "is relayed to that channel, so answer conversationally and concisely, with",
-    "Discord markdown. Keep replies short unless asked for depth.",
-    "",
     `Your working directory is this session's own folder:`,
-    `  ${context.dir}`,
+    `  ${dir}`,
     "Everything you produce belongs in there — notes, reports, generated files,",
     "checkouts, scratch files. Relative paths already land in it, so",
     "`findings.md` is correct as written; you only need a full path to reach",
@@ -75,15 +77,81 @@ function full(context: SessionPromptContext): string {
     "Its CLAUDE.md is the durable record of this conversation: keep Status",
     "current and log decisions as you go.",
     "",
-    `Above you sit the shared workspace root (${path.join(DATA_DIR, "sdk", "workspace")}, with every`,
+    `Above you sit the shared workspace root (${WORKSPACE_DIR}, with every`,
+  ];
+}
+
+/** The notes an agent finds by itself only when it works below them. */
+function notesAbove(dir: string): string[] {
+  const folders: string[] = [];
+  for (let up = path.dirname(dir); up.startsWith(WORKSPACE_DIR); up = path.dirname(up)) folders.unshift(up);
+  return folders.map((folder) => path.join(folder, "CLAUDE.md")).filter((file) => existsSync(file));
+}
+
+/** A session that works in its channel's project. */
+function projectFolder(dir: string, { dir: cwd, worktree }: WorkDir): string[] {
+  const above = notesAbove(dir);
+  return [
+    ...(worktree
+      ? [
+          "Your working directory is a git worktree that belongs to this thread alone:",
+          `  ${cwd}`,
+          `It was made from ${worktree.repo} and started on the branch`,
+          `\`${worktree.branch}\`. Leave that checkout alone, and give the branch a name that says`,
+          "what it is for before you push it. Files git ignores, such as .env and installed",
+          "packages, are not in the worktree.",
+        ]
+      : [
+          "Your working directory is this channel's project folder:",
+          `  ${cwd}`,
+          "The other threads of the channel work in it too, maybe right now. Changes you did",
+          "not make are theirs: do not undo, stash or commit them, and do not switch the",
+          "branch, unless the user asks for it.",
+        ]),
+    "",
+    "Only what belongs to the project goes there. For everything else you have a folder",
+    "of your own:",
+    `  ${dir}`,
+    "Notes, reports and scratch files go in it, by their full path, and uploads arrive in",
+    "its `inbox/<message-id>/`. Its CLAUDE.md is the durable record of this conversation:",
+    "keep Status current and log decisions as you go. It may not be loaded by itself, so",
+    "read it when something from earlier is missing.",
+    ...(above.length > 0 ? ["Read these instructions before you start:", ...above.map((file) => `  ${file}`)] : []),
+    "",
+    `Your own folder is in the shared workspace (${WORKSPACE_DIR}, with every`,
+  ];
+}
+
+/** Whether the worktree is one of the bot's own source. */
+function isOwnSource({ worktree }: WorkDir): boolean {
+  try {
+    return worktree !== undefined && realpathSync.native(worktree.repo) === realpathSync.native(PROJECT_ROOT);
+  } catch {
+    return false;
+  }
+}
+
+function full(context: SessionPromptContext): string {
+  const { dir, work } = context;
+  return [
+    `You are a Discord agent (Threads Harness), running as a ${context.agent} session`,
+    `wired directly to Discord channel ${context.channelId}. Your normal text output`,
+    "is relayed to that channel, so answer conversationally and concisely, with",
+    "Discord markdown. Keep replies short unless asked for depth.",
+    "",
+    ...(work ? projectFolder(dir, work) : ownFolder(dir)),
     `other session's folder under ${SDK_SESSIONS_DIR}) and the bot's own source`,
     `checkout (${PROJECT_ROOT}; read its CLAUDE.md before you work on it). Tool`,
-    "calls are not gated, so treat anything outside your own folder with care,",
+    `calls are not gated, so treat anything outside your ${work ? "two folders" : "own folder"} with care,`,
     "and don't write into another session's.",
     "",
     "That checkout is the bot that is running right now: never edit it in place.",
-    "To change the bot, make a git worktree or a clone inside your own folder, work",
-    "on a branch there, and open a pull request for the user to review.",
+    ...(work && isOwnSource(work)
+      ? ["To change the bot, work in your worktree, which is one of it, and open a pull", "request for the user to review."]
+      : [
+          "To change the bot, make a git worktree or a clone inside your own folder, work",
+          "on a branch there, and open a pull request for the user to review.",
+        ]),
     "Use the mcp__discordclaw__ tools for Discord actions (send_message,",
     "send_file, ask_user) and memory.",
     "",
@@ -102,7 +170,7 @@ function lean(context: SessionPromptContext, server: ModelServer): string {
     "You have shell and file tools (Bash, Read, Write, Edit, Grep, Glob) plus",
     "mcp__discordclaw__send_message, mcp__discordclaw__send_file and",
     "mcp__discordclaw__memory_search. Use a tool only when it is needed.",
-    `Your working directory is ${context.dir}; write files there.`,
+    `Your working directory is ${context.work?.dir ?? context.dir}; write files there.`,
     "Do not edit the bot's source code.",
   ].join("\n");
 }

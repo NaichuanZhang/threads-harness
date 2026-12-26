@@ -340,6 +340,66 @@ subagent board and plan usage in the footer. The differences:
 - With an API key the footer shows tokens but no price, because Codex does not report one.
 - Codex's own settings go in a `config.toml` in `data/codex/home`.
 
+## Project folders: `/config set-project`
+
+Each thread normally works in an empty folder of its own. To have the threads of a
+channel work on the same project, give the channel a project folder:
+
+| Command | Where new threads in the channel work |
+|---|---|
+| `/config set-project path:/srv/website` | All in that folder |
+| `/config set-project path:/srv/website worktrees:True` | Each in a git worktree of it, on a branch of its own |
+| `/config set-project` | All in a new, empty folder that the bot makes for the channel |
+| `/config clear-project` | Each in a folder of its own again. The project's files stay |
+
+`path` is a folder on the machine the bot runs on. Without it, a channel that has a
+project keeps its folder, and `worktrees` alone switches between the two. Used in a thread, the commands set
+the thread's channel. `/config show` says where a channel's new threads, or the thread
+you are in, work.
+
+**Which one to pick.** In a shared folder a thread sees at once what another one
+changed, and two threads that work at the same time can get in each other's way. With
+worktrees they cannot, and you bring the work together with git, as with any branch. A
+worktree starts from the last commit in the project folder. What is not committed there
+is missing from it, and so are the files git ignores, such as `.env` and installed
+packages.
+
+**A conversation stays where it started.** Setting or clearing a project counts for new
+threads. `/clear` in an older thread makes it choose again, and `/clear` in the channel
+does that for all its threads. A thread that gets the same worktree again finds its
+files as they were. `/fork` works in the same shared folder, or gets a worktree of its
+own that starts from the last commit in the original's.
+
+**Notes and uploads stay apart.** Every thread keeps its own folder for them. The
+project's own notes are loaded too: `CLAUDE.md` by Claude, `AGENTS.md` by Codex, which
+takes `CLAUDE.md` when there is none. Notes in the folders above a shared project folder
+are left out.
+
+**Only use folders you trust.** With Claude, the hooks in the project's
+`.claude/settings.json` run without asking, and so do the servers in its `.mcp.json` and
+in those of the folders above it.
+
+**When the folder is missing**, or git cannot make the worktree, the thread says so and
+does nothing. It never works in another folder instead.
+
+**Worktrees are never deleted for you**, because they can hold work that is nowhere
+else. That includes one for every run of a scheduled job that opens a thread in the
+channel. They are in `data/sdk/workspace/sessions/<channel>/threads/<thread>/worktrees/`.
+To list and remove them, in the project folder:
+
+```bash
+git worktree list
+```
+
+```bash
+git worktree remove <path>
+```
+
+The bot refuses your whole home folder. It also refuses to let threads share the folder
+it runs from, or one with that folder in it. For work on the bot itself, use its folder
+with `worktrees:True`. In the
+[Mac sandbox](mac.md#settings) a project folder has to be in `MAC_SHARE_WRITABLE`.
+
 ## Cost and depth: `/cache` and `/effort`
 
 Both can be set for a thread, for a channel (its threads inherit it) or, with

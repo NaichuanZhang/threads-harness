@@ -3,6 +3,7 @@
 // A message starts a turn when Codex is idle and joins the running one otherwise.
 
 import { createLogger } from "../../logging/logger.js";
+import { isInsideDir } from "../../sdk/session-dirs.js";
 import { ConversationGoneError, type AgentEvent, type AgentSession, type StartOptions, type ToolServer } from "../types.js";
 import { startAppServer, withAppServer, type AppServer } from "./app-server.js";
 import { codexAuth } from "./auth.js";
@@ -87,8 +88,9 @@ async function threadParams(options: StartOptions, sockets: ToolSocket[]): Promi
       mcp_servers: servers,
       // The session's notes file, and the ones above it up to the workspace root
       // (the folder that has `sessions` in it), but not the bot's own source docs.
+      // Elsewhere, in a channel's project, only that folder's own.
       project_doc_fallback_filenames: ["CLAUDE.md"],
-      project_root_markers: ["sessions"],
+      project_root_markers: isInsideDir(options.workspace, options.cwd) ? ["sessions"] : [],
     },
   };
 }
