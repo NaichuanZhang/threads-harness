@@ -267,11 +267,10 @@ if (process.env.LIVE_COMPACT) await scenario("a long conversation is compacted a
   return `after ${steps} steps`;
 });
 
-await scenario("effort, cache time and progress settings", async () => {
+await scenario("effort and cache time settings", async () => {
   await slash(kept, "effort", { level: "low" });
   await slash(kept, "cache", { time: "1h" });
-  await slash(kept, "progress", { mode: "verbose" });
-  has(await turn(kept, "Use Bash to run exactly: echo VERBOSE-$((40+2)). Reply with its output."), /VERBOSE-42/, "it still answers");
+  has(await turn(kept, "Use Bash to run exactly: echo TUNED-$((40+2)). Reply with its output."), /TUNED-42/, "it still answers");
   const shown = (await slash(kept, "model show")).text;
   has(shown, /low/, "/model show has the effort");
   has(shown, /1 hour/, "/model show has the cache time");

@@ -100,7 +100,7 @@ export function serverProblem(name: string): string | undefined {
 export function serverNotModelNote(model: string): string | undefined {
   const name = model.trim().toLowerCase();
   if (!modelServerNames().includes(name)) return undefined;
-  return `\`${name}\` is a model server. Use it with \`/thread model:${name}\` or \`/local server:${name}\`.`;
+  return `\`${name}\` is a model server. Start a thread on it with \`/thread model:${name}\`.`;
 }
 
 /** The server with this name. Throws its `serverProblem` when it cannot be used. */

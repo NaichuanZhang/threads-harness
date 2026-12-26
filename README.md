@@ -90,18 +90,16 @@ account, and answers only the operator until you
 
 | Command | What it does |
 |---|---|
-| `/thread` | Start a thread on a model you choose |
+| `/thread` | Start a thread on a model you choose, your local model or another model server from your config included |
 | `/fork` | Copy this thread's conversation into a new thread and carry on there |
 | `/model show`, `/model set` | Show model, effort, cost and cache time (in a channel: the defaults), or change the model |
-| `/local` | Run this thread or channel on your local model, or on another model server from your config |
 | `/interrupt` | Stop the current turn, keep the context |
 | `/stop`, `/stopall` | End the sessions here, or everywhere |
 | `/clear` | Forget this conversation; in a channel, its threads too |
 | `/cache` | Keep conversations cached for 5 minutes or 1 hour between messages |
 | `/effort` | How hard the model thinks |
-| `/progress` | How much tool activity to show |
 | `/skills`, `/cron` | Manage skills and scheduled tasks |
-| `/config`, `/soul` | Channel settings and personality |
+| `/config`, `/soul` | Channel settings (`/config show` lists every setting of the place, model and tuning included) and personality |
 | `/ping`, `/logs` | Status and recent errors |
 | `/restart` | Update and restart the bot |
 

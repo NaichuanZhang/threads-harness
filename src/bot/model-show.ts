@@ -102,7 +102,7 @@ export function resolveStartModel(channelId: string, parentId?: string | null): 
     if (problem) return { model: server, source: `⚠️ ${problem}`, server };
     return {
       model: getModelServer(server).model,
-      source: server === LOCAL_SERVER ? "`/local` is on" : `on \`${server}\``,
+      source: server === LOCAL_SERVER ? "on the local model" : `on \`${server}\``,
       server,
     };
   }
@@ -182,7 +182,7 @@ export function buildConversationView(channelId: string, parentId?: string | nul
         inline: true,
       },
     )
-    .setFooter({ text: "Change with /effort, /cache, /local · run /model show in a channel for the defaults" });
+    .setFooter({ text: "Change with /effort, /cache · run /model show in a channel for the defaults" });
 }
 
 /** A channel: what a new thread here starts with. */
@@ -240,7 +240,7 @@ export function buildDefaultsView(channelId: string, list: ModelList): EmbedBuil
       { name: "Cron jobs", value: `\`${cronModel}\` unless the job sets its own`, inline: false },
       { name: "Available", value: `${selectableModelIds(list).length} models`, inline: false },
     )
-    .setFooter({ text: "Change with /model set, /effort, /cache, /local · run /model show in a thread for that thread" });
+    .setFooter({ text: "Change with /model set, /effort, /cache · run /model show in a thread for that thread" });
   if (warnings.length > 0) embed.setDescription(warnings.join("\n"));
   return embed;
 }

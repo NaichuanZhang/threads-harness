@@ -335,7 +335,7 @@ describe("a [server] prefix where no thread is opened", () => {
     const channel = place({ localModel: "gateway" });
     const here = place(settings);
     const replies = await write(kind(here, "localModel" in settings ? channel.id : null), content);
-    expect(replies).toEqual([expect.stringMatching(new RegExp(`did not pass.*\`/local server:${name}\``))]);
+    expect(replies).toEqual([expect.stringMatching(new RegExp(`did not pass.*\`/thread model:${name}\``))]);
     expect(sdk.hasLiveSdkSession(here.id)).toBe(false);
     expect(started).toHaveLength(0);
   });
@@ -364,7 +364,7 @@ describe("a [server] prefix where no thread is opened", () => {
     const here = place();
     const channel = place();
     for (const { id } of [here, channel]) void waitForAnswer(createQuestion({ channelId: id, question: "Which one?" }), 60);
-    expect((await write(thread(here), "[gateway] secret")).join()).toContain("/local server:gateway");
+    expect((await write(thread(here), "[gateway] secret")).join()).toContain("/thread model:gateway");
     expect(findLiveQuestionForMessage(here.id, OPERATOR)).not.toBeNull();
 
     // In a channel the message still opens its thread.
@@ -423,7 +423,7 @@ describe("/thread model:", () => {
 it("/model set does not take a server's name for a model of the main connection", async () => {
   const { id } = place();
   const replies = await slash("model", { id, parentId: null, isThread: () => false }, { sub: "set", name: "Gateway" });
-  expect(replies.at(-1)!.content).toContain("`/local server:gateway`");
+  expect(replies.at(-1)!.content).toContain("`/thread model:gateway`");
   expect(getSelectedModel()).toBeFalsy();
 });
 
@@ -432,7 +432,7 @@ it("a scheduled job does not either, however it is written down", () => {
     name: "daily", schedule: { type: "every", intervalMs: 60_000 }, payload: { kind: "agentTurn", message: "hi", ...(model ? { model } : {}) },
   });
   for (const name of ["gateway", " Gateway ", "local"]) {
-    const advice = new RegExp(`/local server:${name.trim().toLowerCase()}`);
+    const advice = new RegExp(`/thread model:${name.trim().toLowerCase()}`);
     expect(() => parseCronJobCreate(job(name)), name).toThrow(advice);
     expect(() => parseCronJobPatch({ payload: job(name).payload }), name).toThrow(advice);
   }
@@ -440,52 +440,15 @@ it("a scheduled job does not either, however it is written down", () => {
   expect(parseCronJobPatch({ payload: job().payload })).toEqual({ payload: job().payload });
 });
 
-describe("/local", () => {
-  async function local(id: string, options: { mode?: string; server?: string }): Promise<string> {
-    const [reply] = await slash("local", { id, parentId: null, isThread: () => false }, options);
-    return reply!.content;
-  }
-
-  it("turns on the named server, or the local one", async () => {
-    const { id, setting } = place();
-    expect(await local(id, { server: "gateway" })).toContain("not private");
-    expect(setting()).toBe("gateway");
-    expect(await local(id, {})).toContain("`gateway` **on** here");
-    await local(id, { mode: "on" });
-    expect(setting()).toBe(true);
-  });
-
-  it("refuses an unknown server or one without its key, and lists the others", async () => {
-    const { id, setting } = place();
-    expect(await local(id, { server: "nope" })).toContain("Available: `local`, `gateway`, `big-box`");
-    vi.stubEnv("MY_KEY", "");
-    expect(await local(id, { server: "gateway" })).toMatch(/needs `MY_KEY`.*Available: `local`, `big-box`/);
-    expect(setting()).toBeUndefined();
-  });
-
-  it("can be turned off after the server is gone", async () => {
-    const { id, setting } = place();
-    await local(id, { server: "gateway" });
-    useServers({});
-    expect(await local(id, {})).toContain("not in `modelServers`");
-    await local(id, { mode: "off" });
-    expect(setting()).toBeUndefined();
-  });
-
-  it("offers what can be used, here and in /thread", async () => {
-    vi.stubEnv("MY_KEY", "");
-    const offered = async (commandName: string, option: string) => {
-      let choices: Array<{ name: string; value: string }> = [];
-      await handleInteraction({
-        commandName, user: { id: OPERATOR }, isAutocomplete: () => true, isButton: () => false, isModalSubmit: () => false,
-        options: { getFocused: () => ({ name: option, value: "" }) },
-        respond: async (list: typeof choices) => void (choices = list),
-      } as never);
-      return choices;
-    };
-    expect((await offered("local", "server")).map((c) => c.value)).toEqual(["local", "big-box"]);
-    expect((await offered("thread", "model")).slice(0, 3).map((c) => c.value)).toEqual(["local", "big-box", "auto"]);
-  });
+it("offers the servers that can be used in /thread", async () => {
+  vi.stubEnv("MY_KEY", "");
+  let choices: Array<{ name: string; value: string }> = [];
+  await handleInteraction({
+    commandName: "thread", user: { id: OPERATOR }, isAutocomplete: () => true, isButton: () => false, isModalSubmit: () => false,
+    options: { getFocused: () => ({ name: "model", value: "" }) },
+    respond: async (list: typeof choices) => void (choices = list),
+  } as never);
+  expect(choices.slice(0, 3).map((c) => c.value)).toEqual(["local", "big-box", "auto"]);
 });
 
 describe("what Discord gets to see", () => {
@@ -493,14 +456,9 @@ describe("what Discord gets to see", () => {
     for (const baseUrl of ["http://user:url-secret@box:3001", "http://box:3001/url-secret/v1", "http://box:3001?key=url-secret"]) {
       useServers({ box: { ...bigBox, baseUrl } });
       const there = place({ localModel: "box" });
-      const said = [await there.say()];
-      for (const options of [{}, { server: "box" }]) {
-        said.push((await slash("local", { id: there.id, parentId: null, isThread: () => false }, options))[0]!.content);
-      }
-      for (const text of said) {
-        expect(text).toContain("box:3001");
-        expect(text).not.toContain("url-secret");
-      }
+      const said = await there.say();
+      expect(said).toContain("box:3001");
+      expect(said).not.toContain("url-secret");
     }
     expect(serverHost({ baseUrl: "url-secret:3001" })).not.toContain("url-secret");
     expect(serverHost({ baseUrl: "url-secret" })).not.toContain("url-secret");
@@ -519,7 +477,7 @@ describe("what Discord gets to see", () => {
   ])("is not the address when %s quotes it", async (_, what, shown) => {
     useServers({ box: { ...bigBox, baseUrl: "http://user:url-secret@box:3001/url-secret/v1" } });
     script = what;
-    const there = place({ localModel: "box", toolProgress: "verbose" });
+    const there = place({ localModel: "box" });
     const said = await there.say();
     await vi.waitFor(() => expect(there.said.join("\n")).toContain(shown), { timeout: 5_000 });
     expect(said + there.said.join("\n")).not.toContain("url-sec");

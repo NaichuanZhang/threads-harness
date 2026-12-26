@@ -99,14 +99,6 @@ describe("a session that is not running", () => {
     expect((await talkThenIdle(threadId)).resume).toBeUndefined();
   });
 
-  it("starts fresh after /local in the channel above it", async () => {
-    await talkThenIdle(threadId);
-    await command("local", { id: channelId }, { mode: "on" });
-    const child = await talkThenIdle(threadId);
-    expect(child.env.ANTHROPIC_AUTH_TOKEN).toBe("sk-local");
-    expect(child.resume).toBeUndefined();
-  });
-
   it("is left alone by /clear in another channel or a sibling thread", async () => {
     await talkThenIdle(threadId);
     await command("clear", { id: `${channelId}-other` });

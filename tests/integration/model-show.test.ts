@@ -131,7 +131,7 @@ describe("/model show in a thread", () => {
   it("shows a local conversation as local", async () => {
     setChannelConfig(threadId, { settings: { localModel: true } });
     const { fields } = await show();
-    expect(fields.Model).toContain("`/local` is on");
+    expect(fields.Model).toContain("on the local model");
     expect(fields.Effort).toBe("not used by local models");
     expect(fields.Cost).toBe("local, $0");
   });
