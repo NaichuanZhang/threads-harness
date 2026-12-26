@@ -162,7 +162,9 @@ await Promise.all([
       const question = await until(thread, "the question", (l) => l.find((m) => m.components?.length && /red/i.test(JSON.stringify(m.components))));
       const button = question.components.flatMap((r) => r.components).find((b) => /blue/i.test(b.label ?? ""));
       check(button, "there is a Blue button", JSON.stringify(question.components));
-      await press(thread, question.id, button.custom_id);
+      await sleep(1000); // The bot starts to listen just after it has posted the question. Nobody presses faster.
+      const { text } = await press(thread, question.id, button.custom_id);
+      check(!/no longer waiting/.test(text), "the button is accepted", text);
       await until(thread, "the answer", (l) => /CHOSE-\s*\**blue/i.test(textOf(l)));
     });
     await scenario("subagents show on a board", async () => {
@@ -380,7 +382,7 @@ await scenario("a channel prompt reaches new threads", async () => {
 });
 
 await scenario("messages around a restart: cut off, not started, sent while down", async () => {
-  const cutOff = await say(kept, "Use Bash to run exactly: sleep 45; echo SLEPT\nReply with only its output.");
+  const cutOff = await say(kept, `Use Bash to run exactly: node -e "setTimeout(() => console.log('SLEPT'), 45000)"\nReply with only its output.`);
   const after = (id, list) => list.filter((m) => BigInt(m.id) > BigInt(id));
   await until(kept, "the command to run", (l) => /⚙️/.test(textOf(after(cutOff.id, l))));
   const waiting = await say(kept, "What is the code word? One word.");
