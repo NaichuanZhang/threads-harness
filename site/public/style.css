@@ -82,7 +82,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 /* Hero */
 .hero { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: max(480px, calc(100svh - var(--bar) - 112px)); padding-block: 56px 72px; text-align: center; }
-.logo { display: block; width: min(100%, 800px); height: auto; overflow: visible; fill: var(--logo); }
+.tube { position: relative; width: min(100%, 800px); }
+.tube canvas { display: none; position: absolute; pointer-events: none; }
+.live canvas { display: block; }
+.logo { display: block; width: 100%; height: auto; overflow: visible; fill: var(--logo); }
+.live .logo { opacity: 0; }
 .hero h1 { margin-top: clamp(40px, 6vh, 64px); font-weight: 600; font-size: clamp(26px, 2.6vw, 36px); line-height: 1.2; letter-spacing: -0.02em; }
 .lede { max-width: 35em; margin-top: 16px; color: var(--muted); text-wrap: pretty; }
 .cmd { display: flex; align-items: center; gap: 12px; max-width: 100%; margin-top: 36px; padding: 7px 7px 7px 18px; border: 1px solid var(--line-strong); border-radius: 6px; text-align: left; }
@@ -90,9 +94,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .cmd button, .code button { flex: none; min-width: 76px; height: 36px; padding-inline: 14px; border: 0; border-radius: 4px; background: var(--hover); color: var(--fg); font-size: 14px; font-weight: 500; }
 .cmd button:hover, .code button:hover { background: var(--fg); color: var(--bg); }
 @media (prefers-reduced-motion: no-preference) {
-  .logo [style] { animation: type 1ms steps(1) backwards; animation-delay: calc(400ms + var(--i) * 55ms); }
+  .logo { animation: wait 1ms steps(1) 400ms backwards; }
 }
-@keyframes type { from { opacity: 0; } }
+@keyframes wait { from { opacity: 0; } }
 
 /* Demo rows */
 .demo.wide { padding-bottom: 104px; }
