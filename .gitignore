@@ -8,3 +8,4 @@ data/
 reference/
 .claude-design/
 claude-history.md
+.wrangler/

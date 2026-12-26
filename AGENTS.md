@@ -72,6 +72,7 @@ installs. Use the new name in anything a user reads.
 - `src/providers/`: the agents behind a conversation (Claude, Codex), all with one interface. Only code in here knows how an agent works.
 - `src/shared/`: config, access control, models and other helpers.
 - `tests/integration/`: vitest. Schema changes go in `initDb()` in `src/db/index.ts`, and must be safe to run on every boot.
+- `site/`: the homepage, https://threads-harness.dev. Plain files in `site/public/`, apart from the bot. `.github/workflows/site.yml` publishes them to Cloudflare when they change on `main`.
 - `data/`: all runtime state. Gitignored; never commit anything from it.
 
 ## Commands
