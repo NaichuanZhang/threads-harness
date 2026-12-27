@@ -28,6 +28,9 @@ const BOT_PERMISSIONS = [
   PermissionFlagsBits.AddReactions,
   PermissionFlagsBits.AttachFiles,
   PermissionFlagsBits.SendPolls,
+  PermissionFlagsBits.SendVoiceMessages,
+  PermissionFlagsBits.PinMessages,
+  PermissionFlagsBits.CreateEvents,
 ];
 
 /** The first part of a bot token is its application id in base64. Null = not a bot token. */

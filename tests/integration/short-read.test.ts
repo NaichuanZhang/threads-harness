@@ -7,7 +7,7 @@ import { createBridgeMcpServer } from "../../src/sdk/bridge.js";
 
 const BOT = "100000000000000009";
 const PERSON = "100000000000000001";
-type Said = { by: string; content: string; files?: string[]; system?: boolean };
+type Said = { by: string; content: string; files?: string[]; system?: boolean; components?: object[]; poll?: object };
 const person = (content: string): Said => ({ by: PERSON, content });
 const bot = (content: string): Said => ({ by: BOT, content });
 
@@ -33,7 +33,8 @@ const SHORT = ["Fix the header", "The header is blue now.", "I also removed the 
 /** One thread with these messages. `starter` is the message in the channel that it was opened on. */
 function discordWith(talk: Said[], starter?: Said) {
   const at = Date.now() - 1000;
-  const message = ({ by, content, files = [], system = false }: Said, i: number) => ({
+  const message = ({ by, content, files = [], system = false, ...parts }: Said, i: number) => ({
+    ...parts,
     id: String(i), content, system, createdTimestamp: at + i, author: { id: by, tag: by === BOT ? "bot" : "someone" },
     attachments: Object.assign(files.map((name) => ({ name })), { size: files.length }), embeds: [],
   });
@@ -105,6 +106,14 @@ describe("reading another thread", () => {
   it("keeps files the bot sent", async () => {
     discordWith([person("Draw it"), { ...bot(""), files: ["plan.png"] }, bot("-# 📊 1k tokens")]);
     expect((await read()).said).toEqual(["Draw it", "[Attachments: plan.png]"]);
+  });
+
+  it("keeps cards and polls, which have no text of their own", async () => {
+    const card = { components: [{ type: 17, components: [{ type: 10, content: "## Nightly tests" }] }] };
+    const poll = { poll: { question: { text: "Ship it?" }, answers: new Map([[1, { text: "Yes" }]]) } };
+    const buttons = { components: [{ type: 1, components: [{ type: 2, label: "Stop" }] }] };
+    discordWith([person("Go"), { ...bot(""), ...card }, bot("-# ✅ 1 command · 1.0s"), { ...bot(""), ...poll }, { ...bot(""), ...buttons }, bot("Done."), bot("-# 📊 2k tokens · $0.01")]);
+    expect((await read()).said).toEqual(["Go", "## Nightly tests", "[Poll: Ship it?]\n- Yes", "Done."]);
   });
 
   it("leaves the session's own thread and plain channels as they are", async () => {

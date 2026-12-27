@@ -11,7 +11,7 @@ import path from "node:path";
 import { ButtonStyle, ComponentType, MessageFlags } from "discord.js";
 import { z } from "zod";
 import { sanitizeAttachmentName } from "../sdk/attachments.js";
-import { ensureThread, formatFileSize, generateThreadName, isGuildTextChannel, uploadLimitBytes } from "../shared/discord-utils.js";
+import { formatFileSize, generateThreadName, postIn, uploadLimitBytes } from "../shared/discord-utils.js";
 import { cardText } from "../shared/message-text.js";
 
 /** Discord's limits for one message of this kind. */
@@ -154,17 +154,7 @@ export async function sendCard(client: Client, input: Record<string, unknown>): 
   if (problem) return { error: problem };
 
   // As send_message: what the bot has to say in a channel goes into a thread there.
-  const inChannel = isGuildTextChannel(channel);
-  const target = inChannel ? await ensureThread(channel, generateThreadName(card.title ?? card.text ?? "Card"), "agent:send_card") : channel;
-  const sent = await target.send({ flags: MessageFlags.IsComponentsV2, components: renderCard(card, files), files }).catch(async (err: unknown) => {
-    // Nobody needs a thread with nothing in it, and the next try makes one more.
-    if (inChannel) await target.delete().catch(() => {});
-    throw err;
-  });
-  return {
-    success: true,
-    message_id: sent.id,
-    channel_id: target.id ?? channelId,
-    ...(inChannel ? { thread_id: target.id, parent_channel_id: channelId } : {}),
-  };
+  const payload = { flags: MessageFlags.IsComponentsV2, components: renderCard(card, files), files };
+  const { sent, place } = await postIn(channel, generateThreadName(card.title ?? card.text ?? "Card"), "agent:send_card", payload);
+  return { success: true, message_id: sent.id, ...place };
 }

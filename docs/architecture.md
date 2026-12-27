@@ -34,7 +34,7 @@ The transcribed text is passed to the agent as the message content. If whisper.c
 
 **Mid-conversation injection** — the SDK prompt is an async iterable, so a message arriving mid-turn is handed to the turn already running instead of queueing behind it. When that happens the bot reacts ↩️ on the message and posts a marker line naming the tool it interrupted, so the transcript shows where the course changed.
 
-**Tools** — an in-process MCP server (`createSdkMcpServer`) bridges `send_message`, `send_file`, `add_reaction`, `ask_user`, `ask_form`, `send_card`, `create_poll`, `poll_results`, the memory tools, the context tools `get_channel_history` / `create_thread` / `get_conversation_history` / `get_conversation_stats`, `list_threads` / `search_threads` / `who_edited` to find the other threads of a channel, the skill tools `read_skill` / `list_skill_files` (which refuse a disabled skill).
+**Tools** — an in-process MCP server (`createSdkMcpServer`) bridges `send_message`, `send_file`, `add_reaction`, `ask_user`, `ask_form`, `send_card`, `create_poll`, `poll_results`, `pin_message`, `create_event`, the memory tools, the context tools `get_channel_history` / `create_thread` / `get_conversation_history` / `get_conversation_stats`, `list_threads` / `search_threads` / `who_edited` to find the other threads of a channel, the skill tools `read_skill` / `list_skill_files` (which refuse a disabled skill).
 
 **No sandbox, by operator choice** — `permissionMode: 'bypassPermissions'` with `allowDangerouslySkipPermissions: true`: no permission prompts, no `canUseTool` gate. cwd is the session's own folder under `data/sdk/workspace/sessions/`, or its channel's project, but nothing confines a session to it — paths and shell commands are unrestricted (a session can edit `src/**`, read `.env`, run `git push`) — and the child inherits the **full** environment (`src/providers/claude/env.ts`), so `DISCORD_BOT_TOKEN`, `GH_TOKEN` and every provider key are readable with one `Bash` call. Only convention holds: the system prompt says to change the bot's code on a branch, never in the running checkout — and since `settingSources: ['project']`, the workspace's own `CLAUDE.md` is loaded too, which is where the artifact-placement conventions live (`'user'` is still omitted, so the operator's `~/.claude` settings stay un-inherited). To restore a boundary, filter the child env in `env.ts` and set `permissionMode: 'default'` with a `canUseTool` gate or a `PreToolUse` hook.
 
@@ -252,9 +252,14 @@ threads-harness/
 │   │   ├── ask-form.ts        # Posts a form, waits for it, saves its uploads
 │   │   ├── cards.ts           # Messages with a layout (send_card)
 │   │   ├── polls.ts           # Discord polls (create_poll, poll_results)
+│   │   ├── posts.ts           # Messages, replies, threads and forum posts (send_message, create_thread)
+│   │   ├── pins.ts            # Pinned messages (pin_message)
+│   │   ├── events.ts          # Scheduled events of a server (create_event)
+│   │   ├── files.ts           # Files and voice messages (send_file)
 │   │   └── sessions.ts        # Per-thread/DM session tracking + TTL + message archiving
 │   ├── audio/                 # Voice message handling
 │   │   ├── transcribe.ts      # Voice-message transcription (whisper.cpp) + failure diagnostics
+│   │   ├── voice-message.ts   # An audio file as a Discord voice message (ffmpeg)
 │   │   └── whispercpp-transcribe.ts # Local whisper.cpp backend (native binary, no Python)
 │   │   └── README.md          # What live voice would still need
 │   ├── providers/             # The agents that can be behind a conversation, all with one interface

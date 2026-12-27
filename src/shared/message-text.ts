@@ -10,14 +10,29 @@ type MessageLike = {
   poll?: { question: { text?: string | null }; answers: { values(): Iterable<{ text?: string | null; voteCount?: number }> } } | null;
 };
 
-export function messageText(message: MessageLike): string {
+export function messageText(message: MessageLike, { embeds = true } = {}): string {
   return [
     message.content?.trim(),
-    ...(message.embeds ?? []).map(renderEmbed),
+    ...(embeds ? message.embeds ?? [] : []).map(renderEmbed),
     cardText(message.components ?? []),
     pollText(message.poll),
     formatForwardedBlock(snapshotsFromMessage(message), { channelLabel: forwardChannelLabel(message) }),
   ].filter(Boolean).join("\n\n");
+}
+
+type HistoryMessage = MessageLike & {
+  attachments?: { values(): Iterable<{ name?: string | null }> } | null;
+  reactions?: { cache?: { values(): Iterable<{ count?: number | null; emoji: { name?: string | null } }> } } | null;
+};
+
+/** A message in the scrollback: as above, with the names of its files and how people reacted. */
+export function historyText(message: HistoryMessage): string {
+  const files = [...(message.attachments?.values() ?? [])].map((file) => file.name).filter(Boolean).join(", ");
+  const reactions = [...(message.reactions?.cache?.values() ?? [])].map(({ emoji, count }) => `${emoji.name ?? "?"} ${count ?? 1}`).join(", ");
+  // Beside text an embed is mostly the preview of a link in it.
+  const text = messageText(message, { embeds: !message.content?.trim() });
+  const words = text || (message.embeds?.length ? `[Embed x${message.embeds.length}]` : "");
+  return [words, files && `[Attachments: ${files}]`, words || files ? reactions && `[Reactions: ${reactions}]` : ""].filter(Boolean).join("\n\n");
 }
 
 /** The text in a card made of components, from top to bottom. Buttons and menus are left out. */

@@ -3,6 +3,7 @@
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { cardSchema } from "../agent/cards.js";
+import { eventSchema } from "../agent/events.js";
 import { pollSchema } from "../agent/polls.js";
 import type { ConversationPlace } from "../shared/conversation-history.js";
 import type { SdkBridgeOptions } from "./bridge.js";
@@ -45,6 +46,24 @@ export function discordBridgeTools(options: SdkBridgeOptions, run: Run) {
         scope: z.enum(["current", "all"]).optional().describe("'all' reads a channel elsewhere. Only in the operator's own DM with the bot"),
       },
       async (args) => run("poll_results", { ...args, channel_id: args.channel_id ?? channelId }, options),
+    ),
+
+    tool(
+      "pin_message",
+      "Pin a message in its channel or thread, so that people find it again, or take the pin off.",
+      {
+        message_id: z.string().describe("The message to pin"),
+        channel_id: channelParam,
+        unpin: z.boolean().optional().describe("Take the pin off instead"),
+      },
+      async (args) => run("pin_message", { ...args, channel_id: args.channel_id ?? channelId }),
+    ),
+
+    tool(
+      "create_event",
+      "Create a scheduled event of this server. Everybody in the server sees it and can sign up, and Discord reminds them. Only when somebody asks for an event. Post the url it returns to show the event in the chat. To be woken up yourself use schedule_followup.",
+      eventSchema.shape,
+      async (args) => run("create_event", { ...args, channel_id: channelId }),
     ),
   ];
 }

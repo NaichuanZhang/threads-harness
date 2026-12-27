@@ -52,6 +52,8 @@ Tool handlers live in the files below; their model-facing definitions are in `sd
 | File | Tools | Purpose |
 |------|-------|---------|
 | `agent/tools.ts` | send_message, send_file, add_reaction, get_channel_history, create_thread, ask_user, ask_form | Discord channel operations |
+| `agent/files.ts`, `agent/posts.ts` | (send_file, send_message, create_thread) | Files and voice messages, replies, silent messages, threads and forum posts (see **Posts, pins and events**) |
+| `agent/pins.ts`, `agent/events.ts` | pin_message, create_event | Pins and the server's scheduled events |
 | `agent/questions.ts` | ask_user question registry | Creates pending questions, blocks the agent turn until a button/select/free-text answer arrives or it times out (max 300s). Pending questions are expired at boot, and cancelled when the session that asked is interrupted, stopped or crashes. With `multiple` the options are one menu that takes several. |
 | `agent/forms.ts`, `agent/ask-form.ts` | ask_form | Up to five questions in one Discord pop-up: text, choices, checkboxes, uploads, and pickers for people, roles, channels and colors (see **Question forms**) |
 | `agent/cards.ts` | send_card | A message with a layout (see **Cards**) |
@@ -76,6 +78,14 @@ Tool handlers live in the files below; their model-facing definitions are in `sd
 ### Polls
 
 `create_poll` posts a Discord poll in the channel it is given, not in a thread of its own, and returns at once. Votes do not reach the bot (that would need another intent), so `poll_results` fetches the message each time. `when_done` plans a one-shot cron job a minute after the end, when Discord has counted the votes again; ending the poll early with `poll_results end:true` removes it and hands its text back. The tools outside the everyday ones are defined in `sdk/bridge-discord.ts`. `needing()` in `agent/discord-errors.ts` names the permission behind Discord's bare "Missing Permissions".
+
+### Posts, pins and events
+
+- `send_message` takes `reply_to` and `silent`. The bot does not talk in a server channel itself, so there a reply goes into the thread on that message, which is made when it has none.
+- `create_thread` in a forum makes a post: it needs a message, and tags are given by name. Only that tool reaches a forum.
+- `pin_message` pins and unpins. `create_event` makes a server event with a place or a voice channel, once, daily or weekly; its link shows the event in the chat. Both go through `needing()`.
+- `send_file` with `voice: true` sends a voice message. `audio/voice-message.ts` makes the Ogg/Opus file and the wave with `ffmpeg`, which transcription needs too; without it the tool says so.
+- `get_channel_history` reads messages with `historyText()`: cards, polls, file names and reactions included. An embed counts only when there is no text, because beside text it is mostly the preview of a link.
 
 ### Model Selection
 
@@ -128,7 +138,7 @@ History is the session's own: the SDK child keeps the conversation it has seen, 
 **Finding other threads.** `list_threads`, `search_threads` and `who_edited` (`sdk/find-threads.ts`) only look, and only when an agent asks. The database says which threads there could be (`db/threads.ts` over `READABLE_MESSAGES`, `db/file-edits.ts`), so the scope and every `/clear` count. Then each candidate is looked up in Discord, which decides: title, server, parent and private come from there, and a thread it does not return is left out and counted in `left_out`. The default scope is the channel; `server` and `all` follow `resolveScope()`. A private thread is shown only to a session in a private thread of the same channel, or with `all`. A thread is left out unless `other_servers` is set when `plannedAgent()` puts it on another model server than the asking session's, or when one answered in it before (`providersIn()`, from `messages.provider`): a switch hands over only part of a conversation. The status is `isWaitingForAnswer()`, then `isSdkSessionBusy()`, passed in through the bridge options. A lean local session does not get these tools.
 - **Search index**: `message_index`, FTS5 without the text (`contentless_delete`), entered by each search in batches (`updateMessageIndex()`), live messages under their id and archived ones under minus theirs. No trigger and no hook in `addMessage()`, so a version without it can run on the same database in between. `pruneMessageIndex()` runs hourly.
 - **Edits**: `sdk/file-edits.ts#noteFileEdits()` writes a `file_edits` row for each file of an `Edit`, `Write` or `NotebookEdit` call as the session sees it, and `dropFileEdits()` takes it back on `tool-failed`. `canonicalPath()` names a file in a worktree by its place in the project, so threads with a worktree each find one another. A session's own notes are not recorded. Codex names every changed file in `file_paths`, and passes on the edits of its subagents, but none of their other tools. Shell edits are not seen, and the tool says so.
-- **Short reads**: `get_channel_history` gives another thread through `shared/short-read.ts`: people's messages and what the agent said after its last tool call of each turn, told by the bot's own `-#` lines. A change to those lines has to be made there too. `full: true` gives everything. Another thread that fits in one read also starts with the message it was opened on. The session's own thread and plain channels are read as they are.
+- **Short reads**: `get_channel_history` gives another thread through `shared/short-read.ts`: people's messages and what the agent said after its last tool call of each turn, told by the bot's own `-#` lines, and its files, cards and polls. A change to those lines has to be made there too. `full: true` gives everything. Another thread that fits in one read also starts with the message it was opened on. The session's own thread and plain channels are read as they are.
 
 **No per-session lock.** There used to be a mutex serialising messages per session; the SDK's streaming input made it counterproductive. A message arriving mid-turn is *injected* into the running turn instead of queueing behind it (see **Agent Runtime**), so ordering is the session's concern and `bot/messages.ts` just submits. `/stop` kills the child processes (which takes their shell descendants with them) and `/interrupt` calls the SDK's native `Query.interrupt()`; neither needs an `AbortSignal` threaded through our own code.
 

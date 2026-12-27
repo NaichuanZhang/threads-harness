@@ -497,8 +497,9 @@ describe("helpers", () => {
     expect(url.searchParams.get("client_id")).toBe(APP_ID);
     expect(url.searchParams.get("scope")).toBe("bot applications.commands");
     // View Channels, Send Messages, Embed Links, Attach Files, Read Message History,
-    // Add Reactions, Manage Threads, Create Public Threads, Send Messages in Threads, Create Polls
-    const bits = [10, 11, 14, 15, 16, 6, 34, 35, 38, 49].reduce((sum, bit) => sum | (1n << BigInt(bit)), 0n);
+    // Add Reactions, Manage Threads, Create Public Threads, Send Messages in Threads, Create Polls,
+    // Send Voice Messages, Pin Messages, Create Events
+    const bits = [10, 11, 14, 15, 16, 6, 34, 35, 38, 49, 46, 51, 44].reduce((sum, bit) => sum | (1n << BigInt(bit)), 0n);
     expect(url.searchParams.get("permissions")).toBe(bits.toString());
   });
 

@@ -7,10 +7,14 @@
 // means that what came before it was not the end, and the usage footer ends a turn.
 // ---------------------------------------------------------------------------
 
+import { cardText } from "./message-text.js";
+
 export interface ReadableMessage {
   content?: string;
   author?: { id?: string };
   attachments?: { size?: number };
+  components?: readonly unknown[];
+  poll?: unknown;
   /** Written by Discord, such as that the thread has another name. */
   system?: boolean;
 }
@@ -40,7 +44,7 @@ export function shortRead<M extends ReadableMessage>(messages: M[], botId: strin
     if (!botId || message.author?.id !== botId) {
       endTurn();
       kept.add(message);
-    } else if (message.attachments?.size) {
+    } else if (message.attachments?.size || message.poll || cardText(message.components ?? [])) {
       kept.add(message);
     } else if (!isSmallPrint(content)) {
       last = [...last, message];
