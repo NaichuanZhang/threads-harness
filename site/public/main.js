@@ -31,6 +31,21 @@
     }
   });
 
+  // The film: one button over the poster, then the browser's own controls.
+  document.querySelectorAll("[data-film]").forEach(function (root) {
+    var video = root.querySelector("video");
+    var button = root.querySelector("button");
+    video.controls = false;
+    button.hidden = false;
+    button.addEventListener("click", function () {
+      video.controls = true;
+      button.hidden = true;
+      video.focus({ preventScroll: true });
+      // If it cannot start, the controls are there to try again.
+      video.play().catch(function () {});
+    });
+  });
+
   // Demos. data-at and data-until are milliseconds from the start: an element
   // is shown from the one and hidden from the other.
   function player(root) {
