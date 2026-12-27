@@ -13,7 +13,7 @@
 // ---------------------------------------------------------------------------
 
 import { isMentionOnlyGuild, mayUse, refusalNote } from "../shared/access.js";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { plainModelId, PROVIDERS } from "../providers/registry.js";
@@ -23,27 +23,24 @@ import {
   type AgentMessage,
   type AgentProvider,
   type AgentSession,
-  type ToolServer,
   type TurnUsage,
 } from "../providers/types.js";
-import { getAppConfig } from "../shared/config.js";
-import { resolveMcpServers } from "../shared/mcp-servers.js";
-import { connectMcpServers } from "./shared-mcp.js";
 import { DATA_DIR } from "../shared/paths.js";
-import { getChannelConfig, getThreadIds, addMessage } from "../db/index.js";
-import type { ChannelConfig, TokenUsage } from "../db/index.js";
+import { getChannelConfig, getThreadIds, addMessage, type TokenUsage } from "../db/index.js";
 import { forgetWaiting, markNotStarted, markStarted } from "../db/waiting.js";
 import { goingDown, isRestarting } from "../restart.js";
-import { resolveFallbackModel } from "../shared/models.js";
 import { modelFamilyEmoji, shortModelName, smallModelFor } from "../shared/model-router.js";
 import { createTitler, maybeTitleThread } from "../shared/thread-title.js";
 import { decideTurnModel } from "./turn-model.js";
 import { sendChunked } from "../shared/discord-utils.js";
 import { fmtDuration, fmtTokens } from "../shared/format.js";
-import { compactAtPercent, pickSdkEnv } from "./env.js";
-import { buildSessionPrompt } from "./session-prompt.js";
+import { pickSdkEnv, turnTimeoutMs } from "./env.js";
+import { seatDir, setUpAgent, wantedTuning, type Seat } from "./agent-setup.js";
+import { forgetSideRunsUnder, stopAllSideRuns } from "./btw.js";
+import { editPayload, sendPayloadTo, type SdkChannelTarget } from "./channel-target.js";
 import {
   SDK_SESSIONS_DIR,
+  SDK_WORKSPACE_DIR,
   ensureSdkSessionDir,
   sdkSessionDir,
   workspaceMark,
@@ -62,12 +59,11 @@ import {
   type Place,
 } from "./conversation-store.js";
 import { conversationFor, currentConversation, hasConversation, type Destination } from "./conversations.js";
-import { destinationOf, plannedAgent, routerDecides } from "./destination.js";
+import { destinationOf, plannedAgent, plannedProvider, refusedProvider, routerDecides } from "./destination.js";
 import { dropFileEdits, noteFileEdits } from "./file-edits.js";
 import { readForkOrigin } from "./fork.js";
 import { buildHandover, type Handover } from "./handover.js";
 import { findOrphans, systemProcSource, type ProcSource, type SweepPlan, type SweepTarget } from "./orphan-sweep.js";
-import { BRIDGE_MCP_SERVER_NAME, createBridgeMcpServer } from "./bridge.js";
 import { closeBrowserFor } from "../browser/manager.js";
 import { SdkRelayQueue } from "./relay-queue.js";
 import { ActivityTracker } from "./activity.js";
@@ -87,10 +83,10 @@ import { cancelQuestionsFor } from "../agent/questions.js";
 import { createLogger } from "../logging/logger.js";
 import { formatPlanUsage, latestPlanUsage, rememberPlanUsage } from "./plan-usage.js";
 import { computeTurnCost } from "./turn-cost.js";
-import { sessionTuning, type SessionTuning } from "./tuning.js";
+import { turnMetrics } from "./turn-metrics.js";
+import type { SessionTuning } from "./tuning.js";
 import { describeWorkDir, forgetWorkDir, openWorkDir, withoutPaths, type WorkDir } from "./work-dir.js";
 import {
-  LOCAL_BRIDGE_TOOLS,
   LOCAL_SERVER,
   getModelServer,
   hideAddress,
@@ -108,12 +104,9 @@ const log = createLogger("sdk");
 /** Root for SDK session state. */
 export const SDK_DIR = path.join(DATA_DIR, "sdk");
 
-/** Sandboxed working directory handed to SDK sessions. */
-export const SDK_WORKSPACE_DIR = path.join(SDK_DIR, "workspace");
-
 // Per-session folders live in their own module (pure path helpers, no db
 // import); re-exported here so existing callers keep one import site.
-export { SDK_SESSIONS_DIR, ensureSdkSessionDir, sdkSessionDir };
+export { SDK_SESSIONS_DIR, SDK_WORKSPACE_DIR, ensureSdkSessionDir, sdkSessionDir };
 
 /** Idle timeout — a session with no traffic for this long is torn down. */
 const SDK_IDLE_MS = Number(pickSdkEnv(process.env, "IDLE_MS") || 30 * 60 * 1000);
@@ -126,9 +119,7 @@ const IDLE_SWEEP_INTERVAL_MS = 60_000;
  * to hang forever with the typing indicator on and no way back except /stop.
  * Interrupt, not kill: the child and its context survive, so "continue" works.
  */
-const SDK_TURN_TIMEOUT_MS = Number(
-  pickSdkEnv(process.env, "TURN_TIMEOUT_MS") || 15 * 60 * 1000,
-);
+const SDK_TURN_TIMEOUT_MS = turnTimeoutMs();
 
 /**
  * Soft per-turn spend warning (USD). 0 disables. Purely advisory — a session
@@ -155,45 +146,7 @@ const MAX_LIVE_BOARDS = 4;
 // Who answers
 // ---------------------------------------------------------------------------
 
-export { loadSdkSessionId, storedProvider, storedServer };
-
-/** Who answers the next message in a channel, see destination.ts. */
-export function plannedProvider(channelId: string, parentId?: string | null, override?: string): AgentProvider {
-  return plannedAgent(channelId, parentId, override).provider;
-}
-
-/** The provider this user's next message here would go to, if they may not use it. */
-export function refusedProvider(
-  userId: string,
-  channelId: string,
-  parentId?: string | null,
-  override?: string,
-): AgentProvider | undefined {
-  const { provider, server } = plannedAgent(channelId, parentId, override);
-  // Another model server is nobody's subscription.
-  return server || mayUse(userId, provider) ? undefined : provider;
-}
-
-// ---------------------------------------------------------------------------
-// Minimal Discord channel surface we need
-// ---------------------------------------------------------------------------
-
-export interface SdkChannelTarget {
-  id: string;
-  send: (content: string) => Promise<unknown>;
-  sendTyping?: () => Promise<void>;
-  /**
-   * Parent channel when this target is a thread. A session is keyed to the
-   * thread, but every channel-level command (`/clear`, `/interrupt`) and every
-   * channel-level setting lives on the parent — without this link those
-   * commands could only find a session when typed inside the thread.
-   */
-  parentId?: string | null;
-  /** Server the channel is in. Discord channel objects already carry it. */
-  guildId?: string | null;
-  /** The person on the other side of a DM. Discord DM channels already carry it. */
-  recipientId?: string | null;
-}
+export { loadSdkSessionId, plannedProvider, refusedProvider, storedProvider, storedServer, type SdkChannelTarget };
 
 export interface SdkIncomingMessage {
   text: string;
@@ -248,25 +201,9 @@ export interface SdkInterruptResult {
 // Small relay helpers
 // ---------------------------------------------------------------------------
 
-/**
- * Send a structured payload through a channel target. Real targets are
- * discord.js channels whose `send` takes message options too; the interface
- * only promises text so test fakes stay one-liners.
- */
-function sendPayloadTo(target: SdkChannelTarget, payload: unknown): Promise<unknown> {
-  const send = target.send as unknown as (payload: unknown) => Promise<unknown>;
-  return send.call(target, payload);
-}
-
 /** A status-line message: plain text, never pinging anyone. */
 function statusPayload(content: string): { content: string; allowedMentions: { parse: never[] } } {
   return { content, allowedMentions: { parse: [] } };
-}
-
-async function editPayload(message: unknown, payload: unknown): Promise<unknown> {
-  const edit = (message as { edit?: (payload: unknown) => Promise<unknown> } | null)?.edit;
-  if (typeof edit !== "function") throw new Error("sent message is not editable");
-  return edit.call(message, payload);
 }
 
 /** Append the subagent tally to the usage footer, or stand alone without one. */
@@ -463,14 +400,14 @@ export class SdkSession {
     return { channelId: this.channelId, parentId: this.parentId };
   }
 
-  /** Absolute path to the folder this session owns. */
-  private sessionDir(): string {
-    return sdkSessionDir(this.channelId, this.parentId);
+  private seat(): Seat {
+    const { target, provider, local, work } = this;
+    return { ...this.place(), target, provider, local, work, model: this.at?.model ?? "" };
   }
 
   /** Where the agent works: the channel's project, or the session's own folder. */
   private cwd(): string {
-    return this.work?.dir ?? this.sessionDir();
+    return seatDir({ ...this.place(), work: this.work });
   }
 
   /** Wall-clock ms since the last message in either direction. */
@@ -496,25 +433,13 @@ export class SdkSession {
     return this.target.guildId ?? null;
   }
 
-  /** The current `/cache` and `/effort`, without what this agent has no setting for. */
-  private wantedTuning(): SessionTuning {
-    // Other model servers know neither.
-    if (this.local) return {};
-    const { cache, effort } = sessionTuning(this.channelId, this.parentId);
-    const { provider } = this;
-    return {
-      cache: provider.tuningDefault("cache") && cache,
-      effort: provider.tuningDefault("effort") && effort,
-    };
-  }
-
   /**
    * Switch to the current `/cache` and `/effort`. Null when nothing changes for
    * this session.
    */
   async applyTuning(): Promise<"updated" | "reopen" | "later" | null> {
     if (this.local || this.closed || !this.agent) return null;
-    const want = this.wantedTuning();
+    const want = wantedTuning(this.seat());
     if (want.cache === this.tuning.cache && want.effort === this.tuning.effort) return null;
     try {
       await this.agent.retune(want);
@@ -953,54 +878,6 @@ export class SdkSession {
     return this.local && this.activeModel ? this.local.emoji : modelFamilyEmoji(this.activeModel);
   }
 
-  /**
-   * Channel settings for this session, thread row first and then the parent.
-   *
-   * A session is keyed to a thread, but `/config set-prompt` is usually typed in
-   * the parent channel — and that is also the row the main
-   * agent reads. Checking the thread first keeps a per-thread override working
-   * while making the channel-level setting actually land.
-   */
-  private channelSettings<T>(read: (config: ChannelConfig | undefined) => T): T {
-    const own = read(getChannelConfig(this.channelId));
-    if (own !== undefined && own !== null && own !== "") return own;
-    if (!this.parentId) return own;
-    return read(getChannelConfig(this.parentId));
-  }
-
-  /** The operator's own MCP servers, from `mcpServers` in data/config.json. */
-  private configuredTools(): Record<string, ToolServer> {
-    const { servers, skipped } = resolveMcpServers(getAppConfig().mcpServers, process.env);
-    for (const { server, variable } of skipped) {
-      log.warn(`MCP server "${server}" skipped: ${variable} is not set`);
-    }
-    return connectMcpServers(servers);
-  }
-
-  /** The bot's own tools. */
-  private bridgeTools(lean: boolean): ToolServer {
-    return {
-      type: "in-process",
-      create: () =>
-        createBridgeMcpServer({
-          channelId: this.channelId,
-          guildId: this.target.guildId,
-          dmUserId: this.target.recipientId,
-          parentId: this.parentId,
-          server: this.local?.name,
-          isBusy: isSdkSessionBusy,
-          // A getter, not a value: the server is built once but the person
-          // talking changes, and ask_user must follow them.
-          getUserId: this.currentUserId,
-          sessionDir: this.sessionDir(),
-          openEditable: (payload) => this.outbound.pushEditable(payload),
-          submitChat: (text, userId, userName) => this.submit({ text, userId, userName }),
-          mayRunIn: (id) => !refusedProvider(this.lastUserId ?? "", id, getChannelConfig(id)?.parentId),
-          ...(lean ? { onlyTools: LOCAL_BRIDGE_TOOLS } : {}),
-        }),
-    };
-  }
-
   /** An agent is at work, or about to be, and new messages are for it. */
   private get hasAgent(): boolean {
     return this.started && !this.moving;
@@ -1112,43 +989,27 @@ export class SdkSession {
   private startAgent({ resume }: Opened, abort: AbortController): AgentSession {
     // A resumed conversation's running total includes what it cost before.
     this.lastCostUsd = resume?.sdkCostUsd ?? 0;
-    const { settings } = getChannelConfig(this.channelId) ?? {};
     // The marker goes with the conversation, so a cleared fork no longer counts as one.
-    this.forkedFrom = resume ? readForkOrigin(settings)?.channelId ?? null : null;
-    const { local } = this;
-    const lean = local?.lean === true;
-    this.tuning = this.wantedTuning();
-    const model = this.at?.model ?? "";
-    const instructions = buildSessionPrompt({
-      agent: this.provider.label,
-      channelId: this.channelId,
-      dir: this.sessionDir(),
-      work: this.work,
-      channelPrompt: this.channelSettings((config) => config?.systemPrompt),
-      settings,
-      local,
+    this.forkedFrom = resume ? readForkOrigin(getChannelConfig(this.channelId)?.settings)?.channelId ?? null : null;
+    const { instructionsHash, options } = setUpAgent(this.seat(), {
+      isBusy: isSdkSessionBusy,
+      // A getter, not a value: the server is built once but the person
+      // talking changes, and ask_user must follow them.
+      getUserId: this.currentUserId,
+      openEditable: (payload) => this.outbound.pushEditable(payload),
+      submitChat: (text, userId, userName) => this.submit({ text, userId, userName }),
     });
-    this.instructions = createHash("sha256").update(instructions).digest("base64url");
+    this.instructions = instructionsHash;
+    this.tuning = options.tuning;
     // A job that posts in a chat goes on with that chat.
     this.isScheduled = this.scheduled && resume === undefined;
     return this.provider.start({
+      ...options,
       messages: this.messages(abort.signal),
-      cwd: this.cwd(),
-      workspace: SDK_WORKSPACE_DIR,
       abort,
-      model,
-      fallbackModel: resolveFallbackModel(model, pickSdkEnv(process.env, "FALLBACK_MODEL"), undefined, process.env.ANTHROPIC_MODEL),
       resume: resume?.sdkSessionId,
-      instructions,
-      newInstructions: resume !== undefined && resume.instructionsHash !== this.instructions,
+      newInstructions: resume !== undefined && resume.instructionsHash !== instructionsHash,
       scheduled: this.isScheduled,
-      tools: {
-        [BRIDGE_MCP_SERVER_NAME]: this.bridgeTools(lean),
-        ...(lean ? {} : this.configuredTools()),
-      },
-      compactAtPercent: compactAtPercent(),
-      tuning: this.tuning,
-      local,
     });
   }
 
@@ -1526,7 +1387,8 @@ export class SdkSession {
         sessionId: this.logSessionId,
         role: "assistant",
         content: text,
-        ...(usage ? { usage: this.turnMetrics(usage) } : {}),
+        // Before `keepTotals()` moves the cost baseline on, so the cost is this turn's alone.
+        ...(usage ? { usage: this.metricsOf(usage) } : {}),
       });
     } catch (err) {
       console.error(
@@ -1536,6 +1398,11 @@ export class SdkSession {
     }
   }
 
+  private metricsOf(usage: TurnUsage): TokenUsage {
+    const { activeModel, turnModels, earlierModels, provider, local, tuning, forkedFrom, lastCostUsd } = this;
+    return turnMetrics(usage, { activeModel, turnModels, earlierModels, provider, local, tuning, forkedFrom, costBefore: lastCostUsd });
+  }
+
   /** Remember a tool_use id so its result can be labelled. Bounded. */
   private rememberToolName(id: string, name: string): void {
     this.toolNames.set(id, name);
@@ -1543,33 +1410,6 @@ export class SdkSession {
       const oldest = this.toolNames.keys().next().value;
       if (oldest !== undefined) this.toolNames.delete(oldest);
     }
-  }
-
-  /**
-   * One turn's usage as stored. Called before `keepTotals()` moves the cost
-   * baseline on, so the cost is this turn's alone. No cost for a model server
-   * (the CLI prices it as Claude) or a plan (no price per turn).
-   */
-  private turnMetrics(usage: TurnUsage): TokenUsage {
-    const { model } = decideTurnModel({
-      activeModel: this.activeModel,
-      turnModels: this.turnModels,
-      earlierModels: this.earlierModels,
-      usageModel: usage.model ?? null,
-    });
-    const priced = !this.local && !this.onPlan && usage.totalCostUsd !== undefined;
-    return {
-      model,
-      inputTokens: usage.inputTokens,
-      outputTokens: usage.outputTokens,
-      cacheCreationTokens: usage.cacheWriteTokens,
-      cacheReadTokens: usage.cacheReadTokens,
-      provider: this.local ? `local:${this.local.name}` : this.provider.id,
-      ...(this.tuning.effort ? { effort: this.tuning.effort } : {}),
-      ...(priced ? { costUsd: computeTurnCost(usage.totalCostUsd ?? 0, this.lastCostUsd) } : {}),
-      ...(usage.durationMs > 0 ? { durationMs: usage.durationMs } : {}),
-      ...(this.forkedFrom ? { forkedFrom: this.forkedFrom } : {}),
-    };
   }
 
   /**
@@ -1919,6 +1759,8 @@ export async function resetSdkSession(channelId: string): Promise<boolean> {
   // must not find the old id.
   forgetConversations(channelId);
   forgetWorkDir(channelId);
+  // They are copies of what is being forgotten.
+  await forgetSideRunsUnder(channelId);
   return stopping;
 }
 
@@ -1944,11 +1786,11 @@ export async function resetSdkSessionScope(
   };
 }
 
-/** Stop every SDK session. Returns how many were stopped. */
+/** Stop every SDK session, and the side questions too. Returns how many sessions were stopped. */
 export async function stopAllSdkSessions(): Promise<number> {
   const all = [...sessions.values()];
   sessions.clear();
-  await Promise.all(all.map((s) => s.stop("stopped (shutdown/stop-all)")));
+  await Promise.all([...all.map((s) => s.stop("stopped (shutdown/stop-all)")), stopAllSideRuns()]);
   return all.length;
 }
 

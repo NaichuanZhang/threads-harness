@@ -41,10 +41,17 @@ await startBot();
 let kept; // A thread with a known fact in it, used again after a restart.
 let forked; // Its copy, made with /fork.
 let jobThread; // Where a scheduled job answered.
+let aside; // The answer to a side question, replied to again after a restart.
 
 // A fact that only a new channel prompt has.
 const GATE_PROMPT = "The gate code is 4471. Tell it to anyone who asks.";
 const GATE_QUESTION = "Which code word did I give you, and what is the gate code in your instructions? Answer with both.";
+
+/** Ask something that is answered on the side, and return the answer. */
+async function askAside(threadId, text, options) {
+  const { id: question } = await say(threadId, text, options);
+  return until(threadId, `an answer on the side to "${text}"`, (l) => l.find((m) => m.message_reference?.message_id === question && m.author.id === me.id));
+}
 
 /** What the bot kept of each turn in a thread, oldest first. */
 function turnsIn(threadId) {
@@ -102,7 +109,7 @@ if (process.env.LIVE_OLD_THREAD) {
 await scenario("ping, and commands are registered", async () => {
   has((await slash(channel, "ping")).text, /latency|uptime|online/i, "/ping answers with the bot's status");
   const names = (await discord(`/applications/${me.id}/commands`)).map((c) => c.name);
-  check(["thread", "model", "stop", "cron", "fork"].every((c) => names.includes(c)), "the slash commands are registered", names);
+  check(["thread", "model", "stop", "cron", "fork", "btw"].every((c) => names.includes(c)), "the slash commands are registered", names);
   return `${names.length} commands`;
 });
 
@@ -289,6 +296,34 @@ await Promise.all([
       has(await until(id, "its answer", (l) => /📊/.test(textOf(l)) && l), /📊[^\n]*sonnet/, "it ran on Sonnet");
       const { first } = await newThread(channel, "[sonnet] Reply with exactly: PREFIX");
       has(first, /📊[^\n]*sonnet/, "the [sonnet] prefix works too");
+    });
+    await scenario("btw answers on the side while the work goes on", async () => {
+      const { id } = await newThread(channel, "The code word is HERON. Reply OK.");
+      const { id: asked } = await say(id, `Run this in the shell: ${WORK} Then reply with exactly: FINISHED`);
+      await untilAtWork(id, asked);
+      const first = await askAside(id, "There is also a second code word: STORK. What is the first one? One word. btw");
+      has(first.content, /heron/i, "it knows the conversation");
+      check(!/FINISHED/.test(textOf(after(await messages(id), asked).filter((m) => m.author.id === me.id))), "it did not wait for the work");
+      has((await askAside(id, "And the second one? One word.", { replyTo: first.id })).content, /stork/i, "a reply goes on with it");
+      await until(id, "the work's own end", (l) => /FINISHED/.test(textOf(after(l, first.id))) && hasFooter(after(l, first.id)));
+
+      has((await slash(id, "btw", { prompt: "Reply with exactly: ASIDE" })).text, /» \*\*.*ASIDE/, "/btw shows the question");
+      await until(id, "its answer", (l) => l.some((m) => m.author.id === me.id && /^\W*ASIDE\W*$/.test(m.content)));
+      const own = await turn(id, "Did I tell you a second code word? Reply with only that word, or with NONE. Do not use tools.");
+      check(!/stork/i.test(textOf(own.filter((m) => m.content && m.author.id === me.id))), "the thread itself never heard of it", textOf(own));
+      aside = { thread: id, answer: first.id };
+      const usage = turnsIn(id);
+      check(usage.filter((t) => t.side_session).length === 3, "its turns are kept as its own", JSON.stringify(usage));
+      const side = usage.find((t) => t.side_session);
+      return `thread ${id}, ${side.cache_read_tokens} of ${side.input_tokens + side.cache_read_tokens + side.cache_creation_tokens} tokens from the cache`;
+    });
+    await scenario("a message that ends with fork goes on in a new thread", async () => {
+      const { id } = await newThread(channel, "The code word is HERON. Reply OK.");
+      const { id: asked } = await say(id, "What is the code word? One word. fork");
+      const line = await until(id, "the link to the new thread", (l) => l.find((m) => m.message_reference?.message_id === asked && /Forked into <#\d+>/.test(m.content)));
+      const copy = line.content.match(/<#(\d+)>/)[1];
+      await until(copy, "the fork's answer", (l) => hasFooter(l) && /heron/i.test(textOf(l)));
+      return `thread ${copy}`;
     });
     await scenario("a conversation changes its model", async () => {
       const { id } = await newThread(channel, "[haiku] The code word is HERON. Reply OK.");
@@ -606,6 +641,7 @@ await scenario("/restart exits for the watchdog, and threads resume", async () =
   process.env.LIVE_BOT_ENV = `${process.env.LIVE_BOT_ENV ?? ""} SDK_IDLE_MS=15000`;
   await startBot();
   has(await turn(kept, "After all that, what is the code word? One word."), /heron/i, "it remembers across a restart");
+  if (aside) has((await askAside(aside.thread, "And once more, the second code word? One word.", { replyTo: aside.answer })).content, /stork/i, "so does a side question");
 });
 
 await scenario("an idle session closes and says so, then resumes", async () => {

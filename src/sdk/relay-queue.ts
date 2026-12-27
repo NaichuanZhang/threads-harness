@@ -156,7 +156,7 @@ export class SdkRelayQueue {
     return Promise.all([chain, ...[...this.editables].map((e) => e.flushNow())]).then(() => {});
   }
 
-  /** @internal queue a payload send behind everything already queued. */
+  /** Send a structured message in its turn. Resolves to it, or to null when that failed. */
   enqueuePayload(payload: unknown): Promise<unknown> {
     if (this.closed || !this.sendPayload) return Promise.resolve(null);
     return new Promise<unknown>((resolve) => {

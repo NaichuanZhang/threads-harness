@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
+import { turnTimeoutMs } from "../../src/sdk/env.js";
 
 const sessionSrc = readFileSync("src/sdk/session.ts", "utf-8");
 const commandsSrc = readFileSync("src/bot/commands.ts", "utf-8");
@@ -17,9 +18,9 @@ describe("turn watchdog", () => {
   it("has a configurable timeout and soft cost cap", () => {
     expect(sessionSrc).toContain("SDK_TURN_TIMEOUT_MS");
     expect(sessionSrc).toContain("SDK_TURN_MAX_COST_USD");
-    expect(sessionSrc).toMatch(
-      /pickSdkEnv\(process\.env, "TURN_TIMEOUT_MS"\) \|\| 15 \* 60 \* 1000/,
-    );
+    expect(sessionSrc).toContain("SDK_TURN_TIMEOUT_MS = turnTimeoutMs()");
+    expect(turnTimeoutMs({})).toBe(15 * 60 * 1000);
+    expect(turnTimeoutMs({ SDK_TURN_TIMEOUT_MS: "1000" })).toBe(1000);
   });
 
   it("arms on every turn start via beginTurn, not just the first", () => {

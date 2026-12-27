@@ -8,6 +8,10 @@ export function pickSdkEnv(
   return source[`SDK_${name}`] || undefined;
 }
 
+/** How long a turn may take before it is ended. */
+export const turnTimeoutMs = (env: NodeJS.ProcessEnv = process.env): number =>
+  Number(pickSdkEnv(env, "TURN_TIMEOUT_MS") || 15 * 60 * 1000);
+
 const DEFAULT_COMPACT_PCT = 80;
 
 /**

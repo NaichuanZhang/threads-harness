@@ -52,11 +52,20 @@ export interface SdkBridgeOptions {
   submitChat?: (text: string, userId: string, userName: string) => void;
   /** May the person talking start work in this channel, on whatever answers there? */
   mayRunIn?: (channelId: string) => boolean;
+  /** Set in a side question (btw.ts), which shares its channel with the session there. */
+  side?: SideSeat;
   /**
    * When set, only these bridged tools are exposed (local-model lean mode —
    * a small context window cannot hold every schema).
    */
   onlyTools?: readonly string[];
+}
+
+export interface SideSeat {
+  /** Its questions and its browser go by this. Those of a session go by its channel. */
+  key: string;
+  /** It has posted this message. A reply to one of them is for it. */
+  onPosted: (messageId: string) => void;
 }
 
 /** MCP server name; tools appear to the model as `mcp__discordclaw__<name>`. */
@@ -225,7 +234,7 @@ async function runBrowserTool(
 ): Promise<{ content: ToolContent[] }> {
   try {
     const result = await handleBrowserTool(name, input, {
-      ownerKey: ctx.channelId,
+      ownerKey: ctx.side?.key ?? ctx.channelId,
       sessionDir: ctx.sessionDir,
       openEditable: ctx.openEditable,
       getUserId: ctx.getUserId,
@@ -243,6 +252,25 @@ async function runBrowserTool(
         error: err instanceof Error ? err.message : String(err),
       }),
     );
+  }
+}
+
+/** Discord tools for a side question: a reply to what they post is for it. */
+function notingPosts({ onPosted }: SideSeat): typeof runDiscordTool {
+  return async (name, input, place) => {
+    const result = await runDiscordTool(name, input, place);
+    const messageId = postedMessage(result.content[0]?.text);
+    if (messageId) onPosted(messageId);
+    return result;
+  };
+}
+
+function postedMessage(result: string | undefined): string | undefined {
+  try {
+    const { success, message_id } = JSON.parse(result ?? "") as { success?: unknown; message_id?: unknown };
+    return success === true && typeof message_id === "string" ? message_id : undefined;
+  } catch {
+    return undefined; // words, for a tool that posts nothing
   }
 }
 
@@ -341,7 +369,10 @@ function browserBridgeTools(options: SdkBridgeOptions) {
  * session.
  */
 export function createBridgeMcpServer(options: SdkBridgeOptions) {
-  const { channelId } = options;
+  const { channelId, side } = options;
+  const runTool = side ? notingPosts(side) : runDiscordTool;
+  /** What a question needs to know that the model does not say. */
+  const asking = (askedIn: string) => ({ asked_from: side?.key ?? channelId, aside: askedIn === channelId ? side : undefined });
 
   return createSdkMcpServer({
     name: BRIDGE_MCP_SERVER_NAME,
@@ -377,7 +408,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             .describe("ID of a message to reply to. In a server channel the answer goes into the thread on that message"),
           silent: z.boolean().optional().describe("Post it without a notification"),
         },
-        async (args) => runDiscordTool("send_message", { ...args, channel_id: args.channel_id ?? channelId }),
+        async (args) => runTool("send_message", { ...args, channel_id: args.channel_id ?? channelId }),
       ),
 
       tool(
@@ -402,7 +433,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             .optional()
             .describe("Send an audio file as a voice message, which plays in the chat. It has no text and no name of its own"),
         },
-        async (args) => runDiscordTool("send_file", { ...args, channel_id: args.channel_id ?? channelId }),
+        async (args) => runTool("send_file", { ...args, channel_id: args.channel_id ?? channelId }),
       ),
 
       tool(
@@ -417,7 +448,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             .describe("Discord channel ID (defaults to the current channel)"),
         },
         async (args) =>
-          runDiscordTool("add_reaction", {
+          runTool("add_reaction", {
             message_id: args.message_id,
             emoji: args.emoji,
             channel_id: args.channel_id ?? channelId,
@@ -452,14 +483,14 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             .describe("User ID to mention (defaults to the current user)"),
         },
         async (args) =>
-          runDiscordTool("ask_user", {
+          runTool("ask_user", {
             question: args.question,
             options: args.options,
             multiple: args.multiple,
             context: args.context,
             wait_seconds: args.wait_seconds,
             channel_id: args.channel_id ?? channelId,
-            asked_from: channelId,
+            ...asking(args.channel_id ?? channelId),
             user_id: args.user_id ?? options.getUserId?.(),
           }),
       ),
@@ -475,16 +506,16 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
           channel_id: z.string().optional().describe("Channel ID to ask in (defaults to the current channel)"),
         },
         async (args) =>
-          runDiscordTool("ask_form", {
+          runTool("ask_form", {
             ...args,
             channel_id: args.channel_id ?? channelId,
-            asked_from: channelId,
+            ...asking(args.channel_id ?? channelId),
             user_id: options.getUserId?.(),
             session_dir: options.sessionDir,
           }),
       ),
 
-      ...discordBridgeTools(options, runDiscordTool),
+      ...discordBridgeTools(options, runTool),
 
       tool(
         "schedule_followup",
@@ -508,7 +539,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
           if (options.mayRunIn?.(args.channel_id ?? channelId) === false) {
             return textResult("Not scheduled: only the operator can use the agent that answers in that channel.");
           }
-          return runDiscordTool("schedule_followup", {
+          return runTool("schedule_followup", {
             delay_seconds: args.delay_seconds,
             instructions: args.instructions,
             channel_id: args.channel_id ?? channelId,
@@ -609,7 +640,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
           ),
         },
         async (args) =>
-          runDiscordTool("get_channel_history", {
+          runTool("get_channel_history", {
             channel_id: args.channel_id ?? channelId,
             limit: args.limit,
             full: args.full,
@@ -632,7 +663,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             .describe("Initial message to send in the thread. A forum post needs one"),
           tags: z.array(z.string()).optional().describe("Names of the forum's tags for this post (up to 5)"),
         },
-        async (args) => runDiscordTool("create_thread", { ...args, channel_id: args.channel_id ?? channelId }),
+        async (args) => runTool("create_thread", { ...args, channel_id: args.channel_id ?? channelId }),
       ),
 
       tool(

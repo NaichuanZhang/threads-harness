@@ -244,6 +244,10 @@ threads-harness/
 │   │   ├── model-switch.ts    # /model set for a thread, DM or channel
 │   │   ├── model-show.ts      # /model show
 │   │   ├── message-ask.ts     # Right-click a message: "Ask about this message"
+│   │   ├── suffix.ts          # What the end of a message asks for: `. btw`, `. fork`
+│   │   ├── btw.ts             # Side questions: whom a message is for, and /btw
+│   │   ├── fork.ts            # /fork and `. fork`
+│   │   ├── log-message.ts     # Writes what a person said to the conversation tables
 │   │   └── commands.ts        # Slash commands: /ping /config /clear /soul /skills /cron /restart /stop /interrupt
 │   ├── agent/                 # Tool definitions + session bookkeeping (bridged into SDK sessions)
 │   │   ├── tools.ts           # Discord tools (send_message, send_file, add_reaction, get_channel_history, create_thread, ask_user, ask_form)
@@ -283,6 +287,11 @@ threads-harness/
 │   │   ├── bridge.ts          # In-process MCP server re-exporting Discord/memory/skill/history tools
 │   │   ├── find-threads.ts    # list_threads, search_threads, who_edited: which threads a session may find
 │   │   ├── file-edits.ts      # Notes which files a session edits
+│   │   ├── agent-setup.ts     # What an agent is started with, the same for sessions and side questions
+│   │   ├── btw.ts             # A side question: its agent, its answer, how it ends
+│   │   ├── btw-source.ts      # Which conversation a side question copies, and what it is told
+│   │   ├── channel-target.ts  # What a session needs of a Discord channel
+│   │   ├── turn-metrics.ts    # A turn's usage as it is stored
 │   │   ├── cron-route.ts      # Routes a cron agentTurn to a session: fresh thread, the thread itself, or the DM
 │   │   ├── env.ts             # Session settings from the environment
 │   │   └── index.ts           # Public surface

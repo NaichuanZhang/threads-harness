@@ -29,15 +29,12 @@ import { setForChannel, switchConversation } from "./model-switch.js";
 import { dispatchToSdkSession, generateThreadName, registerBotThread } from "./messages.js";
 import { markThreadForTitle } from "../shared/thread-title.js";
 import { formatAttachmentBlock, saveSdkAttachments } from "../sdk/attachments.js";
-import { PROVIDERS, setUpProviders } from "../providers/registry.js";
+import { setUpProviders } from "../providers/registry.js";
 import type { AgentProvider } from "../providers/types.js";
-import { sdkSessionDir, sdkSessionInboxDir } from "../sdk/session-dirs.js";
-import { forkWorkDir, readWorkDir, withWorkDir } from "../sdk/work-dir.js";
+import { sdkSessionInboxDir } from "../sdk/session-dirs.js";
 import { describeProject, handleClearProject, handleSetProject, projectOptions } from "./project-config.js";
 import type { SdkChannelTarget } from "../sdk/session.js";
 import {
-  getModelServer,
-  hideAddress,
   listModelServers,
   serverProblem,
 } from "../shared/local-model.js";
@@ -63,26 +60,22 @@ import { guestButtonThread, handleGuestButton } from "../guest/buttons.js";
 import { parseFormCustomId } from "../agent/forms.js";
 import { handleFormInteraction } from "./form-interactions.js";
 import { askCommand, handleAskForm, isAskCustomId, openAskForm } from "./message-ask.js";
+import { handleBtw } from "./btw.js";
+import { canFork, forkParent, forkThread, NOTHING_TO_FORK } from "./fork.js";
+import { answeringCount, stopAllSideRuns, stopSideRunsUnder } from "../sdk/btw.js";
 import {
   activeSdkChannelIds,
   applySdkTuning,
   interruptSdkSession,
   activeSdkSessionCount,
   activeSdkSessions,
-  forkSettings,
   interruptSdkSessionsUnder,
-  isSdkSessionBusy,
-  loadSdkSessionId,
   plannedProvider,
   refusedProvider,
-  seedForkNotes,
-  type ForkOrigin,
   resetSdkSessionScope,
   stopAllSdkSessions,
   sdkSessionChannelIdsUnder,
   stopSdkSessionsUnder,
-  storedProvider,
-  storedServer,
 } from "../sdk/index.js";
 import { TUNING, resolveTuning, setTuning, type TuningKind, type TuningValue } from "../sdk/tuning.js";
 import {
@@ -377,6 +370,25 @@ export const slashCommands: ApplicationCommandData[] = [
         type: ApplicationCommandOptionType.String,
         required: false,
         max_length: 4000,
+      },
+    ],
+  },
+  {
+    name: "btw",
+    description: "Ask something on the side, while the work here goes on",
+    options: [
+      {
+        name: "prompt",
+        description: "Your question. Answered here, from a copy of this conversation",
+        type: ApplicationCommandOptionType.String,
+        required: true,
+        max_length: 4000,
+      },
+      {
+        name: "file",
+        description: "Optional attachment for the question",
+        type: ApplicationCommandOptionType.Attachment,
+        required: false,
       },
     ],
   },
@@ -762,6 +774,9 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
         break;
       case "fork":
         await handleFork(interaction);
+        break;
+      case "btw":
+        await handleBtw(interaction);
         break;
       case "cache":
         await handleTuning(interaction, "cache", interaction.options.getString("time"));
@@ -1218,22 +1233,28 @@ async function handleClear(
 // /stop (scoped to this channel/thread) and /stopall (global)
 // ---------------------------------------------------------------------------
 
+/** Side questions that were cut off, after what else was stopped. */
+const stoppedSides = (count: number): string => (count > 0 ? ` Stopped **${count}** btw(s).` : "");
+
 async function handleStop(
   interaction: import("discord.js").ChatInputCommandInteraction,
 ): Promise<void> {
   const scoped = sdkSessionChannelIdsUnder(interaction.channelId);
+  const [count, sides] = await Promise.all([
+    stopSdkSessionsUnder(interaction.channelId),
+    stopSideRunsUnder(interaction.channelId),
+  ]);
   if (scoped.length === 0) {
     await interaction.reply({
-      content: "No active session here to stop. (`/stopall` stops every session.)",
+      content: sides > 0 ? `🛑${stoppedSides(sides)}` : "No active session here to stop. (`/stopall` stops every session.)",
       ephemeral: true,
     });
     return;
   }
-  const count = await stopSdkSessionsUnder(interaction.channelId);
   await interaction.reply({
     content: `🛑 Stopped **${count}** session(s) here:\n${scoped
       .map((id) => `\`${id}\``)
-      .join("\n")}`,
+      .join("\n")}${sides > 0 ? `\n${stoppedSides(sides).trim()}` : ""}`,
     ephemeral: true,
   });
   console.log(`[bot] ${count} session(s) stopped in ${interaction.channelId} by ${interaction.user.tag}`);
@@ -1243,10 +1264,11 @@ async function handleStopAll(
   interaction: import("discord.js").ChatInputCommandInteraction,
 ): Promise<void> {
   const sdkChannels = activeSdkChannelIds();
+  const sides = await stopAllSideRuns();
 
   if (sdkChannels.length === 0) {
     await interaction.reply({
-      content: "No active sessions to stop.",
+      content: sides > 0 ? `🛑${stoppedSides(sides)}` : "No active sessions to stop.",
       ephemeral: true,
     });
     return;
@@ -1259,7 +1281,7 @@ async function handleStopAll(
   await interaction.reply({
     content: `🛑 Stopped **${sdkCount}** active session(s):\n${sdkChannels
       .map((channelId) => `\`${channelId}\``)
-      .join("\n")}`,
+      .join("\n")}${sides > 0 ? `\n${stoppedSides(sides).trim()}` : ""}`,
     ephemeral: true,
   });
   console.log(`[bot] ${sdkCount} session(s) stopped by ${interaction.user.tag}`);
@@ -1278,12 +1300,19 @@ async function handleInterrupt(
   const channelId = interaction.channelId;
   // Sessions are keyed to threads, so in the parent channel this means the ones
   // under it.
-  if (sdkSessionChannelIdsUnder(channelId).length === 0) {
+  const isIdle = sdkSessionChannelIdsUnder(channelId).length === 0;
+  if (isIdle && answeringCount(channelId) === 0) {
     await interaction.reply({ content: "No active session here.", ephemeral: true });
     return;
   }
   // A turn can take longer to end than Discord waits for an answer.
   await interaction.deferReply();
+  // They are ended for good: a reply starts them again with what they had.
+  const sides = stoppedSides(await stopSideRunsUnder(channelId));
+  if (isIdle) {
+    await interaction.editReply(`⏹️${sides || " No active session here."}`);
+    return;
+  }
   let result = await interruptSdkSession(channelId);
   if (!result) {
     const under = await interruptSdkSessionsUnder(channelId);
@@ -1291,7 +1320,7 @@ async function handleInterrupt(
       const ok = under.filter((entry) => entry.result.ok).length;
       const dropped = under.reduce((sum, e) => sum + e.result.dropped, 0);
       await interaction.editReply(
-        `⏹️ Interrupted **${ok}/${under.length}** session(s) in this channel's threads. Dropped **${dropped}** queued message(s).`,
+        `⏹️ Interrupted **${ok}/${under.length}** session(s) in this channel's threads. Dropped **${dropped}** queued message(s).${sides}`,
       );
       console.log(`[bot] ${under.length} turn(s) under ${channelId} interrupted by ${interaction.user.tag}`);
       return;
@@ -1306,7 +1335,7 @@ async function handleInterrupt(
   const was = result.lastTool ? ` (was **${result.lastTool}**)` : "";
 
   if (!result.ok) {
-    await interaction.editReply(`⚠️ Interrupt failed${was}. Dropped **${result.dropped}** queued message(s).`);
+    await interaction.editReply(`⚠️ Interrupt failed${was}. Dropped **${result.dropped}** queued message(s).${sides}`);
     return;
   }
 
@@ -1314,7 +1343,7 @@ async function handleInterrupt(
     result.stillQueued.length > 0
       ? ` **${result.stillQueued.length}** message(s) already handed over will still run.`
       : "";
-  await interaction.editReply(`⏹️ Interrupted mid-run${was}. Dropped **${result.dropped}** queued message(s).${extra}`);
+  await interaction.editReply(`⏹️ Interrupted mid-run${was}. Dropped **${result.dropped}** queued message(s).${extra}${sides}`);
   console.log(
     `[bot] turn in ${channelId} interrupted by ${interaction.user.tag}`,
   );
@@ -2175,109 +2204,27 @@ async function handleThread(
 // /fork
 // ---------------------------------------------------------------------------
 
-/**
- * Open a sibling thread that starts with a copy of this thread's conversation.
- * The original session is only read, so it can be idle or in the middle of a turn.
- */
-async function handleFork(
-  interaction: import("discord.js").ChatInputCommandInteraction,
-): Promise<void> {
-  const prompt = interaction.options.getString("prompt")?.trim() ?? "";
+async function handleFork(interaction: import("discord.js").ChatInputCommandInteraction): Promise<void> {
   const source = interaction.channel;
-  const parent = source?.isThread() ? source.parent : null;
-
-  if (!interaction.inGuild() || !source?.isThread() || parent?.type !== ChannelType.GuildText) {
+  const parent = interaction.inGuild() ? forkParent(source) : null;
+  if (!source?.isThread() || !parent) {
     await interaction.reply({ content: "Use `/fork` inside a thread of a server text channel.", ephemeral: true });
     return;
   }
-  const sourceSessionId = loadSdkSessionId(source.id);
-  if (!sourceSessionId) {
-    await interaction.reply({ content: "There is no conversation here to fork yet.", ephemeral: true });
+  if (!canFork(source.id)) {
+    await interaction.reply({ content: NOTHING_TO_FORK, ephemeral: true });
     return;
   }
 
   await interaction.deferReply({ ephemeral: true });
-  const user = interaction.user;
-  const displayName = interaction.member && "displayName" in interaction.member
-    ? (interaction.member.displayName as string)
-    : user.displayName ?? user.username;
-
+  const { user, member } = interaction;
+  const name = member && "displayName" in member ? (member.displayName as string) : user.displayName ?? user.username;
   try {
-    const work = readWorkDir(getChannelConfig(source.id)?.settings);
-    const origin: ForkOrigin = {
-      channelId: source.id,
-      parentId: parent.id,
-      ...(work ? { dir: work.dir } : {}),
-      midTurn: isSdkSessionBusy(source.id),
-    };
-    // First, so that a conversation that cannot be copied leaves no empty thread.
-    const provider = storedProvider(source.id) ?? PROVIDERS[0];
-    const serverName = storedServer(source.id);
-    const server = serverName ? getModelServer(serverName) : undefined;
-    const sdkSessionId = await provider
-      .fork(sourceSessionId, work?.dir ?? sdkSessionDir(source.id, parent.id), server)
-      .catch((err: unknown) => {
-        // Shown in the channel, and an agent can quote what it was given.
-        throw server && err instanceof Error ? new Error(hideAddress(err.message, server)) : err;
-      });
-
-    // No starter message in the parent: a fork of a private thread is private
-    // too, and its prompt must not show up in the channel.
-    const thread = await parent.threads.create({
-      name: generateThreadName(prompt || `Fork of ${source.name}`, displayName),
-      autoArchiveDuration: 1440,
-      type: source.type === ChannelType.PrivateThread ? ChannelType.PrivateThread : ChannelType.PublicThread,
-    });
-    registerBotThread(thread.id);
-    const ownWork = await forkWorkDir(work, { channelId: thread.id, parentId: parent.id });
-    const sourceConfig = getChannelConfig(source.id);
-    setChannelConfig(thread.id, {
-      guildId: interaction.guildId,
-      // So a /clear in the channel reaches it before its first turn.
-      parentId: parent.id,
-      systemPrompt: sourceConfig?.systemPrompt,
-      settings: withWorkDir(forkSettings(sourceConfig?.settings, sdkSessionId, origin), ownWork),
-    });
-    seedForkNotes(origin, { channelId: thread.id, parentId: parent.id, name: thread.name });
-    await thread.members.add(user.id).catch((err) => {
-      console.error(`[bot] /fork could not add ${user.id} to ${thread.id}:`, err);
-    });
-
-    const shown = prompt.length > 1700 ? `${prompt.slice(0, 1700)}…` : prompt;
-    const opener = await thread.send({
-      content:
-        `🍴 Forked from <#${source.id}> with its conversation so far. The two are separate from here.` +
-        (prompt ? `\n**${displayName}**: ${shown}` : ""),
-      allowedMentions: { parse: [] },
-    });
-
-    if (prompt) {
-      markThreadForTitle({
-        threadId: thread.id,
-        parentId: parent.id,
-        guildId: interaction.guildId,
-        name: thread.name,
-        ask: prompt,
-      });
-      await dispatchToSdkSession({
-        target: thread as unknown as SdkChannelTarget,
-        replyTarget: thread,
-        text: prompt,
-        userId: user.id,
-        userName: displayName,
-        sessionThreadId: thread.id,
-        channelId: parent.id,
-        guildId: interaction.guildId,
-        isDM: false,
-        channelName: parent.name,
-        discordMessageId: opener.id,
-        attachmentNames: [],
-      });
-    }
-
+    const prompt = interaction.options.getString("prompt")?.trim() ?? "";
+    const { thread, midTurn } = await forkThread({ source, parent, prompt, user: { id: user.id, name } });
     await interaction.editReply(
       `Forked into <#${thread.id}>.` +
-        (origin.midTurn ? " I was still working here, so the copy stops partway through this turn." : ""),
+        (midTurn ? " I was still working here, so the copy stops partway through this turn." : ""),
     );
     console.log(`[bot] /fork ${source.id} -> ${thread.id} by ${user.tag}`);
   } catch (err) {

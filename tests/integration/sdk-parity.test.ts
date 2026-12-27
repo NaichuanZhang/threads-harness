@@ -70,8 +70,8 @@ describe("bridged context tools", () => {
     // Both take channel_id optionally; a session that omits it must hit its own
     // channel, not fail or guess.
     expect(bridgeSrc).toContain("args.channel_id ?? channelId");
-    expect(bridgeSrc).toContain('runDiscordTool("get_channel_history"');
-    expect(bridgeSrc).toContain('runDiscordTool("create_thread"');
+    expect(bridgeSrc).toContain('runTool("get_channel_history"');
+    expect(bridgeSrc).toContain('runTool("create_thread"');
   });
 
   it("reuses the shared conversation-history handler", () => {

@@ -86,6 +86,7 @@ export function handleConversationHistoryTool(
           userId: m.userId,
           timestamp: new Date(m.createdAt).toISOString(),
           hasMore: m.content.length > 500,
+          ...(m.sideSession ? { side_question: true } : {}),
         }));
 
         return JSON.stringify({

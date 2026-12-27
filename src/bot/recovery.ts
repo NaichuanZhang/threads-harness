@@ -13,6 +13,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { SnowflakeUtil, type Client, type Message, type TextBasedChannel } from "discord.js";
 import { describeError, isTemporaryError } from "../cron/errors.js";
 import { getChannelConfig } from "../db/index.js";
+import { addSideMessage, sideSessionOf } from "../db/side-sessions.js";
 import {
   addWaiting,
   forgetWaiting,
@@ -106,9 +107,12 @@ async function patiently<T>(ask: () => Promise<T>): Promise<T> {
 // Taken before the restart
 // ---------------------------------------------------------------------------
 
-/** Tell each conversation whose agent was cut off, once. */
+/** Tell each conversation whose agent was cut off, once. A side question is told on its own. */
 async function reportUnfinished(client: Client, waiting: WaitingMessage[]): Promise<void> {
-  const started = waiting.filter((row) => row.startedIn !== null);
+  const cutOff = waiting.filter((row) => row.startedIn !== null);
+  const aside = cutOff.filter((row) => sideSessionOf(row.messageId) !== undefined);
+  for (const row of aside) await reportSideQuestion(client, row);
+  const started = cutOff.filter((row) => !aside.includes(row));
   for (const conversation of new Set(started.map((row) => row.startedIn!))) {
     const ids = started.filter((row) => row.startedIn === conversation).map((row) => row.messageId);
     await whileReachable(ids, async () => {
@@ -122,6 +126,22 @@ async function reportUnfinished(client: Client, waiting: WaitingMessage[]): Prom
       forgetWaiting(ids);
     });
   }
+}
+
+/** As a reply to the question, because the conversation around it may be fine. */
+async function reportSideQuestion(client: Client, { messageId, startedIn }: WaitingMessage): Promise<void> {
+  const side = sideSessionOf(messageId);
+  await whileReachable([messageId], async () => {
+    const channel = await patiently(() => client.channels.fetch(startedIn!));
+    if (!channel?.isSendable() || !side) return;
+    const next = side.sdkSessionId === null ? "Please ask it again if you still need it." : "Reply here to go on with it.";
+    const notice = await channel.send({
+      content: `-# 🔄 I restarted before answering this btw. ${next}`,
+      reply: { messageReference: messageId, failIfNotExists: false },
+    });
+    addSideMessage(notice.id, side.id);
+    forgetWaiting([messageId]);
+  });
 }
 
 /** The messages no agent has worked on, as they are in Discord now. */

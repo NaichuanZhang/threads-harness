@@ -22,6 +22,7 @@ import {
   putAside,
   settled,
   takeUp,
+  withSpent,
   withTurn,
   type Conversation,
   type Destination,
@@ -105,6 +106,11 @@ export function keepModel(place: Place, model: string | undefined): void {
 /** A turn is over. After one that worked, the agent has been told what it missed. */
 export function keepTurn(place: Place, turn: Parameters<typeof withTurn>[1] & { worked: boolean }): void {
   update(place, (before) => withTurn(turn.worked ? caughtUp(before) : before, turn));
+}
+
+/** A side question was asked here, which cost this much. */
+export function keepSideCost(place: Place, usd: number): void {
+  if (usd > 0) update(place, (before) => withSpent(before, usd));
 }
 
 /**

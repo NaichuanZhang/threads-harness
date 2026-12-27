@@ -53,11 +53,19 @@ export interface CreateQuestionOptions {
   options?: string[];
 }
 
+/** For a question from a session that shares its channel with another one. */
+export interface AskedAside {
+  /** The card is there. */
+  onPosted: (messageId: string) => void;
+}
+
 interface Waiter {
   id: string;
   channelId: string;
   /** The session that asked. `ask_user` can post in another channel than its own. */
   askedFrom: string;
+  /** Only a reply to its card answers it: a plain message there is for somebody else. */
+  byReply: boolean;
   userId: string | null;
   options: string[];
   resolve: (answer: AnswerResult | null) => void;
@@ -207,6 +215,7 @@ export function waitForAnswer(
   question: QuestionRow,
   waitSeconds: number,
   askedFrom = question.channel_id,
+  byReply = false,
 ): Promise<AnswerResult | null> {
   if ((cancelledAt.get(askedFrom) ?? 0) >= question.created_at) {
     setQuestionStatus(question.id, "cancelled");
@@ -225,6 +234,7 @@ export function waitForAnswer(
       id: question.id,
       channelId: question.channel_id,
       askedFrom,
+      byReply,
       userId: question.user_id,
       options,
       resolve,
@@ -283,14 +293,17 @@ export function getLiveQuestionOptions(id: string): string[] | null {
 /**
  * Find a live (still-waiting) question in this channel that a plain user
  * message should answer. Only matches the user the question was addressed to
- * (or any user if the question had no target).
+ * (or any user if the question had no target). `asker` when the message is for
+ * that session alone, because it replies to it.
  */
 export function findLiveQuestionForMessage(
   channelId: string,
   userId: string,
+  asker?: string,
 ): { id: string; options: string[] } | null {
   for (const waiter of waiters.values()) {
     if (waiter.channelId !== channelId) continue;
+    if (asker === undefined ? waiter.byReply : waiter.askedFrom !== asker) continue;
     if (waiter.userId && waiter.userId !== userId) continue;
     return { id: waiter.id, options: waiter.options };
   }

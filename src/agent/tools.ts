@@ -15,6 +15,7 @@ import {
   setQuestionMessageId,
   getQuestion,
   waitForAnswer,
+  type AskedAside,
   encodeQuestionCustomId,
   encodeQuestionSelectCustomId,
   MAX_BUTTON_OPTIONS,
@@ -72,6 +73,12 @@ export function setCronService(service: CronService): void {
 // ---------------------------------------------------------------------------
 // Tool handler
 // ---------------------------------------------------------------------------
+
+/** What the footer of a question says. A side question shares its channel, so only a reply is for it. */
+function howToAnswer(hasOptions: boolean, isAside: boolean): string {
+  if (isAside) return hasOptions ? "Pick an option or reply to this message" : "Reply to this message to answer";
+  return hasOptions ? "Pick an option or just reply" : "Reply in this channel to answer";
+}
 
 /** `place` is where the calling session lives. Reading a channel is refused without it. */
 export async function handleDiscordTool(
@@ -268,17 +275,16 @@ export async function handleDiscordTool(
           `[agent] ask_user -> channel ${channelId}, question ${record.id}, options ${options.length}, wait ${waitSeconds}s`,
         );
 
+        const aside = input.aside as AskedAside | undefined;
         const embed = new EmbedBuilder()
           .setColor(0x5865f2)
-          .setTitle("❓ Question")
+          .setTitle(aside ? "❓ Question · btw" : "❓ Question")
           .setDescription(question);
         if (extraContext) {
           embed.addFields({ name: "Context", value: extraContext.slice(0, 1024) });
         }
         embed.setFooter({
-          text: options.length
-            ? `Pick an option or just reply · waiting up to ${waitSeconds}s`
-            : `Reply in this channel to answer · waiting up to ${waitSeconds}s`,
+          text: `${howToAnswer(options.length > 0, aside !== undefined)} · waiting up to ${waitSeconds}s`,
         });
 
         // Buttons take one answer, so picking several needs the menu.
@@ -319,8 +325,9 @@ export async function handleDiscordTool(
           allowedMentions: { users: userId ? [userId] : [] },
         });
         setQuestionMessageId(record.id, sent.id);
+        aside?.onPosted(sent.id);
 
-        const result = await waitForAnswer(record, waitSeconds, (input.asked_from as string) ?? channelId);
+        const result = await waitForAnswer(record, waitSeconds, (input.asked_from as string) ?? channelId, aside !== undefined);
 
         if (result) {
           return JSON.stringify({

@@ -4,7 +4,7 @@ import path from "node:path";
 import { createLogger } from "../logging/logger.js";
 import { saveSdkAttachments } from "../sdk/attachments.js";
 import { formSchema, renderClosedFormCard, renderFormCard, type FormAnswer, type FormSpec } from "./forms.js";
-import { createQuestion, getQuestion, MAX_WAIT_SECONDS, setQuestionMessageId, waitForAnswer, type AnswerResult } from "./questions.js";
+import { createQuestion, getQuestion, MAX_WAIT_SECONDS, setQuestionMessageId, waitForAnswer, type AnswerResult, type AskedAside } from "./questions.js";
 
 const log = createLogger("agent");
 
@@ -25,6 +25,7 @@ export async function askForm(client: Client, input: Record<string, unknown>): P
   const channelId = String(input.channel_id ?? "");
   const userId = input.user_id ? String(input.user_id) : null;
   const waitSeconds = clampWait(input.wait_seconds);
+  const aside = input.aside as AskedAside | undefined;
 
   const channel = (await client.channels.fetch(channelId)) as Channel | null;
   if (!channel?.send) return { error: `Channel ${channelId} not found or not a text channel` };
@@ -33,14 +34,15 @@ export async function askForm(client: Client, input: Record<string, unknown>): P
   openForms.set(question.id, form);
   try {
     const card = await channel.send({
-      ...renderFormCard(form, question.id, `Press Answer or just reply · waiting up to ${waitSeconds}s`),
+      ...renderFormCard(form, question.id, `${aside ? "btw · Press Answer or reply to this message" : "Press Answer or just reply"} · waiting up to ${waitSeconds}s`),
       // A mention in an embed does not notify.
       content: userId ? `<@${userId}>` : undefined,
       allowedMentions: { users: userId ? [userId] : [] },
     });
     setQuestionMessageId(question.id, card.id);
+    aside?.onPosted(card.id);
 
-    const answer = await waitForAnswer(question, waitSeconds, String(input.asked_from ?? channelId));
+    const answer = await waitForAnswer(question, waitSeconds, String(input.asked_from ?? channelId), aside !== undefined);
     // Whoever sent the form in has had the card updated with it.
     if (!answer?.fields) await closeCard(card, form, closingNote(question.id, answer));
     if (!answer) return noAnswer(question.id, waitSeconds);
