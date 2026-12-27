@@ -9,13 +9,14 @@
 
 import { EmbedBuilder } from "discord.js";
 import { getChannelConfig } from "../db/index.js";
-import { claude } from "../providers/claude/index.js";
 import { isAgentsChoice, providerOf } from "../providers/registry.js";
 import type { AgentProvider } from "../providers/types.js";
-import { activeSdkSessions, plannedProvider } from "../sdk/index.js";
+import { spentUsd } from "../sdk/conversations.js";
+import { activeSdkSessions, destinationOf, plannedAgent, plannedProvider, routerDecides } from "../sdk/index.js";
 import { formatPlanUsage, latestPlanUsage } from "../sdk/plan-usage.js";
 import { resolveTuning, type TuningKind, type TuningValue } from "../sdk/tuning.js";
-import { LOCAL_SERVER, getModelServer, resolveServerName, serverCost, serverProblem } from "../shared/local-model.js";
+import { LOCAL_SERVER, getModelServer, serverCost, serverProblem } from "../shared/local-model.js";
+import { modelLabel, serverLabel } from "../shared/model-label.js";
 import {
   describeModelResolution,
   isModelOffered,
@@ -34,7 +35,7 @@ import {
   modelFamilyEmoji,
   shortModelName,
 } from "../shared/model-router.js";
-import { THREAD_MODEL_SETTING, resolveThreadModel } from "../shared/thread-model.js";
+import { THREAD_MODEL_SETTING } from "../shared/thread-model.js";
 
 type ModelList = Awaited<ReturnType<typeof listModels>>;
 
@@ -46,7 +47,7 @@ export function describeSource(source: string): string {
     case "override":
       return "Per-job override";
     case "config":
-      return "Set with `/model set`";
+      return "set everywhere with `/model set`";
     case "env":
       return "`ANTHROPIC_MODEL` env";
     default:
@@ -98,11 +99,10 @@ export interface StartModel {
   server?: string;
 }
 
-/** The model a session started now would get, in the order `dispatchToSdkSession` applies. */
+/** The model a session started now would get. Without a channel, one in a place where nothing is set. */
 export function resolveStartModel(channelId: string, parentId?: string | null): StartModel {
-  const own = getChannelConfig(channelId)?.settings;
-  const parent = parentId ? getChannelConfig(parentId)?.settings : undefined;
-  const server = resolveServerName(own, parent);
+  const planned = plannedAgent(channelId, parentId);
+  const { provider, server, pinned } = planned;
   if (server) {
     const problem = serverProblem(server);
     if (problem) return { model: server, source: `⚠️ ${problem}`, server };
@@ -112,17 +112,22 @@ export function resolveStartModel(channelId: string, parentId?: string | null): 
       server,
     };
   }
-  const pinned = resolveThreadModel(own, parent);
+  const model = destinationOf(planned).model ?? "";
   if (pinned) {
-    return { model: pinned, source: own?.[THREAD_MODEL_SETTING] ? "pinned here" : "from the parent channel" };
+    const isOwn = getChannelConfig(channelId)?.settings?.[THREAD_MODEL_SETTING] !== undefined;
+    return { model, source: isOwn ? "set here" : "from the parent channel" };
   }
-  const provider = plannedProvider(channelId, parentId);
-  // The router only knows Claude's models.
-  if (isAutoMode() && provider === claude) return { source: "picked by the router" };
-  const model = resolveSessionModelFor(provider, []);
+  if (routerDecides(planned)) return { source: "picked by the router" };
   if (sessionPinFor(provider)) return { model, source: "`SDK_ANTHROPIC_MODEL` env" };
   if (providerOf(resolveSessionModel()) !== provider) return { model, source: `this conversation is with ${provider.label}` };
   return { model, source: describeSource(describeModelResolution().source) };
+}
+
+/** Its name as in the lists: "opus-5-5 · Claude". */
+export function startLabel({ model, server }: StartModel): string {
+  if (!model) return "the router's pick";
+  if (!server) return modelLabel(model);
+  return serverProblem(server) ? server : serverLabel({ name: server, model });
 }
 
 function modelEmoji(model: string, server: string | undefined): string {
@@ -139,7 +144,7 @@ function formatCost(usd: unknown): string {
 function costText(channelId: string, provider: AgentProvider): string {
   if (provider.auth() !== "plan") {
     if (!provider.reportsCost) return `${provider.label} does not report it`;
-    return `**${formatCost(getChannelConfig(channelId)?.settings?.sdkCostUsd)}**\nsince the start or the last \`/clear\``;
+    return `**${formatCost(spentUsd(getChannelConfig(channelId)?.settings))}**\nsince the start or the last \`/clear\``;
   }
   const usage = latestPlanUsage(provider.id);
   return usage ? `**${formatPlanUsage(usage)}**\nused by the whole account` : "**on your plan**\nusage shows after the next reply";
@@ -161,13 +166,14 @@ function isSameModel(running: string, next: string): boolean {
 export function buildConversationView(channelId: string, parentId?: string | null): EmbedBuilder {
   const next = resolveStartModel(channelId, parentId);
   const live = activeSdkSessions().find((s) => s.channelId === channelId);
-  const nextText = next.model ? `\`${shortModelName(next.model)}\`` : routerTierSummary();
+  const nextText = next.model ? `\`${startLabel(next)}\`` : routerTierSummary();
 
   let model: string;
   if (live?.model) {
-    model = `${modelEmoji(live.model, next.server)} \`${live.model}\`\nrunning now`;
+    const { server } = live;
+    model = `${modelEmoji(live.model, server)} \`${startLabel({ ...next, model: live.model, server })}\`\nrunning now`;
     // With the router in charge there is no fixed model to differ from.
-    if (next.model && !isSameModel(live.model, next.model)) {
+    if (next.model && (server !== next.server || !isSameModel(live.model, next.model))) {
       model += `\nnext start: ${nextText} (${next.source})`;
     }
   } else {
@@ -188,7 +194,7 @@ export function buildConversationView(channelId: string, parentId?: string | nul
         inline: true,
       },
     )
-    .setFooter({ text: "Change with /effort, /cache · run /model show in a channel for the defaults" });
+    .setFooter({ text: "Change with /model set, /effort, /cache · run /model show in a channel for the defaults" });
 }
 
 /** A channel: what a new thread here starts with. */
@@ -229,7 +235,7 @@ export function buildDefaultsView(channelId: string, list: ModelList): EmbedBuil
       {
         name: "Model",
         value: start.model
-          ? `${modelEmoji(start.model, start.server)} \`${start.model}\`\n${start.source}${context}`
+          ? `${modelEmoji(start.model, start.server)} \`${startLabel(start)}\`\n${start.source}${context}`
           : `**auto**: ${routerTierSummary()}\n${start.source}`,
         inline: false,
       },
@@ -240,10 +246,10 @@ export function buildDefaultsView(channelId: string, list: ModelList): EmbedBuil
         name: "Router",
         value: isAutoMode()
           ? `**on** · bias: ${getRouterBias()} · unclear messages judged by \`${shortModelName(getRouterModels().judge)}\``
-          : "**off** · `/model set name:auto` turns it on",
+          : "**off** · `/model set name:auto where:everywhere` turns it on",
         inline: false,
       },
-      { name: "Cron jobs", value: `\`${cronModel}\` unless the job sets its own`, inline: false },
+      { name: "Cron jobs", value: `\`${start.model ? startLabel(start) : modelLabel(cronModel)}\` unless the job sets its own`, inline: false },
       { name: "Available", value: `${selectableModelIds(list).length} models`, inline: false },
     )
     .setFooter({ text: "Change with /model set, /effort, /cache · run /model show in a thread for that thread" });

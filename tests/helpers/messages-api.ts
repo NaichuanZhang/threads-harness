@@ -4,6 +4,10 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 
 export interface MessagesRequest {
+  model: string;
+  /** Absent for a question that is answered in one piece. */
+  stream?: boolean;
+  output_config?: { effort?: string };
   system: Array<{ text: string; cache_control?: { ttl?: string } }>;
   messages: Array<{ role: string; content: unknown }>;
   tools: Array<{ name: string }>;
@@ -11,6 +15,9 @@ export interface MessagesRequest {
 
 /** What the model answers: text, or a tool it wants to use. */
 export type Answer = { text: string } | { tool: string; input: object };
+
+const usage = { input_tokens: 1, output_tokens: 1 };
+const reply = { id: "msg_1", type: "message", role: "assistant", model: "stand-in", stop_sequence: null, usage };
 
 /** One streamed reply. */
 function stream(res: http.ServerResponse, answer: Answer): void {
@@ -22,7 +29,7 @@ function stream(res: http.ServerResponse, answer: Answer): void {
           { type: "input_json_delta", partial_json: JSON.stringify(answer.input) },
           "tool_use",
         ];
-  const message = { id: "msg_1", type: "message", role: "assistant", model: "stand-in", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } };
+  const message = { ...reply, content: [], stop_reason: null };
   res.writeHead(200, { "content-type": "text/event-stream" });
   for (const event of [
     { type: "message_start", message },
@@ -35,14 +42,26 @@ function stream(res: http.ServerResponse, answer: Answer): void {
   res.end();
 }
 
-/** `answer` gets each request as sent, and says what the model does with it. */
-export function messagesApi(answer: (body: string) => Answer) {
+/** The CLI asks about a model with a tiny request before it changes to it. */
+function answerProbe(res: http.ServerResponse, isKnown: boolean, model: string): void {
+  res.writeHead(isKnown ? 200 : 404, { "content-type": "application/json" });
+  const error = { type: "not_found_error", message: `model: ${model}` };
+  res.end(JSON.stringify(isKnown ? { ...reply, content: [{ type: "text", text: "ok" }], stop_reason: "max_tokens" } : { type: "error", error }));
+}
+
+/**
+ * `answer` gets each request as sent, and says what the model does with it. `knows`
+ * says which models there are, for the CLI's question before it changes to one.
+ */
+export function messagesApi(answer: (body: string) => Answer | Promise<Answer>, knows: (model: string) => boolean = () => true) {
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => (body += chunk));
-    req.on("end", () => {
+    req.on("end", async () => {
       if (req.method !== "POST" || !req.url?.startsWith("/v1/messages?")) return void res.writeHead(404).end("{}");
-      stream(res, answer(body));
+      const { model, stream: isStreamed } = JSON.parse(body) as MessagesRequest;
+      if (!isStreamed) return answerProbe(res, knows(model), model);
+      stream(res, await answer(body));
     });
   });
   return {

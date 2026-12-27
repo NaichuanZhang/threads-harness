@@ -111,12 +111,18 @@ export interface ProviderModel {
 // Conversations
 // ---------------------------------------------------------------------------
 
+export interface AgentMessage {
+  /** A UUID, by which the agent's side says what became of the message. */
+  id: string;
+  text: string;
+}
+
 export interface StartOptions {
   /**
    * What the user says. Stays open for the whole session: a message that comes
    * while the agent works joins the running turn.
    */
-  messages: AsyncIterable<string>;
+  messages: AsyncIterable<AgentMessage>;
   cwd: string;
   /**
    * The folder all sessions are in. Notes for the agent (CLAUDE.md and the like)
@@ -158,12 +164,19 @@ export interface AgentSession extends AsyncIterable<AgentEvent> {
   /**
    * Stop the running turn and keep the conversation. Settles when that turn has
    * ended, so what comes next belongs to the next one. Ending this way is not an
-   * error. Returns messages that will run anyway.
+   * error. Returns the ids of messages that will run anyway.
    */
   interrupt(): Promise<{ stillQueued: string[] }>;
   stopSubagent(id: string): Promise<void>;
-  /** Use these from now on. False when that takes a fresh start, on the same conversation. */
-  retune(tuning: SessionTuning): Promise<boolean>;
+  /** Use these from now on. What is not set goes back to the provider's default. */
+  retune(tuning: SessionTuning): Promise<void>;
+  /**
+   * Go on with another model of this provider, on the same conversation: at once
+   * where the agent can do that, else from the next turn. It says `ready` again with
+   * the new model before anything comes from that one. Throws when the agent refuses
+   * the model, and then stays with the one it has.
+   */
+  switchModel(model: string): Promise<void>;
 }
 
 /** An MCP server for the agent. */
@@ -180,7 +193,7 @@ export class ConversationGoneError extends Error {}
 // ---------------------------------------------------------------------------
 
 export type AgentEvent =
-  /** The agent is up. Nothing else comes before this. May repeat. */
+  /** The agent is up. Nothing else comes before this. May repeat, with another model after `switchModel()`. */
   | {
       type: "ready";
       sessionId?: string;
@@ -198,6 +211,16 @@ export type AgentEvent =
   | { type: "plan-usage"; usage: PlanUsage }
   /** `error` is for the channel, in words. */
   | { type: "turn-end"; error?: string; usage?: TurnUsage }
+  /**
+   * The agent has seen these messages, and works on them until the next `turn-end`.
+   * One that came too late for the running turn is seen in the next.
+   */
+  | { type: "taken"; messages: string[] }
+  /**
+   * The turn that took these messages in is over, however it ended. Comes after its
+   * `turn-end`. A message can be answered without having been `taken` first.
+   */
+  | { type: "answered"; messages: string[] }
   /** Still working, with nothing to show. */
   | { type: "activity" };
 
@@ -217,6 +240,8 @@ export interface TurnUsage {
   durationMs: number;
   /** For the whole conversation so far. Absent when the provider does not price its work. */
   totalCostUsd?: number;
+  /** Tokens the conversation fills now, everything the model is sent included. Absent when not reported. */
+  contextTokens?: number;
   /** The model that wrote most, when known. */
   model?: string;
 }

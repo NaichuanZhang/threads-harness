@@ -294,6 +294,11 @@ export function knownModelIds(): string[] {
   return selectableModelIds({ models, source: "cache" });
 }
 
+/** How many tokens a model takes, when its provider said so. Sync. */
+export function modelWindow(id: string): number | undefined {
+  return catalogs.get(providerOf(id).id)?.models.find((model) => model.id === id)?.maxInputTokens;
+}
+
 /**
  * Filter ids by a case-insensitive substring query.
  *

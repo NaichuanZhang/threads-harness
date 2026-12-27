@@ -33,6 +33,7 @@ import {
   type ProcInfo,
   type ProcSource,
 } from "../../src/sdk/orphan-sweep.js";
+import { workspaceMark } from "../../src/sdk/session-dirs.js";
 import { SDK_WORKSPACE_DIR, ensureSdkDirs, sweepOrphanSdkProcesses } from "../../src/sdk/session.js";
 
 const WORKSPACE = "/home/bot/repo/data/sdk/workspace";
@@ -58,8 +59,8 @@ function table(rows: Record<number, Row>): ProcSource {
 
 const init: Row = { ppid: 0, cwd: "/", cmdline: "/sbin/init" };
 
-function sweptPids(rows: Record<number, Row>): number[] {
-  return findOrphans(table(rows), { workspaceDir: WORKSPACE, selfPid: SELF })
+function sweptPids(rows: Record<number, Row>, mark?: string): number[] {
+  return findOrphans(table(rows), { workspaceDir: WORKSPACE, selfPid: SELF, mark })
     .sweep.map((p) => p.pid)
     .sort((a, b) => a - b);
 }
@@ -274,6 +275,48 @@ describe("sdk orphan sweep: who gets killed", () => {
     }
     rows[2000] = { ppid: 1100, cwd: SESSION_CWD, cmdline: CLAUDE_CMD };
     expect(() => findOrphans(table(rows), { workspaceDir: WORKSPACE, selfPid: SELF })).not.toThrow();
+  });
+});
+
+describe("sdk orphan sweep: sessions in a channel's project folder", () => {
+  const PROJECT = "/srv/website";
+  const MARK = workspaceMark(WORKSPACE);
+  const MARKED = `${CLAUDE_CMD} --settings {"env":{"DISCORDCLAW_WORKSPACE":"${MARK}"}}`;
+  const swept = (rows: Record<number, Row>) => sweptPids({ 1: init, ...rows }, MARK);
+
+  it("sweeps a session of ours and what it runs there", () => {
+    expect(
+      swept({
+        200: { ppid: 1, cwd: PROJECT, cmdline: MARKED },
+        201: { ppid: 200, cwd: PROJECT, cmdline: SHELL_CMD, leader: true },
+        202: { ppid: 201, cwd: `${PROJECT}/packages/web`, cmdline: "node server.js" },
+      }),
+    ).toEqual([200, 201, 202]);
+  });
+
+  it("leaves alone the claude someone runs there themselves, and one of another install", () => {
+    const other = MARKED.replace(MARK, workspaceMark("/home/bot/other/data/sdk/workspace"));
+    expect(
+      swept({
+        200: { ppid: 1, cwd: PROJECT, cmdline: CLAUDE_CMD },
+        201: { ppid: 200, cwd: PROJECT, cmdline: SHELL_CMD, leader: true },
+        202: { ppid: 201, cwd: PROJECT, cmdline: "node server.js" },
+        300: { ppid: 1, cwd: PROJECT, cmdline: other },
+        400: { ppid: 1, cwd: PROJECT, cmdline: `vim ${MARK}.txt` },
+      }),
+    ).toEqual([]);
+  });
+
+  it("leaves alone a live bot's session, and what moved to another folder", () => {
+    expect(
+      swept({
+        100: { ppid: 1, cwd: "/home/bot/repo", cmdline: BOT_CMD },
+        200: { ppid: 100, cwd: PROJECT, cmdline: MARKED },
+        201: { ppid: 200, cwd: PROJECT, cmdline: SHELL_CMD, leader: true },
+        300: { ppid: 1, cwd: PROJECT, cmdline: MARKED },
+        301: { ppid: 300, cwd: "/srv/website-old", cmdline: "node server.js" },
+      }),
+    ).toEqual([300]);
   });
 });
 

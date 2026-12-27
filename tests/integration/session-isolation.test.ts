@@ -3,6 +3,7 @@
 // memory it keeps for them.
 // The real CLI, started by the real session code. Only the Messages API and the
 // Discord channel are stand-ins.
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -70,11 +71,12 @@ function surroundings(home: string, dataDir: string) {
 }
 
 /** Send one message to the thread, and wait until the bot says `answer` there. */
-async function say(dataDir: string, answer: string | RegExp, sdkSessionId?: string): Promise<void> {
+async function say(dataDir: string, answer: string | RegExp, sdkSessionId?: string, project?: object): Promise<void> {
   vi.resetModules(); // the data folder is fixed when the modules load
   const { initDb, setChannelConfig } = await import("../../src/db/index.js");
   initDb();
   if (sdkSessionId) setChannelConfig(THREAD, { parentId: CHANNEL, settings: { sdkSessionId } });
+  if (project) setChannelConfig(CHANNEL, { settings: { project } });
   sdk = await import("../../src/sdk/session.js");
   const said: string[] = [];
   sdk.submitToSdkSession(
@@ -99,6 +101,15 @@ async function converse(home: string, dataDir: string): Promise<string[]> {
   fileToRead(dataDir);
   await say(dataDir, /^done$/);
   return shown();
+}
+
+/** The running processes, or undefined where asking for them is refused (a sandbox). */
+function processes<T>(open: () => T | null): T | undefined {
+  try {
+    return open() ?? undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 const OWN = ["CLAUDE.md", ".claude/CLAUDE.md", ".claude/rules/topic/a.md", ".claude/rules/b.md"];
@@ -129,6 +140,52 @@ it("a session folder that is a link to another place keeps its own notes", async
   symlinkSync(project, path.join(dataDir, SESSION));
 
   expect(await converse(base, dataDir)).toEqual(OWN.map((name) => `session/${name}`).sort());
+}, 90_000);
+
+it("in a channel's project it gets the notes of that folder, and can be told from other programs there", async () => {
+  const dataDir = path.join(base, "data");
+  const site = path.join(base, "disk/site");
+  notes(path.dirname(site), "above:disk");
+  notes(site, "project");
+  notes(path.join(dataDir, "sdk/workspace"), "workspace");
+  write(path.join(site, "file.txt"), "text");
+  readFirst = realpathSync(path.join(site, "file.txt"));
+
+  surroundings(base, dataDir);
+  await say(dataDir, /^done$/, undefined, { dir: site });
+  expect(shown()).toEqual(OWN.map((name) => `project/${name}`).sort());
+
+  // As the next boot would see it. Nothing is stopped here, only looked up.
+  const { findOrphans, systemProcSource } = await import("../../src/sdk/orphan-sweep.js");
+  const { workspaceMark } = await import("../../src/sdk/session-dirs.js");
+  const source = processes(systemProcSource);
+  if (!source) return;
+  const found = (mark?: string) => {
+    const plan = findOrphans(source, { workspaceDir: realpathSync.native(sdk.SDK_WORKSPACE_DIR), selfPid: -1, mark });
+    return [...plan.sweep, ...plan.kept]; // kept when a bot runs these tests
+  };
+  expect(found(workspaceMark(sdk.SDK_WORKSPACE_DIR)).map(({ pid }) => source.read(pid)?.cwd)).toContain(realpathSync.native(site));
+  expect(found()).toEqual([]);
+}, 90_000);
+
+it("in a worktree of the channel's project it gets the notes of that worktree", async () => {
+  const dataDir = path.join(base, "data");
+  const repo = path.join(base, "disk/app");
+  notes(path.dirname(repo), "above:disk");
+  notes(repo, "project");
+  write(path.join(repo, "file.txt"), "text");
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { stdio: "ignore" });
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-q", "-m", "first");
+  // Below the folder that is asked about here, so the rules for it apply.
+  const root = path.join(dataDir, SESSION, "worktrees/app");
+  readFirst = path.join(realpathSync(base), path.relative(base, root), "file.txt");
+
+  surroundings(base, dataDir);
+  await say(dataDir, /^done$/, undefined, { dir: repo, worktrees: true });
+  expect(shown()).toEqual(expect.arrayContaining(OWN.map((name) => `project/${name}`)));
+  expect(shown().join()).not.toContain("above");
 }, 90_000);
 
 it("a session folder that cannot be made is reported in the channel", async () => {

@@ -67,7 +67,7 @@ describe("resetSdkSession", () => {
   it("stops the session and drops the stored resume id", () => {
     const fn = sessionSrc.slice(sessionSrc.indexOf("export async function resetSdkSession("));
     expect(fn.slice(0, 400)).toContain("stopSdkSession(channelId)");
-    expect(fn.slice(0, 500)).toContain("clearSdkSessionId(channelId)");
+    expect(fn.slice(0, 500)).toContain("forgetConversations(channelId)");
   });
 
   it("is exported from the sdk barrel", () => {

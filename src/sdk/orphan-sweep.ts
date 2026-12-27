@@ -29,6 +29,12 @@
 // a copy never is one, so only the leader counts. A command whose shell is gone
 // cannot be told from such a job, and is left alone too.
 //
+// In a channel's project folder the working folder says nothing: the person
+// hosting the bot may run claude there too. A session is known there by the mark
+// the bot puts on its command line (session-dirs.ts#workspaceMark), and what is
+// below it counts when it works in that session's folder. A shell has no mark, so
+// there it is swept only while its claude is still above it.
+//
 // This module is pure over a `ProcSource` so the decision can be tested without
 // touching the system, and it imports session-dirs.ts only (never session.ts —
 // that pulls the database module graph into whatever imports it).
@@ -98,7 +104,7 @@ const MAX_ANCESTOR_HOPS = 128;
 
 export function findOrphans(
   source: ProcSource,
-  opts: { workspaceDir: string; selfPid: number },
+  opts: { workspaceDir: string; selfPid: number; mark?: string },
 ): SweepPlan {
   const cache = new Map<number, ProcInfo | null>();
   const read = (pid: number): ProcInfo | null => {
@@ -108,11 +114,16 @@ export function findOrphans(
 
   const inWorkspace = (info: ProcInfo): boolean =>
     info.cwd !== null && isInsideDir(opts.workspaceDir, info.cwd);
-  const isSession = (info: ProcInfo): boolean => isSdkProcess(info) && inWorkspace(info);
+  const isMarked = ({ cmdline }: ProcInfo): boolean =>
+    opts.mark !== undefined && CLI.test(cmdline) && cmdline.includes(opts.mark);
+  const isSession = (info: ProcInfo): boolean => isMarked(info) || (isSdkProcess(info) && inWorkspace(info));
+  /** Whether something started by `session` still works where that session does. */
+  const inSameFolder = (session: ProcInfo, info: ProcInfo): boolean =>
+    inWorkspace(info) || (session.cwd !== null && info.cwd !== null && isInsideDir(session.cwd, info.cwd));
 
   /**
    * What is above `info`: the live bot (or ourselves) that owns it, or null,
-   * and whether it was started by a session's process.
+   * and whether it was started by a session's process, in that session's folder.
    */
   const above = (info: ProcInfo): { ownerPid: number | null; inSession: boolean } => {
     const seen = new Set<number>();
@@ -129,7 +140,7 @@ export function findOrphans(
       const parent = read(ppid);
       if (!parent) break;
       if (BOT_ENTRYPOINT.test(parent.cmdline)) return { ownerPid: ppid, inSession };
-      inSession ||= isSession(parent);
+      inSession ||= isSession(parent) && inSameFolder(parent, info);
       ppid = parent.ppid;
     }
     return { ownerPid: null, inSession };
@@ -140,7 +151,7 @@ export function findOrphans(
   for (const pid of source.pids()) {
     if (pid === opts.selfPid) continue;
     const info = read(pid);
-    if (!info || !inWorkspace(info)) continue;
+    if (!info) continue;
     const { ownerPid, inSession } = above(info);
     if (!inSession && !isSession(info)) continue;
 

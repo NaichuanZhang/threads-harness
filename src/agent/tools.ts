@@ -2,9 +2,6 @@
 // Discord tool handlers. The model-facing definitions are in sdk/bridge.ts.
 // ---------------------------------------------------------------------------
 
-import { existsSync, statSync } from "fs";
-import { formatForwardedBlock, forwardChannelLabel, snapshotsFromMessage } from "../bot/forwarded.js";
-import { basename } from "path";
 import {
   ActionRowBuilder,
   ButtonBuilder,
@@ -12,15 +9,7 @@ import {
   EmbedBuilder,
   StringSelectMenuBuilder,
 } from "discord.js";
-import { registerBotThread } from "../bot/messages.js";
 import { getClearCutoff } from "../db/index.js";
-import {
-  isGuildTextChannel,
-  ensureThread,
-  generateThreadName,
-  sendChunked,
-  MAX_THREAD_NAME_LENGTH,
-} from "../shared/discord-utils.js";
 import {
   createQuestion,
   setQuestionMessageId,
@@ -33,7 +22,16 @@ import {
   MAX_WAIT_SECONDS,
   DEFAULT_WAIT_SECONDS,
 } from "./questions.js";
+import { askForm } from "./ask-form.js";
+import { sendCard } from "./cards.js";
+import { createEvent } from "./events.js";
+import { sendFile } from "./files.js";
+import { pinMessage } from "./pins.js";
+import { createPoll, pollResults } from "./polls.js";
+import { openThread, sendText } from "./posts.js";
+import { historyText } from "../shared/message-text.js";
 import { channelRefusal, resolveScope, type ConversationPlace } from "../shared/conversation-history.js";
+import { shortRead } from "../shared/short-read.js";
 import type { CronService } from "../cron/service.js";
 
 /** Followup scheduling delay bounds, in seconds (30s .. 24h). */
@@ -48,10 +46,17 @@ const MAX_FOLLOWUP_DELAY_SECONDS = 86400;
 // module is a thin bridge and fully typing discord.js internals here adds
 // complexity with no safety benefit.
 
+/** As many as Discord returns at once. */
+const MAX_HISTORY_MESSAGES = 100;
+
 let discordClient: any = null;
 
 export function setDiscordClient(client: any): void {
   discordClient = client;
+}
+
+export function getDiscordClient(): any {
+  return discordClient;
 }
 
 // ---------------------------------------------------------------------------
@@ -62,19 +67,6 @@ let cronService: CronService | null = null;
 
 export function setCronService(service: CronService): void {
   cronService = service;
-}
-
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-/** Discord's max file upload size for bots (default tier: 25 MB). */
-const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024;
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 // ---------------------------------------------------------------------------
@@ -93,111 +85,13 @@ export async function handleDiscordTool(
 
   try {
     switch (name) {
-      case "send_message": {
-        const channelId = input.channel_id as string;
-        const text = input.text as string;
-        console.log(`[agent] send_message -> channel ${channelId}`);
-        const channel: any = await discordClient.channels.fetch(channelId);
-        if (!channel || !channel.send) {
-          return JSON.stringify({
-            error: `Channel ${channelId} not found or not a text channel`,
-          });
-        }
+      case "send_message":
+        console.log(`[agent] send_message -> channel ${input.channel_id}`);
+        return JSON.stringify(await sendText(discordClient, input));
 
-        // If targeting a guild text channel, route to existing thread or create one
-        let sendTarget = channel;
-        let threadId: string | undefined;
-        if (isGuildTextChannel(channel)) {
-          const threadName = generateThreadName(text);
-          sendTarget = await ensureThread(channel, threadName, "agent");
-          threadId = sendTarget.id;
-        }
-
-        // Use sendChunked to automatically split messages exceeding 2000 chars
-        const sent = await sendChunked(sendTarget, text);
-        return JSON.stringify({
-          success: true,
-          message_id: sent.id,
-          channel_id: threadId ?? channelId,
-          ...(threadId ? { thread_id: threadId, parent_channel_id: channelId } : {}),
-        });
-      }
-
-      case "send_file": {
-        const channelId = input.channel_id as string;
-        const filePath = input.file_path as string;
-        const message = (input.message as string) || undefined;
-        const customFilename = (input.filename as string) || undefined;
-
-        console.log(
-          `[agent] send_file -> channel ${channelId}, file ${filePath}`,
-        );
-
-        // Validate the file exists
-        if (!existsSync(filePath)) {
-          return JSON.stringify({
-            error: `File not found: ${filePath}`,
-          });
-        }
-
-        // Check file size
-        const stats = statSync(filePath);
-        const filename = customFilename || basename(filePath);
-
-        if (stats.size > MAX_FILE_SIZE_BYTES) {
-          return JSON.stringify({
-            error: `File too large (${formatFileSize(stats.size)}). Discord limit is 25 MB.`,
-          });
-        }
-
-        const channel: any = await discordClient.channels.fetch(channelId);
-        if (!channel || !channel.send) {
-          return JSON.stringify({
-            error: `Channel ${channelId} not found or not a text channel`,
-          });
-        }
-
-        // Enforce thread-only policy for files: if targeting a guild text
-        // channel, create a thread so
-        // files stay organized and don't clutter the main channel.
-        let sendTarget = channel;
-        let threadId: string | undefined;
-        if (isGuildTextChannel(channel)) {
-          const threadName = generateThreadName(
-            message || filename,
-            `File: ${filename}`,
-          );
-          sendTarget = await ensureThread(channel, threadName, "agent:send_file");
-          threadId = sendTarget.id;
-        }
-
-        const attachment: { attachment: string; name?: string } = {
-          attachment: filePath,
-        };
-        if (customFilename) {
-          attachment.name = customFilename;
-        }
-
-        const sendPayload: { files: typeof attachment[]; content?: string } = {
-          files: [attachment],
-        };
-        if (message) {
-          sendPayload.content = message;
-        }
-
-        const sent = await sendTarget.send(sendPayload);
-        const sentAttachment = sent.attachments?.first();
-
-        return JSON.stringify({
-          success: true,
-          message_id: sent.id,
-          channel_id: threadId ?? channelId,
-          filename: sentAttachment?.name ?? filename,
-          size: formatFileSize(stats.size),
-          size_bytes: stats.size,
-          ...(threadId ? { thread_id: threadId, parent_channel_id: channelId } : {}),
-        });
-      }
+      case "send_file":
+        console.log(`[agent] send_file -> channel ${input.channel_id}, file ${input.file_path}`);
+        return JSON.stringify(await sendFile(discordClient, input));
 
       case "add_reaction": {
         const channelId = input.channel_id as string;
@@ -224,7 +118,7 @@ export async function handleDiscordTool(
 
       case "get_channel_history": {
         const channelId = input.channel_id as string;
-        const limit = Math.min((input.limit as number) || 20, 100);
+        const limit = Math.min((input.limit as number) || 20, MAX_HISTORY_MESSAGES);
         console.log(
           `[agent] get_channel_history -> channel ${channelId}, limit ${limit}`,
         );
@@ -240,16 +134,28 @@ export async function handleDiscordTool(
         }
         const refusal = channelRefusal(scope, channel);
         if (refusal) return JSON.stringify({ error: refusal });
-        const messages = await channel.messages.fetch({ limit });
+        // Another thread comes in short, unless all of it is asked for.
+        const isThread = channel.isThread?.() === true;
+        const isOther = isThread && channel.id !== place.channelId;
+        const short = isOther && input.full !== true;
+        const window = short ? MAX_HISTORY_MESSAGES : limit;
+        const messages = await channel.messages.fetch({ limit: window });
 
         // Honour /clear: messages at or before the cutoff were explicitly
         // forgotten, here or in the channel above, and must not come back.
         // (`parentId` of anything but a thread is its category.)
-        const cutoff = getClearCutoff(channel.id, channel.isThread?.() ? channel.parentId : null);
+        const cutoff = getClearCutoff(channel.id, isThread ? channel.parentId : null);
         const all = Array.from(messages.values()) as any[];
-        const visible = cutoff
+        const recent = cutoff
           ? all.filter((msg: any) => msg.createdTimestamp > cutoff)
           : all;
+        const readable = short ? shortRead(recent, discordClient.user?.id) : recent;
+        // The first prompt is in the channel above, where the thread was opened on it.
+        const starter = isOther && all.length < window ? await channel.fetchStarterMessage?.().catch(() => null) : null;
+        // In a forum it is one of the thread's own.
+        const isNew = starter && !messages.has(starter.id) && !(cutoff && starter.createdTimestamp <= cutoff);
+        const opening = isNew ? [starter] : [];
+        const visible = [...readable, ...opening].slice(0, limit);
 
         const formatted: {
           id: string;
@@ -259,38 +165,7 @@ export async function handleDiscordTool(
         }[] = [];
 
         for (const msg of visible) {
-          // Mirror the thread-history reader: messages with no text still
-          // carry meaning via embeds/attachments (the bot sends replies that
-          // way), so describe them instead of returning an empty content
-          // string that reads as "said nothing".
-          let content: string = msg.content || "";
-
-          const attachmentNames = msg.attachments?.size
-            ? msg.attachments
-                .map((att: any) => att.name)
-                .filter(Boolean)
-                .join(", ")
-            : "";
-          if (attachmentNames) {
-            content = content
-              ? `${content}\n\n[Attachments: ${attachmentNames}]`
-              : `[Attachments: ${attachmentNames}]`;
-          }
-
-          if (!content && msg.embeds?.length) {
-            const embedText = msg.embeds
-              .map((e: any) =>
-                [e.title, e.description].filter(Boolean).join(" — "),
-              )
-              .filter(Boolean)
-              .join("\n");
-            content = embedText || `[Embed x${msg.embeds.length}]`;
-          }
-
-          const fwd = formatForwardedBlock(snapshotsFromMessage(msg), {
-            channelLabel: forwardChannelLabel(msg),
-          });
-          if (fwd) content = content ? `${content}\n\n${fwd}` : fwd;
+          const content = historyText(msg);
 
           // Truly empty (system messages, joins) — nothing to report.
           if (!content) continue;
@@ -304,9 +179,14 @@ export async function handleDiscordTool(
         }
 
         const notes: string[] = [];
-        if (cutoff && visible.length < all.length) {
+        if (recent.length < all.length) {
           notes.push(
-            `${all.length - visible.length} message(s) hidden by /clear`,
+            `${all.length - recent.length} message(s) hidden by /clear`,
+          );
+        }
+        if (readable.length < recent.length) {
+          notes.push(
+            `${recent.length - readable.length} progress message(s) left out; full: true shows them`,
           );
         }
         const emptySkipped = visible.length - formatted.length;
@@ -322,46 +202,17 @@ export async function handleDiscordTool(
         });
       }
 
-      case "create_thread": {
-        const channelId = input.channel_id as string;
-        const threadName = (input.name as string).slice(
-          0,
-          MAX_THREAD_NAME_LENGTH,
-        );
-        const initialMessage = (input.message as string) || undefined;
+      case "create_thread":
+        console.log(`[agent] create_thread -> channel ${input.channel_id}, name "${input.name}"`);
+        return JSON.stringify(await openThread(discordClient, input));
 
-        console.log(
-          `[agent] create_thread -> channel ${channelId}, name "${threadName}"`,
-        );
+      case "pin_message":
+        console.log(`[agent] pin_message -> channel ${input.channel_id}, message ${input.message_id}`);
+        return JSON.stringify(await pinMessage(discordClient, input));
 
-        const channel: any = await discordClient.channels.fetch(channelId);
-        if (!channel || !channel.threads) {
-          return JSON.stringify({
-            error: `Channel ${channelId} not found or doesn't support threads`,
-          });
-        }
-
-        const thread = await channel.threads.create({
-          name: threadName,
-          // ChannelType.PublicThread = 11
-          type: 11,
-        });
-
-        // Register as bot-created thread
-        registerBotThread(thread.id);
-
-        // Send initial message if provided, using chunking for long messages
-        if (initialMessage) {
-          await sendChunked(thread, initialMessage);
-        }
-
-        return JSON.stringify({
-          success: true,
-          thread_id: thread.id,
-          thread_name: thread.name,
-          parent_channel_id: channelId,
-        });
-      }
+      case "create_event":
+        console.log(`[agent] create_event -> "${input.name}"`);
+        return JSON.stringify(await createEvent(discordClient, input));
 
       case "ask_user": {
         const question = (input.question as string)?.trim();
@@ -430,8 +281,10 @@ export async function handleDiscordTool(
             : `Reply in this channel to answer · waiting up to ${waitSeconds}s`,
         });
 
+        // Buttons take one answer, so picking several needs the menu.
+        const multiple = input.multiple === true && options.length > 1;
         const components: any[] = [];
-        if (options.length > 0 && options.length <= MAX_BUTTON_OPTIONS) {
+        if (options.length > 0 && options.length <= MAX_BUTTON_OPTIONS && !multiple) {
           const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
             options.map((opt, i) =>
               new ButtonBuilder()
@@ -441,10 +294,11 @@ export async function handleDiscordTool(
             ),
           );
           components.push(row);
-        } else if (options.length > MAX_BUTTON_OPTIONS) {
+        } else if (options.length > 0) {
           const menu = new StringSelectMenuBuilder()
             .setCustomId(encodeQuestionSelectCustomId(record.id))
-            .setPlaceholder("Choose an answer")
+            .setPlaceholder(multiple ? "Choose one or more" : "Choose an answer")
+            .setMaxValues(multiple ? options.length : 1)
             .addOptions(
               options.map((opt, i) => ({
                 label: opt.slice(0, 100),
@@ -499,6 +353,20 @@ export async function handleDiscordTool(
             : `No answer within ${waitSeconds}s. Do NOT keep waiting — either proceed with a stated default assumption or tell the user you'll wait for their reply.`,
         });
       }
+
+      case "ask_form":
+        return JSON.stringify(await askForm(discordClient, input));
+
+      case "send_card":
+        return JSON.stringify(await sendCard(discordClient, input));
+
+      case "create_poll":
+        if (!place) return JSON.stringify({ error: "create_poll needs to know where the session lives" });
+        return JSON.stringify(await createPoll(discordClient, cronService, input, place));
+
+      case "poll_results":
+        if (!place) return JSON.stringify({ error: "poll_results needs to know where the session lives" });
+        return JSON.stringify(await pollResults(discordClient, cronService, input, place));
 
       case "schedule_followup": {
         if (!cronService) {

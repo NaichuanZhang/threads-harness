@@ -131,8 +131,43 @@ export async function ensureThread(
 }
 
 // ---------------------------------------------------------------------------
+// Uploads
+// ---------------------------------------------------------------------------
+
+const MIB = 1024 * 1024;
+const UPLOAD_LIMIT_MIB = 20;
+/** By boost level of the server. */
+const BOOSTED_UPLOAD_LIMIT_MIB: Record<number, number> = { 2: 50, 3: 100 };
+
+/** How large a file may be here. */
+export function uploadLimitBytes(channel: { guild?: { premiumTier?: number } | null }): number {
+  return (BOOSTED_UPLOAD_LIMIT_MIB[channel.guild?.premiumTier ?? 0] ?? UPLOAD_LIMIT_MIB) * MIB;
+}
+
+export function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < MIB) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / MIB).toFixed(1)} MB`;
+}
+
+// ---------------------------------------------------------------------------
 // Thread name generation
 // ---------------------------------------------------------------------------
+
+/**
+ * Posts in a channel or thread. In a server's text channel that opens a thread, which
+ * goes again when Discord refuses the message: nobody needs one with nothing in it.
+ */
+export async function postIn(channel: any, threadName: string, source: string, payload: object): Promise<{ sent: any; place: Record<string, string> }> {
+  if (!isGuildTextChannel(channel)) return { sent: await channel.send(payload), place: { channel_id: channel.id } };
+  const thread = await ensureThread(channel, threadName, source);
+  try {
+    return { sent: await thread.send(payload), place: { channel_id: thread.id, thread_id: thread.id, parent_channel_id: channel.id } };
+  } catch (err) {
+    await thread.delete().catch(() => {});
+    throw err;
+  }
+}
 
 /**
  * Generate a short thread name from a text string.
@@ -154,4 +189,9 @@ export function generateThreadName(text: string, fallback = "Bot message"): stri
   }
 
   return name;
+}
+
+/** Order for Discord ids, oldest first. They are numbers too large for `Number`. */
+export function compareIds(a: string, b: string): number {
+  return a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
 }

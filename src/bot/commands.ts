@@ -13,24 +13,31 @@ import {
 import {
   applyThreadModelChoice,
   describeThreadModelChoice,
-  resolveThreadModelChoice,
+  setUpNote,
 } from "../shared/thread-model.js";
+import { modelLabel, withoutLabel } from "../shared/model-label.js";
+import {
+  choiceNamed,
+  choicesEverywhere,
+  choicesForJob,
+  choicesForThread,
+  choicesHere,
+  validateModelOption,
+  type Choice,
+} from "./model-choices.js";
+import { setForChannel, switchConversation } from "./model-switch.js";
 import { dispatchToSdkSession, generateThreadName, registerBotThread } from "./messages.js";
 import { markThreadForTitle } from "../shared/thread-title.js";
 import { formatAttachmentBlock, saveSdkAttachments } from "../sdk/attachments.js";
 import { PROVIDERS, setUpProviders } from "../providers/registry.js";
 import type { AgentProvider } from "../providers/types.js";
 import { sdkSessionDir, sdkSessionInboxDir } from "../sdk/session-dirs.js";
+import { forkWorkDir, readWorkDir, withWorkDir } from "../sdk/work-dir.js";
+import { describeProject, handleClearProject, handleSetProject, projectOptions } from "./project-config.js";
 import type { SdkChannelTarget } from "../sdk/session.js";
 import {
-  LOCAL_MODEL_SETTING,
-  getModelServer,
   listModelServers,
-  modelServerProtocol,
-  resolveServerName,
-  serverNotModelNote,
   serverProblem,
-  serverSetting,
 } from "../shared/local-model.js";
 import { clearSession, resolveSession } from "../agent/sessions.js";
 import {
@@ -38,8 +45,10 @@ import {
   buildDefaultsView,
   describeSource,
   describeTuning,
+  resolveStartModel,
   runsScheduledJob,
   routerTierSummary,
+  startLabel,
 } from "./model-show.js";
 import { buildSkillListPages } from "./skills-list.js";
 import { getChannelConfig, setChannelConfig, getDb } from "../db/index.js";
@@ -49,6 +58,9 @@ import { formatLogs } from "./logs-list.js";
 import { triggerRestart } from "../restart.js";
 import { isMentionOnlyGuild, isUserAllowed, mayScheduleJobs, refusalNote, whyRefused } from "../shared/access.js";
 import { guestButtonThread, handleGuestButton } from "../guest/buttons.js";
+import { parseFormCustomId } from "../agent/forms.js";
+import { handleFormInteraction } from "./form-interactions.js";
+import { askCommand, handleAskForm, isAskCustomId, openAskForm } from "./message-ask.js";
 import {
   activeSdkChannelIds,
   applySdkTuning,
@@ -63,7 +75,6 @@ import {
   refusedProvider,
   seedForkNotes,
   type ForkOrigin,
-  resetSdkSession,
   resetSdkSessionScope,
   stopAllSdkSessions,
   sdkSessionChannelIdsUnder,
@@ -77,18 +88,12 @@ import {
   getLiveQuestionOptions,
 } from "../agent/questions.js";
 import {
-  AUTOCOMPLETE_LIMIT,
-  isModelOffered,
   cleanModelName,
   clearSelectedModel,
   describeModelResolution,
-  getCachedSelectableModelIds,
-  knownModelIds,
   getSelectedModel,
   listModels,
-  rankModelIds,
   resolveModel,
-  selectableModelIds,
   setSelectedModel,
   warmModelCache,
 } from "../shared/models.js";
@@ -98,7 +103,6 @@ import {
   enableAutoMode,
   getEffectiveSdkModelPin,
   getSdkModelPin,
-  getRouterModels,
   isAutoMode,
   isModelRouterEnabled,
   modelFamilyEmoji,
@@ -137,6 +141,7 @@ const bootTime = Date.now();
 // ---------------------------------------------------------------------------
 
 export const slashCommands: ApplicationCommandData[] = [
+  askCommand,
   {
     name: "ping",
     description: "Show bot health status, latency, and uptime",
@@ -186,6 +191,7 @@ export const slashCommands: ApplicationCommandData[] = [
           },
         ],
       },
+      ...projectOptions,
     ],
   },
   {
@@ -238,7 +244,7 @@ export const slashCommands: ApplicationCommandData[] = [
   },
   {
     name: "model",
-    description: "Show what this place runs on, or set the bot-wide model",
+    description: "Show or change the model here, also in the middle of a conversation",
     options: [
       {
         name: "show",
@@ -247,29 +253,25 @@ export const slashCommands: ApplicationCommandData[] = [
       },
       {
         name: "set",
-        description: "Set the model for every conversation and cron job that has no model of its own",
+        description: "Change the model of this thread, of new threads in this channel, or of the whole bot",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           {
             name: "name",
-            description: "A model, `auto` (the router picks per thread) or `default` (nothing pinned, router off)",
+            description: "Any agent's model, a model server, `auto` (the router picks) or `default`",
             type: ApplicationCommandOptionType.String,
             required: true,
             autocomplete: true,
           },
-        ],
-      },
-      {
-        name: "server",
-        description: "Choose a model server for this thread or DM. Leave name empty to use the main connection",
-        type: ApplicationCommandOptionType.Subcommand,
-        options: [
           {
-            name: "name",
-            description: "A model server configured for the bot",
+            name: "where",
+            description: "here (default) = this thread, or this channel's new threads; everywhere = the bot's default",
             type: ApplicationCommandOptionType.String,
             required: false,
-            autocomplete: true,
+            choices: [
+              { name: "here", value: "here" },
+              { name: "everywhere", value: "everywhere" },
+            ],
           },
         ],
       },
@@ -331,7 +333,7 @@ export const slashCommands: ApplicationCommandData[] = [
   },
   {
     name: "thread",
-    description: "Start a new thread on a chosen model (local, auto, or a specific model)",
+    description: "Start a new thread on a chosen model and effort",
     options: [
       {
         name: "prompt",
@@ -342,10 +344,17 @@ export const slashCommands: ApplicationCommandData[] = [
       },
       {
         name: "model",
-        description: "local, auto, a server from your config, or a model (opus, sonnet, an exact id…)",
+        description: "Any agent's model, a model server or auto (empty = as other new threads here)",
         type: ApplicationCommandOptionType.String,
         required: false,
         autocomplete: true,
+      },
+      {
+        name: "effort",
+        description: "How hard the model thinks (empty = as other new threads here)",
+        type: ApplicationCommandOptionType.String,
+        required: false,
+        choices: TUNING.effort.values.map((value) => ({ name: value, value })),
       },
       {
         name: "file",
@@ -668,6 +677,15 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
     return;
   }
 
+  // The Answer button of a question form, and the form itself.
+  if (interaction.isButton() || interaction.isModalSubmit()) {
+    const form = parseFormCustomId(interaction.customId);
+    if (form) {
+      await handleFormInteraction(interaction, form.questionId);
+      return;
+    }
+  }
+
   // Handle button / select menu interactions
   if (interaction.isButton() || interaction.isStringSelectMenu()) {
     // ask_user answers: customId is `q:<questionId>:<optionIndex|select>`
@@ -680,8 +698,12 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
     return;
   }
 
-  // Only handle slash commands from here
-  if (!interaction.isChatInputCommand()) return;
+  // Besides slash commands only "Ask about this message" is left, and the question that goes with it.
+  if (!interaction.isChatInputCommand()) {
+    if (interaction.isMessageContextMenuCommand()) await openAskForm(interaction);
+    else if (interaction.isModalSubmit() && isAskCustomId(interaction.customId)) await handleAskForm(interaction);
+    return;
+  }
 
   const { commandName } = interaction;
 
@@ -771,30 +793,7 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
  */
 async function handleAutocomplete(interaction: AutocompleteInteraction): Promise<void> {
   try {
-    const focused = interaction.options.getFocused(true);
-    if (interaction.commandName === "model" && interaction.options.getSubcommand(false) === "server") {
-      await interaction.respond(modelServerChoices(focused.value).slice(0, AUTOCOMPLETE_LIMIT));
-      return;
-    }
-    const wantsModel =
-      (interaction.commandName === "model" && focused.name === "name") ||
-      (interaction.commandName === "cron" && focused.name === "model");
-
-    if (interaction.commandName === "thread" && focused.name === "model") {
-      await respondWithThreadModelChoices(interaction, focused.value);
-      return;
-    }
-
-    if (wantsModel) {
-      // `auto` means "the router decides", which only /model has — a cron job
-      // with no model inherits the chain, it is never routed.
-      await respondWithModelChoices(interaction, focused.value, {
-        offerAuto: interaction.commandName === "model",
-      });
-      return;
-    }
-
-    await interaction.respond([]);
+    await interaction.respond(choicesFor(interaction));
   } catch (err) {
     console.error("[bot] Autocomplete failed:", err);
     if (!interaction.responded) {
@@ -803,141 +802,31 @@ async function handleAutocomplete(interaction: AutocompleteInteraction): Promise
   }
 }
 
-/** The model servers whose name matches, as choices. Discord takes 100 characters. */
-function modelServerChoices(query: string): { name: string; value: string }[] {
-  const q = query.trim().toLowerCase();
-  return listModelServers()
-    .filter((server) => server.name.includes(q))
-    .map(({ name, model, description }) => ({
-      name: `${name} — ${model}${description ? ` (${description})` : ""}`.slice(0, 100),
-      value: name,
-    }));
-}
-
-/** The names people can use now: "`local`, `free`". */
-function modelServerList(): string {
-  return listModelServers().map(({ name }) => `\`${name}\``).join(", ");
-}
-
-/** `/thread model:` — model servers and auto first, then the cached catalog. */
-async function respondWithThreadModelChoices(
-  interaction: AutocompleteInteraction,
-  query: string,
-): Promise<void> {
-  const cached = getCachedSelectableModelIds();
-  warmModelCache();
-  const q = query.trim().toLowerCase();
-  // One place is kept for `auto`.
-  const choices = modelServerChoices(query).slice(0, AUTOCOMPLETE_LIMIT - 1);
-  if (!q || "auto".includes(q)) {
-    const name = isModelRouterEnabled() ? "auto — the router picks one" : "auto — the bot's current model";
-    choices.push({ name, value: "auto" });
-  }
-  for (const id of rankModelIds(cached ?? knownModelIds(), query)) {
-    if (choices.length >= AUTOCOMPLETE_LIMIT) break;
-    choices.push({ name: id, value: id });
-  }
-  await interaction.respond(choices);
-}
-
-/**
- * Offer model choices from the cached catalog only.
- *
- * This path never awaits the network: autocomplete must answer within ~3s and
- * the catalog fetch timeout alone is 5s. A cold cache falls back to the
- * built-in list and triggers a background warm so the next keystroke is live.
- */
-async function respondWithModelChoices(
-  interaction: AutocompleteInteraction,
-  query: string,
-  opts: { offerAuto?: boolean } = {},
-): Promise<void> {
-  const cached = getCachedSelectableModelIds();
-  warmModelCache();
-
-  // The ● marks what is *pinned*, not what resolveModel() falls back to —
-  // when nothing is pinned the answer is "auto" (or the env/default chain),
-  // and marking the fallback model made auto mode look like a pin.
-  const pinned = getSelectedModel();
-  const q = query.trim().toLowerCase();
-  const auto = isAutoMode();
-  const choices: { name: string; value: string }[] = [];
-
-  if (opts.offerAuto && (q.length === 0 || AUTO_MODEL_VALUE.includes(q))) {
-    const m = getRouterModels();
-    choices.push({
-      name: `${auto ? "● " : ""}auto — router picks ${shortModelName(m.coding)} / ${shortModelName(m.common)} per thread`,
-      value: AUTO_MODEL_VALUE,
-    });
-  }
-  if (opts.offerAuto && (q.length === 0 || "default".includes(q))) {
-    choices.push({ name: `${auto || pinned ? "" : "● "}default — nothing pinned, router off`, value: "default" });
-  }
-
-  for (const id of rankModelIds(cached ?? knownModelIds(), query)) {
-    if (choices.length >= AUTOCOMPLETE_LIMIT) break;
-    choices.push({ name: id === pinned ? `● ${id}` : id, value: id });
-  }
-
-  await interaction.respond(choices);
+function choicesFor(interaction: AutocompleteInteraction): Choice[] {
+  const { name, value } = interaction.options.getFocused(true);
+  const { commandName, channelId } = interaction;
+  if (commandName === "thread" && name === "model") return choicesForThread(value);
+  if (commandName === "cron" && name === "model") return choicesForJob(value);
+  if (commandName !== "model" || name !== "name") return [];
+  return interaction.options.getString("where") === "everywhere"
+    ? choicesEverywhere(value)
+    : choicesHere(value, channelId, parentOf(interaction));
 }
 
 // ---------------------------------------------------------------------------
 // /model
 // ---------------------------------------------------------------------------
 
-/** Option values meaning "no explicit model — inherit whatever is configured". */
-const INHERIT_MODEL_VALUES = new Set([
-  "default",
-  "auto",
-  "inherit",
-  "global",
-  "none",
-  "clear",
-  "reset",
-]);
+type InPlace = Pick<Interaction, "channel" | "guildId">;
 
-type ModelOptionResult =
-  | { ok: true; model?: string; warning?: string }
-  | { ok: false; error: string };
+/** The channel a thread belongs to. Null anywhere else. */
+function parentOf({ channel }: InPlace): string | null {
+  return channel && "isThread" in channel && channel.isThread() ? channel.parentId : null;
+}
 
-/**
- * Validate a user-supplied model id against the model catalog.
- *
- * `model: undefined` means the sentinel was used and the caller should clear
- * whatever override it manages. Awaits the catalog, so callers must already
- * have deferred the interaction.
- */
-async function validateModelOption(raw: string): Promise<ModelOptionResult> {
-  const cleaned = cleanModelName(raw);
-  if (!cleaned || INHERIT_MODEL_VALUES.has(cleaned.toLowerCase())) {
-    return { ok: true, model: undefined };
-  }
-  const serverNote = serverNotModelNote(cleaned);
-  if (serverNote) return { ok: false, error: `❌ ${serverNote}` };
-
-  const offered = (l: { models: { id: string }[] }) => isModelOffered(cleaned, l.models.map((m) => m.id));
-  let list = await listModels();
-  // A model added since the last fetch is not in the cached list yet.
-  if (!offered(list) && list.source === "cache") list = await listModels({ force: true });
-  if (offered(list)) {
-    return { ok: true, model: cleaned };
-  }
-
-  // Catalog unreachable — accept rather than block a legitimate id, but say so.
-  if (list.source === "fallback") {
-    return {
-      ok: true,
-      model: cleaned,
-      warning: "the model list could not be read, so this is not verified",
-    };
-  }
-
-  const suggestions = rankModelIds(selectableModelIds(list), cleaned).slice(0, 8);
-  const hint = suggestions.length
-    ? `\n\nClosest matches:\n${suggestions.map((s) => `• \`${s}\``).join("\n")}`
-    : "\n\nStart typing in the option to see what is available.";
-  return { ok: false, error: `❌ \`${cleaned}\` is not a model this endpoint offers.${hint}` };
+/** Is this one conversation, so a thread or a DM? */
+function isConversation({ channel, guildId }: InPlace): boolean {
+  return !guildId || Boolean(channel && "isThread" in channel && channel.isThread());
 }
 
 /** Appended to `/model set` replies when SDK_ANTHROPIC_MODEL is in effect (no saved selection). */
@@ -950,78 +839,58 @@ function pinWarning(): string {
 async function modelViewFor(
   interaction: import("discord.js").ChatInputCommandInteraction,
 ): Promise<EmbedBuilder> {
-  const { channelId, channel, guildId } = interaction;
-  const isThread = Boolean(channel && "isThread" in channel && channel.isThread());
-  const parentId = isThread && channel && "parentId" in channel ? channel.parentId : null;
-  return isThread || !guildId
-    ? buildConversationView(channelId, parentId)
+  const { channelId } = interaction;
+  return isConversation(interaction)
+    ? buildConversationView(channelId, parentOf(interaction))
     : buildDefaultsView(channelId, await listModels());
 }
 
 async function handleModel(
   interaction: import("discord.js").ChatInputCommandInteraction,
 ): Promise<void> {
-  // Model catalog lookups and closing a session can exceed the 3s ack deadline.
-  await interaction.deferReply({ ephemeral: true });
+  const { channelId, guildId, user } = interaction;
+  const isShow = interaction.options.getSubcommand() === "show";
+  const isHere = interaction.options.getString("where") !== "everywhere";
+  const isSwitch = !isShow && isHere && isConversation(interaction);
+  // Reading the lists can take longer than Discord's 3 seconds. Everybody in a
+  // conversation gets to see who answers there, and who changed it.
+  await interaction.deferReply({ ephemeral: !isSwitch });
 
-  const command = interaction.options.getSubcommand();
-  if (command === "show") {
+  if (isShow) {
     await interaction.editReply({ embeds: [await modelViewFor(interaction)] });
     return;
   }
-  if (command === "server") {
-    await interaction.editReply({ content: await setConversationServer(interaction) });
-    return;
-  }
 
-  await interaction.editReply({ content: await setModel(interaction.options.getString("name", true)) });
+  const name = interaction.options.getString("name", true);
+  const here = { channelId, parentId: parentOf(interaction), guildId };
+  const content = isSwitch
+    ? await switchConversation(here, user.id, name)
+    : isHere
+      ? await setForChannel(here, user.id, name)
+      : await setModel(name);
+  await interaction.editReply({ content });
+  console.log(`[bot] /model set "${name}" (${isHere ? channelId : "everywhere"}) by ${user.tag}`);
 }
 
-async function setConversationServer(interaction: import("discord.js").ChatInputCommandInteraction): Promise<string> {
-  const { channel, channelId, guildId } = interaction;
-  const parentId = channel?.isThread() ? channel.parentId : null;
-  if (guildId && !parentId) return "Use `/model server` in a thread, or start one with `/thread model:`.";
-
-  const name = interaction.options.getString("name")?.trim().toLowerCase() || undefined;
-  if (name) {
-    const problem = serverProblem(name);
-    if (problem) return `❌ ${problem}`;
-  }
-  const own = getChannelConfig(channelId)?.settings;
-  const parent = parentId ? getChannelConfig(parentId)?.settings : undefined;
-  const current = resolveServerName(own, parent);
-  const destination = name ? `\`${name}\`` : "the main connection";
-  if (name === current) return `This conversation already uses ${destination}.`;
-  if (isSdkSessionBusy(channelId)) return "Wait for the current turn to finish before changing model servers.";
-
-  setChannelConfig(channelId, {
-    ...(guildId ? { guildId } : {}),
-    ...(parentId ? { parentId } : {}),
-    settings: { ...own, [LOCAL_MODEL_SETTING]: name ? serverSetting(name) : false },
-  });
-  await resetSdkSession(channelId);
-  return `✅ The next message starts a fresh conversation on ${destination}.`;
-}
-
-/** `/model set`: pin a model, hand over to the router (`auto`), or neither (`default`). */
+/** `/model set where:everywhere`: pin a model, hand over to the router (`auto`), or neither (`default`). */
 async function setModel(name: string): Promise<string> {
   const result = await validateModelOption(name);
   if (!result.ok) return result.error;
 
-  const running = "\n-# Running conversations keep their model until they restart (`/clear` forces that).";
+  const running = "\n-# Open conversations without a model of their own get it when their agent next starts. `/model set` in a thread changes that one now.";
 
   if (result.model) {
     setSelectedModel(result.model);
     return (
-      `${result.warning ? "⚠️" : "✅"} Model set to \`${result.model}\` everywhere` +
+      `${result.warning ? "⚠️" : "✅"} Model set to \`${modelLabel(result.model)}\` everywhere` +
       `${result.warning ? `, but ${result.warning}` : ""}.` +
-      (isModelRouterEnabled() ? " The router stands down until `/model set name:auto`." : "") +
+      (isModelRouterEnabled() ? " The router stands down until `/model set name:auto where:everywhere`." : "") +
       running +
-      (setUpProviders().length > 1 ? "\n-# A thread that already has a conversation stays with the agent it started with." : "")
+      (setUpProviders().length > 1 ? "\n-# One with another agent stays with that agent." : "")
     );
   }
 
-  if (cleanModelName(name).toLowerCase() === AUTO_MODEL_VALUE) {
+  if (withoutLabel(cleanModelName(name)).toLowerCase() === AUTO_MODEL_VALUE) {
     enableAutoMode();
     const envPin = getSdkModelPin();
     return (
@@ -1189,6 +1058,10 @@ async function handleConfig(
             inline: true,
           },
           {
+            name: "Project",
+            value: fitEmbedField(describeProject(channelId, settingsChannelId(interaction))),
+          },
+          {
             name: "System Prompt",
             value: fitEmbedField(config?.systemPrompt || "_Not set_"),
           },
@@ -1269,6 +1142,14 @@ async function handleConfig(
       console.log(`[bot] Channel ${target} answers ${monitor ? "every message" : "mentions only"}`);
       break;
     }
+
+    case "set-project":
+      await handleSetProject(interaction, settingsChannelId(interaction));
+      break;
+
+    case "clear-project":
+      await handleClearProject(interaction, settingsChannelId(interaction));
+      break;
 
     default:
       await interaction.reply({
@@ -2189,7 +2070,8 @@ async function handleThread(
   interaction: import("discord.js").ChatInputCommandInteraction,
 ): Promise<void> {
   const prompt = interaction.options.getString("prompt", true).trim();
-  const modelToken = interaction.options.getString("model")?.trim() || "auto";
+  const typed = interaction.options.getString("model")?.trim() || "default";
+  const effort = interaction.options.getString("effort") ?? undefined;
   const file = interaction.options.getAttachment("file");
   const channel = interaction.channel;
 
@@ -2198,17 +2080,19 @@ async function handleThread(
     return;
   }
 
-  const ids = knownModelIds();
   warmModelCache();
-  const choice = resolveThreadModelChoice(modelToken, ids);
+  const choice = choiceNamed(typed);
   if (!choice) {
+    const servers = listModelServers().map(({ name }) => `\`${name}\``).join(", ");
     await interaction.reply({
-      content: `Unknown model \`${modelToken}\`. Try ${modelServerList()}, \`auto\`, a family (\`opus\`, \`sonnet\`) or pick from the list.`,
+      content: setUpNote(typed) ?? `Unknown model \`${typed}\`. Try ${servers}, \`auto\`, a family (\`opus\`, \`sonnet\`) or pick from the list.`,
       ephemeral: true,
     });
     return;
   }
-  const problem = choice.kind === "server" ? serverProblem(choice.name) : undefined;
+  const usual = resolveStartModel(channel.id);
+  const server = choice.kind === "server" ? choice.name : choice.kind === "default" ? usual.server : undefined;
+  const problem = server && serverProblem(server);
   if (problem) {
     await interaction.reply({ content: `⚠️ ${problem}`, ephemeral: true });
     return;
@@ -2219,13 +2103,15 @@ async function handleThread(
   const displayName = interaction.member && "displayName" in interaction.member
     ? (interaction.member.displayName as string)
     : user.displayName ?? user.username;
+  const shownModel = choice.kind === "default" ? `🧠 ${startLabel(usual)}` : describeThreadModelChoice(choice);
+  const shownChoice = `${shownModel}${effort ? `, ${effort} effort` : ""}`;
 
   try {
     // Slash commands carry no message to thread on, so the opener is posted
     // by the bot, attributed to the user. Mentions are inert.
     const shown = prompt.length > 1800 ? `${prompt.slice(0, 1800)}…` : prompt;
     const starter = await channel.send({
-      content: `**${displayName}** (${describeThreadModelChoice(choice)}): ${shown}`,
+      content: `**${displayName}** (${shownChoice}): ${shown}`,
       allowedMentions: { parse: [] },
     });
     const thread = await starter.startThread({
@@ -2237,6 +2123,7 @@ async function handleThread(
       guildId: interaction.guildId ?? undefined,
       settings: applyThreadModelChoice(getChannelConfig(thread.id)?.settings, choice),
     });
+    if (effort) setTuning("effort", effort, { channelId: thread.id, guildId: interaction.guildId });
     markThreadForTitle({
       threadId: thread.id,
       parentId: channel.id,
@@ -2271,7 +2158,7 @@ async function handleThread(
       attachmentNames: file ? [file.name] : [],
     });
 
-    await interaction.editReply(`Started <#${thread.id}> on ${describeThreadModelChoice(choice)}.`);
+    await interaction.editReply(`Started <#${thread.id}> on ${shownChoice}.`);
     console.log(`[bot] /thread ${thread.id} by ${user.tag} with ${JSON.stringify(choice)}`);
   } catch (err) {
     console.error("[bot] /thread failed:", err);
@@ -2313,19 +2200,16 @@ async function handleFork(
     : user.displayName ?? user.username;
 
   try {
+    const work = readWorkDir(getChannelConfig(source.id)?.settings);
     const origin: ForkOrigin = {
       channelId: source.id,
       parentId: parent.id,
+      ...(work ? { dir: work.dir } : {}),
       midTurn: isSdkSessionBusy(source.id),
     };
     // First, so that a conversation that cannot be copied leaves no empty thread.
     const provider = storedProvider(source.id) ?? PROVIDERS[0];
-    const sourceConfig = getChannelConfig(source.id);
-    const modelServer = resolveServerName(sourceConfig?.settings, getChannelConfig(parent.id)?.settings);
-    const sourceDir = sdkSessionDir(source.id, parent.id);
-    const sdkSessionId = modelServer && modelServerProtocol(modelServer) === "openai-responses"
-      ? await provider.fork(sourceSessionId, sourceDir, getModelServer(modelServer))
-      : await provider.fork(sourceSessionId, sourceDir);
+    const sdkSessionId = await provider.fork(sourceSessionId, work?.dir ?? sdkSessionDir(source.id, parent.id));
 
     // No starter message in the parent: a fork of a private thread is private
     // too, and its prompt must not show up in the channel.
@@ -2335,12 +2219,14 @@ async function handleFork(
       type: source.type === ChannelType.PrivateThread ? ChannelType.PrivateThread : ChannelType.PublicThread,
     });
     registerBotThread(thread.id);
+    const ownWork = await forkWorkDir(work, { channelId: thread.id, parentId: parent.id });
+    const sourceConfig = getChannelConfig(source.id);
     setChannelConfig(thread.id, {
       guildId: interaction.guildId,
       // So a /clear in the channel reaches it before its first turn.
       parentId: parent.id,
       systemPrompt: sourceConfig?.systemPrompt,
-      settings: forkSettings(sourceConfig?.settings, sdkSessionId, origin),
+      settings: withWorkDir(forkSettings(sourceConfig?.settings, sdkSessionId, origin), ownWork),
     });
     seedForkNotes(origin, { channelId: thread.id, parentId: parent.id, name: thread.name });
     await thread.members.add(user.id).catch((err) => {
@@ -2526,14 +2412,8 @@ async function handleQuestionAnswer(
     return;
   }
 
-  const index =
-    buttonIndex !== null
-      ? buttonIndex
-      : Number.parseInt(interaction.isStringSelectMenu() ? interaction.values[0] ?? "" : "", 10);
-
-  const answer = Number.isInteger(index)
-    ? resolveQuestionByIndex(questionId, index, interaction.isButton() ? "button" : "select")
-    : null;
+  const picked = interaction.isStringSelectMenu() ? interaction.values.map((value) => Number.parseInt(value, 10)) : [];
+  const answer = resolveQuestionByIndex(questionId, buttonIndex ?? picked, interaction.isButton() ? "button" : "select");
 
   if (answer === null) {
     await interaction.reply({

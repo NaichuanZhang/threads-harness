@@ -167,8 +167,8 @@ function fromAssistant(message: SDKMessage): AgentEvent[] {
     if (block.type !== "tool_use") return [];
     const id = str(block.id);
     const name = str(block.name) ?? "tool";
-    // A subagent blocked on ask_user is the one reliable "needs you" signal.
-    const waiting = typeof parent === "string" && id && /(^|__)ask_user$/.test(name);
+    // A subagent blocked on ask_user or ask_form is the one reliable "needs you" signal.
+    const waiting = typeof parent === "string" && id && /(^|__)ask_(user|form)$/.test(name);
     return [
       ...(waiting ? [{ type: "subagent", event: { kind: "ask_started", parentToolUseId: parent, askToolUseId: id } } as const] : []),
       { type: "tool", id, name, input: block.input as Fields | undefined },
@@ -186,6 +186,20 @@ function fromToolResults(message: SDKMessage): AgentEvent[] {
       ...(block.is_error === true ? [{ type: "tool-failed", id, detail: summariseToolResult(block.content) } as const] : []),
     ];
   });
+}
+
+/**
+ * What the conversation filled with one reply of the main agent: all the model was
+ * sent for it, and what it answered. Undefined for every other message.
+ */
+export function contextTokens(message: SDKMessage): number | undefined {
+  if (message.type !== "assistant" || message.parent_tool_use_id != null) return undefined;
+  const usage = message.message?.usage as unknown as Fields | undefined;
+  if (!usage) return undefined;
+  const { input_tokens, cache_read_input_tokens, cache_creation_input_tokens, output_tokens } = usage;
+  const total = num(input_tokens) + num(cache_read_input_tokens) + num(cache_creation_input_tokens) + num(output_tokens);
+  // An error that the CLI words as a reply has none.
+  return total || undefined;
 }
 
 /**

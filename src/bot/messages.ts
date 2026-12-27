@@ -9,7 +9,8 @@ import {
 } from "discord.js";
 import { basename, extname } from "path";
 import { resolveSession } from "../agent/sessions.js";
-import { getChannelConfig, setChannelConfig, addMessage } from "../db/index.js";
+import { getChannelConfig, setChannelConfig, addMessage, messageLoggedAt } from "../db/index.js";
+import { addWaiting, addWaitingCommand, forgetWaiting } from "../db/waiting.js";
 import {
   findLiveQuestionForMessage,
   resolveQuestion,
@@ -22,23 +23,23 @@ import { isRestarting } from "../restart.js";
 import { transcribeAudio, getLastTranscriptionFailureSummary } from "../audio/transcribe.js";
 import { createLogger } from "../logging/logger.js";
 import {
-  hasLiveSdkSession,
+  applySdkModel,
+  hasSdkModel,
   sdkSessionInboxDir,
-  stopSdkSession,
   submitToSdkSession,
   type SdkChannelTarget,
-  plannedProvider,
+  plannedAgent,
   refusedProvider,
 } from "../sdk/index.js";
-import { describeDecision, planSessionModel, shortModelName } from "../shared/model-router.js";
-import { resolveLocalModelFlag, resolveServerName } from "../shared/local-model.js";
+import { setTuning, type Effort } from "../sdk/tuning.js";
+import { modelLabel } from "../shared/model-label.js";
+import { describeDecision, planSessionModel } from "../shared/model-router.js";
 import {
   type ThreadModelChoice,
   applyThreadModelChoice,
   notSetUpNote,
   parseModelPrefix,
   parseServerPrefix,
-  resolveThreadModel,
   resolveThreadModelChoice,
 } from "../shared/thread-model.js";
 import { markThreadForTitle } from "../shared/thread-title.js";
@@ -117,7 +118,7 @@ function hasAudioAttachments(message: DiscordMessage): boolean {
  * Fully local (whisper.cpp, see ../audio/transcribe.ts).
  * Returns transcribed text or null if transcription isn't possible.
  */
-async function transcribeVoiceMessage(message: DiscordMessage): Promise<string | null> {
+export async function transcribeVoiceMessage(message: DiscordMessage): Promise<string | null> {
   // Get audio attachments
   const audioAttachments = message.attachments.filter((att) =>
     AUDIO_EXTENSIONS.test(att.name || ""),
@@ -335,10 +336,14 @@ async function createThreadForReply(
       message.author.displayName ?? message.author.username,
     );
 
-    const thread = await message.startThread({
-      name: threadName,
-      autoArchiveDuration: 1440, // 24 hours
-    });
+    // It has one already when a restart came before the answer.
+    const existing = message.hasThread ? await message.client.channels.fetch(message.id) : null;
+    const thread = existing?.isThread()
+      ? existing
+      : await message.startThread({
+          name: threadName,
+          autoArchiveDuration: 1440, // 24 hours
+        });
 
     // Track this as a bot-created thread
     botCreatedThreads.add(thread.id);
@@ -354,13 +359,14 @@ async function createThreadForReply(
   }
 }
 
-/** Keep the model chosen with a `[model]` prefix. False when that failed. */
-function saveThreadChoice(thread: ThreadChannel, choice: ThreadModelChoice): boolean {
+/** Keep the model chosen with a `[model]` prefix, and the effort. False when that failed. */
+function saveThreadChoice(thread: ThreadChannel, choice: ThreadModelChoice, effort?: Effort): boolean {
   try {
     setChannelConfig(thread.id, {
       guildId: thread.guildId ?? undefined,
       settings: applyThreadModelChoice(getChannelConfig(thread.id)?.settings, choice),
     });
+    if (effort) setTuning("effort", effort, { channelId: thread.id, guildId: thread.guildId });
     console.log(`[bot] Thread ${thread.id} started with model choice ${JSON.stringify(choice)}`);
     return true;
   } catch (err) {
@@ -453,25 +459,35 @@ function isMonitoredChannel(message: DiscordMessage): boolean {
 // Main message handler
 // ---------------------------------------------------------------------------
 
-export async function handleMessage(message: DiscordMessage): Promise<void> {
-  // 0. Filter: ignore messages during restart (prevents double replies)
+/**
+ * Answer a message, if it is for the bot. `tries` counts the restarts that have
+ * brought it back (recovery.ts).
+ */
+export async function handleMessage(message: DiscordMessage, tries = 0): Promise<void> {
+  // The next start answers it. Doing it now as well would answer it twice.
   if (isRestarting()) return;
+  if (!isForBot(message)) return;
 
+  addWaiting({ messageId: message.id, channelId: message.channelId, tries });
+  let passedOn = false;
+  try {
+    passedOn = await passOn(message);
+  } finally {
+    if (!passedOn && !isRestarting()) forgetWaiting([message.id]);
+  }
+}
+
+/** Is this a message to answer? Who may write to the bot at all is checked before, in client.ts. */
+export function isForBot(message: DiscordMessage): boolean {
   // 1. Filter: skip bot messages and Discord's own notices (rename, pin, …)
-  if (message.author.bot || message.system) return;
+  if (message.author.bot || message.system) return false;
 
   const isDM = message.channel.isDMBased();
-  const isVoice = isVoiceMessage(message);
-  const hasAudio = hasAudioAttachments(message);
-  const hasImages = hasImageAttachments(message);
-  const hasTextFiles = hasTextFileAttachments(message);
-  const hasPdfs = hasPdfAttachments(message);
-  const hasDocuments = hasTextFiles || hasPdfs;
   const inBotThread = isBotCreatedThread(message);
   const inMonitoredChannel = !isDM && isMonitoredChannel(message);
 
   console.log(
-    `[bot] Message from ${message.author.tag} isDM=${isDM} isVoice=${isVoice} hasAudio=${hasAudio} hasImages=${hasImages} hasTextFiles=${hasTextFiles} hasPdfs=${hasPdfs} inBotThread=${inBotThread} monitored=${inMonitoredChannel} content="${message.content.slice(0, 80)}"`,
+    `[bot] Message from ${message.author.tag} isDM=${isDM} isVoice=${isVoiceMessage(message)} attachments=${message.attachments.size} inBotThread=${inBotThread} monitored=${inMonitoredChannel} content="${message.content.slice(0, 80)}"`,
   );
 
   // 2. Filter: in guild channels, respond when mentioned OR when in a bot-created thread OR when in a monitored channel
@@ -479,13 +495,13 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
     const botUser = botClient?.user;
     if (!botUser) {
       console.log("[bot] Skipping — botClient.user is null");
-      return;
+      return false;
     }
     // Mention-only servers: a direct @mention every time, no exceptions for
     // bot-created threads or monitored channels.
     if (isMentionOnlyGuild(message.guildId) && !isDirectMention(message.content, botUser.id)) {
       console.log("[bot] Skipping — mention-only server and bot not directly mentioned");
-      return;
+      return false;
     }
     // In bot-created threads, monitored channels (and their threads), respond to all messages (no mention needed)
     // In other channels/threads, require a mention
@@ -495,35 +511,47 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
       !message.mentions.has(botUser)
     ) {
       console.log("[bot] Skipping — bot not mentioned and not in bot thread or monitored channel");
-      return;
+      return false;
     }
   }
 
   // 3. Filter: check channel config
-  // For threads, check the parent channel's config
-  const configChannelId = isThreadChannel(message)
+  return getChannelConfig(configChannelId(message))?.enabled !== false;
+}
+
+/** Whose settings count for a message: for threads, the parent channel's. */
+function configChannelId(message: DiscordMessage): string {
+  return isThreadChannel(message)
     ? (message.channel as ThreadChannel).parentId ?? message.channelId
     : message.channelId;
-  const channelConfig = getChannelConfig(configChannelId);
-  if (channelConfig?.enabled === false) return;
+}
+
+/** Hand a message to its session. False when it was settled without one. */
+async function passOn(message: DiscordMessage): Promise<boolean> {
+  const isDM = message.channel.isDMBased();
+  const isVoice = isVoiceMessage(message);
+  const hasAudio = hasAudioAttachments(message);
+  const hasImages = hasImageAttachments(message);
+  const hasDocuments = hasTextFileAttachments(message) || hasPdfAttachments(message);
+  const channelConfig = getChannelConfig(configChannelId(message));
 
   // Strip bot mention from content before sending to the agent
   let cleanContent = message.content.replace(/<@!?\d+>/g, "").trim();
 
   // 3a. `[<server>] …` says who may read the message, so nobody else gets it. In a
-  // channel it opens a thread there (6c). Anywhere else it cannot switch: a
-  // conversation does not move between servers, so a new thread is needed.
+  // channel it opens a thread there (6c). Anywhere else it does not switch: that gives
+  // the whole conversation to somebody else, which takes a command.
   const shouldCreateThread = !isDM && isGuildTextChannel(message);
   const serverPrefix = parseServerPrefix(cleanContent);
   if (serverPrefix && !shouldCreateThread) {
     const { server, rest } = serverPrefix;
-    const own = getChannelConfig(message.channelId)?.settings;
-    if (resolveServerName(own, channelConfig?.settings) !== server) {
+    const parentId = isThreadChannel(message) ? configChannelId(message) : null;
+    if (plannedAgent(message.channelId, parentId).server !== server) {
       await message.reply(
         `⚠️ This conversation is not on \`${server}\`, so I did not pass this message on. ` +
-          `Start a new thread on it with \`/thread model:${server}\`.`,
+          `\`/model set name:${server}\` moves it there, and \`/thread model:${server}\` starts a new thread.`,
       );
-      return;
+      return false;
     }
     // On its own the name has nothing to send, so it stays text.
     if (rest || message.attachments.size > 0) cleanContent = rest;
@@ -536,13 +564,15 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
     serverPrefix && shouldCreateThread ? null : findLiveQuestionForMessage(message.channelId, message.author.id);
   if (liveQuestion) {
     if (cleanContent) {
-      const recorded = resolveQuestion(liveQuestion.id, cleanContent, "message");
+      const recorded = resolveQuestion(liveQuestion.id, cleanContent + (await filesOfAnswer(message)), "message");
       if (recorded !== null) {
         console.log(
           `[bot] Routed message as answer to question ${liveQuestion.id}`,
         );
+        // Now: after a restart it would be a message like any other.
+        forgetWaiting([message.id]);
         await message.react("✅").catch(() => {});
-        return;
+        return false;
       }
     }
   }
@@ -568,12 +598,7 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
   });
   const forwardFiles = forwardedAttachments(forwardSnaps).filter((a) => a.url);
   const allAttachments = [
-    ...[...message.attachments.values()].map((a) => ({
-      name: a.name,
-      url: a.url,
-      size: a.size,
-      contentType: a.contentType,
-    })),
+    ...attachmentsOf(message),
     ...forwardFiles.map((a) => ({ ...a, name: a.name ?? "forwarded-attachment" })),
   ];
   if (forwardBlock) {
@@ -614,7 +639,7 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
       await message.reply(
         "🎤 I couldn't transcribe that voice message, so please type it instead. If this always happens, voice messages may not be set up on this bot.",
       );
-      return;
+      return false;
     }
   }
 
@@ -622,23 +647,24 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
   // act on, so we never leave an empty thread behind. Placed after
   // transcription so voice messages still work.
   if (!cleanContent && !forwardBlock && allAttachments.length === 0) {
-    return;
+    return false;
   }
 
   // 7. Create thread if needed (before resolving session so session uses thread ID)
   let replyTarget: DiscordMessage["channel"] | ThreadChannel = message.channel;
 
-  // 6c. `[local] …` / `[<server>] …` / `[opus] …` / `[<model>] …` on a message
-  // that opens a thread: start that thread on the chosen model. Unknown tokens stay
+  // 6c. `[local] …` / `[<server>] …` / `[opus] …` / `[<model> high] …` on a message
+  // that opens a thread: start that thread on the chosen model and effort. Unknown tokens stay
   // as text, but one that names an agent must not quietly go to another one.
   let threadChoice: ThreadModelChoice | undefined;
+  let threadEffort: Effort | undefined;
   if (shouldCreateThread) {
     const prefix = parseModelPrefix(cleanContent);
     if (prefix) {
       const problem = notSetUpNote(prefix.token);
       if (problem) {
         await message.reply(problem);
-        return;
+        return false;
       }
       const ids = knownModelIds();
       warmModelCache();
@@ -648,6 +674,7 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
       const hasMore = Boolean(prefix.rest.trim() || allAttachments.length > 0 || forwardBlock);
       if (hasMore || choice?.kind === "server") threadChoice = choice;
       if (threadChoice && hasMore) cleanContent = prefix.rest.trim();
+      if (threadChoice) threadEffort = prefix.effort;
     }
   }
 
@@ -656,11 +683,11 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
       message,
       cleanContent || (forwardBlock ? `Fwd: ${forwardedTitleText(forwardSnaps) || "forwarded message"}` : "") || "[Attachment]",
     );
-    const saved = thread !== null && (!threadChoice || saveThreadChoice(thread, threadChoice));
+    const saved = thread !== null && (!threadChoice || saveThreadChoice(thread, threadChoice, threadEffort));
     if (threadChoice?.kind === "server" && !saved) {
       // Going on would take the message to the cloud.
       await message.reply(`⚠️ I could not start a thread on \`${threadChoice.name}\`, so I did not pass this message on.`);
-      return;
+      return false;
     }
     if (thread) {
       replyTarget = thread;
@@ -729,9 +756,21 @@ export async function handleMessage(message: DiscordMessage): Promise<void> {
     attachmentNames: allAttachments.map((a) => a.name ?? "attachment"),
     react: (emoji) => message.react(emoji),
   });
-
+  return true;
 }
 
+
+export const attachmentsOf = (message: DiscordMessage) =>
+  [...message.attachments.values()].map(({ name, url, size, contentType }) => ({ name, url, size, contentType }));
+
+/** The files sent along with a typed answer, saved where the session that asked can read them. */
+async function filesOfAnswer(message: DiscordMessage): Promise<string> {
+  const files = attachmentsOf(message);
+  if (files.length === 0) return "";
+  const parentId = isThreadChannel(message) ? configChannelId(message) : null;
+  const inboxDir = sdkSessionInboxDir(message.channelId, parentId);
+  return `\n${formatAttachmentBlock(await saveSdkAttachments(message.id, files, { inboxDir }))}`;
+}
 
 // ---------------------------------------------------------------------------
 // Dispatch — log the user turn, pick the model, submit to the session.
@@ -766,13 +805,16 @@ export async function dispatchToSdkSession(input: DispatchInput): Promise<void> 
   const refused = refusedProvider(input.userId, target.id, target.parentId);
   if (refused) {
     note(`-# ${refusalNote(refused)}`);
+    if (input.discordMessageId) forgetWaiting([input.discordMessageId]);
     return;
   }
+  if (input.discordMessageId) addWaitingCommand(input.discordMessageId, target.id);
 
   // Log the human side into the normal conversation tables so the thread is
   // visible to /history, the archive and get_conversation_history. The assistant
   // side is written by the session itself, once per turn.
   let logSessionId: string | undefined;
+  let loggedAt: number | undefined;
   try {
     const sessionRow = resolveSession({
       threadId: input.sessionThreadId,
@@ -782,12 +824,15 @@ export async function dispatchToSdkSession(input: DispatchInput): Promise<void> 
       isDM: input.isDM,
     });
     logSessionId = sessionRow.id;
-    addMessage({
-      sessionId: sessionRow.id,
-      role: "user",
-      content: text,
-      ...(input.discordMessageId ? { discordMessageId: input.discordMessageId } : {}),
-    });
+    // A message that a restart brought back is there already.
+    loggedAt =
+      (input.discordMessageId ? messageLoggedAt(sessionRow.id, input.discordMessageId) : undefined) ??
+      addMessage({
+        sessionId: sessionRow.id,
+        role: "user",
+        content: text,
+        ...(input.discordMessageId ? { discordMessageId: input.discordMessageId } : {}),
+      });
   } catch (err) {
     console.error(
       `[bot] Failed to log message for ${target.id}:`,
@@ -795,39 +840,40 @@ export async function dispatchToSdkSession(input: DispatchInput): Promise<void> 
     );
   }
 
-  // 7c. Model routing. A child keeps its model for life, so this only bites when
-  // the session is about to be created — or when the user asks for a stronger
-  // model mid-thread, in which case the child is stopped and the next submit
-  // resumes the same transcript on the new model. Precedence (env pin, /model
-  // pin, router toggle) is applied inside planSessionModel, and every branch
-  // is logged there. Never lets a routing failure block the message.
+  // 7c. Model routing. It picks a model when an agent is about to start here, or when
+  // the user asks for a stronger one, which the running agent then goes on with.
+  // Precedence (env pin, /model pin, router toggle) is applied inside
+  // planSessionModel, and every branch is logged there. Never lets a routing failure
+  // block the message.
   let modelOverride: string | undefined;
-  const ownSettings = getChannelConfig(target.id)?.settings;
-  const parentSettings = target.parentId ? getChannelConfig(target.parentId)?.settings : undefined;
-  const local = resolveLocalModelFlag(ownSettings, parentSettings);
-  const pinned = local ? undefined : resolveThreadModel(ownSettings, parentSettings);
-  const live = hasLiveSdkSession(target.id);
+  const { provider, server, pinned } = plannedAgent(target.id, target.parentId);
+  const live = hasSdkModel(target.id);
   try {
     const plan = await planSessionModel({
       text,
       channelId: target.id,
       hasLiveSession: live,
-      local,
-      provider: plannedProvider(target.id, target.parentId).id,
+      local: server !== undefined,
+      provider: provider.id,
       threadModel: pinned,
       attachmentNames: input.attachmentNames,
     });
-    if (pinned) {
-      // Pinned with /thread or a [model] prefix: every new child of this
-      // thread starts on it, so an idle reap or restart keeps the choice.
-      modelOverride = pinned;
-      if (!live) note(`-# 📌 pinned to \`${shortModelName(pinned)}\` for this thread`);
+    // The router can take seconds, and somebody may have chosen a model meanwhile.
+    const now = plannedAgent(target.id, target.parentId);
+    if (now.pinned) {
+      // Set for this thread or its channel: every agent that starts here gets it, so
+      // an idle reap or a restart keeps the choice.
+      modelOverride = now.pinned;
+      if (!live) note(`-# 📌 set to ${modelLabel(now.pinned)}`);
+    } else if (now.server !== server || now.provider !== provider) {
+      // What the router picked is for the agent that was here before.
     } else if (plan.action === "route") {
       modelOverride = plan.decision.model;
       note(`-# 🧭 ${describeDecision(plan.decision)}`);
     } else if (plan.action === "escalate_restart") {
-      modelOverride = plan.decision.model;
-      await stopSdkSession(target.id);
+      const { model } = plan.decision;
+      await applySdkModel(target.id, model);
+      modelOverride = model;
       note(`-# 🧭 switching to ${describeDecision(plan.decision)} — context kept`);
     }
   } catch (err) {
@@ -837,11 +883,16 @@ export async function dispatchToSdkSession(input: DispatchInput): Promise<void> 
     );
   }
 
+  // The sessions are ending while this was being prepared. Its row stays, so the next start sees to it.
+  if (isRestarting()) return;
+
   submitToSdkSession(target, {
     text,
+    waitingId: input.discordMessageId,
     userId: input.userId,
     userName: input.userName,
     logSessionId,
+    loggedAt,
     channelName: input.channelName,
     ...(input.react ? { react: input.react } : {}),
     ...(modelOverride ? { modelOverride } : {}),

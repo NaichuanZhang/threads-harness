@@ -12,6 +12,7 @@
 
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { formFieldSchema, MAX_FORM_FIELDS } from "../agent/forms.js";
 import { handleDiscordTool } from "../agent/tools.js";
 import { isMem9Enabled } from "../memory/mem9.js";
 import { handleMemoryTool } from "../memory/tools.js";
@@ -19,6 +20,8 @@ import { handleSkillTool } from "../skills/tools.js";
 import { handleConversationHistoryTool, type ConversationPlace } from "../shared/conversation-history.js";
 import { handleBrowserTool } from "../browser/tools.js";
 import { browserFeatureEnabled } from "../browser/launch.js";
+import { handleThreadTool, type AskingSession } from "./find-threads.js";
+import { discordBridgeTools } from "./bridge-discord.js";
 import type { EditableHandle } from "./relay-queue.js";
 
 export interface SdkBridgeOptions {
@@ -28,6 +31,12 @@ export interface SdkBridgeOptions {
   guildId?: string | null;
   /** The person on the other side, when the channel is a DM. */
   dmUserId?: string | null;
+  /** The channel its thread is in. */
+  parentId?: string | null;
+  /** The model server its agent runs on. Unset for a provider's own. */
+  server?: string;
+  /** Is this thread's session in the middle of a turn? */
+  isBusy?: (threadId: string) => boolean;
   /**
    * Who the session is talking to *right now*, as a getter rather than a value.
    * The MCP server is built once per session, so a captured string would freeze
@@ -119,6 +128,45 @@ const historyScope = z
   .describe(
     "'current' (default): this server, or this DM. 'all': every server and DM. 'all' works only in the operator's own DM with the bot; use it only when they ask to search everything.",
   );
+
+/** Finding the other threads of a channel, and who edited a file. */
+function threadBridgeTools(session: AskingSession) {
+  const run = async (name: Parameters<typeof handleThreadTool>[0], args: Record<string, unknown>) =>
+    textResult(await handleThreadTool(name, args, session));
+  const limits = {
+    scope: z
+      .enum(["channel", "server", "all"])
+      .optional()
+      .describe(
+        "'channel' (default): the threads of this channel. 'server': of every channel of this server. 'all': of every server, only in the operator's own DM with the bot and only when they ask for it.",
+      ),
+    other_servers: z
+      .boolean()
+      .optional()
+      .describe("Also threads that are or were on another model server than this one. Only when the user asks for them (default: false)"),
+    limit: z.number().optional().describe("How many threads (max 50)"),
+  };
+  return [
+    tool(
+      "list_threads",
+      "List the other threads of this channel, the last used first: title, link, whether its agent is busy, waiting for an answer or idle, and its git branch or folder when the channel has a project. Use it to see what else is being worked on. Read one with get_channel_history.",
+      limits,
+      async (args) => run("list_threads", args),
+    ),
+    tool(
+      "search_threads",
+      "Search what was said in the other threads of this channel. Returns threads with short excerpts, the best match first. Any of the words is enough. Use it to find earlier work, decisions or a thread the user mentions.",
+      { query: z.string().describe("Words to look for"), ...limits },
+      async (args) => run("search_threads", args),
+    ),
+    tool(
+      "who_edited",
+      "Which threads last edited a file, this one included. Ask before you change, undo or commit something in a project folder that you did not write. Sees the edit tools only, not shell commands, git or people.",
+      { file: z.string().describe("Path of the file, full or from your working directory"), ...limits },
+      async (args) => run("who_edited", args),
+    ),
+  ];
+}
 
 /** mem9 cloud memory, only when data/skills/mem9/auth.json configures it. */
 function mem9BridgeTools() {
@@ -300,11 +348,13 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
     version: "1.0.0",
     instructions:
       "Tools from the host Discord bot. Use send_message to post to a channel, " +
-      "ask_user to ask the human a question with buttons, and the memory tools " +
+      "ask_user to ask the human a question with buttons, ask_form for several " +
+      "questions at once, uploads or longer answers, create_poll to let a group vote, send_card for a report with details that fold away, and the memory tools " +
       "to recall or store durable facts. read_skill/list_skill_files load the " +
       "host bot's skill library on demand. get_channel_history / " +
       "get_conversation_history / get_conversation_stats read Discord scrollback and " +
-      "past sessions of this server or DM. schedule_followup schedules a real future agent turn — " +
+      "past sessions of this server or DM. list_threads / search_threads / who_edited find " +
+      "the other threads of this channel. schedule_followup schedules a real future agent turn — " +
       "use it instead of telling the user 'I'll let you know when it's done', since a " +
       "background job cannot post to Discord once your turn ends. " +
       "The browser_* tools (when present) drive a headless Chromium: browser_snapshot " +
@@ -321,12 +371,13 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             .string()
             .optional()
             .describe("Discord channel ID (defaults to the current channel)"),
+          reply_to: z
+            .string()
+            .optional()
+            .describe("ID of a message to reply to. In a server channel the answer goes into the thread on that message"),
+          silent: z.boolean().optional().describe("Post it without a notification"),
         },
-        async (args) =>
-          runDiscordTool("send_message", {
-            text: args.text,
-            channel_id: args.channel_id ?? channelId,
-          }),
+        async (args) => runDiscordTool("send_message", { ...args, channel_id: args.channel_id ?? channelId }),
       ),
 
       tool(
@@ -346,14 +397,12 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             .string()
             .optional()
             .describe("Optional custom filename for the attachment"),
+          voice: z
+            .boolean()
+            .optional()
+            .describe("Send an audio file as a voice message, which plays in the chat. It has no text and no name of its own"),
         },
-        async (args) =>
-          runDiscordTool("send_file", {
-            file_path: args.file_path,
-            channel_id: args.channel_id ?? channelId,
-            message: args.message,
-            filename: args.filename,
-          }),
+        async (args) => runDiscordTool("send_file", { ...args, channel_id: args.channel_id ?? channelId }),
       ),
 
       tool(
@@ -384,6 +433,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             .array(z.string())
             .optional()
             .describe("Answer choices (1-5 render as buttons, more as a dropdown)"),
+          multiple: z.boolean().optional().describe("Let them pick more than one option"),
           context: z
             .string()
             .optional()
@@ -405,6 +455,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
           runDiscordTool("ask_user", {
             question: args.question,
             options: args.options,
+            multiple: args.multiple,
             context: args.context,
             wait_seconds: args.wait_seconds,
             channel_id: args.channel_id ?? channelId,
@@ -412,6 +463,28 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             user_id: args.user_id ?? options.getUserId?.(),
           }),
       ),
+
+      tool(
+        "ask_form",
+        "Ask the human up to 5 things at once in a Discord pop-up form: text, choices, checkboxes, file uploads, people, roles, channels, colors. Posts a card with an Answer button and blocks until the form is sent in or it times out. For one question with a few choices use ask_user. Uploaded files are saved, and you get their paths.",
+        {
+          title: z.string().describe("What the form is about, max 45 characters"),
+          text: z.string().optional().describe("Shown on the card: why you ask, what depends on it"),
+          fields: z.array(formFieldSchema).min(1).max(MAX_FORM_FIELDS),
+          wait_seconds: z.number().optional().describe("How long to wait (default and max 300)"),
+          channel_id: z.string().optional().describe("Channel ID to ask in (defaults to the current channel)"),
+        },
+        async (args) =>
+          runDiscordTool("ask_form", {
+            ...args,
+            channel_id: args.channel_id ?? channelId,
+            asked_from: channelId,
+            user_id: options.getUserId?.(),
+            session_dir: options.sessionDir,
+          }),
+      ),
+
+      ...discordBridgeTools(options, runDiscordTool),
 
       tool(
         "schedule_followup",
@@ -517,7 +590,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
 
       tool(
         "get_channel_history",
-        "Read recent Discord messages from a channel. Use for scrollback that is not already in this session's context: messages older than what you have seen, or a different channel of this server. Defaults to the current channel.",
+        "Read recent Discord messages from a channel. Use for scrollback that is not already in this session's context: messages older than what you have seen, or a different channel or thread of this server. Defaults to the current channel. Another thread comes in short: what people wrote and how each turn of the agent ended.",
         {
           channel_id: z
             .string()
@@ -527,6 +600,10 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             .number()
             .optional()
             .describe("Number of messages (default 20, max 100)"),
+          full: z
+            .boolean()
+            .optional()
+            .describe("Another thread with its progress messages too (default: false)"),
           scope: historyScope.describe(
             "'current' (default): channels of this server, or this DM. 'all': any channel the bot can see. 'all' works only in the operator's own DM with the bot; use it only when they ask for a channel somewhere else.",
           ),
@@ -535,13 +612,14 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
           runDiscordTool("get_channel_history", {
             channel_id: args.channel_id ?? channelId,
             limit: args.limit,
+            full: args.full,
             scope: args.scope,
           }, options),
       ),
 
       tool(
         "create_thread",
-        "Create a new thread in a Discord channel. Returns the thread's channel ID, which you can pass to send_message to post inside it.",
+        "Create a new thread in a Discord channel, or a post in a forum channel. Returns the thread's channel ID, which you can pass to send_message to post inside it.",
         {
           name: z.string().describe("Thread name (max 100 characters)"),
           channel_id: z
@@ -551,14 +629,10 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
           message: z
             .string()
             .optional()
-            .describe("Optional initial message to send in the thread"),
+            .describe("Initial message to send in the thread. A forum post needs one"),
+          tags: z.array(z.string()).optional().describe("Names of the forum's tags for this post (up to 5)"),
         },
-        async (args) =>
-          runDiscordTool("create_thread", {
-            name: args.name,
-            channel_id: args.channel_id ?? channelId,
-            message: args.message,
-          }),
+        async (args) => runDiscordTool("create_thread", { ...args, channel_id: args.channel_id ?? channelId }),
       ),
 
       tool(
@@ -601,6 +675,8 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
         async (args) =>
           runHistoryTool("get_conversation_stats", { hours: args.hours, scope: args.scope }, options),
       ),
+
+      ...threadBridgeTools(options),
 
       ...browserBridgeTools(options),
     ], options.onlyTools),

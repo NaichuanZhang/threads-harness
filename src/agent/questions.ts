@@ -12,6 +12,7 @@
 
 import { randomUUID } from "crypto";
 import { getDb } from "../db/index.js";
+import type { FormAnswer } from "./forms.js";
 
 export const QUESTION_CUSTOM_ID_PREFIX = "q";
 
@@ -65,8 +66,10 @@ interface Waiter {
 
 export interface AnswerResult {
   answer: string;
-  /** "button" | "select" | "message" */
+  /** "button" | "select" | "message" | "form" */
   source: string;
+  /** Field by field, when a form was sent in. */
+  fields?: FormAnswer[];
 }
 
 /** Live waiters, keyed by question id. */
@@ -247,27 +250,28 @@ export function resolveQuestion(
   id: string,
   answer: string,
   source: string,
+  fields?: FormAnswer[],
 ): string | null {
   const waiter = waiters.get(id);
   if (!waiter) return null;
   waiters.delete(id);
   if (waiter.timer) clearTimeout(waiter.timer);
   setQuestionStatus(id, "answered", answer, source);
-  waiter.resolve({ answer, source });
+  waiter.resolve({ answer, source, ...(fields ? { fields } : {}) });
   return answer;
 }
 
-/** Resolve a button/select interaction by option index. */
+/** Resolve a button/select interaction by option index, or by several when more than one may be picked. */
 export function resolveQuestionByIndex(
   id: string,
-  optionIndex: number,
+  optionIndex: number | readonly number[],
   source: string,
 ): string | null {
   const waiter = waiters.get(id);
   if (!waiter) return null;
-  const answer = waiter.options[optionIndex];
-  if (answer === undefined) return null;
-  return resolveQuestion(id, answer, source);
+  const picked = [optionIndex].flat().map((index) => waiter.options[index]);
+  if (picked.length === 0 || picked.includes(undefined as never)) return null;
+  return resolveQuestion(id, picked.join(", "), source);
 }
 
 /** Options for a live question (empty array = free-text question). */
@@ -308,6 +312,11 @@ export function cancelQuestionsFor(askedFrom: string): number {
     waiter.resolve(null);
   }
   return open.length;
+}
+
+/** Is this channel's session waiting for somebody to answer it? */
+export function isWaitingForAnswer(askedFrom: string): boolean {
+  return [...waiters.values()].some((waiter) => waiter.askedFrom === askedFrom);
 }
 
 /** Number of live waiters — used by tests and diagnostics. */

@@ -16,6 +16,14 @@ export function triggerRestart(): void {
   }
 }
 
+/**
+ * The bot is ending, by /restart or a signal. It takes no more messages, and those it
+ * has not answered are left for the next start (bot/recovery.ts).
+ */
+export function goingDown(): void {
+  _restarting = true;
+}
+
 export function isRestarting(): boolean {
   return _restarting;
 }

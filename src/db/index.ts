@@ -188,6 +188,36 @@ export function initDb(): void {
 
     CREATE INDEX IF NOT EXISTS idx_agent_questions_status ON agent_questions(status);
     CREATE INDEX IF NOT EXISTS idx_agent_questions_channel ON agent_questions(channel_id);
+
+    -- See waiting.ts
+    CREATE TABLE IF NOT EXISTS waiting_messages (
+      message_id TEXT PRIMARY KEY,
+      channel_id TEXT NOT NULL,
+      started_in TEXT,
+      from_command INTEGER NOT NULL DEFAULT 0,
+      tries INTEGER NOT NULL DEFAULT 0
+    );
+
+    -- The words of the messages, without their text. See threads.ts
+    CREATE VIRTUAL TABLE IF NOT EXISTS message_index USING fts5(
+      words,
+      content = '',
+      contentless_delete = 1,
+      tokenize = 'porter unicode61 remove_diacritics 2'
+    );
+
+    -- See file-edits.ts
+    CREATE TABLE IF NOT EXISTS file_edits (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      channel_id TEXT NOT NULL,
+      parent_id TEXT,
+      guild_id TEXT,
+      path TEXT NOT NULL,
+      tool_id TEXT,
+      edited_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_file_edits_path ON file_edits(path);
+    CREATE INDEX IF NOT EXISTS idx_file_edits_tool ON file_edits(channel_id, tool_id);
   `);
 
   // ---------------------------------------------------------------------------
@@ -405,13 +435,15 @@ export function deleteSession(id: string): void {
 // Message helpers
 // ---------------------------------------------------------------------------
 
+/** Returns the time (ms) it is logged with. */
 export function addMessage(opts: {
   sessionId: string;
   role: string;
   content: string;
   discordMessageId?: string;
   usage?: TokenUsage;
-}): void {
+}): number {
+  const now = Date.now();
   getDb()
     .prepare(
       `INSERT INTO messages (session_id, role, content, discord_message_id, created_at, model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, provider, effort, cost_usd, duration_ms, forked_from)
@@ -422,7 +454,7 @@ export function addMessage(opts: {
       opts.role,
       opts.content,
       opts.discordMessageId ?? null,
-      Date.now(),
+      now,
       opts.usage?.model ?? null,
       opts.usage?.inputTokens ?? null,
       opts.usage?.outputTokens ?? null,
@@ -434,6 +466,15 @@ export function addMessage(opts: {
       opts.usage?.durationMs ?? null,
       opts.usage?.forkedFrom ?? null,
     );
+  return now;
+}
+
+/** When (ms) a Discord message was logged in this session. Undefined when it was not. */
+export function messageLoggedAt(sessionId: string, discordMessageId: string): number | undefined {
+  const row = getDb()
+    .prepare("SELECT created_at FROM messages WHERE session_id = ? AND discord_message_id = ?")
+    .get(sessionId, discordMessageId) as { created_at: number } | undefined;
+  return row?.created_at;
 }
 
 // ---------------------------------------------------------------------------
@@ -445,9 +486,9 @@ export function addMessage(opts: {
  * inside the scope, and not hidden by a /clear in its channel, thread or DM or in
  * the channel above its thread. Needs `scopeParams()`.
  */
-const READABLE_MESSAGES = `
+export const READABLE_MESSAGES = `
   WITH logged AS (
-    SELECT m.id, m.session_id, m.role, m.content, m.discord_message_id, m.created_at,
+    SELECT m.id, m.session_id, m.role, m.content, m.discord_message_id, m.created_at, m.provider,
            m.model, m.input_tokens, m.output_tokens, m.cache_creation_tokens, m.cache_read_tokens,
            s.discord_key, s.guild_id, s.channel_id, s.user_id, 1 AS live
     FROM messages m
@@ -456,7 +497,7 @@ const READABLE_MESSAGES = `
 
     UNION ALL
 
-    SELECT id, session_id, role, content, discord_message_id, created_at,
+    SELECT id, session_id, role, content, discord_message_id, created_at, provider,
            model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
            discord_key, guild_id, channel_id, user_id, 0 AS live
     FROM message_history
@@ -468,7 +509,8 @@ const READABLE_MESSAGES = `
     FROM logged
   ),
   readable AS (
-    SELECT placed.* FROM placed
+    SELECT placed.*, COALESCE(own.parent_id, NULLIF(placed.channel_id, placed.place_id)) AS thread_parent
+    FROM placed
     LEFT JOIN channel_configs own ON own.channel_id = placed.place_id
     LEFT JOIN channel_configs parent ON parent.channel_id = COALESCE(own.parent_id, placed.channel_id)
     WHERE (@all = 1 OR placed.guild_id = @guildId OR placed.place_id = @channelId)
@@ -478,7 +520,7 @@ const READABLE_MESSAGES = `
   )
 `;
 
-function scopeParams(scope: ConversationScope): { all: number; guildId: string | null; channelId: string | null } {
+export function scopeParams(scope: ConversationScope): { all: number; guildId: string | null; channelId: string | null } {
   if (scope === "all") return { all: 1, guildId: null, channelId: null };
   return {
     all: 0,

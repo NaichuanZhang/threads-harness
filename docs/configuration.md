@@ -14,7 +14,7 @@ What `npm run setup` does, step by step:
 
 1. Create an application in the [Discord developer portal](https://discord.com/developers/applications).
 2. **Bot** page: turn on **Message Content Intent**, and copy the token.
-3. **OAuth2 → URL Generator**: pick the scopes `bot` and `applications.commands`, and the permissions View Channels, Send Messages, Embed Links, Send Messages in Threads, Create Public Threads, Manage Threads, Read Message History, Add Reactions and Attach Files. Open the URL and add the bot to your server.
+3. **OAuth2 → URL Generator**: pick the scopes `bot` and `applications.commands`, and the permissions View Channels, Send Messages, Embed Links, Send Messages in Threads, Create Public Threads, Manage Threads, Read Message History, Add Reactions, Attach Files, Create Polls, Send Voice Messages, Pin Messages and Create Events. Open the URL and add the bot to your server.
 4. Copy the templates:
 
    ```bash
@@ -63,7 +63,7 @@ A script or monitor that called `/api/...` on the dashboard's port can use the
 | `discord.allowedUserIds` | Other people who may use the bot. Each one gets full shell access: see [SECURITY.md](../SECURITY.md) |
 | `discord.mentionOnlyGuildIds` | Servers where the bot only answers a direct @mention |
 | `discord.guestThreads` | Threads where people who are *not* on the allowlist get a limited assistant, see below. Empty = off |
-| `localLlm.baseUrl`, `localLlm.model` | Local llama.cpp server, used with `/thread model:local` |
+| `localLlm.baseUrl`, `localLlm.model` | Local llama.cpp server, called `local` in the list of models |
 | `modelServers` | Other model servers a thread can run on, see below |
 | `mcpServers` | Extra tools for every session, see below |
 
@@ -133,11 +133,10 @@ or access to other conversations. Slash commands and other channels stay closed.
 
 ### Other model servers (`modelServers`)
 
-A thread or channel can run on another model server, such as a gateway or a hosted
-provider. Claude Code connects through Anthropic Messages (`/v1/messages`).
-Codex connects through OpenAI Responses (`/v1/responses`) and requires the Codex
-CLI. Both servers must support tool calls. The configured gateway key is enough
-to use the Codex connection.
+A thread or channel can run on another model server instead of your main one: a
+gateway, a hosted provider, or a second machine of yours. The server must speak
+Anthropic's Messages API (`/v1/messages`), tool calls included. For one that only
+speaks OpenAI's, put a gateway in front.
 
 **Whoever runs the server sees the whole conversation**, including the files and command
 output in it. **They also decide which commands run on the bot's machine:** the model
@@ -155,13 +154,6 @@ Only add a server whose owner you would give a shell to.
     "emoji": "🆓",
     "description": "free hosted models, not private"
   },
-  "free-responses": {
-    "baseUrl": "http://localhost:3001/v1",
-    "protocol": "openai-responses",
-    "model": "auto",
-    "apiKey": "${FREE_LLM_API_KEY}",
-    "lean": true
-  },
   "big-box": {
     "baseUrl": "http://gpu-box:8080",
     "model": "my-model",
@@ -173,32 +165,31 @@ Only add a server whose owner you would give a shell to.
 The name is yours: 2 to 32 lowercase letters, digits or `-`. To use the server:
 
 - **New thread:** `/thread model:free`, or start a message in a channel with `[free]`.
-- **Current thread or DM:** `/model server name:free`. Run `/model server` with no name to use the main connection again. Changing servers starts a fresh agent conversation. Discord messages stay in the thread.
+- **Open thread or DM, or all new threads of a channel:** [`/model set name:free`](#choosing-the-model-model-set) there.
 
 | Field | Description |
 |---|---|
 | `baseUrl`, `model` | Required |
-| `protocol` | `anthropic` (default) or `openai-responses` |
 | `apiKey` | Keep the key in `.env` and refer to it as `${NAME}`. Leave the field out if the server needs no key |
 | `contextTokens`, `maxOutputTokens` | How much the model can hold and write, in tokens. Default: 32768 and 8192 |
 | `lean` | `true` = short prompt and a few tools, `false` = everything. Default: `true` below 65536 tokens of context |
 | `emoji`, `description` | Shown in Discord. Say in the description when the server is not private |
 
 - **A message that starts with a name in this list never goes to your main model.** In a
-  thread or DM that is not on that server, the bot does not pass it on, and tells you to
-  start a thread on it with `/thread model:<name>` instead. But a name that is not in the list is plain text, and that message
-  goes wherever the others go. Only the start of a message counts, not the `prompt:` of a
-  command.
+  thread or DM that is not on that server, the bot does not pass it on, and tells you how to
+  get there. But a name that is not in the list is plain text, and that message goes wherever
+  the others go. Only the start of a message counts, not the `prompt:` of a command.
 - **A server that cannot be used is never replaced by your main model.** While its key is
-  missing, `/thread` refuses and name the variable, and a thread started with
+  missing, `/thread` and `/model set` refuse and name the variable, and a thread started with
   `[free]` says what is missing instead of answering. The same goes for a thread whose
   server you remove from the list.
 - **This is no wall between conversations.** With the history tools, a conversation on
   another model can read what was said elsewhere in the same Discord server, also what the
-  bot did not pass on.
+  bot did not pass on. The tools that [find threads](#how-threads-find-each-other) leave out
+  those that are or were on another server unless you ask for them.
 - **A scheduled job runs on a server when the thread or channel it posts in does:** use
-  a thread on it, such as one opened with `/thread model:free`. A job cannot have a server as its `model:`. If one in
-  `jobs.json` does, it fails, and `/cron show` says why.
+  a thread on it, such as one opened with `/thread model:free`. A job cannot have a server
+  as its `model:`. If one in `jobs.json` does, it fails, and `/cron show` says why.
 - **The server is sent its own key, not your Anthropic one.** What you set for the main
   connection stays there: `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_EXTRA_BODY`,
   `CLAUDE_CODE_EXTRA_METADATA`, `ANTHROPIC_UNIX_SOCKET` and switches such as
@@ -244,6 +235,46 @@ environment (`PATH`, `HOME` and the like) plus its own `env`.
 
 A change applies to sessions started after it. Lean sessions, on the local model or another
 model server, do not get these tools.
+
+## Choosing the model: `/model set`
+
+All models are in one list, whoever runs them. The label says who that is: `opus-5-5 · Claude`,
+`gpt-6.1-sol · Codex`, `my-model · big-box`. Type part of a model or of a name to search it.
+
+| Where you type `/model set name:…` | What it changes |
+|---|---|
+| In a thread or DM | This conversation, from the next message on |
+| In a channel | Its new threads |
+| Anywhere, with `where:everywhere` | Everything that has no model of its own |
+
+`name:default` takes the choice for that place back. `name:auto` hands it to the model router,
+where that is on.
+
+A thread can also start on a model, with an effort if you like:
+
+- `/thread prompt:… model:… effort:…`
+- `[opus] …` or `[opus high] …` at the start of a message in a channel
+
+**What happens to the conversation** when you change its model:
+
+- **Another model of the same agent** goes on with the same conversation. Claude changes at once,
+  also in the middle of a reply; Codex with the next reply. The new model reads the conversation
+  once without the cache, which costs more for a long one.
+- **Another agent or model server** cannot read the old one's records. It gets the text of the
+  thread instead: your first message and the newest ones, at most about 16,000 tokens, and the git
+  state of a project folder. It does not get what the old agent read or ran. While a reply is
+  running, the change waits for it. `/interrupt` makes it happen at once.
+- **When you change back**, the first agent goes on with its own conversation, and gets what was
+  written meanwhile.
+- **A conversation that is too long for the new model** is handed over as text too, also between
+  two models of one agent.
+
+**Whoever runs the new model gets to read the conversation.** The reply to the command says so
+when that changes. That is why only `/model set` in the thread itself does it: a change for a
+channel or for everything never moves an open conversation to another agent or server.
+
+A model that the agent refuses changes nothing. `/clear` forgets the conversations of all agents
+in the thread, and keeps the choice.
 
 ## What Claude runs on
 
@@ -315,13 +346,10 @@ separate from any Codex you use yourself. Restart the bot afterwards.
 - For automation, OpenAI [recommends an API key](https://learn.chatgpt.com/docs/auth/ci-cd-auth).
   Scheduled jobs are automation.
 
-Choose Codex like any other model:
-
-| | |
-|---|---|
-| One thread | Start it with `[codex] …` or `[gpt-6.1-sol] …`, or use `/thread model:` |
-| Every new conversation | `/model set name:codex/default`, or a `codex/…` id from the list |
-| A scheduled job | `/cron set-model <id> codex/default` |
+Its models are in [the list](#choosing-the-model-model-set) with all others, and an open
+conversation can change to one and back. `codex/default` is the model Codex picks itself.
+`[codex] …` starts a thread on that, and `/cron set-model <id> codex/default` gives it to a
+scheduled job.
 
 `[codex/gpt-6.1-sol]` always goes to Codex. The short `[gpt-6.1-sol]` needs Codex's model
 list, which the bot asks for when it starts. Until it has the list, that prefix is plain
@@ -336,8 +364,6 @@ proxy or cloud account, Codex is the default.
 A Codex thread has the same tools, skills, personality, `/fork`, `/interrupt`, `/stop`,
 subagent board and plan usage in the footer. The differences:
 
-- A conversation stays with the agent it started with. Moving it to the other one starts
-  over.
 - The model router does not pick Codex models.
 - `/effort` works, `/cache` does not: OpenAI decides itself how long it keeps a
   conversation cached.
@@ -349,6 +375,91 @@ subagent board and plan usage in the footer. The differences:
   has no setting to leave that folder out.
 - With an API key the footer shows tokens but no price, because Codex does not report one.
 - Codex's own settings go in a `config.toml` in `data/codex/home`.
+
+## Project folders: `/config set-project`
+
+Each thread normally works in an empty folder of its own. To have the threads of a
+channel work on the same project, give the channel a project folder:
+
+| Command | Where new threads in the channel work |
+|---|---|
+| `/config set-project path:/srv/website` | All in that folder |
+| `/config set-project path:/srv/website worktrees:True` | Each in a git worktree of it, on a branch of its own |
+| `/config set-project` | All in a new, empty folder that the bot makes for the channel |
+| `/config clear-project` | Each in a folder of its own again. The project's files stay |
+
+`path` is a folder on the machine the bot runs on. Without it, a channel that has a
+project keeps its folder, and `worktrees` alone switches between the two. Used in a thread, the commands set
+the thread's channel. `/config show` says where a channel's new threads, or the thread
+you are in, work.
+
+**Which one to pick.** In a shared folder a thread sees at once what another one
+changed, and two threads that work at the same time can get in each other's way. With
+worktrees they cannot, and you bring the work together with git, as with any branch. A
+worktree starts from the last commit in the project folder. What is not committed there
+is missing from it, and so are the files git ignores, such as `.env` and installed
+packages.
+
+**A conversation stays where it started.** Setting or clearing a project counts for new
+threads. `/clear` in an older thread makes it choose again, and `/clear` in the channel
+does that for all its threads. A thread that gets the same worktree again finds its
+files as they were. `/fork` works in the same shared folder, or gets a worktree of its
+own that starts from the last commit in the original's.
+
+**Notes and uploads stay apart.** Every thread keeps its own folder for them. The
+project's own notes are loaded too: `CLAUDE.md` by Claude, `AGENTS.md` by Codex, which
+takes `CLAUDE.md` when there is none. Notes in the folders above a shared project folder
+are left out.
+
+**Only use folders you trust.** With Claude, the hooks in the project's
+`.claude/settings.json` run without asking, and so do the servers in its `.mcp.json` and
+in those of the folders above it.
+
+### How threads find each other
+
+An agent can look for the other threads of its channel, for example before it starts
+something that another one may be working on. Ask for it in your own words: "is another
+thread on this?", "find the thread about the login page", "who changed this file?"
+
+| It can | And gets |
+|---|---|
+| List the threads | Title, link, last message, branch or folder, and whether the agent is busy, waits for an answer or is idle |
+| Search what was said | The threads with short excerpts |
+| Ask who edited a file | The threads that did in the last 30 days. In worktrees, the same file counts as one |
+| Read a thread | What people wrote and how each turn ended, or everything on request |
+
+Agents only look; nothing gets from one thread into another by itself, and they cannot
+give each other work.
+
+- **Only the channel, unless you ask for the whole Discord server.** Other servers and DMs
+  stay out. Only you, the operator, can search everything, in your own DM with the bot.
+- **What `/clear` hides is not found**, neither messages nor edits.
+- **Private threads are not found**, except when you ask in a private thread of the same
+  channel. An agent that already has the id of one, or reads the history of the whole
+  Discord server, can still read it.
+- **Only edits made with the agent's edit tools are known**, not those made by a shell
+  command, by git or by you.
+
+**When the folder is missing**, or git cannot make the worktree, the thread says so and
+does nothing. It never works in another folder instead.
+
+**Worktrees are never deleted for you**, because they can hold work that is nowhere
+else. That includes one for every run of a scheduled job that opens a thread in the
+channel. They are in `data/sdk/workspace/sessions/<channel>/threads/<thread>/worktrees/`.
+To list and remove them, in the project folder:
+
+```bash
+git worktree list
+```
+
+```bash
+git worktree remove <path>
+```
+
+The bot refuses your whole home folder. It also refuses to let threads share the folder
+it runs from, or one with that folder in it. For work on the bot itself, use its folder
+with `worktrees:True`. In the
+[Mac sandbox](mac.md#settings) a project folder has to be in `MAC_SHARE_WRITABLE`.
 
 ## Cost and depth: `/cache` and `/effort`
 
@@ -368,7 +479,8 @@ only knows `/effort`.
 - **`/effort level:low|medium|high|xhigh|max`**: how hard the model thinks. Not
   every model has every level. Default: the model's own.
 
-Changing either makes an open session reload its conversation once.
+Changing either makes an open session read its conversation once without the cache. A new
+effort counts at once in Claude, and from the next reply on in Codex.
 
 What every turn used is kept in `data/discordclaw.db`, scheduled jobs included.
 This shows the last week by model:
@@ -421,7 +533,7 @@ Codex decides itself.
 | `ANTHROPIC_AUTH_TOKEN` | No | Auth token for proxy (used instead of API key) |
 | `CLAUDE_CODE_USE_BEDROCK` and similar | No | Use a cloud account. See [What Claude runs on](#what-claude-runs-on) |
 | `CODEX_BIN` | No | Your own copy of Codex, instead of the one `npm run codex:setup` installs. The bot expects one version, and says at boot when your copy is another |
-| `ANTHROPIC_MODEL` | No | Fallback model name (default: `claude-opus-5-5`, or `anthropic.claude-opus-5-5` behind a proxy). A `/model` selection is stored in the DB and takes precedence. |
+| `ANTHROPIC_MODEL` | No | Fallback model name (default: `claude-opus-5-5`, or `anthropic.claude-opus-5-5` behind a proxy). A `/model set` choice takes precedence. |
 | `BROWSER_ENABLED` | No | `1` gives sessions the `browser_*` tools (default: off). Needs Chromium; `BROWSER_BIN` sets its path |
 | `BROWSER_VIEW_HOST` | No | Address the browser's live view listens on (default: `127.0.0.1`, this machine only) |
 | `BROWSER_VIEW_PORT` | No | Its port (default: `3000`) |
@@ -441,7 +553,7 @@ Codex decides itself.
 | `SDK_ATTACHMENT_MAX_BYTES` | No | Per-file cap on attachments downloaded into the session inbox (default: `26214400` = 25 MB) |
 | `SDK_INBOX_MAX_AGE_MS` | No | How long downloaded attachments are kept before pruning (default: `86400000` = 24 h) |
 | `SDK_ANTHROPIC_API_KEY` | No | Opt into API-key auth for sessions (overrides inherited model auth) |
-| `SDK_ANTHROPIC_MODEL` | No | Default model for sessions, used as written even if the model list does not have it. A `/model` selection takes precedence |
+| `SDK_ANTHROPIC_MODEL` | No | Default model for sessions, used as written even if the model list does not have it. A `/model set` choice takes precedence |
 | `SDK_ANTHROPIC_BASE_URL` | No | Alternate Anthropic-compatible endpoint for sessions (e.g. a local gateway) |
 
 *Or `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`, or a cloud account, or none of them if you only use Codex. See [What Claude runs on](#what-claude-runs-on).

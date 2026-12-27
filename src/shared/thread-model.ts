@@ -1,25 +1,28 @@
 // ---------------------------------------------------------------------------
 // Per-thread model choice — start a thread on a chosen model.
 //
-// Two entry points share this module: `/thread prompt: model:` and a leading
-// `[model]` prefix on a top-level message that opens a thread. Both resolve a
-// user token into a choice, then write it onto the *thread's* settings before
-// its session starts:
+// Three entry points share this module: `/thread prompt: model:`, a leading
+// `[model]` prefix on a top-level message that opens a thread, and `/model set` in
+// a thread, a DM or a channel. All resolve a user token into a choice, then write it
+// onto the settings of that place:
 //
 //   local      → settings.localModel = true        (see shared/local-model.ts)
 //   <server>   → settings.localModel = "<server>"  (a name from `modelServers`)
 //   <model id> → settings.threadModel = <id>, localModel = false
 //   auto       → neither pinned; localModel = false (router decides)
+//   default    → neither: the channel's choice counts, then the bot-wide one
 //
-// A pinned `threadModel` is passed as `modelOverride` on every new child of the
-// thread, so an idle reap or a restart comes back on the same model, and it
-// outranks the bot-wide `/model` pin and `SDK_ANTHROPIC_MODEL` — it is the most
-// specific explicit choice there is. The router stands down for pinned threads.
+// Every agent that starts in the thread gets a pinned `threadModel`, so an idle reap
+// or a restart comes back on the same model, and it outranks the bot-wide `/model`
+// pin and `SDK_ANTHROPIC_MODEL` — it is the most specific explicit choice there is.
+// The router stands down for pinned threads.
 //
 // No db, no network. Catalog ids are passed in.
 // ---------------------------------------------------------------------------
 
 import { plainModelId, PROVIDERS } from "../providers/registry.js";
+import type { Effort } from "../sdk/tuning.js";
+import { modelLabel, serverLabel } from "./model-label.js";
 import { pickByFamily, resolveModelFor } from "./models.js";
 import {
   LOCAL_MODEL_SETTING,
@@ -34,9 +37,12 @@ export const THREAD_MODEL_SETTING = "threadModel";
 
 const FAMILIES = ["opus", "sonnet", "haiku", "fable", "mythos"];
 
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"] satisfies Effort[];
+
 export type ThreadModelChoice =
   | { kind: "server"; name: string }
   | { kind: "auto" }
+  | { kind: "default" }
   | { kind: "model"; id: string };
 
 function short(id: string): string {
@@ -90,27 +96,36 @@ export function resolveThreadModelChoice(
   return undefined;
 }
 
-/**
- * What to tell someone whose `[codex]` or `[codex/…]` names an agent that is not
- * set up. Undefined for every other token.
- */
-export function notSetUpNote(token: string): string | undefined {
+/** Says that `codex` or `codex/…` names an agent that is not set up. Undefined for every other token. */
+export function setUpNote(token: string): string | undefined {
   const t = token.toLowerCase();
   const provider = PROVIDERS.find(({ id, modelPrefix }) => t === id || (modelPrefix && t.startsWith(modelPrefix)));
   if (!provider || provider.isReady()) return undefined;
   const setup = provider.setupCommand ? ` To set it up, run \`${provider.setupCommand}\` on the bot's machine.` : "";
-  return `⚠️ ${provider.label} is not set up on this bot, so I did not pass this message on.${setup} Without \`[${token}]\` the default agent answers.`;
+  return `${provider.label} is not set up on this bot.${setup}`;
 }
 
+/** The same for a `[codex]` prefix, whose message then goes to nobody. */
+export function notSetUpNote(token: string): string | undefined {
+  const note = setUpNote(token);
+  return note && `⚠️ I did not pass this message on. ${note} Without \`[${token}]\` the default agent answers.`;
+}
+
+const PREFIX = new RegExp(
+  `^(?:\\s|<@&\\d+>|@everyone|@here)*\\[([a-z0-9._:/-]{2,80})(?: +(${EFFORTS.join("|")}))?\\]\\s*`,
+  "i",
+);
+
 /**
- * A leading `[token]` on a message. Returns the token and the remaining text,
- * or undefined when the message does not start with a bracketed token. A mention
- * may come first, because a role or @everyone can call the bot too.
+ * A leading `[token]` on a message, or `[token high]` with an effort. Returns them
+ * and the remaining text, or undefined when the message does not start that way. A
+ * mention may come first, because a role or @everyone can call the bot too.
  */
-export function parseModelPrefix(text: string): { token: string; rest: string } | undefined {
-  const m = /^(?:\s|<@&\d+>|@everyone|@here)*\[([A-Za-z0-9._:/-]{2,80})\]\s*/.exec(text);
+export function parseModelPrefix(text: string): { token: string; effort?: Effort; rest: string } | undefined {
+  const m = PREFIX.exec(text);
   if (!m) return undefined;
-  return { token: m[1], rest: text.slice(m[0].length) };
+  const effort = EFFORTS.find((level) => level === m[2]?.toLowerCase());
+  return { token: m[1], ...(effort ? { effort } : {}), rest: text.slice(m[0].length) };
 }
 
 /** A leading `[token]` that names a model server, usable or not. */
@@ -125,18 +140,29 @@ export function applyThreadModelChoice(
   settings: Record<string, unknown> | undefined,
   choice: ThreadModelChoice,
 ): Record<string, unknown> {
-  const next = { ...(settings ?? {}) };
-  if (choice.kind === "server") {
-    next[LOCAL_MODEL_SETTING] = serverSetting(choice.name);
-    delete next[THREAD_MODEL_SETTING];
-  } else if (choice.kind === "model") {
-    next[THREAD_MODEL_SETTING] = choice.id;
-    next[LOCAL_MODEL_SETTING] = false;
-  } else {
-    delete next[THREAD_MODEL_SETTING];
-    next[LOCAL_MODEL_SETTING] = false;
+  const { [LOCAL_MODEL_SETTING]: _server, [THREAD_MODEL_SETTING]: _model, ...others } = settings ?? {};
+  switch (choice.kind) {
+    case "server":
+      return { ...others, [LOCAL_MODEL_SETTING]: serverSetting(choice.name) };
+    case "model":
+      return { ...others, [LOCAL_MODEL_SETTING]: false, [THREAD_MODEL_SETTING]: choice.id };
+    case "auto":
+      return { ...others, [LOCAL_MODEL_SETTING]: false };
+    case "default":
+      return others;
   }
-  return next;
+}
+
+/** Settings with the choice that `before` had. Everything else stays. */
+export function restoreThreadModelChoice(
+  settings: Record<string, unknown> | undefined,
+  before: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  const had = [LOCAL_MODEL_SETTING, THREAD_MODEL_SETTING].filter((name) => before?.[name] !== undefined);
+  return {
+    ...applyThreadModelChoice(settings, { kind: "default" }),
+    ...Object.fromEntries(had.map((name) => [name, before?.[name]])),
+  };
 }
 
 /** The pinned model for a thread: its own row first, then the parent. */
@@ -161,9 +187,17 @@ export function pinnedModel(
 
 /** Human label for a choice, for confirmations. */
 export function describeThreadModelChoice(choice: ThreadModelChoice): string {
-  if (choice.kind === "server") {
-    return `${serverProblem(choice.name) ? "⚠️" : getModelServer(choice.name).emoji} ${choice.name}`;
+  switch (choice.kind) {
+    case "server": {
+      if (serverProblem(choice.name)) return `⚠️ ${choice.name}`;
+      const server = getModelServer(choice.name);
+      return `${server.emoji} \`${serverLabel(server)}\``;
+    }
+    case "model":
+      return `📌 \`${modelLabel(choice.id)}\``;
+    case "auto":
+      return "🧭 auto";
+    case "default":
+      return "🧠 the default model";
   }
-  if (choice.kind === "auto") return "🧭 auto";
-  return `📌 \`${short(choice.id)}\``;
 }

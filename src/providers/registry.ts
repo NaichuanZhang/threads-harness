@@ -7,7 +7,7 @@ import type { AgentProvider } from "./types.js";
 /** In order of preference: the first one that is set up answers by default. */
 export const PROVIDERS: readonly AgentProvider[] = [claude, codex];
 
-/** Runs `/local` threads. */
+/** Runs the threads on a model server. */
 export const LOCAL_PROVIDER = PROVIDERS.find((provider) => provider.runsLocalModels) ?? PROVIDERS[0];
 
 /** The provider a model belongs to. */

@@ -471,7 +471,7 @@ export interface SessionModelInput {
   text: string;
   channelId: string;
   hasLiveSession: boolean;
-  /** Thread/channel is on `/local`: the router never picks a cloud model for it. */
+  /** Thread/channel is on a model server: the router never picks a cloud model for it. */
   local?: boolean;
   /** Who answers in the thread. The router only knows Claude's families. */
   provider?: ProviderId;

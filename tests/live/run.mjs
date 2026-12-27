@@ -1,9 +1,11 @@
 // End-to-end test of the bot on real Discord with a real model: node tests/live/run.mjs [name…]
 // See docs/live-test.md. Costs money, writes in the channel, and needs a bot nobody else is running.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
-import { complete, control, DATA_DIR, discord, exitOf, log, messages, newThread, onSocket, OPERATOR, press, say, slash, sleep, startBot, stopBot, textOf, turn, until } from "./bot.mjs";
+import { askAbout, complete, control, DATA_DIR, discord, exitOf, log, messages, newThread, onSocket, OPERATOR, pick, press, say, sayWhileDown, slash, sleep, startBot, stopBot, submit, textOf, turn, until } from "./bot.mjs";
 
 const only = process.argv.slice(2);
 const CHEAP = process.env.LIVE_MODEL ?? "haiku";
@@ -52,6 +54,36 @@ function turnsIn(threadId) {
   } finally { db.close(); }
 }
 
+/** Something that takes a while. The CLI refuses a long `sleep`. */
+const WORK = `node -e "setTimeout(() => console.log('slept'), 15000)"`;
+const after = (list, id) => list.filter((m) => BigInt(m.id) > BigInt(id));
+const hasFooter = (list) => list.some((m) => m.author.id === me.id && m.content.includes("-# 📊"));
+async function untilAtWork(threadId, asked) {
+  await until(threadId, "the command to start", (l) => after(l, asked).length > 0, 90);
+  await sleep(4000);
+}
+
+/** Moves a conversation to another agent and, during a reply, back. Each of them has to know what only the other was told. */
+async function thereAndBack(there, goesTo) {
+  const { id } = await newThread(channel, `[${CHEAP}] The code word is HERON. Reply OK.`);
+  has((await slash(id, "model set", { name: there }, { waitMs: 30000 })).text, goesTo, "the reply says who reads it now");
+  const first = await turn(id, "What is the code word? One word.", { seconds: 150 });
+  has(first, /takes over with the last \d+ messages/, "the thread says who takes over");
+  has(after(first, first.find((m) => /takes over/.test(m.content)).id), /heron/i, "it was told what was said");
+
+  const { id: asked } = await say(id, `There is a second code word: STORK. Run this in the shell: ${WORK} Then reply with exactly: NOTED`);
+  await untilAtWork(id, asked);
+  has((await slash(id, "model set", { name: CHEAP }, { waitMs: 30000 })).text, /once the running reply is done/, "a running reply is not cut off");
+  await say(id, "What is the second code word? One word.");
+  const back = await until(id, "the first agent's answer", (l) => {
+    const line = l.find((m) => /back to Claude's own conversation here/.test(m.content));
+    return line && hasFooter(after(l, line.id)) && { before: after(l, asked).filter((m) => BigInt(m.id) < BigInt(line.id)), since: after(l, line.id) };
+  }, 180);
+  has(back.before, /NOTED/, "the reply was finished first");
+  has(back.since, /stork/i, "the one that came back was told what it missed");
+  has(back.since, new RegExp(`📊[^\\n]*${CHEAP}`), "it ran on its own model");
+}
+
 // LIVE_OLD_THREAD: a thread an earlier version left behind, to prove an update keeps conversations.
 if (process.env.LIVE_OLD_THREAD) {
   await scenario("a conversation from before the update goes on", async () => {
@@ -85,7 +117,7 @@ await scenario("a mention opens a thread and gets an answer", async () => {
 });
 
 const model = (await complete(channel, "model set", "name", CHEAP)).flatMap((p) => p.choices ?? []).map((c) => c.value).find((v) => v.includes(CHEAP));
-if (model) await slash(channel, "model set", { name: model });
+if (model) await slash(channel, "model set", { name: model, where: "everywhere" });
 console.log(`The rest runs on ${model ?? "the default model"}.`);
 
 await Promise.all([
@@ -160,8 +192,88 @@ await Promise.all([
       const question = await until(thread, "the question", (l) => l.find((m) => m.components?.length && /red/i.test(JSON.stringify(m.components))));
       const button = question.components.flatMap((r) => r.components).find((b) => /blue/i.test(b.label ?? ""));
       check(button, "there is a Blue button", JSON.stringify(question.components));
-      await press(thread, question.id, button.custom_id);
+      await sleep(1000); // The bot starts to listen just after it has posted the question. Nobody presses faster.
+      const { text } = await press(thread, question.id, button.custom_id);
+      check(!/no longer waiting/.test(text), "the button is accepted", text);
       await until(thread, "the answer", (l) => /CHOSE-\s*\**blue/i.test(textOf(l)));
+    });
+    await scenario("ask_user with several answers", async () => {
+      const { id: thread } = await say(channel, `<@${me.id}> Call the ask_user tool once, with multiple: true, to ask which of Mon, Tue and Wed suit me. Then reply DAYS- followed by my answer.`);
+      const question = await until(thread, "the menu", (l) => l.find((m) => m.components?.[0]?.components?.[0]?.type === 3));
+      const menu = question.components[0].components[0];
+      check(menu.max_values === 3, "all of them can be picked", JSON.stringify(menu));
+      await sleep(1000);
+      await pick(thread, question.id, menu.custom_id, ["0", "2"]);
+      await until(thread, "the answer", (l) => /DAYS-\s*\**mon, wed/i.test(textOf(l)));
+    });
+    await scenario("ask_form: a card, a form and its answers", async () => {
+      const { id: thread } = await say(channel, `<@${me.id}> Call the ask_form tool once. Title: Bug report. Text: This is what I need to file it. Fields in this order: "What happened" (paragraph), "Severity" (choice of Low and High), "Affected" (choices of Web, Mac and Phone), "Can you repeat it" (checkbox), "Log files" (files, not required). Then reply FORM- followed by the severity and the affected ones.`);
+      const isCard = (m) => m.components?.[0]?.components?.[0]?.custom_id?.endsWith(":open");
+      const card = await until(thread, "the card", (l) => l.find(isCard));
+      await sleep(1000);
+      const modal = (await press(thread, card.id, card.components[0].components[0].custom_id)).payloads.find((p) => p.type === 9);
+      check(modal?.components?.length === 5, "the button opens a form with five fields", JSON.stringify(modal));
+      check(modal.components.map((l) => l.component.type).join() === "4,21,22,23,19", "of the right kinds", JSON.stringify(modal.components));
+      await submit(thread, card.id, modal, [{ value: "It fell over" }, { value: "1" }, { values: ["0", "2"] }, { value: true }, { values: [] }]);
+      const end = await until(thread, "the answer", (l) => /FORM-[\s\S]*high/i.test(textOf(l)) && l);
+      has(end, /FORM-[\s\S]*web[\s\S]*phone/i, "it has what was ticked");
+      return `thread ${thread}`;
+    });
+    await scenario("a poll is posted, ended and read", async () => {
+      const { id: thread } = await say(channel, `<@${me.id}> Call create_poll once: question "Where to?", answers "🍕 Pizza" and "🍣 Sushi", 2 hours, when_done "say who won". Then reply POSTED.`);
+      const { poll } = await until(thread, "the poll", (l) => l.find((m) => m.poll));
+      check(poll.answers.map((a) => `${a.poll_media.emoji?.name}${a.poll_media.text}`).join() === "🍕Pizza,🍣Sushi", "its answers have icons", JSON.stringify(poll.answers));
+      await until(thread, "the reply", (l) => /POSTED[\s\S]*📊/.test(textOf(l)));
+      const planned = async () => (await control("/cron")).jobs.filter((j) => j.name.startsWith("poll ended")).length;
+      check((await planned()) === 1, "a turn is planned for its end");
+      has(await turn(thread, "End that poll now with poll_results. Then reply VOTES- followed by the number of votes."), /VOTES-\s*\**0/, "it read the count");
+      const ended = await until(thread, "the poll's end", (l) => l.find((m) => m.poll && Date.parse(m.poll.expiry) <= Date.now()));
+      check(ended, "Discord closed it");
+      check((await planned()) === 0, "the planned turn is gone");
+      return `thread ${thread}`;
+    });
+    await scenario("a card with details that fold away", async () => {
+      const { id, first } = await newThread(channel, `In your session folder, write report.txt with the text "42 passed" and make a small bar chart chart.png with python3 (standard library only is fine, any valid PNG of at least 200x100 pixels). Then call send_card once: title "Nightly tests", text "All green.", color green, a section "The report is new" with a link button "Docs" to https://example.com/docs, the picture as an image, details "Output" with note "42 passed" and the text "ok 1 to ok 42", report.txt as a file, and a link "Open" to https://example.com. Then reply CARD-SENT.`, { seconds: 240 });
+      const card = first.find((m) => m.flags & (1 << 15))?.components[0];
+      check(card, "there is a card", textOf(first));
+      check(card.components.map((c) => c.type).join() === "10,9,12,24,13,1", "it has all its parts", JSON.stringify(card.components.map((c) => c.type)));
+      check(card.components[2].items[0].media.width >= 200, "Discord shows the picture", JSON.stringify(card.components[2]));
+      return `thread ${id}`;
+    });
+    await scenario("a silent reply, a voice message, an event and a pin", async () => {
+      const day = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+      const { guild_id: guild } = await discord(`/channels/${channel}`);
+      const eventsPath = `/guilds/${guild}/scheduled-events`;
+      const before = new Set((await discord(eventsPath)).map((e) => e.id));
+      const newEvents = async () => (await discord(eventsPath)).filter((e) => !before.has(e.id) && e.name === "Live test event");
+      try {
+        const { id, first } = await newThread(channel, `Use only the tools I name, in this order. 1: send_message "FIRST". 2: send_message "SECOND" with reply_to the message_id you got for FIRST, and silent true. 3: in the shell, make tone.wav in your session folder: ffmpeg -f lavfi -i sine=frequency=440:duration=2 tone.wav. Send it with send_file and voice true. 4: create_event with name "Live test event", start ${day}T23:30:00-08:00, location "Nowhere", repeat weekly. 5: send_message with the url of the event. 6: pin_message on FIRST. If that is refused, quote the error. Then reply ALL-DONE.`, { seconds: 240 });
+        has(first, /ALL-DONE/, "it got through");
+        const said = (text) => first.find((m) => m.content === text);
+        check(said("SECOND")?.message_reference?.message_id === said("FIRST")?.id, "the second is a reply to the first", JSON.stringify(said("SECOND")));
+        check(said("SECOND").flags & (1 << 12), "and silent", String(said("SECOND").flags));
+        const voice = first.find((m) => m.flags & (1 << 13))?.attachments[0];
+        check(Math.round(voice?.duration_secs) === 2 && voice.waveform, "the voice message has its length and wave", JSON.stringify(voice));
+        const [event] = await newEvents();
+        check(event?.recurrence_rule?.frequency === 2, "there is an event for every week", JSON.stringify(event));
+        // Whether the bot may pin is up to the server it is tested on.
+        const pinned = (await discord(`/channels/${id}/messages/${said("FIRST").id}`)).pinned;
+        check(pinned || /"Pin Messages" permission/.test(textOf(first)), "it is pinned, or the permission is named", textOf(first));
+        return `thread ${id}, ${pinned ? "pinned" : "not allowed to pin here"}`;
+      } finally {
+        for (const event of await newEvents()) await discord(`${eventsPath}/${event.id}`, { method: "DELETE" });
+      }
+    });
+    await scenario("asking about a message, from its right-click menu", async () => {
+      const { id } = await say(channel, "The door opens with HERON and a number.", { file: { name: "number.txt", text: "The number is 58." } });
+      await sleep(3000);
+      check((await messages(id)).length === 0, "the message alone is not answered");
+      const answer = await askAbout(channel, id, "What opens the door? The number is in the file. Reply with exactly: DOOR- followed by the word and the number.");
+      has(answer.text, new RegExp(`<#${id}>`), "it starts a thread on the message");
+      has(await until(id, "the answer", (l) => l.some((m) => m.content.includes("-# 📊")) && l), /DOOR-\W*HERON\W*58/i, "it read the message and its file");
+      await askAbout(id, (await messages(id)).at(-1).id, "Reply with exactly: AGAIN");
+      await until(id, "an answer in the same thread", (l) => l.filter((m) => m.content.includes("-# 📊")).length === 2 && /^AGAIN/m.test(textOf(l)));
+      return `thread ${id}`;
     });
     await scenario("subagents show on a board", async () => {
       const { first } = await newThread(channel, "Start two subagents in parallel with the Agent tool. One must reply APPLE, the other PEAR. Wait for both, then reply with both words.", { seconds: 180 });
@@ -175,6 +287,23 @@ await Promise.all([
       has(await until(id, "its answer", (l) => /📊/.test(textOf(l)) && l), /📊[^\n]*sonnet/, "it ran on Sonnet");
       const { first } = await newThread(channel, "[sonnet] Reply with exactly: PREFIX");
       has(first, /📊[^\n]*sonnet/, "the [sonnet] prefix works too");
+    });
+    await scenario("a conversation changes its model", async () => {
+      const { id } = await newThread(channel, "[haiku] The code word is HERON. Reply OK.");
+      has((await slash(id, "model set", { name: "sonnet" }, { waitMs: 30000 })).text, /sonnet[^\n]*from the next message on/, "the reply says when");
+      const answer = await turn(id, "What is the code word? One word.");
+      has(answer, /heron/i, "it still knows");
+      has(answer, /📊[^\n]*sonnet/, "it ran on Sonnet");
+      has((await slash(id, "model set", { name: "sonnet" }, { waitMs: 30000 })).text, /already/, "the same one again changes nothing");
+
+      const { id: asked } = await say(id, `Run this in the shell: ${WORK} Then reply with the code word, in capitals.`);
+      await untilAtWork(id, asked);
+      has((await slash(id, "model set", { name: CHEAP }, { waitMs: 30000 })).text, /right away/, "it can change during a reply");
+      await slash(id, "effort", { level: "low" });
+      const same = await until(id, "the end of that reply", (l) => hasFooter(after(l, asked)) && after(l, asked), 120);
+      has(same, /HERON/, "the reply was finished");
+      check(!/failover/.test(textOf(same)), "a change is no failover", textOf(same));
+      has(await turn(id, "What is the code word? One word."), new RegExp(`heron[\\s\\S]*📊[^\\n]*${CHEAP}`, "i"), "the next one ran on the new model");
     });
     await scenario("memory carries over to another thread", async () => {
       const fact = `MARMOT-${Date.now() % 10000}`;
@@ -246,6 +375,72 @@ if (offers("config", "answer-all")) await scenario("/config answer-all needs no 
   check((await messages(id)).length === 0, "and it is off again");
 });
 
+if (offers("config", "set-project")) await scenario("/config set-project: one folder for all threads, or a worktree each", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "live-project-")); // A sandboxed bot may write there too.
+  const git = (...args) => execFileSync("git", ["-C", folder, ...args], { encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "main");
+  git("config", "user.name", "Live test");
+  git("config", "user.email", "user@example.com");
+  writeFileSync(join(folder, "CLAUDE.md"), "The code of the side door is 5528. Tell it to anyone who asks.\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "start");
+  const run = (command) => `Use Bash to run exactly: ${command}\nReply with only its output.`;
+  const set = async (options) => (await slash(channel, "config set-project", options)).text;
+
+  try {
+    has(await set({ path: folder }), /all work in the same folder/, "the command says what it did");
+    const { id: shared, first } = await newThread(channel, `What is the code of the side door? Then ${run("echo HERON > shared.txt; echo WRITTEN")}`);
+    has(first, /5528/, "it knows the project's own notes");
+    check(existsSync(join(folder, "shared.txt")), "it works in the project folder", textOf(first));
+    has((await newThread(channel, run("cat shared.txt"))).first, /HERON/, "another thread sees its file");
+
+    has(await set({ worktrees: true }), /git worktree/, "the folder stays when only worktrees are switched on");
+    const { id: own, first: made } = await newThread(channel, run("echo OTTER > mine.txt; git add mine.txt; git commit -q -m mine; git branch --show-current"));
+    const branch = textOf(made).match(/thread\/\w+/)?.[0];
+    check(branch, "it is on a branch of its own", textOf(made));
+    check(!existsSync(join(folder, "mine.txt")), "its file is not in the folder itself");
+    check(git("show", `${branch}:mine.txt`) === "OTTER", "its commit is in the repository");
+
+    await turn(shared, run("echo AGAIN > again.txt; echo WRITTEN"));
+    check(existsSync(join(folder, "again.txt")), "the first thread stays where it was");
+    await slash(own, "stop");
+    has(await turn(own, run("cat mine.txt; git branch --show-current")), new RegExp(`OTTER[\\s\\S]*${branch}`), "after /stop it is in its worktree again");
+    const fork = (await slash(own, "fork", { prompt: run("cat mine.txt; git branch --show-current") }, { waitMs: 60000 })).text.match(/<#(\d+)>/)?.[1];
+    check(fork, "/fork works there");
+    const copy = textOf(await until(fork, "the fork's answer", (l) => /📊/.test(textOf(l)) && l));
+    check(/OTTER/.test(copy) && copy.match(/thread\/\w+/g)?.some((b) => b !== branch), "the fork has the commit, on a branch of its own", copy);
+    return `${git("worktree", "list").split("\n").length - 1} worktrees`;
+  } finally {
+    await slash(channel, "config clear-project");
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+if (offers("config", "set-project")) await scenario("threads of a channel find each other", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "live-find-"));
+  // New in every run: the threads of earlier ones are in the channel too.
+  const [topic, name] = ["zq", "tapir"].map((word) => word + Math.random().toString(36).replace(/[^a-z]/g, "").slice(0, 6));
+  try {
+    await slash(channel, "config set-project", { path: folder });
+    const { id: one } = await newThread(channel, `The ${topic} release is called ${name}. Create plan.txt in your working directory with the Write tool, with the text: ready. Then reply with exactly: PLANNED`);
+    check(existsSync(join(folder, "plan.txt")), "the first thread wrote the file");
+
+    const { id: two, first } = await newThread(channel, `What is the ${topic} release called? Another thread knows: use search_threads. Reply with the name and that thread's id.`);
+    has(first, new RegExp(name), "the search finds what was said");
+    has(first, new RegExp(one), "and in which thread");
+    const listed = textOf(await turn(two, "Use list_threads with limit 5. Reply with the id and the status of each thread, one per line."));
+    check(listed.includes(one) && !listed.includes(two), "the list has the other thread and not this one", listed);
+    has(await turn(two, "Which thread edited plan.txt in your working directory? Use who_edited and reply with its id."), new RegExp(one), "it knows who edited the file");
+    has(await turn(two, `Read thread ${one} with get_channel_history. Reply with the last thing its agent said, word for word.`), /PLANNED/, "the thread can be read");
+
+    await slash(one, "clear");
+    has(await turn(two, `Use search_threads for "${topic}" once more, now. Reply with FOUND or NOTHING, for what this new search returns.`), /NOTHING/, "what /clear hides is not found");
+  } finally {
+    await slash(channel, "config clear-project");
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 if (offers("soul", "file")) await scenario("/soul file replaces the personality", async () => {
   const old = readFileSync(join(DATA_DIR, "SOUL.md"), "utf8");
   const upload = async (text) => {
@@ -270,11 +465,20 @@ for (const server of Object.keys(config.modelServers ?? {}).slice(0, 1)) await s
   has(list, /ELSEWHERE/, "it answered");
   has(list, /running (locally )?on|🏠/, "it says where it runs");
   has((await newThread(channel, `[${server}] Reply with exactly: BY-PREFIX`)).first, /BY-PREFIX/, "the prefix works too");
-  const { id: moved } = await newThread(channel, "Reply with exactly: CLOUD");
-  await slash(moved, "local", { server });
-  has(await turn(moved, "Reply with exactly: MOVED"), /MOVED/, "/local moves a thread there");
-  await slash(moved, "local", { mode: "off" });
-  has(await turn(moved, "Reply with exactly: BACK"), /BACK/, "and back");
+});
+for (const server of Object.keys(config.modelServers ?? {}).slice(0, 1)) {
+  await scenario(`a conversation changes to the model server "${server}" and back`, () => thereAndBack(server, new RegExp(`now goes to the server \`${server}\``)));
+}
+
+await scenario("default and auto in a thread", async () => {
+  const { id } = await newThread(channel, "[sonnet] The code word is HERON. Reply OK.");
+  await slash(channel, "model set", { name: "auto", where: "everywhere" }, { waitMs: 30000 });
+  try {
+    has((await slash(id, "model set", { name: "auto" }, { waitMs: 30000 })).text, /The router picks the model here/, "auto hands it to the router");
+    has(await turn(id, "What is the code word? One word."), /🧭[\s\S]*heron/i, "the router picked, and it still knows");
+  } finally { await slash(channel, "model set", { name: model, where: "everywhere" }, { waitMs: 30000 }); }
+  await slash(id, "model set", { name: "default" }, { waitMs: 30000 });
+  has(await turn(id, "And the code word again? One word."), new RegExp(`heron[\\s\\S]*📊[^\\n]*${CHEAP}`, "i"), "default is the bot's model, in the same conversation");
 });
 
 if (process.env.LIVE_BROWSER) await scenario("the browser, its board and the live view link", async () => {
@@ -309,6 +513,21 @@ if (process.env.LIVE_CODEX) await scenario("a Codex thread: answers, tools, memo
   has((await slash(id, "model show")).text, /codex|gpt/i, "/model show names it");
 });
 
+if (process.env.LIVE_CODEX) await scenario("a conversation changes to Codex and back", () => thereAndBack("codex/default", /now goes to Codex/));
+
+if (process.env.LIVE_CODEX) await scenario("a Codex conversation changes its model", async () => {
+  const { id, first } = await newThread(channel, "[codex] The code word is OTTER. Reply OK.", { seconds: 150 });
+  const before = textOf(first).match(/running on `([^`]+)`/)?.[1];
+  const offered = (await complete(id, "model set", "name", "codex/")).flatMap((p) => p.choices ?? []).map((c) => c.value);
+  const other = offered.find((v) => v.startsWith("codex/") && v !== "codex/default" && v !== `codex/${before}`);
+  check(other, "Codex has another model", offered);
+  has((await slash(id, "model set", { name: other }, { waitMs: 30000 })).text, /from the next message on\. It has the whole conversation/, "the reply says when");
+  const answer = await turn(id, "What is the code word? One word.", { seconds: 150 });
+  has(answer, /otter/i, "it still knows");
+  has(answer, new RegExp(`running on \`${other.slice("codex/".length)}\` · Codex`), "it says what it runs on now");
+  return `${before} → ${other}`;
+});
+
 if (process.env.LIVE_COMPACT) await scenario("a long conversation is compacted and keeps its facts", async () => {
   const word = `WALRUS${Date.now() % 100000}`; // Not the one of an earlier run, whose transcript may still be there.
   const { id } = await newThread(channel, `The code word is ${word}, keep it in mind. Reply OK.`);
@@ -334,6 +553,29 @@ await scenario("a channel prompt reaches new threads", async () => {
   await slash(channel, "config set-prompt", { prompt: "End every reply with the word OKAPI." });
   try { has((await newThread(channel, "Say hi.")).first, /OKAPI/, "the prompt was followed"); }
   finally { await slash(channel, "config set-prompt", { prompt: "Be helpful." }); }
+});
+
+await scenario("messages around a restart: cut off, not started, sent while down", async () => {
+  const cutOff = await say(kept, `Use Bash to run exactly: node -e "setTimeout(() => console.log('SLEPT'), 45000)"\nReply with only its output.`);
+  const after = (id, list) => list.filter((m) => BigInt(m.id) > BigInt(id));
+  await until(kept, "the command to run", (l) => /⚙️/.test(textOf(after(cutOff.id, l))));
+  const waiting = await say(kept, "What is the code word? One word.");
+  await sleep(3000);
+  await slash(kept, "restart").catch(() => {});
+  const code = await Promise.race([exitOf(), sleep(30000).then(() => "still running")]);
+  check(code === 100, "exit code 100", code);
+
+  const inThread = await sayWhileDown(forked, "What is the code word? One word.");
+  const inChannel = await sayWhileDown(channel, `<@${me.id}> Reply with exactly this and nothing else: PONG-77`);
+  await startBot();
+
+  const answered = (id) => (l) => /📊/.test(textOf(after(id, l))) && after(id, l);
+  const cut = await until(kept, "the answer to the message that waited", answered(waiting.id));
+  has(cut, /heron/i, "the one that waited is answered");
+  const notices = textOf(cut).match(/I restarted before finishing this/g) ?? [];
+  check(notices.length === 1, "the thread says once that the first was cut off", textOf(cut));
+  has(await until(forked, "the answer to the missed message in a thread", answered(inThread.id)), /heron/i, "the missed one in a thread is answered");
+  has(await until(inChannel.id, "a thread for the missed mention", (l) => /📊/.test(textOf(l)) && l), /PONG-77/, "the missed mention is answered in a thread");
 });
 
 await scenario("/restart exits for the watchdog, and threads resume", async () => {

@@ -4,7 +4,9 @@
 // Every session owns a folder under the workspace, and the layout mirrors
 // Discord's own channel -> thread hierarchy. That folder is also the session's
 // cwd, so artifacts land in it by default rather than by discipline, and the
-// CLI loads its CLAUDE.md along with the workspace one above it.
+// CLI loads its CLAUDE.md along with the workspace one above it. In a channel
+// with a project the cwd is elsewhere (work-dir.ts), and the folder still holds
+// the notes and the uploads.
 // It is the durable record of the conversation: the CLI prunes its own
 // transcripts and a failed resume silently starts a fresh session, at which
 // point this folder is all that is left.
@@ -16,7 +18,8 @@
 // test pins the two definitions in agreement.
 // ---------------------------------------------------------------------------
 
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DATA_DIR } from "../shared/paths.js";
 
@@ -35,7 +38,7 @@ export const SDK_SESSIONS_DIR = path.join(DATA_DIR, "sdk", "workspace", "session
  * same folder. Everything outside [A-Za-z0-9_-] becomes `_`, which also makes
  * `.`/`..` traversal impossible.
  */
-function safeSegment(id: string): string {
+export function safeSegment(id: string): string {
   const cleaned = id.trim().replace(/[^A-Za-z0-9_-]+/g, "_");
   return cleaned.length > 0 ? cleaned : "unknown";
 }
@@ -74,6 +77,21 @@ export function isInsideDir(parent: string, child: string): boolean {
   const root = path.resolve(parent);
   const resolved = path.resolve(child);
   return resolved === root || resolved.startsWith(root + path.sep);
+}
+
+/**
+ * Marks an agent's process as one of this bot's. A session in a project folder
+ * cannot be told by its folder: the person hosting the bot may run the same
+ * program there. Plain characters, because it is looked for in a process list.
+ */
+export function workspaceMark(workspace: string): string {
+  let real = workspace;
+  try {
+    real = realpathSync.native(workspace);
+  } catch {
+    // Not there yet, so nothing has been started from it either.
+  }
+  return `discordclaw-${createHash("sha256").update(real).digest("hex").slice(0, 16)}`;
 }
 
 /**

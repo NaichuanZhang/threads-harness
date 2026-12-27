@@ -8,7 +8,8 @@
 //
 // Only the conversation is copied, not the files. A session folder can hold
 // checkouts and videos, so the fork gets the original's CLAUDE.md and the path
-// of the original folder to read from.
+// of the original folder to read from. In a channel with a project both work in
+// the project folder, or the fork gets a worktree of its own (forkWorkDir).
 //
 // No import from session.ts: it imports this file.
 // ---------------------------------------------------------------------------
@@ -16,7 +17,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { AUTO_TITLE_SETTING } from "../shared/thread-title.js";
+import { withoutAside } from "./conversations.js";
 import { sdkSessionDir } from "./session-dirs.js";
+import { readWorkDir, type WorkDir } from "./work-dir.js";
 
 export const FORKED_FROM_SETTING = "forkedFrom";
 
@@ -24,6 +27,8 @@ export const FORKED_FROM_SETTING = "forkedFrom";
 export interface ForkOrigin {
   channelId: string;
   parentId: string | null;
+  /** Where it worked, when that was not its own folder. */
+  dir?: string;
   /** The original was in the middle of a turn, so the copy ends mid-work. */
   midTurn: boolean;
 }
@@ -37,13 +42,11 @@ export function forkSettings(
   sdkSessionId: string,
   origin: ForkOrigin,
 ): Record<string, unknown> {
-  const next = { ...(source ?? {}) };
-  // Belongs to the original thread's own name.
-  delete next[AUTO_TITLE_SETTING];
-  // The CLI counts a fork's cost from zero, so the original's baseline would
-  // be subtracted from an expensive first turn.
-  delete next.sdkCostUsd;
-  return { ...next, sdkSessionId, [FORKED_FROM_SETTING]: origin };
+  // What agents count for a fork starts from zero, so the original's baseline would be
+  // subtracted from an expensive first turn. Its other conversations are not copied:
+  // two threads must not go on with the same one.
+  const { [AUTO_TITLE_SETTING]: _title, sdkCostUsd: _cost, ...others } = source ?? {};
+  return { ...withoutAside(others), sdkSessionId, [FORKED_FROM_SETTING]: origin };
 }
 
 /** Read the origin back from a settings row. */
@@ -55,8 +58,37 @@ export function readForkOrigin(
   return {
     channelId: raw.channelId,
     parentId: typeof raw.parentId === "string" ? raw.parentId : null,
+    ...(typeof raw.dir === "string" ? { dir: raw.dir } : {}),
     midTurn: raw.midTurn === true,
   };
+}
+
+/** What the fork has to know about the files the copied conversation is about. */
+function forkFiles(origin: ForkOrigin, work: WorkDir | undefined): string[] {
+  const own = sdkSessionDir(origin.channelId, origin.parentId);
+  if (work && !work.worktree) {
+    return [
+      "Whatever the copied part says about the current channel describes the original; yours is",
+      "the one given above. Both threads work in the same folder, so what one changes the other",
+      `sees. The original's own notes and uploads are in ${own}.`,
+    ];
+  }
+  const start = [
+    "Whatever the copied part says about the current channel or working directory describes",
+    "the original; yours are the ones given above.",
+  ];
+  const care = [
+    "Read from it freely, but copy a file into your own folder before changing it, and make",
+    "a new branch or worktree rather than using one the original has checked out.",
+  ];
+  if (!work) return [...start, "Files were not copied. Relative paths in", "the copied part are under the original's folder:", `  ${origin.dir ?? own}`, ...care];
+  return [
+    ...start,
+    "Your worktree starts from the last commit in the original's. What was not committed there is",
+    "missing from yours. Relative paths in the copied part are under the original's worktree:",
+    `  ${origin.dir ?? own}`,
+    `Its own notes and uploads are in ${own}. Read from both freely, but do not change anything there.`,
+  ];
 }
 
 /** System prompt section for a forked session. Empty when it is not one. */
@@ -67,12 +99,7 @@ export function buildForkPrompt(settings: Record<string, unknown> | undefined): 
     "## This thread is a fork",
     "",
     `The conversation was copied from thread ${origin.channelId}, which carries on by itself.`,
-    "Whatever the copied part says about the current channel or working directory describes",
-    "the original; yours are the ones given above. Files were not copied. Relative paths in",
-    "the copied part are under the original's folder:",
-    `  ${sdkSessionDir(origin.channelId, origin.parentId)}`,
-    "Read from it freely, but copy a file into your own folder before changing it, and make",
-    "a new branch or worktree rather than using one the original has checked out.",
+    ...forkFiles(origin, readWorkDir(settings)),
     "Background jobs, subagents, follow-ups and browsers started before the fork belong to",
     "the original and report there.",
   ];

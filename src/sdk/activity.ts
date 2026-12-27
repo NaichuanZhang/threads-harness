@@ -109,12 +109,16 @@ function describeBridgeTool(
   name: string,
   input: Record<string, unknown> | undefined,
 ): Activity {
-  if (/^(send_message|send_file|add_reaction|create_thread)$/.test(name)) {
+  if (/^(send_message|send_file|send_card|add_reaction|create_thread|create_poll|pin_message|create_event)$/.test(name)) {
     return { category: "discord", phrase: "Posting to Discord" };
   }
-  if (name === "ask_user") return { category: "discord", phrase: "Waiting for your answer" };
+  if (name === "ask_user" || name === "ask_form") return { category: "discord", phrase: "Waiting for your answer" };
+  if (name === "poll_results") return { category: "other", phrase: "Counting the votes" };
   if (/^(get_channel_history|get_conversation_history|get_conversation_stats)$/.test(name)) {
     return { category: "read", phrase: "Reading chat history" };
+  }
+  if (/^(list_threads|search_threads|who_edited)$/.test(name)) {
+    return { category: "search", phrase: "Looking through other threads" };
   }
   if (/^(memory_|mem9_)/.test(name)) return { category: "memory", phrase: "Checking memory" };
   if (name === "read_skill" || name === "list_skill_files") {
@@ -150,7 +154,9 @@ export function describeActivity(rawName: unknown, rawInput: unknown): Activity 
     case "Write":
     case "NotebookEdit": {
       const file = str(input, "file_path") || str(input, "notebook_path");
-      return { category: "edit", phrase: file ? `Editing ${code(basename(file))}` : "Editing a file" };
+      const others = Array.isArray(input?.file_paths) ? input.file_paths.length - 1 : 0;
+      const more = others > 0 ? ` and ${others} more` : "";
+      return { category: "edit", phrase: file ? `Editing ${code(basename(file))}${more}` : "Editing a file" };
     }
     case "Bash": {
       // The model already writes a human description for every Bash call —

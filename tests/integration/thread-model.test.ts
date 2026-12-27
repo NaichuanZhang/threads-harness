@@ -4,6 +4,7 @@ import {
   parseModelPrefix,
   pinnedModel,
   resolveThreadModel,
+  restoreThreadModelChoice,
   resolveThreadModelChoice,
 } from "../../src/shared/thread-model.js";
 import { resolveLocalModelFlag } from "../../src/shared/local-model.js";
@@ -25,6 +26,14 @@ describe("thread model prefix", () => {
     expect(parseModelPrefix("[a] too short")).toBeUndefined();
     expect(parseModelPrefix("<@&42> @here [local] hi")).toEqual({ token: "local", rest: "hi" });
     expect(parseModelPrefix("<@&42> hi [local]")).toBeUndefined();
+  });
+
+  it("takes an effort after the model, and nothing else", () => {
+    expect(parseModelPrefix("[opus high] plan it")).toEqual({ token: "opus", effort: "high", rest: "plan it" });
+    expect(parseModelPrefix("[opus-5-5  XHigh] plan it")).toEqual({ token: "opus-5-5", effort: "xhigh", rest: "plan it" });
+    for (const text of ["[opus fast] plan it", "[high opus] plan it", "[very urgent high] plan it"]) {
+      expect(parseModelPrefix(text), text).toBeUndefined();
+    }
   });
 
   it("resolves local, auto, families, short and exact ids", () => {
@@ -63,6 +72,19 @@ describe("thread model settings", () => {
     const s = applyThreadModelChoice({ threadModel: "x" }, { kind: "auto" });
     expect(resolveThreadModel(s, undefined)).toBeUndefined();
     expect(resolveLocalModelFlag(s, { localModel: true })).toBe(false);
+  });
+
+  it("default leaves both to the channel", () => {
+    for (const before of [{ threadModel: "x", localModel: false }, { localModel: "gateway" }]) {
+      expect(applyThreadModelChoice({ ...before, effort: "high" }, { kind: "default" })).toEqual({ effort: "high" });
+    }
+  });
+
+  it("goes back to the choice that was there, and leaves the rest as it is now", () => {
+    const now = { threadModel: "y", localModel: false, effort: "high" };
+    expect(restoreThreadModelChoice(now, { localModel: true, effort: "low" })).toEqual({ localModel: true, effort: "high" });
+    expect(restoreThreadModelChoice(now, { threadModel: "x", localModel: false })).toEqual({ threadModel: "x", localModel: false, effort: "high" });
+    expect(restoreThreadModelChoice(now, undefined)).toEqual({ effort: "high" });
   });
 
   it("does not mutate the input", () => {

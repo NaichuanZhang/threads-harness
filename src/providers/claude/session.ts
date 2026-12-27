@@ -1,16 +1,17 @@
 // One conversation with Claude: one CLI process, for as long as the session lasts.
 
 import path from "node:path";
-import { query, type McpServerConfig, type Options, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { query, type McpServerConfig, type Options, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { createLogger } from "../../logging/logger.js";
 import { ConversationGoneError, type AgentEvent, type AgentSession, type StartOptions, type ToolServer } from "../types.js";
 import { claudeTuningDefault } from "./auth.js";
 import { buildClaudeEnv } from "./env.js";
-import { claudeEvents } from "./events.js";
+import { claudeEvents, contextTokens } from "./events.js";
 import { buildLocalModelEnv, LOCAL_BUILTIN_TOOLS } from "./local.js";
 import { notesOutside } from "./notes.js";
 import { dropNotesOutside } from "./old-notes.js";
 import { claudeProjectDir, migrateTranscript } from "./transcripts.js";
+import { workspaceMark } from "../../sdk/session-dirs.js";
 
 const log = createLogger("claude");
 
@@ -66,6 +67,8 @@ export function claudeOptions(options: StartOptions): Options {
     allowDangerouslySkipPermissions: true,
     abortController: options.abort,
     includePartialMessages: false,
+    // The CLI repeats each message once the model gets it, see `taken`.
+    extraArgs: { "replay-user-messages": null },
     // 'project' loads the workspace CLAUDE.md and .claude/settings.json — the
     // workspace conventions are written there, and without this the SDK never
     // reads them. 'user' is still omitted, so the operator's own ~/.claude
@@ -75,7 +78,11 @@ export function claudeOptions(options: StartOptions): Options {
       claudeMdExcludes: [notesOutside(notesFrom(options))],
       // Also in the environment, see env.ts. The CLI puts the `env` of
       // ~/.claude.json and of settings files over that, but not over this.
-      env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
+      env: {
+        CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+        // For the boot sweep: settings are on the command line, where it looks.
+        DISCORDCLAW_WORKSPACE: workspaceMark(options.workspace),
+      },
       // Of the conversation itself. Subagents, which nobody goes on with, stay at five minutes.
       ...(promptCacheTtl ? { promptCacheTtl } : {}),
     },
@@ -129,15 +136,29 @@ function checkTranscriptLocation(actual: unknown, cwd: string): void {
   );
 }
 
+/** The end of a turn, as far as it is about the messages. */
+interface TurnResult {
+  user_message_uuids?: string[];
+  is_error?: boolean;
+  queued_turn_count?: number;
+}
+
 export function startClaude(options: StartOptions, run: typeof query = query): AgentSession {
   const { resume, cwd } = options;
   if (resume) prepareTranscript(resume, options);
   let sessionId = resume ?? "";
   let capabilities: unknown[] = [];
+  /** A model that has taken over since the last `init`, which would have named it. */
+  let switchedTo: string | undefined;
+  /** `/cache` and `/effort` as the CLI has them. */
   let { tuning } = options;
+  /** How full the conversation was at the last reply. */
+  let filled: number | undefined;
   let ready = false;
   let refused = false;
   let interrupted = false;
+  /** Messages the CLI was given and has not answered, by id. */
+  const unanswered = new Set<string>();
   /** The running turn, and how to say that it is over. */
   let turn: { over: Promise<void>; end: () => void } | undefined;
 
@@ -153,11 +174,20 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
   };
 
   async function* messages(): AsyncGenerator<SDKUserMessage> {
-    for await (const content of options.messages) {
+    for await (const { id, text } of options.messages) {
       beginTurn();
-      yield { type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: sessionId } as SDKUserMessage;
+      unanswered.add(id);
+      yield { type: "user", uuid: id, message: { role: "user", content: text }, parent_tool_use_id: null, session_id: sessionId } as SDKUserMessage;
     }
   }
+
+  /** The messages a turn has dealt with, now that it is over. */
+  const settle = (result: SDKMessage): string[] => {
+    const { user_message_uuids: named, is_error, queued_turn_count: queued } = result as TurnResult;
+    // A turn that failed before it began names none. A turn that no message started does not either.
+    const done = named ?? (is_error && !queued ? [...unanswered] : []);
+    return done.filter((id) => unanswered.delete(id));
+  };
 
   const stream = run({ prompt: messages(), options: claudeOptions(options) });
 
@@ -171,6 +201,7 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
           beginTurn();
           sessionId = message.session_id;
           capabilities = (message as { capabilities?: unknown[] }).capabilities ?? [];
+          switchedTo = undefined;
           checkTranscriptLocation((message as { transcript_path?: unknown }).transcript_path, cwd);
         }
         if (!ready) {
@@ -178,15 +209,27 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
           refused ||= message.type === "result";
           continue;
         }
+        if (switchedTo && turn) {
+          yield { type: "ready", sessionId, model: switchedTo };
+          switchedTo = undefined;
+        }
+        if (message.type === "user" && "isReplay" in message && message.uuid && unanswered.has(message.uuid)) {
+          yield { type: "taken", messages: [message.uuid] };
+          continue;
+        }
+        filled = contextTokens(message) ?? filled;
         for (const event of claudeEvents(message)) {
           if (event.type !== "turn-end") {
             yield event;
             continue;
           }
+          const usage = event.usage && { ...event.usage, contextTokens: filled };
           // The CLI calls an interrupted turn an error.
-          const ended = interrupted ? { ...event, error: undefined } : event;
+          const error = interrupted ? undefined : event.error;
           endTurn();
-          yield ended;
+          yield { ...event, error, usage };
+          const answered = settle(message);
+          if (answered.length > 0) yield { type: "answered", messages: answered };
         }
       }
     } catch (err) {
@@ -211,22 +254,27 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
       if (running) {
         await Promise.race([running.over, new Promise((resolve) => setTimeout(resolve, INTERRUPT_WAIT_MS).unref())]);
       }
+      // It is still starting, and goes on with what it was given.
+      if (!ready) return { stillQueued: [...unanswered] };
       const queued = capabilities.includes(INTERRUPT_RECEIPT) ? receipt?.still_queued : undefined;
-      return { stillQueued: Array.isArray(queued) ? queued : [] };
+      // It can also list what it had queued by itself.
+      return { stillQueued: Array.isArray(queued) ? queued.filter((id) => unanswered.has(id)) : [] };
     },
     stopSubagent: (id) => stream.stopTask(id),
-    /**
-     * A value can be replaced while the CLI runs, but not taken back: it then
-     * returns to what it was started with.
-     */
     async retune(next) {
-      if ((tuning.cache && !next.cache) || (tuning.effort && !next.effort)) return false;
+      const promptCacheTtl = cacheTtl({ ...options, tuning: next });
+      // Null goes back to the model's own default.
+      const effortLevel = next.effort ?? (tuning.effort ? null : undefined);
       await stream.applyFlagSettings({
-        ...(next.cache ? { promptCacheTtl: next.cache } : {}),
-        ...(next.effort ? { effortLevel: next.effort } : {}),
+        ...(promptCacheTtl ? { promptCacheTtl } : {}),
+        ...(effortLevel === undefined ? {} : { effortLevel }),
       });
       tuning = next;
-      return true;
+    },
+    /** The CLI asks the API about the model first, and uses it from the next request on, also within a turn. */
+    async switchModel(model) {
+      await stream.setModel(model);
+      switchedTo = model;
     },
   };
 }

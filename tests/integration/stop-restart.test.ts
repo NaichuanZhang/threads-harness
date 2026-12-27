@@ -126,6 +126,21 @@ describe("closing the terminal window", () => {
   });
 });
 
+// It went on after the signal, and from then on it took no message: it thought it was ending.
+it.each(["SIGINT", "SIGTERM", "SIGHUP"] as const)("the bot ends when it gets a %s while it starts", async (signal) => {
+  const dir = tempDir();
+  const { child, output } = run(["--import", OFFLINE_DISCORD, join(ROOT, "src/index.ts")], dir, {
+    DISCORDCLAW_CONFIG: join(dir, "none.json"),
+    DISCORD_BOT_TOKEN: "stand-in",
+    DISCORD_DOES_NOT_ANSWER: "1",
+    ANTHROPIC_BASE_URL: "http://127.0.0.1:9",
+  });
+  await until("the bot to connect", () => output().includes("Connecting to Discord"), output);
+  child.kill(signal);
+  await until("its end", () => child.exitCode !== null, output);
+  expect(child.exitCode).toBe(0);
+});
+
 // When the bot has exited, the CLI of each session is still in its process group,
 // stopping the commands it started. They have groups of their own, so killing the
 // CLI right away, as the daemon did, left every one of them running.
