@@ -34,6 +34,10 @@ The homepage uses Red Hat Display, Red Hat Text and Red Hat Mono from the same
 authors, under the same license, cut down to the characters it needs. They are in
 [`site/public/fonts/`](site/public/fonts/), with [the license](site/public/fonts/OFL.txt).
 
+The GitHub mark and the star in the homepage's GitHub badge are from
+[Octicons](https://github.com/primer/octicons), under the same MIT license as
+above: Copyright (c) 2026 GitHub Inc. The GitHub mark is a trademark of GitHub.
+
 Dependencies installed by npm keep their own licenses. In particular,
 `@anthropic-ai/claude-agent-sdk` is **not** open source: its use is governed by
 Anthropic's terms, linked from that package.

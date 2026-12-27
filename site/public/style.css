@@ -79,9 +79,15 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .btn:hover { border-color: var(--fg); }
 .btn.solid { background: var(--fg); border-color: var(--fg); color: var(--bg); }
 .btn.solid:hover { background: var(--white); }
+.badge { padding-inline: 12px; }
+.badge svg { flex: none; width: 16px; height: 16px; fill: currentColor; }
+.badge .gh { width: 18px; height: 18px; }
+/* Wide enough for "Star", so the count can take its place and the badge keeps its size. */
+.badge span { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 65px; height: 100%; margin-left: 11px; padding-left: 11px; border-left: 1px solid var(--line-strong); }
+.badge b { font-weight: 500; }
 
 /* Hero */
-.hero { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: max(480px, calc(100svh - var(--bar) - 112px)); padding-block: 56px 72px; text-align: center; }
+.hero { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: max(480px, calc(100svh - var(--bar) - 112px)); padding-block: 56px 72px; text-align: center; }
 .tube { position: relative; width: min(100%, 800px); }
 .tube canvas { display: none; position: absolute; pointer-events: none; }
 .live canvas { display: block; }
@@ -98,12 +104,28 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 @keyframes wait { from { opacity: 0; } }
 
+/* Background: threads behind the hero, then one line down the page */
+.threads { position: absolute; top: 0; left: 0; z-index: -1; width: 100%; pointer-events: none; }
+.pause { position: absolute; right: 24px; bottom: 16px; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); }
+.pause:hover { background: var(--hover); color: var(--fg); }
+.pause svg { width: 12px; height: 12px; fill: currentColor; }
+.pause path + path, .pause.paused path { display: none; }
+.pause.paused path + path { display: block; }
+.line { position: absolute; z-index: -1; width: 48px; pointer-events: none; }
+.line-shown { position: absolute; inset: 0 0 auto; overflow: hidden; -webkit-mask-image: linear-gradient(transparent, var(--white) 200px); mask-image: linear-gradient(transparent, var(--white) 200px); }
+.line svg { display: block; width: 48px; height: 100%; overflow: visible; fill: none; stroke: var(--line-strong); stroke-width: 1.5; stroke-linecap: round; }
+.line i { position: absolute; left: 0; bottom: 0; width: 2px; height: 160px; background: linear-gradient(transparent, var(--white)); opacity: 0; transition: opacity 0.9s; }
+.line i.on { opacity: 0.8; transition-duration: 0.1s; }
+.line span { position: absolute; left: 21px; width: 20px; margin-top: -10px; font: 14px/20px var(--font-dc); text-align: center; visibility: hidden; }
+.line span.on { visibility: visible; }
+
 /* Film */
 .film { padding-bottom: 104px; }
-.screen { position: relative; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg); }
+/* Never taller than the window, so the buttons at the foot of the film stay in view. */
+.screen { position: relative; max-width: max(480px, calc((100svh - var(--bar) - 16px) * 16 / 9)); margin-inline: auto; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg); }
 .screen video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; }
 .play { position: absolute; inset: 0; display: flex; align-items: flex-end; padding: 24px; border: 0; background: none; }
-.play:focus-visible { outline-offset: -4px; border-radius: 10px; }
+.play:focus-visible, .screen video:focus-visible { outline-offset: -4px; border-radius: 10px; }
 .play .btn { gap: 10px; }
 .play:hover .btn { background: var(--white); }
 .play svg { width: 11px; height: 13px; fill: currentColor; }
@@ -311,8 +333,18 @@ footer nav a { padding: 0; }
   .sub > [data-until] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .code pre { padding: 64px 18px 18px; font-size: 14px; }
 }
+@media (max-width: 380px) {
+  .top .solid { padding-inline: 12px; }
+  .badge { padding-inline: 9px; }
+  .badge span { min-width: 61px; margin-left: 8px; padding-left: 8px; }
+}
+@media (max-width: 359px) {
+  .badge .gh { display: none; }
+  .badge span { min-width: 52px; margin-left: 0; padding-left: 0; border-left: 0; }
+}
 @media (pointer: coarse) {
   .btn, .replay, .dc-btn, .cmd button, .code button { height: 44px; }
+  .pause { width: 44px; height: 44px; }
   .home { position: relative; }
   .home::after { content: ""; position: absolute; inset: -5px; }
   footer nav a { padding-block: 10px; }

@@ -31,6 +31,21 @@
     }
   });
 
+  // The star count takes the place of "Star" in the GitHub badge, if GitHub answers.
+  var badge = document.querySelector("[data-stars]");
+  if (window.fetch) {
+    fetch("https://api.github.com/repos/NaichuanZhang/threads-harness")
+      .then(function (response) { return response.json(); })
+      .then(function (repo) {
+        var stars = repo.stargazers_count;
+        if (!(stars > 0)) return;
+        var short = stars < 1000 ? String(stars) : (stars / 1000).toFixed(stars < 99950 ? 1 : 0).replace(".0", "") + "k";
+        badge.querySelector("b").textContent = short;
+        badge.setAttribute("aria-label", badge.getAttribute("aria-label") + ", " + short + (stars === 1 ? " star" : " stars"));
+      })
+      .catch(function () {});
+  }
+
   // The film: one button over the poster, then the browser's own controls.
   document.querySelectorAll("[data-film]").forEach(function (root) {
     var video = root.querySelector("video");
