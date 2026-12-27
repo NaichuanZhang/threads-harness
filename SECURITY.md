@@ -10,7 +10,11 @@ Threads Harness is an agent with a shell, not a sandboxed chatbot.
   SSH login. For anyone else there are [guest
   threads](docs/configuration.md#guest-threads-discordguestthreads): one thread,
   no shell, only the tools you list. Those tools run as the bot's user, so treat
-  what they receive as untrusted input.
+  what they receive as untrusted input. In [guest
+  servers](docs/configuration.md#guest-servers-discordguestservers) listed members
+  can chat all over one server, with no tools at all. An agent that works in the same
+  thread can read what they write, marked as untrusted, but that does not rule out
+  that it is steered by it.
 - **So can whoever runs a model server you add.** On `/local` or a server from
   `modelServers`, they see the whole conversation, and their model decides which
   commands run on the bot's machine.

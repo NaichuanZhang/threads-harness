@@ -5,23 +5,19 @@
 // running per thread, and enforces the daily limit.
 // ---------------------------------------------------------------------------
 
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { ComponentType, type Message } from "discord.js";
 import { getChannelConfig, setChannelConfig } from "../db/index.js";
 import { createLogger } from "../logging/logger.js";
 import { isRestarting } from "../restart.js";
-import { isDirectMention, isGuestAllowed, isUserAllowed } from "../shared/access.js";
+import { isDirectMention, isGuestAllowed } from "../shared/access.js";
 import { claude } from "../providers/claude/index.js";
 import type { GuestThread } from "../shared/config.js";
 import { resolveModelFor } from "../shared/models.js";
-import { DATA_DIR } from "../shared/paths.js";
+import { dayOf, HISTORY_MESSAGES, limitState, type LimitState, readOperatorPrompt, reply, roleOf, withBotNamed } from "./reply.js";
 import { runGuestTurn, type GuestThreadMessage } from "./turn.js";
 
 const log = createLogger("bot");
 
-const HISTORY_MESSAGES = 20;
-const DISCORD_CHARS = 2000;
 const USAGE_SETTING = "guestUsage";
 
 type Turn = typeof runGuestTurn;
@@ -29,28 +25,22 @@ type Turn = typeof runGuestTurn;
 /** Threads with a turn running, and the newest message that arrived meanwhile. */
 const running = new Map<string, Message | null>();
 
-export type LimitState = "ok" | "reached" | "over";
-
-/** Count one turn against today's limit. "reached" is returned once a day, for the notice. */
+/** Count one turn against today's limit. */
 export function countGuestTurn(thread: GuestThread, now: Date = new Date()): LimitState {
-  const day = now.toLocaleDateString("en-CA");
+  const day = dayOf(now);
   const settings = getChannelConfig(thread.threadId)?.settings ?? {};
   const saved = settings[USAGE_SETTING] as { day?: string; count?: number } | undefined;
   const count = saved?.day === day && typeof saved.count === "number" ? saved.count : 0;
-  if (count > thread.dailyLimit) return "over";
+  const state = limitState(count, thread.dailyLimit);
+  if (state === "over") return state;
   setChannelConfig(thread.threadId, {
     settings: { ...settings, [USAGE_SETTING]: { day, count: count + 1 } },
   });
-  return count === thread.dailyLimit ? "reached" : "ok";
+  return state;
 }
 
 function describe(message: Message, thread: GuestThread, botId: string): GuestThreadMessage {
   const { author } = message;
-  const role =
-    author.id === botId ? "assistant"
-    : thread.userIds.includes(author.id) ? "guest"
-    : isUserAllowed(author.id) ? "operator"
-    : "other";
   const poll = message.poll
     ? `\n[poll: ${message.poll.question.text} | ${[...message.poll.answers.values()].map((a) => a.text).join(" / ")}]`
     : "";
@@ -62,19 +52,11 @@ function describe(message: Message, thread: GuestThread, botId: string): GuestTh
   const buttons = labels.length ? `\n[buttons: ${labels.join(" / ")}]` : "";
   return {
     at: message.createdAt.toISOString(),
-    role,
+    role: roleOf(author.id, thread.userIds, botId),
     name: author.username,
-    text: message.content.replaceAll(`<@${botId}>`, "@assistant").replaceAll(`<@!${botId}>`, "@assistant") + poll + buttons,
+    text: withBotNamed(message.content, botId) + poll + buttons,
     attachments: [...message.attachments.values()].map((a) => a.name),
   };
-}
-
-async function reply(message: Message, content: string): Promise<void> {
-  await message.reply({
-    content: content.length > DISCORD_CHARS ? `${content.slice(0, DISCORD_CHARS - 1)}…` : content,
-    // Model text must not be able to ping anyone but the person it answers.
-    allowedMentions: { parse: [], repliedUser: true },
-  });
 }
 
 async function answer(message: Message, thread: GuestThread, botId: string, turn: Turn): Promise<void> {
@@ -84,10 +66,7 @@ async function answer(message: Message, thread: GuestThread, botId: string, turn
     if (limit === "reached") await reply(message, thread.notices.limit);
     return;
   }
-  // Read every time, so an edit applies at once. A missing file throws: better an
-  // error than answering guests without the operator's instructions.
-  const operatorPrompt = readFileSync(resolve(DATA_DIR, thread.promptFile), "utf8");
-  if (!operatorPrompt.trim()) throw new Error(`${thread.promptFile} is empty`);
+  const operatorPrompt = readOperatorPrompt(thread.promptFile);
 
   if ("sendTyping" in message.channel) message.channel.sendTyping().catch(() => {});
   const history = await message.channel.messages.fetch({ limit: HISTORY_MESSAGES });

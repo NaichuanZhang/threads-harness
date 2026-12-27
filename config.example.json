@@ -3,7 +3,8 @@
     "operatorUserId": "100000000000000001",
     "allowedUserIds": [],
     "mentionOnlyGuildIds": [],
-    "guestThreads": []
+    "guestThreads": [],
+    "guestServers": []
   },
   "localLlm": {
     "baseUrl": "http://localhost:8080",

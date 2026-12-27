@@ -63,6 +63,7 @@ A script or monitor that called `/api/...` on the dashboard's port can use the
 | `discord.allowedUserIds` | Other people who may use the bot. Each one gets full shell access: see [SECURITY.md](../SECURITY.md) |
 | `discord.mentionOnlyGuildIds` | Servers where the bot only answers a direct @mention |
 | `discord.guestThreads` | Threads where people who are *not* on the allowlist get a limited assistant, see below. Empty = off |
+| `discord.guestServers` | Servers where listed members who are *not* on the allowlist can chat with the bot, see below. Empty = off |
 | `localLlm.baseUrl`, `localLlm.model` | Local llama.cpp server, called `local` in the list of models |
 | `modelServers` | Other model servers a thread can run on, see below |
 | `mcpServers` | Extra tools for every session, see below |
@@ -130,6 +131,53 @@ or access to other conversations. Slash commands and other channels stay closed.
   said there, so your own @mention gets the limited assistant too.
 - It calls the Anthropic API directly, with `ANTHROPIC_API_KEY` or
   `ANTHROPIC_AUTH_TOKEN` from `.env`. A cloud account is not enough.
+
+### Guest servers (`discord.guestServers`)
+
+Lets chosen members of one server chat with the bot there, without giving them a
+shell. They get an answer wherever and whenever you would: in threads the bot
+opened and in channels where it answers everything (`/config answer-all`) without a
+mention, elsewhere with one. `mentionOnlyGuildIds` and `/config toggle` count for
+them too. In other servers and in DMs they get nothing.
+
+It can be the server you work in yourself. You and `allowedUserIds` keep full access
+there, agents and commands included, in the same channels and threads as the members.
+
+```json
+"guestServers": [
+  {
+    "guildId": "100000000000000020",
+    "userIds": ["100000000000000002", "100000000000000003"],
+    "promptFile": "guests/chat.md"
+  }
+]
+```
+
+| Field | Description |
+|---|---|
+| `guildId` | The one server this applies to |
+| `userIds` | Who may chat there. Add or remove people here, without a restart |
+| `promptFile` | Your instructions, a path relative to `data/`. Read for every answer; without it members get the error notice |
+| `model` | Default: the bot's normal model |
+| `dailyLimit` | Answers per person and day in that server (default: `30`) |
+| `notices` | Fixed replies in your members' language: `limit`, `error`, `noAnswer` (default: English) |
+
+- **It only talks.** A member never reaches an agent: no shell, files, web, memory,
+  tools or slash commands. Their messages do not go to an agent that works in the
+  same thread, and do not answer its questions. Your own messages still go to the agent.
+- It sees the last 20 messages of the thread or channel, as far as the member can read
+  them in Discord, so also what your agent wrote there.
+- An agent that reads a channel's history sees what members, and other people and apps
+  that are not on the allowlist, wrote there. It is marked as untrusted.
+- Of a voice message or a file a member sends, it knows only the name.
+- In a guest thread the rules of that thread count. Someone in `allowedUserIds`
+  has full access, whether they are listed here or not.
+- It uses the Anthropic API, or your proxy, with `ANTHROPIC_API_KEY` or
+  `ANTHROPIC_AUTH_TOKEN` from `.env`, never a cloud account or Codex. Threads and
+  channels set to a model server or to Codex stay silent for members, and so does a
+  message that starts with `[<server>]`, because an answer would send what was said
+  there to somebody else.
+- Messages sent while the bot is down are not answered later.
 
 ### Other model servers (`modelServers`)
 

@@ -150,7 +150,7 @@ describe("who the bot answers", () => {
   it("is no guest without a key or a proxy's token: a cloud account does not do", async () => {
     vi.stubEnv("CLAUDE_CODE_USE_BEDROCK", "1");
     const input = { thread: { tools: [] }, messages: [], operatorPrompt: "p", model: "m", context: {} };
-    await expect(runGuestTurn(input as never)).rejects.toThrow("Guest threads need");
+    await expect(runGuestTurn(input as never)).rejects.toThrow("Guest replies need");
   });
 });
 

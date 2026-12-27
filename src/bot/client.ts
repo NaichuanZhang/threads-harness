@@ -2,8 +2,9 @@ import { Client, GatewayIntentBits, Partials, type Message } from "discord.js";
 import { setDiscordClient } from "../agent/tools.js";
 import { handleMessage, setMessageClient } from "./messages.js";
 import { handleInteraction, slashCommands } from "./commands.js";
-import { guestThreadFor, isUserAllowed, whyRefused } from "../shared/access.js";
+import { guestServerFor, guestThreadFor, isUserAllowed, whyRefused } from "../shared/access.js";
 import { handleGuestMessage } from "../guest/handler.js";
+import { handleGuestServerMessage } from "../guest/server.js";
 import { noteSeen } from "../db/waiting.js";
 import { isRestarting } from "../restart.js";
 
@@ -69,7 +70,10 @@ export async function receiveMessage(message: Message, tries = 0): Promise<void>
   // Access control: only allowlisted users may drive the bot. Dropped
   // silently — no reply, no reaction — so a stranger (or another server's
   // member) learns nothing and the bot never posts where it was not asked.
-  if (!message.author.bot && !isUserAllowed(message.author.id)) {
+  // Members of a guest server may chat, but never get to an agent.
+  const isOutsider = !message.author.bot && !isUserAllowed(message.author.id);
+  const guestServer = isOutsider ? guestServerFor(message.guildId, message.author.id) : undefined;
+  if (isOutsider && !guestServer) {
     const { id } = message.author;
     const reason = whyRefused(id);
     const what = reason ? `allowed user ${id}: ${reason}` : `message from non-allowlisted user ${id}`;
@@ -78,7 +82,8 @@ export async function receiveMessage(message: Message, tries = 0): Promise<void>
   }
 
   try {
-    await handleMessage(message, tries);
+    if (guestServer) await handleGuestServerMessage(message, guestServer);
+    else await handleMessage(message, tries);
   } catch (err) {
     console.error("[bot] Unhandled error in messageCreate:", err);
   }
