@@ -25,7 +25,7 @@ async function join(guild: Guild, userId: string, usualChannelId?: string | null
     channel,
     userId,
     apiKey,
-    setup: secretary.setup,
+    prepare: () => secretary.prepare(),
     onToolCall: (name, args) => secretary.run(name, args),
     onOver: (reason) => {
       stopWatching();

@@ -18,8 +18,8 @@ vi.mock("../../src/shared/config.js", async (original) => {
   const config = real.parseAppConfig({ discord: { operatorUserId: OPERATOR } });
   return { ...real, getAppConfig: () => config };
 });
-vi.mock("../../src/sdk/index.js", () => ({
-  isSdkSessionBusy: () => false, interruptSdkSession: vi.fn(), refusedProvider: () => undefined, plannedAgent: () => ({}),
+vi.mock("../../src/sdk/index.js", async (original) => ({
+  ...(await original<object>()), isSdkSessionBusy: () => false, interruptSdkSession: vi.fn(), refusedProvider: () => undefined,
 }));
 
 const { initDb } = await import("../../src/db/index.js");
@@ -38,7 +38,8 @@ function world() {
   const guild: any = {
     id: GUILD, available: true, afkChannelId: "afk",
     members: { me: {}, fetch: async () => member },
-    channels: { cache: new Collection<string, any>([["1", text("1", "general")], ["2", text("2", "code")], ["3", text("3", "secret", deny)]]) },
+    name: "Workshop",
+    channels: { fetchActiveThreads: async () => ({ threads: new Collection() }), cache: new Collection<string, any>([["1", text("1", "general")], ["2", text("2", "code")], ["3", text("3", "secret", deny)]]) },
     voiceStates: { cache: new Map<string, any>() },
   };
   const client = { channels: { fetch: async (id: string) => threads.get(id) ?? null } };
@@ -71,7 +72,7 @@ describe("the secretary", () => {
 
   it("offers only channels the person can see", async () => {
     const { secretary, stop } = await withThread();
-    const start = secretary.setup.tools.find((tool) => tool.name === "start_thread") as any;
+    const start = (await secretary.prepare()).tools.find((tool) => tool.name === "start_thread") as any;
     expect(start.parameters.properties.channel.enum).toEqual(["general", "code"]);
     expect(await secretary.run("start_thread", { task: "look", channel: "secret" })).toHaveProperty("error");
     expect(openThread).not.toHaveBeenCalled();

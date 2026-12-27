@@ -68,7 +68,7 @@ describe.skipIf(!opus)("a voice call", () => {
 
   const call = () => startCall({
     channel: { id: "voice", guild: { id: "guild" } } as never,
-    userId: PERSON, apiKey: "key", setup: { instructions: "Help.", tools: [] }, onToolCall: async () => ({}), onOver,
+    userId: PERSON, apiKey: "key", prepare: async () => ({ instructions: "Help.", tools: [] }), onToolCall: async () => ({}), onOver,
   });
 
   it("hears the person, then the silence after them, and plays the reply", async () => {

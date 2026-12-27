@@ -43,7 +43,8 @@ export interface CallOptions {
   channel: VoiceBasedChannel;
   userId: string;
   apiKey: string;
-  setup: RealtimeSetup;
+  /** What the model is told, asked for at each connection. Never throws. */
+  prepare: () => Promise<RealtimeSetup>;
   /** Never throws. */
   onToolCall: (name: string, args: Record<string, unknown>) => Promise<unknown>;
   /** The call is over. With a reason when nobody asked for that. */
@@ -154,7 +155,8 @@ export class Call {
   private async connectModel(): Promise<void> {
     this.connecting = true;
     try {
-      const { apiKey, setup, onToolCall } = this.options;
+      const { apiKey, prepare, onToolCall } = this.options;
+      const setup = await prepare();
       const soFar = this.said.length > 0 ? `\n\nThe call so far:\n${this.said.join("\n")}` : "";
       const realtime = await Realtime.open(apiKey, { ...setup, instructions: setup.instructions + soFar }, {
         onAudio: (itemId, pcm) => this.speak(itemId, pcm),

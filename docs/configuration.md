@@ -599,6 +599,9 @@ Join a voice channel and the bot comes too, as your secretary. Ask it what is go
 have it start new ones, pass messages on, or stop one. The agents in the threads do the work. It tells
 you when a thread it gave work to is done or has a question. You can interrupt it at any time.
 
+It starts with your `SOUL.md`, the channels and their projects, and the threads of the last day. It can also
+count the open threads of the server, and search the bot's memory.
+
 1. Create an API key at [Boson AI](https://www.boson.ai/workspace/api-key), and claim the trial credit there. Calls fail without credit.
 2. Put it into `.env` as `BOSON_API_KEY`, and run `/restart`.
 3. The bot needs the permissions Connect and Speak. If you added it before it asked for them, give them to its role.
@@ -607,8 +610,9 @@ you when a thread it gave work to is done or has a question. You can interrupt i
 - It does not come by itself to the AFK channel, stage channels, or servers in `discord.mentionOnlyGuildIds`.
 - It hears only the person it came for, but everybody in the channel hears what it says. It leaves out private threads, and threads that person cannot see.
 - Threads on a [model server](#other-model-servers-modelservers) of your own stay out of it too, because what it reads goes to Boson. Use those in writing.
-- What you say goes to Boson, and so does what it reads in threads for you. Boson's Higgs Realtime model answers.
+- What you say goes to Boson, whose Higgs Realtime model answers. So do `SOUL.md`, the names of channels, projects and recent threads, and what it reads in threads and memory for you. What it finds in memory is said aloud, so mind who else is in the channel.
 - New threads go to the channel you name, or else to the one used last. With `/voice join`, to the one you typed it in.
+- Name a model for a new thread if you like ("use Opus"). Otherwise it picks one for the task: Haiku for small things, Sonnet for everyday work, Opus for hard work. It leaves that alone where a model is set, for the channel or everywhere, and when the router picks (`/model set name:auto`).
 - There is one call per server. It needs Node 22.12 or newer; on an older one the rest of the bot works as before.
 
 ## Environment variables

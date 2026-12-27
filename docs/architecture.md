@@ -248,6 +248,8 @@ threads-harness/
 │   │   ├── btw.ts             # Side questions: whom a message is for, and /btw
 │   │   ├── voice.ts           # Joins the operator's voice channel, /voice join and leave
 │   │   ├── voice-secretary.ts # What the bot can do in a voice call: look after threads
+│   │   ├── voice-context.ts   # What the voice model is told when it connects
+│   │   ├── voice-tools.ts     # Its tools, as it sees them, and which model a task gets
 │   │   ├── open-thread.ts     # Opens a thread for a task (/thread, voice)
 │   │   ├── fork.ts            # /fork and `. fork`
 │   │   ├── log-message.ts     # Writes what a person said to the conversation tables
