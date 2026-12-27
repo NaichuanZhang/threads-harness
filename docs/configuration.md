@@ -214,8 +214,10 @@ The name is yours: 2 to 32 lowercase letters, digits or `-`. To use the server:
   quotes the rest or the key, you see `…`. This can miss a key that is quoted in another form, so
   keep keys in `apiKey` wherever the server allows it.
 - The footer shows no price, because the bot does not know it.
-- **With Codex** the server gets no `/effort`, and Codex's web search is off. Everybody on the
-  allowlist can use it, also while Codex itself is on your ChatGPT plan.
+- **With Codex** the server gets no `/effort`, and Codex's web search is off.
+- **Everybody on the allowlist can use a server**, also while Codex itself is on your ChatGPT
+  plan. But a bot that has no API key, proxy or cloud account of its own answers only the
+  operator, on a server too.
 - A version of the bot from before this setting refuses a config that has it, and then
   answers nobody. Remove `modelServers` before you go back to one.
 

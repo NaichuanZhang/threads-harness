@@ -118,7 +118,7 @@ export class CodexEvents {
 
   constructor(
     private readonly threadId: string,
-    /** Without one, as on a model server, signing in again does not help. */
+    /** Without one, as on a model server, signing in again does not help, and limits are not the plan's. */
     private readonly connection: { hasSignIn: boolean } = { hasSignIn: true },
   ) {}
 
@@ -134,7 +134,7 @@ export class CodexEvents {
 
   private read({ method, params }: Notification): AgentEvent[] {
     if (method === "account/rateLimits/updated") {
-      const usage = codexPlanUsage(params.rateLimits);
+      const usage = this.connection.hasSignIn ? codexPlanUsage(params.rateLimits) : undefined;
       return usage ? [{ type: "plan-usage", usage }] : [];
     }
     const item = isRecord(params.item) ? params.item : undefined;
