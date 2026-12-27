@@ -24,7 +24,7 @@ vi.mock("../../src/sdk/index.js", () => ({
 
 const { initDb } = await import("../../src/db/index.js");
 const { Secretary } = await import("../../src/bot/voice-secretary.js");
-const { followVoiceState } = await import("../../src/bot/voice.js");
+const { attendAll, followVoiceState } = await import("../../src/bot/voice.js");
 const { threadEvents } = await import("../../src/shared/thread-events.js");
 const { createQuestion, waitForAnswer } = await import("../../src/agent/questions.js");
 
@@ -36,7 +36,7 @@ function world() {
   const text = (id: string, name: string, permissions = allow) =>
     ({ id, name, type: ChannelType.GuildText, rawPosition: Number(id), permissionsFor: () => permissions });
   const guild: any = {
-    id: GUILD, afkChannelId: "afk",
+    id: GUILD, available: true, afkChannelId: "afk",
     members: { me: {}, fetch: async () => member },
     channels: { cache: new Collection<string, any>([["1", text("1", "general")], ["2", text("2", "code")], ["3", text("3", "secret", deny)]]) },
     voiceStates: { cache: new Map<string, any>() },
@@ -154,6 +154,13 @@ describe("joining by itself", () => {
     vi.stubEnv("BOSON_API_KEY", "");
     await move(OPERATOR);
     expect(startCall).not.toHaveBeenCalled();
+  });
+
+  it("looks for the operator at the start, except on a server that is not available", async () => {
+    const { guild, channel } = world();
+    guild.voiceStates.cache.set(OPERATOR, { channel });
+    attendAll({ guilds: { cache: new Map([["1", { id: "1", available: false }], [GUILD, guild]]) } } as any);
+    await vi.waitFor(() => expect(startCall).toHaveBeenCalledOnce());
   });
 
   it("leaves with the person it listens to", () => {

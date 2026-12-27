@@ -205,8 +205,8 @@ export async function startBot(client: Client): Promise<void> {
       }
 
       await registerCommands(client);
-      attendAll(client);
       resolve();
+      attendAll(client);
     });
 
     const token = process.env.DISCORD_BOT_TOKEN;

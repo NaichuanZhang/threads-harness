@@ -43,9 +43,9 @@ async function join(guild: Guild, userId: string, usualChannelId?: string | null
 
 /** Where the operator is, if the bot should come there by itself. */
 function shouldAttend(guild: Guild): boolean {
+  if (!process.env.BOSON_API_KEY || !guild.available) return false;
   const channel = channelOf(guild, getAppConfig().discord.operatorUserId);
-  return Boolean(process.env.BOSON_API_KEY)
-    && channel?.type === ChannelType.GuildVoice
+  return channel?.type === ChannelType.GuildVoice
     && channel.id !== guild.afkChannelId
     && !isMentionOnlyGuild(guild.id)
     && !isRestarting();
