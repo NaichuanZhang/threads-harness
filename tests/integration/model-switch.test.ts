@@ -186,7 +186,7 @@ async function offered(where: { id: string; parentId: string | null }, typed = "
   let choices: Array<{ name: string; value: string }> = [];
   await handleInteraction({
     commandName, guildId: GUILD, channelId: where.id, channel: channelObject(where), user: { id: OPERATOR },
-    isAutocomplete: () => true, isButton: () => false, isModalSubmit: () => false,
+    isAutocomplete: () => true, isButton: () => false, isStringSelectMenu: () => false, isModalSubmit: () => false,
     options: { getFocused: () => ({ name: commandName === "model" ? "name" : "model", value: typed }), getString: () => scope },
     respond: async (list: typeof choices) => void (choices = list),
   } as never);

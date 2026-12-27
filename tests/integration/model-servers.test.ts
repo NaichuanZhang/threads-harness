@@ -451,7 +451,7 @@ it("offers the servers that can be used in /thread", async () => {
   vi.stubEnv("MY_KEY", "");
   let choices: Array<{ name: string; value: string }> = [];
   await handleInteraction({
-    commandName: "thread", user: { id: OPERATOR }, isAutocomplete: () => true, isButton: () => false, isModalSubmit: () => false,
+    commandName: "thread", user: { id: OPERATOR }, isAutocomplete: () => true, isButton: () => false, isStringSelectMenu: () => false, isModalSubmit: () => false,
     options: { getFocused: () => ({ name: "model", value: "" }) },
     respond: async (list: typeof choices) => void (choices = list),
   } as never);
