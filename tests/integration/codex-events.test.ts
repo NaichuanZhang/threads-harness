@@ -75,6 +75,13 @@ describe("a Codex turn", () => {
     expect(result).toMatchObject({ type: "turn-end", error: expect.stringContaining("codex:setup") });
   });
 
+  it("does not say so on a model server, where there is no login", () => {
+    const events = new CodexEvents(THREAD, { hasSignIn: false });
+    startTurn(events);
+    const turn = { id: "t1", status: "failed", error: { message: "Bad key.", codexErrorInfo: "unauthorized" } };
+    expect(events.translate(note("turn/completed", { turn }))).toMatchObject([{ type: "turn-end", error: "Bad key." }]);
+  });
+
   it("ignores threads that are not its own", () => {
     const events = make();
     startTurn(events);

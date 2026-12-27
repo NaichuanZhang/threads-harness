@@ -4,14 +4,15 @@
 
 import { createLogger } from "../../logging/logger.js";
 import { isInsideDir } from "../../sdk/session-dirs.js";
+import { hideAddress, type ModelServer } from "../../shared/local-model.js";
 import { ConversationGoneError, type AgentEvent, type AgentMessage, type AgentSession, type StartOptions, type ToolServer } from "../types.js";
 import { startAppServer, withAppServer, type AppServer } from "./app-server.js";
 import { codexAuth } from "./auth.js";
 import { usualEffort, usualModel } from "./effort.js";
 import { CodexEvents, codexPlanUsage } from "./events.js";
+import { gatewayParams } from "./gateway.js";
 import { CODEX_PREFIX, codexModelId } from "./models.js";
 import { serveTools, type ToolSocket } from "./tool-socket.js";
-import type { ModelServer } from "../../shared/local-model.js";
 
 const log = createLogger("codex");
 
@@ -71,23 +72,33 @@ async function mcpServer(name: string, server: ToolServer, sockets: ToolSocket[]
   return undefined;
 }
 
+type Connection = Pick<StartOptions, "local">;
+
+/** The name Codex goes by. The bot's names for a server's models are the server's own. */
+const nativeId = ({ local }: Connection, id: string) => (local ? id : codexModelId(id));
+const botId = ({ local }: Connection, model: string) => (local ? model : `${CODEX_PREFIX}${model}`);
+
 async function threadParams(options: StartOptions, sockets: ToolSocket[]): Promise<Record<string, unknown>> {
   const servers: Record<string, unknown> = {};
   for (const [name, server] of Object.entries(options.tools)) {
     const entry = await mcpServer(name, server, sockets);
     if (entry) servers[name] = { ...entry, default_tools_approval_mode: "approve" };
   }
-  const model = options.local?.model ?? codexModelId(options.model);
+  const model = nativeId(options, options.model);
+  const { local } = options;
+  const gateway = local && gatewayParams(local);
   return {
     ...(model ? { model } : {}),
+    ...(gateway ? { modelProvider: gateway.modelProvider } : {}),
     cwd: options.cwd,
     // Unguarded by operator choice, like every session.
     approvalPolicy: "never",
     sandbox: "danger-full-access",
     developerInstructions: options.instructions,
     config: {
+      ...gateway?.config,
+      ...(local ? { model_context_window: local.contextTokens } : {}),
       mcp_servers: servers,
-      ...(options.local ? { model_context_window: options.local.contextTokens } : {}),
       // The session's notes file, and the ones above it up to the workspace root
       // (the folder that has `sessions` in it), but not the bot's own source docs.
       // Elsewhere, in a channel's project, only that folder's own.
@@ -156,12 +167,16 @@ export function startCodex(options: StartOptions): AgentSession {
   let lastEnded = "";
   /** Goes up with every interrupt, so a message still waiting for its turn is dropped. */
   let interrupts = 0;
-  let model = codexModelId(options.model);
+  let model = nativeId(options, options.model);
   /** The one to go on with, from the next turn. */
   let nextModel: string | undefined;
   let { tuning } = options;
   /** Goes with every turn. Undefined: up to Codex. */
   let effort: string | undefined = tuning.effort;
+
+  /** Undefined on a model server, whose model may not take one. */
+  const defaultEffort = async (codex: AppServer, of: string | undefined) =>
+    options.local ? undefined : usualEffort(codex, options.cwd, of);
 
   const closeAll = () => {
     server?.close();
@@ -211,8 +226,8 @@ export function startCodex(options: StartOptions): AgentSession {
     if (!wanted) return {};
     model = wanted;
     // The old model's may not even exist for the new one.
-    if (!tuning.effort) effort = await usualEffort(codex, options.cwd, wanted).catch(keepEffort);
-    outbox.push({ type: "ready", sessionId: threadId, model: `${CODEX_PREFIX}${wanted}` });
+    if (!tuning.effort) effort = await defaultEffort(codex, wanted).catch(keepEffort);
+    outbox.push({ type: "ready", sessionId: threadId, model: botId(options, wanted) });
     return { model: wanted };
   };
 
@@ -272,14 +287,14 @@ export function startCodex(options: StartOptions): AgentSession {
     }
     if (options.resume && opened.reasoningEffort && !effort) {
       // Possibly from an `/effort` that was cleared since.
-      effort = await usualEffort(codex, options.cwd, model).catch(keepEffort);
+      effort = await defaultEffort(codex, model).catch(keepEffort);
     }
-    const state = new CodexEvents(threadId);
+    const state = new CodexEvents(threadId, { hasSignIn: !options.local });
     events = state;
     outbox.push({
       type: "ready",
       sessionId: threadId,
-      model: opened.model ? `${CODEX_PREFIX}${opened.model}` : options.model,
+      model: opened.model ? botId(options, opened.model) : options.model,
       ...(missedInstructions ? { missedInstructions } : {}),
     });
 
@@ -331,21 +346,26 @@ export function startCodex(options: StartOptions): AgentSession {
     },
     async retune(next) {
       // Before the conversation is open there is nothing to undo.
-      effort = next.effort ?? (server && threadId ? await usualEffort(server, options.cwd, model) : undefined);
+      effort = next.effort ?? (server && threadId ? await defaultEffort(server, model) : undefined);
       tuning = next;
     },
     /** A turn keeps the model it started with. One that Codex does not know is that turn's error. */
     async switchModel(id) {
-      const wanted = codexModelId(id) ?? (server && (await usualModel(server, options.cwd)));
+      const wanted = nativeId(options, id) ?? (server && (await usualModel(server, options.cwd)));
       if (!wanted) throw new Error("Codex did not say which model it recommends");
       nextModel = wanted;
     },
   };
 }
 
-export function forkCodexThread(sessionId: string, cwd: string, modelServer?: ModelServer): Promise<string> {
+/** A copy stays on the server the original is on, so Codex has to be told of that. */
+export function forkCodexThread(sessionId: string, cwd: string, server?: ModelServer): Promise<string> {
   return withAppServer(cwd, async (codex) => {
-    const { thread } = await codex.request<OpenedThread>("thread/fork", { threadId: sessionId, cwd, excludeTurns: true });
+    const params = { ...(server ? gatewayParams(server) : {}), threadId: sessionId, cwd, excludeTurns: true };
+    const { thread } = await codex.request<OpenedThread>("thread/fork", params);
     return thread.id;
-  }, undefined, modelServer);
+  }).catch((err: unknown) => {
+    // Shown in the channel, and Codex can quote what it was given.
+    throw server && err instanceof Error ? new Error(hideAddress(err.message, server)) : err;
+  });
 }

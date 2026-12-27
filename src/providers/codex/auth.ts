@@ -47,7 +47,7 @@ export function codexStatus(): ProviderStatus {
   return {
     summary: SUMMARY[auth],
     warnings: [
-      ...(auth === "none" ? ["Codex is installed but not signed in. Run `npm run codex:setup`."] : []),
+      ...(auth === "none" ? ["Codex is installed but not signed in, so it only works on a model server. To sign in, run `npm run codex:setup`."] : []),
       ...(outdated ? [outdated] : []),
     ],
   };

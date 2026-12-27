@@ -36,6 +36,7 @@ import { forkWorkDir, readWorkDir, withWorkDir } from "../sdk/work-dir.js";
 import { describeProject, handleClearProject, handleSetProject, projectOptions } from "./project-config.js";
 import type { SdkChannelTarget } from "../sdk/session.js";
 import {
+  getModelServer,
   listModelServers,
   serverProblem,
 } from "../shared/local-model.js";
@@ -80,6 +81,7 @@ import {
   sdkSessionChannelIdsUnder,
   stopSdkSessionsUnder,
   storedProvider,
+  storedServer,
 } from "../sdk/index.js";
 import { TUNING, resolveTuning, setTuning, type TuningKind, type TuningValue } from "../sdk/tuning.js";
 import {
@@ -2209,7 +2211,12 @@ async function handleFork(
     };
     // First, so that a conversation that cannot be copied leaves no empty thread.
     const provider = storedProvider(source.id) ?? PROVIDERS[0];
-    const sdkSessionId = await provider.fork(sourceSessionId, work?.dir ?? sdkSessionDir(source.id, parent.id));
+    const server = storedServer(source.id);
+    const sdkSessionId = await provider.fork(
+      sourceSessionId,
+      work?.dir ?? sdkSessionDir(source.id, parent.id),
+      server ? getModelServer(server) : undefined,
+    );
 
     // No starter message in the parent: a fork of a private thread is private
     // too, and its prompt must not show up in the channel.

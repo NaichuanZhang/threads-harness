@@ -50,6 +50,11 @@ export function storedProvider(channelId: string): AgentProvider | undefined {
   return current && agentOf(current);
 }
 
+/** The model server the conversation of a channel is on. Undefined: on none, or that was not kept yet. */
+export function storedServer(channelId: string): string | undefined {
+  return currentConversation(getChannelConfig(channelId)?.settings)?.server || undefined;
+}
+
 export interface Opened {
   /** The conversation to go on with. Absent: the agent starts a new one. */
   resume?: Conversation;

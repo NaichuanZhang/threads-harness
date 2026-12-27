@@ -7,8 +7,8 @@
 // does with its agent goes through these types, so nothing outside a provider's
 // folder needs to know which agent it is.
 //
-// A model that Claude's CLI can use through another address (a proxy, a local
-// server) is not a provider. It is Claude with a different setting.
+// A model that an agent can use through another address (a proxy, a local server)
+// is not a provider. It is that agent with a different setting.
 //
 // To add one: implement AgentProvider in its own folder, list it in registry.ts,
 // and add it to tests/integration/providers.test.ts, which every provider passes.
@@ -18,6 +18,7 @@ import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-
 import type { TaskEvent } from "../sdk/subagent-board.js";
 import type { SessionTuning, TuningKind } from "../sdk/tuning.js";
 import type { ModelServer } from "../shared/local-model.js";
+import type { ServerProtocol } from "../shared/model-servers.js";
 
 export type ProviderId = "claude" | "codex";
 
@@ -32,8 +33,10 @@ export interface AgentProvider {
    * provider. Claude's have nothing, because people already use them that way.
    */
   readonly modelPrefix: string;
-  /** Does `StartOptions.local` work with it? */
-  readonly runsLocalModels: boolean;
+  /** The model servers it can run on (`StartOptions.local`): those that speak this. */
+  readonly serverProtocol: ServerProtocol;
+  /** Why it cannot run on any of them now, in words for the channel. That takes no sign-in. Absent: it always can. */
+  serverProblem?(): string | undefined;
 
   /** How it is signed in. Asked for every message, so it must be cheap. */
   auth(): ProviderAuth;
@@ -60,8 +63,11 @@ export interface AgentProvider {
 
   /** Start or resume a conversation. */
   start(options: StartOptions): AgentSession;
-  /** Copy a conversation and return the copy's id. The original is only read, even while it runs. */
-  fork(sessionId: string, cwd: string, modelServer?: ModelServer): Promise<string>;
+  /**
+   * Copy a conversation and return the copy's id. The original is only read, even while
+   * it runs. `server`: the model server it is on.
+   */
+  fork(sessionId: string, cwd: string, server?: ModelServer): Promise<string>;
   /** One small question outside any conversation, answered in a fixed shape. Throws without an answer. */
   ask(question: Question): Promise<unknown>;
 }

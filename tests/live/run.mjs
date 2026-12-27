@@ -493,8 +493,9 @@ if (process.env.LIVE_BROWSER) await scenario("the browser, its board and the liv
   check((await fetch(link.replace(/t=[^&]+/, "t=wrong"))).status >= 400, "a wrong token is refused");
 });
 
-if (process.env.LIVE_CODEX) await scenario("a Codex thread: answers, tools, memory of the thread", async () => {
-  const { id, first } = await newThread(channel, "[codex] The code word is OTTER. Reply with exactly: CODEX-OK", { seconds: 150 });
+/** What a thread on Codex has to be able to do, wherever its model is. */
+async function codexThread(prefix, name) {
+  const { id, first } = await newThread(channel, `[${prefix}] The code word is OTTER. Reply with exactly: CODEX-OK`, { seconds: 150 });
   has(first, /CODEX-OK/, "it answered");
   has(first, /🟠|running on/, "it says what it runs on");
   has(await turn(id, "Run this in the shell: echo $((6*7*1001)). Reply with only its output."), /42042/, "it ran a command");
@@ -510,8 +511,26 @@ if (process.env.LIVE_CODEX) await scenario("a Codex thread: answers, tools, memo
   const fork = (await slash(id, "fork", { prompt: "What is the code word here? One word." }, { waitMs: 60000 })).text.match(/<#(\d+)>/)?.[1];
   check(fork, "/fork works");
   await until(fork, "the fork's answer", (l) => /otter/i.test(textOf(l.filter((m) => m.author.id === me.id && !/code word/i.test(m.content)))));
-  has((await slash(id, "model show")).text, /codex|gpt/i, "/model show names it");
+  has((await slash(id, "model show")).text, name, "/model show names it");
+  return { id, first, fork };
+}
+
+const agentOf = (threadId) => [...new Set(turnsIn(threadId).map((t) => t.provider))].join();
+
+if (process.env.LIVE_CODEX) await scenario("a Codex thread: answers, tools, memory of the thread", async () => {
+  await codexThread("codex", /codex|gpt/i);
 });
+
+// LIVE_GATEWAY: the name of a server in `modelServers` that speaks OpenAI's Responses API.
+const GATEWAY = process.env.LIVE_GATEWAY;
+if (GATEWAY) {
+  await scenario("a gateway thread on Codex: answers, tools, memory of the thread", async () => {
+    const { id, first, fork } = await codexThread(GATEWAY, new RegExp(GATEWAY));
+    has(first, /cost not tracked/, "it claims no price");
+    check(agentOf(id) === `local:${GATEWAY}` && agentOf(fork) === `local:${GATEWAY}`, "every turn was on the gateway", `${agentOf(id)}, ${agentOf(fork)}`);
+  });
+  await scenario("a conversation changes to the gateway and back", () => thereAndBack(GATEWAY, new RegExp(`now goes to the server \`${GATEWAY}\``)));
+}
 
 if (process.env.LIVE_CODEX) await scenario("a conversation changes to Codex and back", () => thereAndBack("codex/default", /now goes to Codex/));
 

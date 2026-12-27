@@ -1,7 +1,8 @@
 // More model servers, from `modelServers` in data/config.json: anything that speaks
-// Anthropic Messages or OpenAI Responses, such as a gateway, a hosted provider
-// or a second local server. Which ones exist is the operator's choice, so none is
-// named in code. How a conversation runs on one: local-model.ts.
+// Anthropic's Messages API (`/v1/messages`) or OpenAI's Responses API (`/v1/responses`),
+// such as a gateway, a hosted provider or a second local server. Which ones exist is
+// the operator's choice, so none is named in code. How a conversation runs on one:
+// local-model.ts.
 
 import { z } from "zod";
 
@@ -11,11 +12,14 @@ const RESERVED_NAMES = [
   "opus", "sonnet", "haiku", "fable", "mythos",
 ];
 
+/** Which API a server speaks. It decides which agent runs on it: see `serverProtocol` in providers/types.ts. */
+const SERVER_PROTOCOLS = ["anthropic", "openai-responses"] as const;
+export type ServerProtocol = (typeof SERVER_PROTOCOLS)[number];
+
 const modelServer = z.strictObject({
   /** With or without a trailing /v1. */
   baseUrl: z.url({ protocol: /^https?$/ }),
-  /** Omitted for Anthropic Messages servers registered before this setting existed. */
-  protocol: z.enum(["anthropic", "openai-responses"]).optional(),
+  protocol: z.enum(SERVER_PROTOCOLS).default("anthropic"),
   model: z.string().min(1),
   /** `${NAME}` is read from the environment. Leave it out for a server without a key. */
   apiKey: z.string().min(1).optional(),

@@ -21,7 +21,9 @@
 
 import { getAppConfig, type AppConfig } from "./config.js";
 import { fillVariables, mapStrings, missingVariable } from "./config-variables.js";
-import { codexBinary } from "../providers/codex/install.js";
+import type { ServerProtocol } from "./model-servers.js";
+import { serverProvider } from "../providers/registry.js";
+import type { AgentProvider } from "../providers/types.js";
 
 export const DEFAULT_LOCAL_LLM_BASE_URL = "http://localhost:8080";
 /** llama-server ignores the name; llama-swap needs the real one in config. */
@@ -53,7 +55,7 @@ export interface LocalModelConfig {
 /** A server a conversation can run on instead of the cloud, ready to use. */
 export interface ModelServer extends LocalModelConfig {
   name: string;
-  protocol: "anthropic" | "openai-responses";
+  protocol: ServerProtocol;
   /** Only the basics, for a small context window. */
   lean: boolean;
   emoji: string;
@@ -88,10 +90,9 @@ export function modelServerNames(): string[] {
   return [LOCAL_SERVER, ...Object.keys(getAppConfig().modelServers)];
 }
 
-export function modelServerProtocol(name: string): ModelServer["protocol"] | undefined {
-  if (name === LOCAL_SERVER) return "anthropic";
-  const server = getAppConfig().modelServers[name];
-  return server ? server.protocol ?? "anthropic" : undefined;
+/** Who answers on a server. For one that is not in the config that does not matter: nothing starts on it. */
+export function serverAgent(name: string): AgentProvider {
+  return serverProvider(getAppConfig().modelServers[name]?.protocol ?? "anthropic");
 }
 
 /** Why a server cannot be used, in words for the channel. Undefined when it can. */
@@ -102,9 +103,8 @@ export function serverProblem(name: string): string | undefined {
   }
   const variable = missingVariable(getAppConfig().modelServers[name], process.env);
   if (variable) return `Model server \`${name}\` needs \`${variable}\` in .env. Add it there, then restart the bot.`;
-  if (modelServerProtocol(name) === "openai-responses" && !codexBinary()) {
-    return `Model server \`${name}\` needs the Codex CLI to run. Install it on the bot's machine.`;
-  }
+  const problem = serverAgent(name).serverProblem?.();
+  return problem && `Model server \`${name}\` ${problem}`;
 }
 
 /** What to say when a server is given where a model of the main connection belongs. Undefined for any other name. */
@@ -132,11 +132,10 @@ export function getModelServer(name: string): ModelServer {
   const problem = serverProblem(name);
   if (problem) throw new Error(problem);
 
-  const { lean, apiKey, baseUrl, protocol = "anthropic", ...rest } = fillVariables(getAppConfig().modelServers[name], process.env);
+  const { lean, apiKey, baseUrl, ...rest } = fillVariables(getAppConfig().modelServers[name], process.env);
   return {
     ...rest,
     name,
-    protocol,
     baseUrl: serverRoot(baseUrl),
     apiKey: apiKey ?? NO_KEY,
     lean: lean ?? rest.contextTokens < LEAN_CONTEXT_THRESHOLD,
@@ -184,15 +183,15 @@ export function serverHost({ baseUrl }: Pick<ModelServer, "baseUrl">): string {
 
 const literally = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** A plain word is no key. Hidden, it would be missing in every reply that has it. */
+const couldBeKey = (part: string) => part.length >= 8 && /[^a-z]/.test(part);
+
 /**
  * What a server's address has besides the host, in case it holds a key: the path, the
  * query and the user part, and whatever in them could be a key by itself.
  */
 function privateParts({ host, pathname, search, searchParams, username, password }: URL): string[] {
-  // Plain words are no key. Without this, a path like /api/anthropic blanks "anthropic" in every reply.
-  const keys = [...pathname.split("/"), ...searchParams.values(), username, password].filter(
-    (part) => part.length >= 8 && /[^a-z]/.test(part),
-  );
+  const keys = [...pathname.split("/"), ...searchParams.values(), username, password].filter(couldBeKey);
   return [
     // Not in the middle of another path, such as src/api/anthropic.
     ...(pathname === "/" ? [] : [`(?<=^|[^\\w.@-]|${literally(host)})${literally(pathname)}(?![\\w-])`]),
@@ -201,10 +200,12 @@ function privateParts({ host, pathname, search, searchParams, username, password
   ];
 }
 
-/** A copy of what an agent said, without the private parts of its server's address: the server's errors can quote them. */
-export function hideAddress<T>(said: T, { baseUrl, apiKey }: Pick<ModelServer, "baseUrl"> & { apiKey?: string }): T {
-  const parts = URL.canParse(baseUrl) ? privateParts(new URL(baseUrl)) : [];
-  if (apiKey && apiKey !== NO_KEY) parts.push(literally(apiKey));
+/** A copy of what an agent said, without its server's key and the private parts of the address: the server's errors can quote them. */
+export function hideAddress<T>(said: T, { baseUrl, apiKey = NO_KEY }: Pick<ModelServer, "baseUrl"> & { apiKey?: string }): T {
+  const parts = [
+    ...(URL.canParse(baseUrl) ? privateParts(new URL(baseUrl)) : []),
+    ...(apiKey !== NO_KEY && couldBeKey(apiKey) ? [literally(apiKey)] : []),
+  ];
   if (parts.length === 0) return said;
   const pattern = new RegExp(parts.join("|"), "g");
   return mapStrings(said, (text) => text.replace(pattern, "…"));

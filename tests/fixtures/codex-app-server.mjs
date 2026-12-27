@@ -9,6 +9,7 @@ if (process.argv.includes("--version")) {
 
 const log = (entry) => process.env.CODEX_LOG && appendFileSync(process.env.CODEX_LOG, `${JSON.stringify(entry)}\n`);
 log({ method: "process/start", params: process.argv.slice(2) });
+log({ method: "process/gatewayKey", params: process.env.THREADS_HARNESS_GATEWAY_KEY ?? null });
 
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 const note = (method, params) => send({ method, params });
@@ -55,14 +56,20 @@ const handlers = {
   "account/rateLimits/read": () => ({ rateLimits: { primary: { usedPercent: 7, windowDurationMins: 300 }, secondary: null } }),
   "config/read": () => ({ config: { model_reasoning_effort: null } }),
   "model/list": () => ({ data: [{ model: "gpt-test", defaultReasoningEffort: "low" }] }),
-  "thread/start": () => ({ thread: { id: threadId }, model: "gpt-test", reasoningEffort: null }),
+  "thread/start": ({ model = "gpt-test", modelProvider }) => {
+    if (modelProvider) threadId = "gateway-1";
+    return { thread: { id: threadId }, model, reasoningEffort: null };
+  },
   "thread/resume": ({ threadId: id }) => {
     if (id === "gone") throw new Error("no rollout found");
     threadId = id;
     // Codex stores the effort with the conversation.
     return { thread: { id }, model: "gpt-test", reasoningEffort: id === "deep" ? "high" : null };
   },
-  "thread/fork": ({ threadId: id }) => ({ thread: { id: `${id}-copy` } }),
+  "thread/fork": ({ threadId: id, config }) => {
+    if (process.env.CODEX_REFUSES_FORKS) throw new Error(`bad config: ${JSON.stringify(config)}`);
+    return { thread: { id: `${id}-copy` } };
+  },
   "thread/inject_items": () => {
     if (process.env.CODEX_REFUSES_ITEMS) throw new Error("no items today");
     return {};
@@ -82,6 +89,10 @@ const handlers = {
     }
     setTimeout(() => {
       if (text.includes("crash")) process.exit(3);
+      if (text.includes("no key")) {
+        const key = process.env.THREADS_HARNESS_GATEWAY_KEY;
+        return end("failed", { message: `401 bad key ${key} for http://gateway:3001/secret-path/v1/responses`, codexErrorInfo: "unauthorized" });
+      }
       if (text.includes("fail")) return end("failed", { message: "No more plan", codexErrorInfo: "usageLimitExceeded" });
       if (text === "work") {
         runCommand();

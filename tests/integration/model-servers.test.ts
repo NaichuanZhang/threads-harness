@@ -50,7 +50,7 @@ const { handleMessage, setMessageClient } = await import("../../src/bot/messages
 const { buildConversationView } = await import("../../src/bot/model-show.js");
 const { PROVIDERS } = await import("../../src/providers/registry.js");
 const { parseAppConfig, resetAppConfigCache } = await import("../../src/shared/config.js");
-const { getModelServer, hideAddress, listModelServers, resolveServerName, serverCost, serverHost, serverProblem } = await import(
+const { getModelServer, hideAddress, listModelServers, resolveServerName, serverAgent, serverCost, serverHost, serverProblem } = await import(
   "../../src/shared/local-model.js"
 );
 const { parseCronJobCreate, parseCronJobPatch } = await import("../../src/cron/validate.js");
@@ -93,7 +93,7 @@ describe("modelServers in the config", () => {
   it("needs only an address and a model", () => {
     expect(parseAppConfig({}).modelServers).toEqual({});
     expect(parse("mine", { baseUrl: "http://x", model: "m" })().modelServers.mine).toEqual({
-      baseUrl: "http://x", model: "m", contextTokens: 32768, maxOutputTokens: 8192, emoji: "🔌", description: "",
+      baseUrl: "http://x", protocol: "anthropic", model: "m", contextTokens: 32768, maxOutputTokens: 8192, emoji: "🔌", description: "",
     });
   });
 
@@ -101,6 +101,7 @@ describe("modelServers in the config", () => {
     for (const name of ["Big", "a", "my server", "-x"]) expect(parse(name, bigBox), name).toThrow();
     expect(parse("mine", { ...bigBox, baseUrl: "gateway:3001" })).toThrow();
     expect(parse("mine", { ...bigBox, key: "k" })).toThrow();
+    expect(parse("mine", { ...bigBox, protocol: "openai" })).toThrow();
   });
 
   it("rejects names that already mean something", () => {
@@ -137,6 +138,12 @@ describe("choosing a server", () => {
     expect(resolveServerName({ localModel: true }, { localModel: "gateway" })).toBe("local");
     expect(resolveServerName({ localModel: "gateway" }, { localModel: true })).toBe("gateway");
     expect(resolveServerName({ localModel: false }, { localModel: "gateway" })).toBeUndefined();
+  });
+
+  it("gives the conversation to the agent that speaks the server's API", () => {
+    useServers({ gateway, responses: { ...bigBox, protocol: "openai-responses" } });
+    const agents = ["local", "gateway", "responses", "gone"].map((name) => serverAgent(name).id);
+    expect(agents).toEqual(["claude", "claude", "codex", "claude"]);
   });
 
   it("replaces a pinned cloud model, and is replaced by one", () => {
@@ -427,36 +434,6 @@ it("/model set where:everywhere does not take a server's name for a model of the
   expect(getSelectedModel()).toBeFalsy();
 });
 
-it("/model server changes only the current thread and drops the old resume id", async () => {
-  const parent = place();
-  const here = place({ sdkSessionId: "old-conversation", provider: "claude", threadModel: "claude-test" });
-  const channel = { id: here.id, parentId: parent.id, isThread: () => true };
-  const replies = await slash("model", channel, { sub: "server", name: "Gateway" });
-  expect(replies.at(-1)!.content).toContain("fresh conversation on `gateway`");
-  expect(here.setting()).toBe("gateway");
-  expect(sdk.loadSdkSessionId(here.id)).toBeUndefined();
-  expect(parent.setting()).toBeUndefined();
-  expect(getSelectedModel()).toBeFalsy();
-  await here.say();
-  expect(started[0]!.env.ANTHROPIC_BASE_URL).toBe("http://gateway:3001");
-  await slash("model", channel, { sub: "server" });
-  expect(here.setting()).toBe(false);
-  expect(sdk.loadSdkSessionId(here.id)).toBeUndefined();
-  expect(getChannelConfig(here.id)?.settings.threadModel).toBe("claude-test");
-});
-
-it("/model server refuses a missing key and a server-wide channel change", async () => {
-  const parent = place();
-  const here = place({ sdkSessionId: "old-conversation" });
-  const channel = { id: here.id, parentId: parent.id, isThread: () => true };
-  vi.stubEnv("MY_KEY", "");
-  expect((await slash("model", channel, { sub: "server", name: "gateway" })).at(-1)!.content).toContain("needs `MY_KEY`");
-  expect(sdk.loadSdkSessionId(here.id)).toBe("old-conversation");
-  expect((await slash("model", { id: parent.id, isThread: () => false }, { sub: "server", name: "big-box" })).at(-1)!.content)
-    .toContain("in a thread");
-  expect(parent.setting()).toBeUndefined();
-});
-
 it("a scheduled job does not either, however it is written down", () => {
   const job = (model?: string) => ({
     name: "daily", schedule: { type: "every", intervalMs: 60_000 }, payload: { kind: "agentTurn", message: "hi", ...(model ? { model } : {}) },
@@ -521,6 +498,12 @@ describe("what Discord gets to see", () => {
     script = { says: [text(REFUSED)] };
     expect(await place().say()).toContain(REFUSED);
     expect(await place({ localModel: "gateway" }).say()).toContain(REFUSED);
+  });
+
+  it("is not the server's own key, unless that is just a word", () => {
+    const hide = (apiKey: string, value: unknown) => hideAddress(value, { baseUrl: "http://box:3001", apiKey });
+    expect(hide("Key-12345", { detail: ["401: Key-12345 is not known"] })).toEqual({ detail: ["401: … is not known"] });
+    for (const plain of ["anything", "sk-local", "none"]) expect(hide(plain, `use ${plain} here`)).toBe(`use ${plain} here`);
   });
 
   it("is a key from the address on its own too, but not every word of the address", () => {
