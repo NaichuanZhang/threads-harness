@@ -8,6 +8,24 @@ Run it before a release, or before merging a change to sessions, messages or
 commands. It takes about four minutes, costs a few cents on a small model, and
 leaves its threads behind.
 
+## What belongs here
+
+Ask who decides whether the check passes:
+
+- **Only the bot and the Claude CLI:** write it for `npm test`, with `openServer()` from
+  `tests/helpers/whole-bot.ts`. The bot is real there too, but Discord runs locally and
+  the model says what the test tells it to. It is free, takes seconds and runs on every
+  pull request. It suits threads, buttons, commands, `/stop`, `/clear`, forks, side
+  questions, what the model was sent, and what a restart leaves behind.
+- **Discord:** test it here. Only the real one says whether it accepts a card, form, poll,
+  event, pin or voice message, and only it has direct messages, forums and rate limits.
+- **The model:** test it here. A scripted one cannot show that a real one picks the right
+  tool, follows a prompt, finds a note or keeps a fact when a conversation is compacted.
+  The same goes for prompt cache and cost figures, Codex, model servers and the browser.
+
+After a change to something that is tested in both places, run its live check once too:
+`npm run test:live -- ask_ btw`.
+
 ## Set up once
 
 1. Make a second Discord application and a private server only for testing, and run
