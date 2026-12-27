@@ -43,7 +43,7 @@
     "vitest": "^4.1.4"
   },
   "optionalDependencies": {
-    "@discordjs/opus": "^0.11.0",
-    "@discordjs/voice": "^0.19.2"
+    "@discordjs/voice": "^0.19.2",
+    "opusscript": "^0.0.8"
   }
 }

@@ -20,12 +20,12 @@ const MAX_BACKLOG = 30_000 / FRAME_MS;
 const REMEMBERED_LINES = 20;
 const MAX_LINE_CHARS = 400;
 
-/** Optional packages, because they need a newer Node than the bot does. */
+/** Optional packages, because `@discordjs/voice` needs a newer Node than the bot does. */
 export async function loadPackages() {
   try {
     // @ts-ignore see above
-    const [voice, opus] = await Promise.all([import("@discordjs/voice"), import("@discordjs/opus")]);
-    return { voice, OpusEncoder: opus.default.OpusEncoder };
+    const [voice, opus] = await Promise.all([import("@discordjs/voice"), import("opusscript")]);
+    return { voice, Opus: opus.default };
   } catch (err) {
     console.warn("[voice] Voice packages did not load:", err);
     throw new Error("the voice packages are not installed on the bot's machine (they need Node 22.12 or newer)");
@@ -76,8 +76,9 @@ export class Call {
   private readonly guildId: string;
   private readonly connection: VoiceConnection;
   private readonly player: AudioPlayer;
-  private readonly encoder: InstanceType<Packages["OpusEncoder"]>;
-  private readonly decoder: InstanceType<Packages["OpusEncoder"]>;
+  /** Their memory is not garbage collected, and has room for some 14 calls at once: `end()` gives it back. */
+  private readonly encoder: InstanceType<Packages["Opus"]>;
+  private readonly decoder: InstanceType<Packages["Opus"]>;
   private readonly silence = new SilenceFiller();
   private readonly waiting: Reply[] = [];
   private playing: { reply: Reply; resource: AudioResource } | undefined;
@@ -90,13 +91,13 @@ export class Call {
   private over = false;
 
   constructor(private readonly options: CallOptions, private readonly packages: Packages) {
-    const { voice, OpusEncoder } = packages;
+    const { voice, Opus } = packages;
     const { channel } = options;
     this.channelId = channel.id;
     this.userId = options.userId;
     this.guildId = channel.guild.id;
-    this.encoder = new OpusEncoder(SAMPLE_RATE, 1);
-    this.decoder = new OpusEncoder(SAMPLE_RATE, 1);
+    this.encoder = new Opus(SAMPLE_RATE, 1);
+    this.decoder = new Opus(SAMPLE_RATE, 1);
     this.player = voice.createAudioPlayer();
     this.connection = voice.joinVoiceChannel({
       channelId: channel.id,
@@ -147,6 +148,8 @@ export class Call {
     this.realtime?.close();
     this.player.stop(true);
     if (this.connection.state.status !== this.packages.voice.VoiceConnectionStatus.Destroyed) this.connection.destroy();
+    this.encoder.delete();
+    this.decoder.delete();
     this.options.onOver(reason);
   }
 
@@ -217,6 +220,7 @@ export class Call {
     const { voice } = this.packages;
     const stream = this.connection.receiver.subscribe(this.userId, { end: { behavior: voice.EndBehaviorType.Manual } });
     stream.on("data", (packet: Buffer) => {
+      if (this.over) return; // the decoder is gone
       if (packet.equals(SILENT_OPUS)) return; // ends a burst of speech; SilenceFiller goes on from there
       let pcm: Buffer;
       try {
@@ -255,11 +259,16 @@ export class Call {
   private speak(itemId: string, pcm: Buffer): void {
     let reply = this.replies().find((one) => one.itemId === itemId);
     if (!reply) {
-      reply = new Reply(itemId, (frame) => this.encoder.encode(frame));
+      reply = new Reply(itemId, (frame) => this.encode(frame));
       this.waiting.push(reply);
     }
     reply.add(pcm);
     this.playNext();
+  }
+
+  private encode(frame: Buffer): Buffer {
+    if (this.over) return SILENT_OPUS; // the encoder is gone
+    return this.encoder.encode(frame, frame.length / 2);
   }
 
   private playNext(): void {

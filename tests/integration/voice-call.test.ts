@@ -17,10 +17,21 @@ vi.mock("../../src/voice/realtime.js", async (original) => {
 });
 const { startCall, callIn, endAllCalls } = await import("../../src/voice/call.js");
 
-// npm leaves them out on an older Node.
-const opus = await import("@discordjs/opus").then((module) => module.default, () => undefined);
+// npm leaves @discordjs/voice out on an older Node. The codec runs on any.
+const hasVoice = await import("@discordjs/voice").then(() => true, () => false);
+const { default: Opus } = await import("opusscript");
 
-describe.skipIf(!opus)("a voice call", () => {
+/** Discord's side of the codec: 48 kHz stereo. Its memory has to be given back. */
+function withCodec<T>(use: (codec: { encode(frame: Buffer): Buffer; decode(packet: Buffer): Buffer }) => T): T {
+  const codec = new Opus(48_000, 2);
+  try {
+    return use({ encode: (frame) => codec.encode(frame, 960), decode: (packet) => codec.decode(packet) });
+  } finally {
+    codec.delete();
+  }
+}
+
+describe.skipIf(!hasVoice)("a voice call", () => {
   /** Each connection the bot made to the model: what it sent, and how to answer. */
   const sessions: Array<{ socket: WebSocket; seen: any[] }> = [];
   let server: WebSocketServer;
@@ -29,7 +40,7 @@ describe.skipIf(!opus)("a voice call", () => {
   /** The PCM a session of the model was sent. */
   const heard = (session = sessions.at(-1)!) =>
     Buffer.concat(session.seen.filter((e) => e.type === "input_audio_buffer.append").map((e) => Buffer.from(e.audio, "base64")));
-  const speech = (ms: number) => packetsOf(tone(ms), new opus!.OpusEncoder(48_000, 2));
+  const speech = (ms: number) => withCodec((codec) => packetsOf(tone(ms), codec));
   const reply = (id: string, ms: number) => {
     say({ type: "response.created", response: { id } });
     say({ type: "response.output_audio.delta", response_id: id, item_id: `item-${id}`, delta: tone(ms, { rate: 24_000, channels: 1 }).toString("base64") });
@@ -38,10 +49,7 @@ describe.skipIf(!opus)("a voice call", () => {
     say({ type: "response.output_audio.done", item_id: `item-${id}` });
     say({ type: "response.done", response: { id, status: "completed" } });
   };
-  const loudOnes = () => {
-    const decoder = new opus!.OpusEncoder(48_000, 2);
-    return connection.played.filter((packet) => peak(decoder.decode(packet)) > 1_000).length;
-  };
+  const loudOnes = () => withCodec((codec) => connection.played.filter((packet) => peak(codec.decode(packet)) > 1_000).length);
 
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -155,5 +163,20 @@ describe.skipIf(!opus)("a voice call", () => {
     await vi.waitFor(() => expect(onOver).toHaveBeenCalledTimes(2));
     expect(onOver.mock.calls[1][0]).toContain("credit");
     expect(connection.state.status).toBe("destroyed");
+  });
+
+  it("gives the codec's memory back, so that the bot can take calls for weeks", async () => {
+    const [late] = speech(20);
+    for (let i = 0; i < 40; i++) {
+      connection = new FakeConnection();
+      await call();
+      connection.destroy();
+      connection.listening[0].stream.push(late); // still on its way when the call ended
+    }
+    connection = new FakeConnection();
+    await call();
+    await connection.say(speech(200));
+    await vi.waitFor(() => expect(heard().length).toBeGreaterThanOrEqual(200 * 48));
+    expect(peak(heard().subarray(0, 200 * 48))).toBeGreaterThan(4_000);
   });
 });
