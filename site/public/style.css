@@ -100,10 +100,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 /* Film */
 .film { padding-bottom: 104px; }
-.screen { position: relative; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg); }
+/* Never taller than the window, so the buttons at the foot of the film stay in view. */
+.screen { position: relative; max-width: max(480px, calc((100svh - var(--bar) - 16px) * 16 / 9)); margin-inline: auto; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg); }
 .screen video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; }
 .play { position: absolute; inset: 0; display: flex; align-items: flex-end; padding: 24px; border: 0; background: none; }
-.play:focus-visible { outline-offset: -4px; border-radius: 10px; }
+.play:focus-visible, .screen video:focus-visible { outline-offset: -4px; border-radius: 10px; }
 .play .btn { gap: 10px; }
 .play:hover .btn { background: var(--white); }
 .play svg { width: 11px; height: 13px; fill: currentColor; }
