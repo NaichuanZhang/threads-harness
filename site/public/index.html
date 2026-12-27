@@ -22,6 +22,7 @@
   <link rel="stylesheet" href="style.css">
   <script src="main.js" defer></script>
   <script src="static.js" defer></script>
+  <script src="threads.js" defer></script>
 </head>
 <body>
   <svg width="0" height="0" class="sprite" aria-hidden="true">
@@ -58,7 +59,7 @@
   </header>
 
   <main id="main">
-    <section class="hero wrap" data-od-id="hero">
+    <section class="hero wrap" data-threads data-od-id="hero">
       <div class="tube" data-static>
         <svg class="logo" viewBox="0 0 1040.6 100" role="img" aria-label="Threads Harness">
           <path d="M0 18.87L22.38 18.87L51.84 46.5L22.38 74.12L0 74.12L29.46 46.5Z"/>
@@ -87,6 +88,7 @@
         <code>git clone https://github.com/<wbr>NaichuanZhang/<wbr><span class="repo">threads-harness.git</span></code>
         <button type="button" data-copy="git clone https://github.com/NaichuanZhang/threads-harness.git" hidden>Copy</button>
       </div>
+      <button type="button" class="pause" data-pause data-od-id="background-pause" aria-label="Pause the background" hidden><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 1.5h2v9h-2zM7.5 1.5h2v9h-2z"/><path d="M3 1v10l8-5z"/></svg></button>
     </section>
 
     <section class="film wrap" id="film" data-od-id="film">
