@@ -201,7 +201,6 @@ await Promise.all([
       const question = await until(thread, "the question", (l) => l.find((m) => m.components?.length && /red/i.test(JSON.stringify(m.components))));
       const button = question.components.flatMap((r) => r.components).find((b) => /blue/i.test(b.label ?? ""));
       check(button, "there is a Blue button", JSON.stringify(question.components));
-      await sleep(1000); // The bot starts to listen just after it has posted the question. Nobody presses faster.
       const { text } = await press(thread, question.id, button.custom_id);
       check(!/no longer waiting/.test(text), "the button is accepted", text);
       await until(thread, "the answer", (l) => /CHOSE-\s*\**blue/i.test(textOf(l)));
@@ -211,7 +210,6 @@ await Promise.all([
       const question = await until(thread, "the menu", (l) => l.find((m) => m.components?.[0]?.components?.[0]?.type === 3));
       const menu = question.components[0].components[0];
       check(menu.max_values === 3, "all of them can be picked", JSON.stringify(menu));
-      await sleep(1000);
       await pick(thread, question.id, menu.custom_id, ["0", "2"]);
       await until(thread, "the answer", (l) => /DAYS-\s*\**mon, wed/i.test(textOf(l)));
     });
@@ -219,7 +217,6 @@ await Promise.all([
       const { id: thread } = await say(channel, `<@${me.id}> Call the ask_form tool once. Title: Bug report. Text: This is what I need to file it. Fields in this order: "What happened" (paragraph), "Severity" (choice of Low and High), "Affected" (choices of Web, Mac and Phone), "Can you repeat it" (checkbox), "Log files" (files, not required). Then reply FORM- followed by the severity and the affected ones.`);
       const isCard = (m) => m.components?.[0]?.components?.[0]?.custom_id?.endsWith(":open");
       const card = await until(thread, "the card", (l) => l.find(isCard));
-      await sleep(1000);
       const modal = (await press(thread, card.id, card.components[0].components[0].custom_id)).payloads.find((p) => p.type === 9);
       check(modal?.components?.length === 5, "the button opens a form with five fields", JSON.stringify(modal));
       check(modal.components.map((l) => l.component.type).join() === "4,21,22,23,19", "of the right kinds", JSON.stringify(modal.components));
