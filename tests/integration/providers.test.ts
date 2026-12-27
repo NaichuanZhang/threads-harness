@@ -308,3 +308,21 @@ describe.each(PROVIDERS.map((provider) => [provider.id, provider] as const))("%s
     await expect(lost.next()).rejects.toBeInstanceOf(ConversationGoneError);
   });
 });
+
+// Modules that need the list are needed by the providers themselves. When they import
+// each other in a circle, the list has a hole that depends on what was loaded first.
+describe("the list of providers", () => {
+  it.each([
+    ["the list itself", () => import("../../src/providers/registry.js")],
+    ["Claude", () => import("../../src/providers/claude/index.js")],
+    ["Codex", () => import("../../src/providers/codex/index.js")],
+    ["the model servers", () => import("../../src/shared/local-model.js")],
+    ["access control", () => import("../../src/shared/access.js")],
+    ["sessions", () => import("../../src/sdk/session.js")],
+  ])("is complete when %s is loaded first", async (_, load) => {
+    vi.resetModules();
+    await load();
+    const { PROVIDERS: loaded } = await import("../../src/providers/registry.js");
+    expect(loaded.map((provider) => provider?.id)).toEqual(["claude", "codex"]);
+  });
+});

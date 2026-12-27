@@ -4,7 +4,7 @@
 
 import { createLogger } from "../../logging/logger.js";
 import { isInsideDir } from "../../sdk/session-dirs.js";
-import { hideAddress, type ModelServer } from "../../shared/local-model.js";
+import type { ModelServer } from "../../shared/local-model.js";
 import { ConversationGoneError, type AgentEvent, type AgentMessage, type AgentSession, type StartOptions, type ToolServer } from "../types.js";
 import { startAppServer, withAppServer, type AppServer } from "./app-server.js";
 import { codexAuth } from "./auth.js";
@@ -364,8 +364,5 @@ export function forkCodexThread(sessionId: string, cwd: string, server?: ModelSe
     const params = { ...(server ? gatewayParams(server) : {}), threadId: sessionId, cwd, excludeTurns: true };
     const { thread } = await codex.request<OpenedThread>("thread/fork", params);
     return thread.id;
-  }).catch((err: unknown) => {
-    // Shown in the channel, and Codex can quote what it was given.
-    throw server && err instanceof Error ? new Error(hideAddress(err.message, server)) : err;
   });
 }

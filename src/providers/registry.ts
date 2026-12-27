@@ -5,7 +5,12 @@ import { codex } from "./codex/index.js";
 import type { ServerProtocol } from "../shared/model-servers.js";
 import type { AgentProvider } from "./types.js";
 
-/** In order of preference: the first one that is set up answers by default. */
+/**
+ * In order of preference: the first one that is set up answers by default.
+ *
+ * From a module that needs this list (`shared/local-model.ts`, say) a provider may import
+ * only types. Otherwise the list can be made before the provider is.
+ */
 export const PROVIDERS: readonly AgentProvider[] = [claude, codex];
 
 /** Runs the conversations on a model server that speaks this. */

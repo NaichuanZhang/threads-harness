@@ -37,6 +37,7 @@ import { describeProject, handleClearProject, handleSetProject, projectOptions }
 import type { SdkChannelTarget } from "../sdk/session.js";
 import {
   getModelServer,
+  hideAddress,
   listModelServers,
   serverProblem,
 } from "../shared/local-model.js";
@@ -2211,12 +2212,14 @@ async function handleFork(
     };
     // First, so that a conversation that cannot be copied leaves no empty thread.
     const provider = storedProvider(source.id) ?? PROVIDERS[0];
-    const server = storedServer(source.id);
-    const sdkSessionId = await provider.fork(
-      sourceSessionId,
-      work?.dir ?? sdkSessionDir(source.id, parent.id),
-      server ? getModelServer(server) : undefined,
-    );
+    const serverName = storedServer(source.id);
+    const server = serverName ? getModelServer(serverName) : undefined;
+    const sdkSessionId = await provider
+      .fork(sourceSessionId, work?.dir ?? sdkSessionDir(source.id, parent.id), server)
+      .catch((err: unknown) => {
+        // Shown in the channel, and an agent can quote what it was given.
+        throw server && err instanceof Error ? new Error(hideAddress(err.message, server)) : err;
+      });
 
     // No starter message in the parent: a fork of a private thread is private
     // too, and its prompt must not show up in the channel.
