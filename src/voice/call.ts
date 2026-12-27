@@ -21,7 +21,7 @@ const REMEMBERED_LINES = 20;
 const MAX_LINE_CHARS = 400;
 
 /** Optional packages, because they need a newer Node than the bot does. */
-async function loadPackages() {
+export async function loadPackages() {
   try {
     // @ts-ignore see above
     const [voice, opus] = await Promise.all([import("@discordjs/voice"), import("@discordjs/opus")]);

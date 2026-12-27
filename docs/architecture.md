@@ -247,6 +247,7 @@ threads-harness/
 │   │   ├── suffix.ts          # What the end of a message asks for: `. btw`, `. fork`
 │   │   ├── btw.ts             # Side questions: whom a message is for, and /btw
 │   │   ├── voice.ts           # Joins the operator's voice channel, /voice join and leave
+│   │   ├── voice-setup.ts     # /voice setup: takes the key for voice calls
 │   │   ├── voice-secretary.ts # What the bot can do in a voice call: look after threads
 │   │   ├── voice-context.ts   # What the voice model is told when it connects
 │   │   ├── voice-tools.ts     # Its tools, as it sees them, and which model a task gets
@@ -256,6 +257,7 @@ threads-harness/
 │   │   └── commands.ts        # Slash commands: /ping /config /clear /soul /skills /cron /restart /stop /interrupt
 │   ├── voice/                 # Voice calls
 │   │   ├── call.ts            # The bot in a voice channel: listens to one person, plays the replies
+│   │   ├── key.ts             # The key: the one from /voice setup, or .env
 │   │   ├── realtime.ts        # The conversation with Boson's Higgs Realtime
 │   │   └── audio.ts           # Silence after speech, and a reply as Opus packets
 │   ├── agent/                 # Tool definitions + session bookkeeping (bridged into SDK sessions)
