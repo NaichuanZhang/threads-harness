@@ -93,7 +93,8 @@ export async function receiveMessage(message: Message, tries = 0): Promise<void>
 // Client factory
 // ---------------------------------------------------------------------------
 
-export function createClient(): Client {
+/** `restUrl` replaces Discord's own address, for a test. The gateway's address comes from there too. */
+export function createClient({ restUrl }: { restUrl?: string } = {}): Client {
   return new Client({
     intents: [
       GatewayIntentBits.Guilds,
@@ -103,6 +104,7 @@ export function createClient(): Client {
       GatewayIntentBits.GuildMessageReactions,
     ],
     partials: [Partials.Channel, Partials.Message, Partials.User],
+    ...(restUrl ? { rest: { api: restUrl } } : {}),
   });
 }
 

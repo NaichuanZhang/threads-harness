@@ -12,9 +12,8 @@ import {
 import { getClearCutoff } from "../db/index.js";
 import {
   createQuestion,
-  setQuestionMessageId,
   getQuestion,
-  waitForAnswer,
+  postAndWait,
   type AskedAside,
   encodeQuestionCustomId,
   encodeQuestionSelectCustomId,
@@ -335,7 +334,7 @@ export async function handleDiscordTool(
           );
         }
 
-        const sent = await channel.send({
+        const post = (): Promise<any> => channel.send({
           // Plain-text mention is what actually triggers a Discord
           // notification — mentions inside embeds do not ping.
           content: mention && userId ? `<@${userId}>` : undefined,
@@ -343,10 +342,11 @@ export async function handleDiscordTool(
           components,
           allowedMentions: { users: userId ? [userId] : [] },
         });
-        setQuestionMessageId(record.id, sent.id);
-        aside?.onPosted(sent.id);
-
-        const result = await waitForAnswer(record, waitSeconds, (input.asked_from as string) ?? channelId, aside !== undefined);
+        const { card: sent, answer: result } = await postAndWait(record, post, {
+          waitSeconds,
+          askedFrom: (input.asked_from as string) ?? channelId,
+          aside,
+        });
 
         if (result) {
           return JSON.stringify({

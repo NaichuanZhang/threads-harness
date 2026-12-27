@@ -69,6 +69,7 @@ interface Waiter {
   userId: string | null;
   options: string[];
   resolve: (answer: AnswerResult | null) => void;
+  /** Null until Discord has confirmed the card. */
   timer: NodeJS.Timeout | null;
 }
 
@@ -82,9 +83,6 @@ export interface AnswerResult {
 
 /** Live waiters, keyed by question id. */
 const waiters = new Map<string, Waiter>();
-
-/** When a session's questions were last cancelled: a card on its way at that moment is one of them. */
-const cancelledAt = new Map<string, number>();
 
 // ---------------------------------------------------------------------------
 // customId encoding
@@ -160,7 +158,7 @@ export function createQuestion(opts: CreateQuestionOptions): QuestionRow {
   };
 }
 
-export function setQuestionMessageId(id: string, messageId: string): void {
+function setQuestionMessageId(id: string, messageId: string): void {
   getDb()
     .prepare("UPDATE agent_questions SET message_id = ? WHERE id = ?")
     .run(messageId, id);
@@ -207,48 +205,76 @@ export function expireStalePendingQuestions(): number {
 // Waiting / resolving
 // ---------------------------------------------------------------------------
 
-/**
- * Block until the question is answered or the timeout elapses.
- * Resolves with the answer, or null on timeout.
- */
-export function waitForAnswer(
+/** From now on the question can be answered. Its time does not run yet. */
+function listen(
   question: QuestionRow,
-  waitSeconds: number,
-  askedFrom = question.channel_id,
-  byReply = false,
-): Promise<AnswerResult | null> {
-  if ((cancelledAt.get(askedFrom) ?? 0) >= question.created_at) {
-    setQuestionStatus(question.id, "cancelled");
-    return Promise.resolve(null);
-  }
-  const clamped = Math.max(
-    1,
-    Math.min(Math.round(waitSeconds), MAX_WAIT_SECONDS),
-  );
-  const options: string[] = question.options_json
-    ? (JSON.parse(question.options_json) as string[])
-    : [];
+  askedFrom: string,
+  byReply: boolean,
+): { waiter: Waiter; answer: Promise<AnswerResult | null> } {
+  let resolve: Waiter["resolve"] = () => {};
+  const answer = new Promise<AnswerResult | null>((settle) => (resolve = settle));
+  const waiter: Waiter = {
+    id: question.id,
+    channelId: question.channel_id,
+    askedFrom,
+    byReply,
+    userId: question.user_id,
+    options: question.options_json ? (JSON.parse(question.options_json) as string[]) : [],
+    resolve,
+    timer: null,
+  };
+  waiters.set(question.id, waiter);
+  return { waiter, answer };
+}
 
-  return new Promise<AnswerResult | null>((resolve) => {
-    const waiter: Waiter = {
-      id: question.id,
-      channelId: question.channel_id,
-      askedFrom,
-      byReply,
-      userId: question.user_id,
-      options,
-      resolve,
-      timer: null,
-    };
-    waiter.timer = setTimeout(() => {
-      waiters.delete(question.id);
-      setQuestionStatus(question.id, "timeout");
-      resolve(null);
-    }, clamped * 1000);
-    // Don't hold the event loop open purely for a pending question.
-    waiter.timer.unref?.();
-    waiters.set(question.id, waiter);
-  });
+function startTime(waiter: Waiter, waitSeconds: number): void {
+  if (!waiters.has(waiter.id)) return; // answered or cancelled already
+  const clamped = Math.max(1, Math.min(Math.round(waitSeconds), MAX_WAIT_SECONDS));
+  waiter.timer = setTimeout(() => giveUp(waiter, "timeout"), clamped * 1000);
+  // Don't hold the event loop open purely for a pending question.
+  waiter.timer.unref?.();
+}
+
+/** Stop waiting, without an answer. */
+function giveUp(waiter: Waiter, status: "timeout" | "cancelled"): void {
+  if (!waiters.delete(waiter.id)) return;
+  if (waiter.timer) clearTimeout(waiter.timer);
+  setQuestionStatus(waiter.id, status);
+  waiter.resolve(null);
+}
+
+/**
+ * Block until the question is answered or the timeout elapses, for one whose
+ * card is there already. Resolves with the answer, or null on timeout.
+ */
+export function waitForAnswer(question: QuestionRow, waitSeconds: number): Promise<AnswerResult | null> {
+  const { waiter, answer } = listen(question, question.channel_id, false);
+  startTime(waiter, waitSeconds);
+  return answer;
+}
+
+/**
+ * Post the question's card with `post` and wait for the answer. It listens
+ * before the card is out: people can see and click it before Discord has
+ * confirmed it to us, and that click must not be lost.
+ */
+export async function postAndWait<Card extends { id: string }>(
+  question: QuestionRow,
+  post: () => Promise<Card>,
+  { waitSeconds, askedFrom, aside }: { waitSeconds: number; askedFrom: string; aside?: AskedAside },
+): Promise<{ card: Card; answer: AnswerResult | null }> {
+  const { waiter, answer } = listen(question, askedFrom, aside !== undefined);
+  let card: Card;
+  try {
+    card = await post();
+    setQuestionMessageId(question.id, card.id);
+    aside?.onPosted(card.id);
+  } catch (err) {
+    giveUp(waiter, "cancelled");
+    throw err;
+  }
+  startTime(waiter, waitSeconds);
+  return { card, answer: await answer };
 }
 
 /**
@@ -303,6 +329,7 @@ export function findLiveQuestionForMessage(
 ): { id: string; options: string[] } | null {
   for (const waiter of waiters.values()) {
     if (waiter.channelId !== channelId) continue;
+    if (!waiter.timer) continue; // typed before the card was there
     if (asker === undefined ? waiter.byReply : waiter.askedFrom !== asker) continue;
     if (waiter.userId && waiter.userId !== userId) continue;
     return { id: waiter.id, options: waiter.options };
@@ -316,14 +343,8 @@ export function findLiveQuestionForMessage(
  * user types is taken as the answer to a question nobody is asking any more.
  */
 export function cancelQuestionsFor(askedFrom: string): number {
-  cancelledAt.set(askedFrom, Date.now());
   const open = [...waiters.values()].filter((w) => w.askedFrom === askedFrom);
-  for (const waiter of open) {
-    waiters.delete(waiter.id);
-    if (waiter.timer) clearTimeout(waiter.timer);
-    setQuestionStatus(waiter.id, "cancelled");
-    waiter.resolve(null);
-  }
+  for (const waiter of open) giveUp(waiter, "cancelled");
   return open.length;
 }
 
