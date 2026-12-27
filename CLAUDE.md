@@ -139,8 +139,9 @@ The bot joins the voice channel its operator is in (`bot/voice.ts`: `followVoice
 - **One reply at a time**: a `response.create` cuts off the reply that is running. `Realtime.askForReply()` is the only place that sends one, once the model is quiet and every tool of its last reply has answered, with all waiting news in front.
 - **Connection**: Boson ends a session after five minutes without speech, and after an hour. The bot stays in the channel, and connects again when somebody speaks or there is news. The new session is told the last lines of the call; what is said meanwhile is kept.
 - **Sound** is 24 kHz mono PCM on both sides, and Opus converts to Discord's 48 kHz stereo. Discord sends nothing while somebody is quiet, so `SilenceFiller` adds the silence by which the model notices the end of a sentence, two seconds of it at most.
+- **The codec** is `opusscript`, Opus as WebAssembly: nothing to build or download at the install. (`@discordjs/opus` 0.11.0 unpacks its binary with `tar` 6, which has known holes, and fails with `tar` 8, the first version without them.) What it uses is not garbage collected, so `Call.end()` deletes the encoder and the decoder; its memory has room for some 14 calls at once. It stays at 0.0.8, the version `prism-media` accepts.
 - **Interruptions**: on `speech_started` the player stops, what still arrives of that reply is dropped, and `conversation.item.truncate` tells the model how much was heard.
-- `@discordjs/voice` and `@discordjs/opus` are optional dependencies, loaded with the first call, because they need a newer Node than the bot. npm leaves them out there, so `call.ts` has to compile without them (`voice-packages.test.ts`). `renewEncryption()` works around discordjs/discord.js#11653, which 0.19.2 still has.
+- `@discordjs/voice` and `opusscript` are optional dependencies, loaded with the first call, because the first needs a newer Node than the bot. npm leaves it out there, so `call.ts` has to compile without them (`voice-packages.test.ts`). `renewEncryption()` works around discordjs/discord.js#11653, which 0.19.2 still has.
 
 ### Session Management
 

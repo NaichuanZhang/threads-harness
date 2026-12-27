@@ -1,4 +1,4 @@
-// The voice packages are optional: npm leaves them out on Node 20. The build has to
+// The voice packages are optional: npm leaves @discordjs/voice out on Node 20. The build has to
 // pass without them, or an update stops half way (deploy.sh).
 import path from "node:path";
 import ts from "typescript";
@@ -12,7 +12,7 @@ it("compiles without the voice packages", () => {
   const host = ts.createCompilerHost(options);
   host.resolveModuleNameLiterals = (names, from, redirected, settings) =>
     names.map(({ text }) =>
-      /^@discordjs\/(voice|opus)$/.test(text)
+      /^(@discordjs\/voice|opusscript)$/.test(text)
         ? { resolvedModule: undefined }
         : ts.resolveModuleName(text, from, settings, host, undefined, redirected, ts.getImpliedNodeFormatForFile(from, undefined, host, settings)),
     );
