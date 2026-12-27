@@ -4,7 +4,7 @@ import { ChannelType, Collection } from "discord.js";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const OPERATOR = "100000000000000001";
-const GUILD = "200000000000000001";
+const GUILD = "100000000000000020";
 
 const dispatch = vi.fn(async (_input: any) => {});
 const openThread = vi.fn();

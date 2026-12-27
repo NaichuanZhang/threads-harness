@@ -4,7 +4,7 @@ import path from "node:path";
 import { createLogger } from "../logging/logger.js";
 import { saveSdkAttachments } from "../sdk/attachments.js";
 import { formSchema, renderClosedFormCard, renderFormCard, type FormAnswer, type FormSpec } from "./forms.js";
-import { createQuestion, getQuestion, MAX_WAIT_SECONDS, setQuestionMessageId, waitForAnswer, type AnswerResult, type AskedAside } from "./questions.js";
+import { createQuestion, getQuestion, MAX_WAIT_SECONDS, postAndWait, type AnswerResult, type AskedAside } from "./questions.js";
 
 const log = createLogger("agent");
 
@@ -33,16 +33,13 @@ export async function askForm(client: Client, input: Record<string, unknown>): P
   const question = createQuestion({ channelId, userId, question: form.title });
   openForms.set(question.id, form);
   try {
-    const card = await channel.send({
+    const post = () => channel.send({
       ...renderFormCard(form, question.id, `${aside ? "btw · Press Answer or reply to this message" : "Press Answer or just reply"} · waiting up to ${waitSeconds}s`),
       // A mention in an embed does not notify.
       content: userId ? `<@${userId}>` : undefined,
       allowedMentions: { users: userId ? [userId] : [] },
     });
-    setQuestionMessageId(question.id, card.id);
-    aside?.onPosted(card.id);
-
-    const answer = await waitForAnswer(question, waitSeconds, String(input.asked_from ?? channelId), aside !== undefined);
+    const { card, answer } = await postAndWait(question, post, { waitSeconds, askedFrom: String(input.asked_from ?? channelId), aside });
     // Whoever sent the form in has had the card updated with it.
     if (!answer?.fields) await closeCard(card, form, closingNote(question.id, answer));
     if (!answer) return noAnswer(question.id, waitSeconds);

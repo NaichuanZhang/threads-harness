@@ -174,6 +174,18 @@ describe("asking", () => {
     }
   });
 
+  it("takes a form that is sent in before Discord has confirmed the card", async () => {
+    const discord = discordWith();
+    discord.send.mockImplementationOnce(async (payload) => {
+      const { questionId } = parseFormCustomId(payload.components[0].components[0].custom_id)!;
+      await handleFormInteraction(submission(questionId, [{ type: 4, value: "Ada" }]).interaction, questionId);
+      return discord.card;
+    });
+    const result = await askForm(discord.client, { title: "A form", fields: [{ label: "Name", type: "text" }], channel_id: CHANNEL, wait_seconds: 1 });
+    expect(result).toMatchObject({ answered: true, answers: [{ label: "Name", value: "Ada" }] });
+    expect(discord.card.edit).not.toHaveBeenCalled();
+  });
+
   it("takes a typed reply instead of the form", async () => {
     const { send, card, result } = ask([{ label: "Name", type: "text" }]);
     resolveQuestion(await questionIdOf(send), "just call me Ada", "message");

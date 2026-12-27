@@ -33,6 +33,8 @@ Integration tests live in `tests/integration/` and use **vitest**. They validate
 
 GitHub Actions (`.github/workflows/ci.yml`) runs the typecheck, the tests and a secret scan on every PR. `tests/setup-database.ts` creates an empty database once, in a temporary folder, and `tests/own-database.ts` gives each test file its own copy as `DISCORDCLAW_DATA_DIR`, because the files run at the same time. So running the tests never touches a live bot's data.
 
+`end-to-end.test.ts` and `btw-end-to-end.test.ts` run a conversation with the real bot, discord.js and Claude CLI, set up by `openServer()` in `tests/helpers/whole-bot.ts`. `discord-digital-twin` (a dev dependency) is the Discord it connects to, over HTTP and a WebSocket, through `createClient({ restUrl })`; `tests/helpers/messages-api.ts` is the model. The twin has no DMs, forums or polls and refuses nothing for its length, rate or permissions, so those stay with `tests/helpers/fake-discord.ts` and the live test. `docs/live-test.md` says which check belongs where.
+
 To add new tests, create files matching `tests/**/*.test.ts`.
 
 `npm run test:live` (`tests/live/`, see `docs/live-test.md`) runs the bot on real Discord with a real model. `run.mjs` holds the checks, `bot.mjs` starts the bot and reads the results back over Discord's API, and `stand-in.mjs` is loaded into the bot with `NODE_OPTIONS=--import` so that marked messages count as the operator's. Nothing in `src/` knows about it.

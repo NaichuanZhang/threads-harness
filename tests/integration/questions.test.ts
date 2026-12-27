@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll } from "vitest";
+import { handleDiscordTool, setDiscordClient } from "../../src/agent/tools.js";
 import { initDb } from "../../src/db/index.js";
 import {
   createQuestion,
@@ -116,6 +117,57 @@ describe("answering questions", () => {
     expect(getQuestion(q.id)?.status).toBe("timeout");
     expect(resolveQuestion(q.id, "Yep", "button")).toBeNull();
     expect(findLiveQuestionForMessage("chan-4", "anyone")).toBeNull();
+  });
+});
+
+describe("a card that Discord has not confirmed yet", () => {
+  const PERSON = "100000000000000001";
+
+  /** Asks with ask_user. `whilePosting` runs when people can see the card and the bot does not know it yet. */
+  function ask(channel_id: string, whilePosting: (questionId: string) => unknown, wait_seconds = 10) {
+    const send = async ({ components }: { components: Array<{ toJSON(): any }> }) => {
+      await whilePosting(parseQuestionCustomId(components[0]!.toJSON().components[0].custom_id)!.questionId);
+      return { id: "100000000000000009", edit: async () => undefined };
+    };
+    setDiscordClient({ channels: { fetch: async () => ({ send }) } });
+    const input = { channel_id, user_id: PERSON, question: "Which color?", options: ["Red", "Blue"], wait_seconds };
+    return handleDiscordTool("ask_user", input).then((result) => JSON.parse(result));
+  }
+
+  it("takes a click", async () => {
+    let taken: string | null = null;
+    const result = await ask("chan-6", (id) => (taken = resolveQuestionByIndex(id, 1, "button")));
+    expect(taken).toBe("Blue");
+    expect(result).toMatchObject({ answered: true, answer: "Blue", answer_source: "button" });
+    expect(getQuestion(result.question_id)).toMatchObject({ status: "answered", message_id: "100000000000000009" });
+  });
+
+  it("is not answered by a message, which was typed before anybody saw it", async () => {
+    let early: unknown;
+    const asked = ask("chan-7", () => (early = findLiveQuestionForMessage("chan-7", PERSON)));
+    await expect.poll(() => findLiveQuestionForMessage("chan-7", PERSON)).not.toBeNull();
+    expect(early).toBeNull();
+    resolveQuestion(findLiveQuestionForMessage("chan-7", PERSON)!.id, "Green", "message");
+    expect(await asked).toMatchObject({ answered: true, answer: "Green" });
+  });
+
+  it("does not use up the time to answer", async () => {
+    const asked = ask("chan-8", () => new Promise((posted) => setTimeout(posted, 1200)), 1);
+    await expect.poll(() => findLiveQuestionForMessage("chan-8", PERSON), { timeout: 3000 }).not.toBeNull();
+    resolveQuestion(findLiveQuestionForMessage("chan-8", PERSON)!.id, "Red", "message");
+    expect(await asked).toMatchObject({ answered: true, answer: "Red" });
+  });
+
+  it("leaves nothing waiting when Discord refuses it", async () => {
+    const before = liveQuestionCount();
+    let id = "";
+    const result = await ask("chan-9", (questionId) => {
+      id = questionId;
+      throw new Error("Missing Permissions");
+    });
+    expect(result.error).toContain("Missing Permissions");
+    expect(liveQuestionCount()).toBe(before);
+    expect(getQuestion(id)?.status).toBe("cancelled");
   });
 });
 
