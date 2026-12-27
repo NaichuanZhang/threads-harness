@@ -57,6 +57,8 @@ function turnsIn(threadId) {
 /** Something that takes a while. The CLI refuses a long `sleep`. */
 const WORK = `node -e "setTimeout(() => console.log('slept'), 15000)"`;
 const after = (list, id) => list.filter((m) => BigInt(m.id) > BigInt(id));
+/** What the bot said in a fork, without its opener and the notice of a new title, which can both have the word. */
+const answersIn = (list) => textOf(list.filter((m) => m.author.id === me.id && m.type === 0 && !m.content.startsWith("🍴")));
 const hasFooter = (list) => list.some((m) => m.author.id === me.id && m.content.includes("-# 📊"));
 async function untilAtWork(threadId, asked) {
   await until(threadId, "the command to start", (l) => after(l, asked).length > 0, 90);
@@ -153,7 +155,7 @@ await Promise.all([
       const answer = await slash(kept, "fork", { prompt: "What is the code word here? One word." }, { waitMs: 40000 });
       const id = answer.text.match(/<#(\d+)>/)?.[1];
       check(id, "/fork links the new thread", answer.text);
-      await until(id, "the fork's answer", (l) => /heron/i.test(textOf(l.filter((m) => m.author.id === me.id && !/code word/i.test(m.content)))) && /📊/.test(textOf(l)));
+      await until(id, "the fork's answer", (l) => /heron/i.test(answersIn(l)) && /📊/.test(textOf(l)));
       forked = id;
       const told = await turn(id, "Your instructions say whether this thread is a fork. If it is, reply with only the id of the thread it was copied from, else with NO. Do not use tools.");
       has(told, new RegExp(kept), "the fork knows that it is one, and of what");
@@ -510,7 +512,7 @@ async function codexThread(prefix, name) {
   has(await turn(id, "The code word again? One word."), /otter/i, "it resumed after /stop");
   const fork = (await slash(id, "fork", { prompt: "What is the code word here? One word." }, { waitMs: 60000 })).text.match(/<#(\d+)>/)?.[1];
   check(fork, "/fork works");
-  await until(fork, "the fork's answer", (l) => /otter/i.test(textOf(l.filter((m) => m.author.id === me.id && !/code word/i.test(m.content)))));
+  await until(fork, "the fork's answer", (l) => /otter/i.test(answersIn(l)));
   has((await slash(id, "model show")).text, name, "/model show names it");
   return { id, first, fork };
 }
