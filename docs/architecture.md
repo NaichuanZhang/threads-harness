@@ -246,9 +246,18 @@ threads-harness/
 │   │   ├── message-ask.ts     # Right-click a message: "Ask about this message"
 │   │   ├── suffix.ts          # What the end of a message asks for: `. btw`, `. fork`
 │   │   ├── btw.ts             # Side questions: whom a message is for, and /btw
+│   │   ├── voice.ts           # Joins the operator's voice channel, /voice join and leave
+│   │   ├── voice-secretary.ts # What the bot can do in a voice call: look after threads
+│   │   ├── voice-context.ts   # What the voice model is told when it connects
+│   │   ├── voice-tools.ts     # Its tools, as it sees them, and which model a task gets
+│   │   ├── open-thread.ts     # Opens a thread for a task (/thread, voice)
 │   │   ├── fork.ts            # /fork and `. fork`
 │   │   ├── log-message.ts     # Writes what a person said to the conversation tables
 │   │   └── commands.ts        # Slash commands: /ping /config /clear /soul /skills /cron /restart /stop /interrupt
+│   ├── voice/                 # Voice calls
+│   │   ├── call.ts            # The bot in a voice channel: listens to one person, plays the replies
+│   │   ├── realtime.ts        # The conversation with Boson's Higgs Realtime
+│   │   └── audio.ts           # Silence after speech, and a reply as Opus packets
 │   ├── agent/                 # Tool definitions + session bookkeeping (bridged into SDK sessions)
 │   │   ├── tools.ts           # Discord tools (send_message, send_file, add_reaction, get_channel_history, create_thread, ask_user, ask_form)
 │   │   ├── questions.ts       # Pending ask_user questions (embed + buttons, answer routing)

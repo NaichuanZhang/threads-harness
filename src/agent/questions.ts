@@ -10,6 +10,7 @@
 // options, and the final answer/status.
 // ---------------------------------------------------------------------------
 
+import { threadEvents } from "../shared/thread-events.js";
 import { randomUUID } from "crypto";
 import { getDb } from "../db/index.js";
 import type { FormAnswer } from "./forms.js";
@@ -67,6 +68,7 @@ interface Waiter {
   /** Only a reply to its card answers it: a plain message there is for somebody else. */
   byReply: boolean;
   userId: string | null;
+  question: string;
   options: string[];
   resolve: (answer: AnswerResult | null) => void;
   /** Null until Discord has confirmed the card. */
@@ -219,6 +221,7 @@ function listen(
     askedFrom,
     byReply,
     userId: question.user_id,
+    question: question.question,
     options: question.options_json ? (JSON.parse(question.options_json) as string[]) : [],
     resolve,
     timer: null,
@@ -227,12 +230,14 @@ function listen(
   return { waiter, answer };
 }
 
+/** The card is out: its time runs. */
 function startTime(waiter: Waiter, waitSeconds: number): void {
   if (!waiters.has(waiter.id)) return; // answered or cancelled already
   const clamped = Math.max(1, Math.min(Math.round(waitSeconds), MAX_WAIT_SECONDS));
   waiter.timer = setTimeout(() => giveUp(waiter, "timeout"), clamped * 1000);
   // Don't hold the event loop open purely for a pending question.
   waiter.timer.unref?.();
+  threadEvents.emit("asking", { channelId: waiter.askedFrom, question: waiter.question, options: waiter.options });
 }
 
 /** Stop waiting, without an answer. */

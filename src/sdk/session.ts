@@ -26,6 +26,7 @@ import {
   type TurnUsage,
 } from "../providers/types.js";
 import { DATA_DIR } from "../shared/paths.js";
+import { threadEvents } from "../shared/thread-events.js";
 import { getChannelConfig, getThreadIds, addMessage, type TokenUsage } from "../db/index.js";
 import { forgetWaiting, markNotStarted, markStarted } from "../db/waiting.js";
 import { goingDown, isRestarting } from "../restart.js";
@@ -291,6 +292,8 @@ export class SdkSession {
   private local: ModelServer | undefined;
 
   private turnActive = false;
+  /** interrupt() ended the turn. */
+  private interrupted = false;
   /** Watchdog for the turn in flight — see SDK_TURN_TIMEOUT_MS. */
   private turnTimer: ReturnType<typeof setTimeout> | null = null;
   private typingTimer: ReturnType<typeof setInterval> | null = null;
@@ -694,6 +697,7 @@ export class SdkSession {
       return { ok: false, dropped, stillQueued: [], lastTool };
     }
 
+    this.interrupted = this.turnActive;
     try {
       const { stillQueued } = await agent.interrupt();
       this.forget(handedOver.filter((id) => !stillQueued.includes(id)));
@@ -705,6 +709,7 @@ export class SdkSession {
       }
       return { ok: true, dropped, stillQueued, lastTool };
     } catch (err) {
+      this.interrupted = false;
       console.error(
         `[sdk] interrupt failed for ${this.channelId}:`,
         err instanceof Error ? err.message : err,
@@ -717,6 +722,7 @@ export class SdkSession {
   /** Mark a turn as running: typing indicator on, watchdog armed. */
   private beginTurn(): void {
     this.turnActive = true;
+    this.interrupted = false;
     this.startTyping();
     this.armTurnWatchdog();
   }
@@ -1240,6 +1246,13 @@ export class SdkSession {
     const ranOn = { turnModels: this.turnModels, earlierModels: this.earlierModels };
     const lastText = this.turnText.at(-1);
     this.endTurn(event.usage);
+    threadEvents.emit("answered", {
+      channelId: this.channelId,
+      reply: lastText ?? "",
+      ...(event.error ? { error: event.error } : {}),
+      ...(this.interrupted ? { stopped: true as const } : {}),
+    });
+    this.interrupted = false;
     // One that came too late for this turn is still to be answered.
     this.pendingReplay = this.saysWhatItSaw ? this.pendingReplay.filter(({ id }) => !this.seen.has(id)) : [];
     // A refused request can arrive as a reply as well. Once is enough.

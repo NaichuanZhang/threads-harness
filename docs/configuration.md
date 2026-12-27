@@ -14,7 +14,7 @@ What `npm run setup` does, step by step:
 
 1. Create an application in the [Discord developer portal](https://discord.com/developers/applications).
 2. **Bot** page: turn on **Message Content Intent**, and copy the token.
-3. **OAuth2 → URL Generator**: pick the scopes `bot` and `applications.commands`, and the permissions View Channels, Send Messages, Embed Links, Send Messages in Threads, Create Public Threads, Manage Threads, Read Message History, Add Reactions, Attach Files, Create Polls, Send Voice Messages, Pin Messages and Create Events. Open the URL and add the bot to your server.
+3. **OAuth2 → URL Generator**: pick the scopes `bot` and `applications.commands`, and the permissions View Channels, Send Messages, Embed Links, Send Messages in Threads, Create Public Threads, Manage Threads, Read Message History, Add Reactions, Attach Files, Create Polls, Send Voice Messages, Pin Messages, Create Events, Connect and Speak. Open the URL and add the bot to your server.
 4. Copy the templates:
 
    ```bash
@@ -593,6 +593,28 @@ those on another model server its `contextTokens`.
 Codex threads use the percentage too, but always of their model's own window. At `0`,
 Codex decides itself.
 
+## Voice calls
+
+Join a voice channel and the bot comes too, as your secretary. Ask it what is going on in the threads,
+have it start new ones, pass messages on, or stop one. The agents in the threads do the work. It tells
+you when a thread it gave work to is done or has a question. You can interrupt it at any time.
+
+It starts with your `SOUL.md`, the channels and their projects, and the threads of the last day. It can also
+count the open threads of the server, and search the bot's memory.
+
+1. Create an API key at [Boson AI](https://www.boson.ai/workspace/api-key), and claim the trial credit there. Calls fail without credit.
+2. Put it into `.env` as `BOSON_API_KEY`, and run `/restart`.
+3. The bot needs the permissions Connect and Speak. If you added it before it asked for them, give them to its role.
+
+- It comes by itself only for the operator (`discord.operatorUserId`), and leaves when they do. Others who may use the bot call it with `/voice join`. `/voice leave` sends it away. To turn all of it off, remove the key.
+- It does not come by itself to the AFK channel, stage channels, or servers in `discord.mentionOnlyGuildIds`.
+- It hears only the person it came for, but everybody in the channel hears what it says. It leaves out private threads, and threads that person cannot see.
+- Threads on a [model server](#other-model-servers-modelservers) of your own stay out of it too, because what it reads goes to Boson. Use those in writing.
+- What you say goes to Boson, whose Higgs Realtime model answers. So do `SOUL.md`, the names of channels, projects and recent threads, and what it reads in threads and memory for you. What it finds in memory is said aloud, so mind who else is in the channel.
+- New threads go to the channel you name, or else to the one used last. With `/voice join`, to the one you typed it in.
+- Name a model for a new thread if you like ("use Opus"). Otherwise it picks one for the task: Haiku for small things, Sonnet for everyday work, Opus for hard work. It leaves that alone where a model is set, for the channel or everywhere, and when the router picks (`/model set name:auto`).
+- There is one call per server. It needs Node 22.12 or newer; on an older one the rest of the bot works as before.
+
 ## Environment variables
 
 | Variable | Required | Description |
@@ -604,6 +626,7 @@ Codex decides itself.
 | `CLAUDE_CODE_USE_BEDROCK` and similar | No | Use a cloud account. See [What Claude runs on](#what-claude-runs-on) |
 | `CODEX_BIN` | No | Your own copy of Codex, instead of the one `npm run codex:setup` installs. The bot expects one version, and says at boot when your copy is another |
 | `ANTHROPIC_MODEL` | No | Fallback model name (default: `claude-opus-5-5`, or `anthropic.claude-opus-5-5` behind a proxy). A `/model set` choice takes precedence. |
+| `BOSON_API_KEY` | No | Turns on `/voice`. See [Voice calls](#voice-calls) |
 | `BROWSER_ENABLED` | No | `1` gives sessions the `browser_*` tools (default: off). Needs Chromium; `BROWSER_BIN` sets its path |
 | `BROWSER_VIEW_HOST` | No | Address the browser's live view listens on (default: `127.0.0.1`, this machine only) |
 | `BROWSER_VIEW_PORT` | No | Its port (default: `3000`) |

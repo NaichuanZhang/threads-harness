@@ -86,7 +86,7 @@ const SERVER_PROVIDER = "local:";
  * go to next, and each that answered in it before. Another one would get to read
  * what it was never sent.
  */
-function isOnSameServer(thread: DiscordThread, answeredBy: string[], server: string | undefined): boolean {
+export function isOnSameServer(thread: Candidate, answeredBy: string[], server: string | undefined): boolean {
   const before = answeredBy.map((provider) => (provider.startsWith(SERVER_PROVIDER) ? provider.slice(SERVER_PROVIDER.length) : undefined));
   return [plannedAgent(thread.id, thread.parentId).server, ...before].every((other) => other === server);
 }
@@ -99,7 +99,7 @@ function hiddenBecause(thread: DiscordThread | undefined, answeredBy: string[], 
   if (limits.parentId && thread.parentId !== limits.parentId) return "place";
   const isPrivate = thread.type === ChannelType.PrivateThread;
   if (isPrivate && limits.scope !== "all" && (!limits.privateIn || thread.parentId !== limits.privateIn)) return "place";
-  if (!limits.otherServers && !isOnSameServer(thread, answeredBy, session.server)) return "server";
+  if (!limits.otherServers && !isOnSameServer({ id: thread.id, parentId: thread.parentId ?? null }, answeredBy, session.server)) return "server";
   return undefined;
 }
 

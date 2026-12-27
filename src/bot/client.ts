@@ -1,4 +1,5 @@
 import { Client, GatewayIntentBits, Partials, type Message } from "discord.js";
+import { attendAll, followVoiceState } from "./voice.js";
 import { setDiscordClient } from "../agent/tools.js";
 import { handleMessage, setMessageClient } from "./messages.js";
 import { handleInteraction, slashCommands } from "./commands.js";
@@ -102,6 +103,7 @@ export function createClient({ restUrl }: { restUrl?: string } = {}): Client {
       GatewayIntentBits.MessageContent,
       GatewayIntentBits.DirectMessages,
       GatewayIntentBits.GuildMessageReactions,
+      GatewayIntentBits.GuildVoiceStates,
     ],
     partials: [Partials.Channel, Partials.Message, Partials.User],
     ...(restUrl ? { rest: { api: restUrl } } : {}),
@@ -185,6 +187,8 @@ export async function startBot(client: Client): Promise<void> {
     }
   });
 
+  client.on("voiceStateUpdate", followVoiceState);
+
   // Provide the client reference to modules that need it
   setDiscordClient(client);
   setMessageClient(client);
@@ -202,6 +206,7 @@ export async function startBot(client: Client): Promise<void> {
 
       await registerCommands(client);
       resolve();
+      attendAll(client);
     });
 
     const token = process.env.DISCORD_BOT_TOKEN;
