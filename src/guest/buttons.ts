@@ -1,11 +1,12 @@
 // ---------------------------------------------------------------------------
-// Guest threads — buttons
+// Guest threads — buttons and menus
 //
 // Lets a guest answer a question with one click. The buttons are posted by one
 // of the operator's own programs, with customId `guest:<value>`; a click runs
 // the thread's `buttonCommand` with that value. `guest-input:<value>` opens a
-// text box first and passes the text along. Nothing is kept in memory, so the
-// buttons still work after a restart.
+// text box first and passes the text along. `guest-select:<value>` is a menu:
+// what is picked goes to the same command and can be changed until a button is
+// clicked. Nothing is kept in memory, so all of it still works after a restart.
 // ---------------------------------------------------------------------------
 
 import {
@@ -21,6 +22,8 @@ import {
   type Interaction,
   type Message,
   type ModalSubmitInteraction,
+  StringSelectMenuBuilder,
+  type StringSelectMenuInteraction,
 } from "discord.js";
 import { createLogger } from "../logging/logger.js";
 import { guestThreadFor } from "../shared/access.js";
@@ -31,17 +34,27 @@ const log = createLogger("bot");
 
 const PREFIX = "guest:";
 const INPUT_PREFIX = "guest-input:";
+const SELECT_PREFIX = "guest-select:";
 const TEXT_FIELD = "text";
 const TEXT_CHARS = 1000;
+/** Discord's limits: 25 options with values of 100 characters, one per line here. */
+const PICKED_CHARS = 25 * 101;
 
-/** Messages whose click is being handled, so a double click runs once. */
-const busy = new Set<string>();
+/** The last job per message that is still being handled. */
+const busy = new Map<string, Promise<void>>();
 
-/** The message's buttons, all disabled, with the chosen one highlighted. */
-export function lockedRows(message: Pick<Message, "components">, chosenId: string): ActionRowBuilder<ButtonBuilder>[] {
-  const rows: ActionRowBuilder<ButtonBuilder>[] = [];
+type LockedRow = ActionRowBuilder<ButtonBuilder | StringSelectMenuBuilder>;
+
+/** The message's menus and buttons, all disabled, with the chosen button highlighted. */
+export function lockedRows(message: Pick<Message, "components">, chosenId: string): LockedRow[] {
+  const rows: LockedRow[] = [];
   for (const row of message.components) {
     if (row.type !== ComponentType.ActionRow) continue;
+    const menu = row.components.find((c) => c.type === ComponentType.StringSelect);
+    if (menu) {
+      rows.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(StringSelectMenuBuilder.from(menu).setDisabled(true)));
+      continue;
+    }
     const buttons = row.components.flatMap((c) =>
       c.type === ComponentType.Button && c.customId
         ? [
@@ -58,48 +71,69 @@ export function lockedRows(message: Pick<Message, "components">, chosenId: strin
   return rows;
 }
 
-type Answer = ButtonInteraction | ModalSubmitInteraction;
+type Answer = ButtonInteraction | ModalSubmitInteraction | StringSelectMenuInteraction;
+type Input = { value: string; text?: string; picked?: string };
 
 async function runCommand(
   interaction: Answer,
   thread: GuestThread,
   message: Message,
-  input: { value: string; text?: string },
+  input: Input,
   run: typeof runGuestTool,
 ): Promise<void> {
-  if (busy.has(message.id)) {
+  const before = busy.get(message.id);
+  // A click while something runs is a double click, or came before the guest saw
+  // what their last pick changed. A new pick is neither: it waits its turn.
+  if (before && input.picked === undefined) {
     await interaction.deferUpdate();
     return;
   }
-  busy.add(message.id);
+  // Discord wants an answer within 3 seconds; the command may take longer.
+  const deferred = interaction.deferUpdate();
+  const job = Promise.allSettled([before, deferred]).then(async () => {
+    await deferred;
+    await answer(interaction, thread, message, input, run);
+  });
+  busy.set(message.id, job);
   try {
-    // Discord wants an answer within 3 seconds; the command may take longer.
-    await interaction.deferUpdate();
-    const result = await run(
-      {
-        name: "button",
-        description: "button",
-        command: thread.buttonCommand!,
-        input: {
-          value: { type: "string", description: "", maxLength: 100, optional: false },
-          text: { type: "string", description: "", maxLength: TEXT_CHARS, optional: true },
-        },
-      },
-      input,
-      { threadId: thread.threadId, userId: interaction.user.id, messageId: message.id },
-    );
-    if (!result.ok) {
-      log.error("Guest button command failed", result.text, { threadId: thread.threadId, userId: interaction.user.id });
-      await interaction.followUp({ content: thread.notices.error, ephemeral: true });
-      return;
-    }
-    log.info("Guest button used", { threadId: thread.threadId, userId: interaction.user.id, value: input.value });
-    // A choice is final. Typed input is not: more can follow, and so can a choice.
-    if (input.text === undefined) await interaction.editReply({ components: lockedRows(message, interaction.customId) });
-    if (result.text) await interaction.followUp({ content: result.text, allowedMentions: { parse: [] } });
+    await job;
   } finally {
-    busy.delete(message.id);
+    if (busy.get(message.id) === job) busy.delete(message.id);
   }
+}
+
+async function answer(
+  interaction: Answer,
+  thread: GuestThread,
+  message: Message,
+  input: Input,
+  run: typeof runGuestTool,
+): Promise<void> {
+  const result = await run(
+    {
+      name: "button",
+      description: "button",
+      command: thread.buttonCommand!,
+      input: {
+        value: { type: "string", description: "", maxLength: 100, optional: false },
+        text: { type: "string", description: "", maxLength: TEXT_CHARS, optional: true },
+        picked: { type: "string", description: "", maxLength: PICKED_CHARS, optional: true },
+      },
+    },
+    input,
+    { threadId: thread.threadId, userId: interaction.user.id, messageId: message.id },
+  );
+  if (!result.ok) {
+    log.error("Guest button command failed", result.text, { threadId: thread.threadId, userId: interaction.user.id });
+    await interaction.followUp({ content: thread.notices.error, ephemeral: true });
+    return;
+  }
+  log.info("Guest button used", { threadId: thread.threadId, userId: interaction.user.id, value: input.value });
+  // A click is final. Typed text and picks are not: more can follow, and so can a click.
+  if (input.text === undefined && input.picked === undefined) {
+    await interaction.editReply({ components: lockedRows(message, interaction.customId) });
+  }
+  if (result.text) await interaction.followUp({ content: result.text, allowedMentions: { parse: [] } });
 }
 
 function inputModal(interaction: ButtonInteraction, thread: GuestThread): ModalBuilder {
@@ -116,10 +150,11 @@ function inputModal(interaction: ButtonInteraction, thread: GuestThread): ModalB
     );
 }
 
-/** The guest thread whose button or text box this is, or undefined for every other interaction. */
+/** The guest thread whose button, menu or text box this is, or undefined for every other interaction. */
 export function guestButtonThread(interaction: Interaction): GuestThread | undefined {
   const ours =
     (interaction.isButton() && (interaction.customId.startsWith(PREFIX) || interaction.customId.startsWith(INPUT_PREFIX))) ||
+    (interaction.isStringSelectMenu() && interaction.customId.startsWith(SELECT_PREFIX)) ||
     (interaction.isModalSubmit() && interaction.customId.startsWith(INPUT_PREFIX));
   if (!ours) return undefined;
   const thread = guestThreadFor(interaction.channelId);
@@ -127,7 +162,7 @@ export function guestButtonThread(interaction: Interaction): GuestThread | undef
 }
 
 /**
- * Handle a guest's click or typed text. Only the listed guests count: the
+ * Handle a guest's click, pick or typed text. Only the listed guests count: the
  * operator's click must not pass for a guest's answer.
  */
 export async function handleGuestButton(
@@ -144,6 +179,9 @@ export async function handleGuestButton(
   if (interaction.isModalSubmit()) {
     const text = interaction.fields.getTextInputValue(TEXT_FIELD).trim();
     await runCommand(interaction, thread, message, { value: customId.slice(INPUT_PREFIX.length), text }, run);
+  } else if (interaction.isStringSelectMenu()) {
+    const picked = interaction.values.join("\n");
+    await runCommand(interaction, thread, message, { value: customId.slice(SELECT_PREFIX.length), picked }, run);
   } else if (customId.startsWith(INPUT_PREFIX)) {
     await interaction.showModal(inputModal(interaction, thread));
   } else {

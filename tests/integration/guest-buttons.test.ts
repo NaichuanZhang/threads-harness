@@ -111,6 +111,73 @@ describe("guest buttons", () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
+  describe("menus", () => {
+    const pick = (values: string[], userId = GUEST) =>
+      Object.assign(press(userId, "guest-select:colors"), { isButton: () => false, isStringSelectMenu: () => true, values });
+
+    it("passes the picked values on and leaves the menu and the buttons open", async () => {
+      const run = vi.fn().mockResolvedValue({ ok: true, text: "" });
+      const i = pick(["red", "deep blue"]);
+      await handle(i, run);
+      expect(run.mock.calls[0]![1]).toEqual({ value: "colors", picked: "red\ndeep blue" });
+      expect(i.editReply).not.toHaveBeenCalled();
+      expect(i.followUp).not.toHaveBeenCalled();
+    });
+
+    it("hands the largest pick Discord allows to a real program", async () => {
+      config.current = withThread({ buttonCommand: ["/usr/bin/wc", "-c"] });
+      const values = Array.from({ length: 25 }, (_, n) => String(n).padStart(100, "x"));
+      const i = pick(values);
+      await handleGuestButton(i, guestButtonThread(i)!);
+      expect(Number(i.followUp.mock.calls[0]![0].content)).toBeGreaterThan(2500);
+    });
+
+    it("counts only the listed guests", async () => {
+      const run = vi.fn();
+      const i = pick(["red"], OPERATOR);
+      await handle(i, run);
+      expect(run).not.toHaveBeenCalled();
+      expect(i.reply.mock.calls[0]![0].ephemeral).toBe(true);
+    });
+
+    it("runs a second pick after the first, and ignores a click in between", async () => {
+      const finish: (() => void)[] = [];
+      const run = vi.fn().mockImplementation(() => new Promise((r) => finish.push(() => r({ ok: true, text: "" }))));
+      const first = handle(pick(["red"]), run);
+      await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+      const next = pick(["blue"]);
+      const second = handle(next, run);
+      expect(next.deferUpdate).toHaveBeenCalled();
+      await handle(press(GUEST), run);
+      expect(run).toHaveBeenCalledTimes(1);
+      finish[0]!();
+      await first;
+      await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+      finish[1]!();
+      await second;
+      expect(run.mock.calls.map((c) => c[1].picked)).toEqual(["red", "blue"]);
+      const after = vi.fn().mockResolvedValue({ ok: true, text: "" });
+      await handle(press(GUEST), after);
+      expect(after).toHaveBeenCalled();
+    });
+
+    it("locks the menu with its picks once a button is clicked", async () => {
+      const i = press(GUEST);
+      const data = {
+        type: ComponentType.StringSelect, custom_id: "guest-select:colors", max_values: 2,
+        options: [{ label: "Red", value: "red", default: true }, { label: "Blue", value: "blue" }],
+      };
+      i.message.components.unshift({
+        type: ComponentType.ActionRow,
+        components: [{ type: ComponentType.StringSelect, data, options: data.options, toJSON: () => data }],
+      } as never);
+      await handle(i, vi.fn().mockResolvedValue({ ok: true, text: "" }));
+      const rows = i.editReply.mock.calls[0]![0].components.map((r: { toJSON(): unknown }) => r.toJSON());
+      expect(rows).toHaveLength(2);
+      expect(rows[0].components[0]).toMatchObject({ custom_id: "guest-select:colors", disabled: true, options: [{ default: true }, {}] });
+    });
+  });
+
   it("stays out of the way when it is not configured, elsewhere, or not a guest button", () => {
     expect(guestButtonThread(press(GUEST, "q:1:1"))).toBeUndefined();
     expect(guestButtonThread(press(GUEST, "guest:1", "222222222222222222"))).toBeUndefined();

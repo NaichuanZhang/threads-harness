@@ -73,7 +73,7 @@ const guestThread = z.strictObject({
     })
     .prefault({}),
   tools: z.array(guestTool).default([]),
-  /** Program to run when a guest clicks a button with customId `guest:<value>`. */
+  /** Program to run when a guest clicks a `guest:<value>` button or picks from a `guest-select:<value>` menu. */
   buttonCommand: z.array(z.string().min(1)).min(1).optional(),
 });
 

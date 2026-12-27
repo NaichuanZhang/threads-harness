@@ -1,7 +1,6 @@
 import {
   type Interaction,
   type ButtonInteraction,
-  type ModalSubmitInteraction,
   type StringSelectMenuInteraction,
   type ApplicationCommandData,
   type AutocompleteInteraction,
@@ -674,11 +673,11 @@ async function denyInteraction(interaction: Interaction): Promise<void> {
 }
 
 export async function handleInteraction(interaction: Interaction): Promise<void> {
-  // A guest's button in a guest thread; everything else goes on to the allowlist.
+  // A guest's button or menu in a guest thread; everything else goes on to the allowlist.
   // Checked without an await: /clear must take effect before the next message.
   const guestThread = guestButtonThread(interaction);
   if (guestThread) {
-    await handleGuestButton(interaction as ButtonInteraction | ModalSubmitInteraction, guestThread);
+    await handleGuestButton(interaction as Parameters<typeof handleGuestButton>[0], guestThread);
     return;
   }
 

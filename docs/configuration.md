@@ -109,7 +109,7 @@ or access to other conversations. Slash commands and other channels stay closed.
 | `promptFile` | Your instructions, a path relative to `data/`. Read for every message; without it the bot does not answer |
 | `model` | Default: the bot's normal model |
 | `dailyLimit` | Messages answered per day in that thread (default: `30`) |
-| `buttonCommand` | Program to run when a guest clicks a button, see below (default: none) |
+| `buttonCommand` | Program to run when a guest clicks a button or uses a menu, see below (default: none) |
 | `notices` | Fixed replies in your guests' language: `limit`, `error`, `noAnswer`, `notYours`, `inputLabel` (default: English) |
 | `tools` | Programs the assistant may run (default: none) |
 
@@ -127,6 +127,12 @@ or access to other conversations. Slash commands and other channels stay closed.
   `guest-input:<value>` opens a text box first: the command also gets
   `"text": "..."`, and the buttons stay open. Nobody else's click counts, yours
   included. Buttons keep working after a restart.
+- **Menus.** A select menu whose `custom_id` is `guest-select:<value>` works the
+  same way: the command also gets `"picked": "..."`, the values of the picked
+  options, one per line. Guests can change their pick until they click a button,
+  which locks the menu too. The bot leaves the message as it is, so if the text
+  depends on the pick, or the pick should show in the locked menu, let your
+  program edit the message (mark the picked options as `default`).
 - **Everyone is a guest in that thread, you included.** Guests can read what is
   said there, so your own @mention gets the limited assistant too.
 - It calls the Anthropic API directly, with `ANTHROPIC_API_KEY` or
