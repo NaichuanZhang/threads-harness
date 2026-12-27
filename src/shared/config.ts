@@ -77,7 +77,30 @@ const guestThread = z.strictObject({
   buttonCommand: z.array(z.string().min(1)).min(1).optional(),
 });
 
+/** Members of a server who may chat with the bot, wherever it answers there. No tools: they are not one thread's. */
+const guestServer = z.strictObject({
+  /** The one server this applies to. */
+  guildId: snowflake,
+  /** Members who may talk to the bot there, and nowhere else. */
+  userIds: z.array(snowflake).default([]),
+  /** Instructions for the model. A path relative to data/. */
+  promptFile: z.string().min(1),
+  /** Empty = the bot's normal model. */
+  model: z.string().default(""),
+  /** Answers per person and day, in the whole server. */
+  dailyLimit: z.number().int().positive().default(30),
+  /** Fixed replies, so they can be in the members' language. */
+  notices: z
+    .strictObject({
+      limit: z.string().min(1).default("You've reached today's message limit. Please try again tomorrow."),
+      error: z.string().min(1).default("Sorry, something went wrong. Please try again later."),
+      noAnswer: z.string().min(1).default("Sorry, I can't help with that here."),
+    })
+    .prefault({}),
+});
+
 export type GuestThread = z.infer<typeof guestThread>;
+export type GuestServer = z.infer<typeof guestServer>;
 export type GuestTool = z.infer<typeof guestTool>;
 
 const schema = z.strictObject({
@@ -91,6 +114,8 @@ const schema = z.strictObject({
       mentionOnlyGuildIds: z.array(snowflake).default([]),
       /** Threads where people who are not on the allowlist get a limited assistant. Off when empty. */
       guestThreads: z.array(guestThread).default([]),
+      /** Servers where listed members who are not on the allowlist can chat, and nothing more. Off when empty. */
+      guestServers: z.array(guestServer).default([]),
     })
     .prefault({}),
   localLlm: z

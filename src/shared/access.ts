@@ -12,7 +12,7 @@
 
 import { PROVIDERS, setUpProviders } from "../providers/registry.js";
 import { isPersonal, type AgentProvider } from "../providers/types.js";
-import { getAppConfig, type AppConfig, type GuestThread } from "./config.js";
+import { getAppConfig, type AppConfig, type GuestServer, type GuestThread } from "./config.js";
 
 /**
  * Is this Discord user allowed to trigger the bot? The operator always is, so a
@@ -102,6 +102,23 @@ export function isGuestAllowed(
 ): boolean {
   if (!userId) return false;
   return thread.userIds.includes(userId) || isUserAllowed(userId, config);
+}
+
+// ---------------------------------------------------------------------------
+// Guest servers
+// ---------------------------------------------------------------------------
+
+/**
+ * The entry that lets this person chat in this server, if there is one. It gives
+ * them the limited assistant and nothing else. DMs have no server, so never there.
+ */
+export function guestServerFor(
+  guildId: string | null | undefined,
+  userId: string | null | undefined,
+  config: AppConfig = getAppConfig(),
+): GuestServer | undefined {
+  if (!guildId || !userId) return undefined;
+  return config.discord.guestServers.find((s) => s.guildId === guildId && s.userIds.includes(userId));
 }
 
 // ---------------------------------------------------------------------------

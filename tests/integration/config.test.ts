@@ -14,6 +14,7 @@ describe("parseAppConfig", () => {
       allowedUserIds: [],
       mentionOnlyGuildIds: [],
       guestThreads: [],
+      guestServers: [],
     });
     const example = readFileSync(new URL("../../config.example.json", import.meta.url), "utf8");
     expect(parseAppConfig(JSON.parse(example)).discord.operatorUserId).toBe(A);

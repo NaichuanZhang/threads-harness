@@ -330,7 +330,7 @@ export function generateThreadName(userMessage: string, userName: string): strin
  * Create a thread on the user's message and return it.
  * Returns null if thread creation fails.
  */
-async function createThreadForReply(
+export async function createThreadForReply(
   message: DiscordMessage,
   cleanContent: string,
 ): Promise<ThreadChannel | null> {
@@ -387,7 +387,7 @@ function saveThreadChoice(thread: ThreadChannel, choice: ThreadModelChoice, effo
  * Check if a message is in a guild text channel (not a thread, not a DM).
  * These are the messages that should spawn a new thread.
  */
-function isGuildTextChannel(message: DiscordMessage): boolean {
+export function opensThread(message: DiscordMessage): boolean {
   const channelType = message.channel.type;
   return (
     channelType === ChannelType.GuildText ||
@@ -545,7 +545,7 @@ async function passOn(message: DiscordMessage): Promise<boolean> {
   // 3a. `[<server>] …` says who may read the message, so nobody else gets it. In a
   // channel it opens a thread there (6c). Anywhere else it does not switch: that gives
   // the whole conversation to somebody else, which takes a command.
-  const shouldCreateThread = !isDM && isGuildTextChannel(message);
+  const shouldCreateThread = !isDM && opensThread(message);
   const serverPrefix = parseServerPrefix(cleanContent);
   if (serverPrefix && !shouldCreateThread) {
     const { server, rest } = serverPrefix;

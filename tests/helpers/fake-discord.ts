@@ -139,6 +139,11 @@ export class FakeChannel {
   }
   threads = { create: async () => this.discord.channel(ChannelType.PublicThread, { parentId: this.id }) };
   members = { add: async () => {} };
+  /** Members who may not see what was written before they came. */
+  readonly withoutHistory = new Set<string>();
+  permissionsFor = (member: { id: string }) => ({ has: () => !this.withoutHistory.has(member.id) });
+  /** The message in the channel above that a thread was opened on. */
+  fetchStarterMessage = async () => this.parent?.messageList.find((m) => m.id === this.id) ?? null;
 
   /** What the bot said in reply to a message. */
   repliesTo = (messageId: string): string[] =>
@@ -165,7 +170,7 @@ export class FakeChannel {
   }
 
   messages = {
-    fetch: async (what: string | { after: string; limit: number }): Promise<unknown> => {
+    fetch: async (what: string | { after?: string; limit: number }): Promise<unknown> => {
       this.fail();
       if (typeof what === "string") {
         const found = this.messageList.find((m) => m.id === what);
@@ -173,7 +178,9 @@ export class FakeChannel {
         return found;
       }
       this.discord.historyReads.push(this.id);
-      const newer = this.messageList.filter((m) => compareIds(m.id, what.after) > 0).slice(0, what.limit);
+      const { after, limit } = what;
+      // After a message Discord returns the oldest ones, and otherwise the newest.
+      const newer = after === undefined ? this.messageList.slice(-limit) : this.messageList.filter((m) => compareIds(m.id, after) > 0).slice(0, limit);
       await this.discord.beforeHistory();
       return new Collection(newer.reverse().map((m) => [m.id, m]));
     },
@@ -185,7 +192,7 @@ export class FakeChannel {
     const channel = this;
     const replies: string[] = [];
     const message: FakeMessage = {
-      id, content, replies, channel, channelId: this.id, guildId: this.guildId, embeds: [], system: false, partial: false,
+      id, content, replies, channel, channelId: this.id, createdTimestamp: SnowflakeUtil.timestampFrom(id), createdAt: new Date(SnowflakeUtil.timestampFrom(id)), guildId: this.guildId, embeds: [], system: false, partial: false,
       reference: replyTo ? { messageId: replyTo, type: 0 } : null,
       author: { id: authorId, bot: authorId === BOT, tag: "someone", username: "someone", displayName: "someone" },
       attachments: new Collection(), mentions: { has: () => content.includes(`<@${BOT}>`) },

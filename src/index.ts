@@ -303,7 +303,9 @@ async function main(): Promise<void> {
   const warnings = [
     ...providers.warnings,
     ...accessWarnings(config),
-    ...(config.discord.guestThreads.length && !hasDirectApi() ? ["Guest threads need a Claude API key. They answer with their error notice."] : []),
+    ...(config.discord.guestThreads.length + config.discord.guestServers.length && !hasDirectApi()
+      ? ["Guest threads and guest servers need a Claude API key. They answer with their error notice."]
+      : []),
   ];
   for (const warning of warnings) console.warn(`[discordclaw] ${warning}`);
   console.log("[discordclaw] ========================================");

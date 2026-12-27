@@ -1,11 +1,14 @@
 import { EventEmitter } from "node:events";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { handleMessage, handleGuestMessage } = vi.hoisted(() => ({ handleMessage: vi.fn(), handleGuestMessage: vi.fn() }));
+const { handleMessage, handleGuestMessage, handleGuestServerMessage } = vi.hoisted(() => ({
+  handleMessage: vi.fn(), handleGuestMessage: vi.fn(), handleGuestServerMessage: vi.fn(),
+}));
 vi.mock("../../src/bot/messages.js", () => ({ handleMessage, setMessageClient: vi.fn() }));
 vi.mock("../../src/bot/commands.js", () => ({ handleInteraction: vi.fn(), slashCommands: [] }));
 vi.mock("../../src/agent/tools.js", () => ({ setDiscordClient: vi.fn() }));
 vi.mock("../../src/guest/handler.js", () => ({ handleGuestMessage }));
+vi.mock("../../src/guest/server.js", () => ({ handleGuestServerMessage }));
 vi.mock("../../src/shared/config.js", async (original) => {
   const actual = await original<typeof import("../../src/shared/config.js")>();
   const config = actual.parseAppConfig({
@@ -13,6 +16,7 @@ vi.mock("../../src/shared/config.js", async (original) => {
       operatorUserId: "100000000000000001",
       allowedUserIds: ["100000000000000003"],
       guestThreads: [{ threadId: "111111111111111111", userIds: ["100000000000000002"], promptFile: "p.md" }],
+      guestServers: [{ guildId: "100000000000000020", userIds: ["100000000000000002", "100000000000000003"], promptFile: "p.md" }],
     },
   });
   return { ...actual, getAppConfig: () => config };
@@ -26,9 +30,9 @@ const FRIEND = "100000000000000003";
 const client = Object.assign(new EventEmitter(), { login: () => new Promise(() => {}) });
 
 let sent = 0;
-async function send(authorId: string, channelId: string): Promise<void> {
+async function send(authorId: string, channelId: string, guildId: string | null = null): Promise<void> {
   client.emit("messageCreate", {
-    id: String(++sent), channelId, author: { id: authorId, bot: false }, channel: { isDMBased: () => false },
+    id: String(++sent), channelId, guildId, author: { id: authorId, bot: false }, channel: { isDMBased: () => false },
   });
   await new Promise((r) => setTimeout(r, 5));
 }
@@ -56,6 +60,27 @@ describe("guest thread routing", () => {
   it("leaves normal channels as they were", async () => {
     await send(OPERATOR, "222222222222222222");
     expect(handleMessage).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("guest server routing", () => {
+  const SERVER = "100000000000000020";
+
+  it("takes a listed member in that server only", async () => {
+    await send(GUEST, "222222222222222222", SERVER);
+    expect(handleGuestServerMessage).toHaveBeenCalledTimes(1);
+    await send(GUEST, "222222222222222222", "100000000000000021");
+    await send("100000000000000004", "222222222222222222", SERVER);
+    expect(handleGuestServerMessage).toHaveBeenCalledTimes(1);
+    expect(handleMessage).not.toHaveBeenCalled();
+  });
+
+  it("leaves the operator and the guest threads there as they were", async () => {
+    await send(OPERATOR, "222222222222222222", SERVER);
+    expect(handleMessage).toHaveBeenCalledTimes(1);
+    await send(GUEST, "111111111111111111", SERVER);
+    expect(handleGuestMessage).toHaveBeenCalledTimes(1);
+    expect(handleGuestServerMessage).not.toHaveBeenCalled();
   });
 });
 
