@@ -16,6 +16,7 @@ import { checkChannel, deliverText } from "./cron/deliver.js";
 import { CronService, type CronAgentTurnContext } from "./cron/service.js";
 import { SkillService } from "./skills/service.js";
 import { createClient, startBot, stopBot } from "./bot/client.js";
+import { endAllCalls } from "./voice/call.js";
 import { setCommandsSkillService, setCommandsCronService } from "./bot/commands.js";
 import { noticeRemovedDashboard } from "./bot/dashboard-notice.js";
 import { startControlServer } from "./control/server.js";
@@ -342,6 +343,7 @@ async function main(): Promise<void> {
     stopSoulWatcher();
     stopMemoryWatcher();
     skillService.stop();
+    endAllCalls();
 
     // initSdk() does this for SIGINT and SIGTERM only
     void stopAllSdkSessions();
@@ -375,6 +377,7 @@ async function main(): Promise<void> {
       stopSoulWatcher();
       stopMemoryWatcher();
       skillService.stop();
+      endAllCalls();
       await stopAllBrowsers().catch(() => 0);
       await stopSharedMcpServers();
       browserView?.close();

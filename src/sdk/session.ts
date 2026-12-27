@@ -26,6 +26,7 @@ import {
   type TurnUsage,
 } from "../providers/types.js";
 import { DATA_DIR } from "../shared/paths.js";
+import { threadEvents } from "../shared/thread-events.js";
 import { getChannelConfig, getThreadIds, addMessage, type TokenUsage } from "../db/index.js";
 import { forgetWaiting, markNotStarted, markStarted } from "../db/waiting.js";
 import { goingDown, isRestarting } from "../restart.js";
@@ -1240,6 +1241,7 @@ export class SdkSession {
     const ranOn = { turnModels: this.turnModels, earlierModels: this.earlierModels };
     const lastText = this.turnText.at(-1);
     this.endTurn(event.usage);
+    threadEvents.emit("answered", { channelId: this.channelId, reply: lastText ?? "", ...(event.error ? { error: event.error } : {}) });
     // One that came too late for this turn is still to be answered.
     this.pendingReplay = this.saysWhatItSaw ? this.pendingReplay.filter(({ id }) => !this.seen.has(id)) : [];
     // A refused request can arrive as a reply as well. Once is enough.

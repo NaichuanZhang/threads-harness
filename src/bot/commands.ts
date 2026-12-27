@@ -11,7 +11,6 @@ import {
   ChannelType,
 } from "discord.js";
 import {
-  applyThreadModelChoice,
   describeThreadModelChoice,
   setUpNote,
 } from "../shared/thread-model.js";
@@ -26,14 +25,9 @@ import {
   type Choice,
 } from "./model-choices.js";
 import { setForChannel, switchConversation } from "./model-switch.js";
-import { dispatchToSdkSession, generateThreadName, registerBotThread } from "./messages.js";
-import { markThreadForTitle } from "../shared/thread-title.js";
-import { formatAttachmentBlock, saveSdkAttachments } from "../sdk/attachments.js";
 import { setUpProviders } from "../providers/registry.js";
 import type { AgentProvider } from "../providers/types.js";
-import { sdkSessionInboxDir } from "../sdk/session-dirs.js";
 import { describeProject, handleClearProject, handleSetProject, projectOptions } from "./project-config.js";
-import type { SdkChannelTarget } from "../sdk/session.js";
 import {
   listModelServers,
   serverProblem,
@@ -61,6 +55,8 @@ import { parseFormCustomId } from "../agent/forms.js";
 import { handleFormInteraction } from "./form-interactions.js";
 import { askCommand, handleAskForm, isAskCustomId, openAskForm } from "./message-ask.js";
 import { handleBtw } from "./btw.js";
+import { handleVoice } from "./voice.js";
+import { openThread } from "./open-thread.js";
 import { canFork, forkParent, forkThread, NOTHING_TO_FORK } from "./fork.js";
 import { answeringCount, stopAllSideRuns, stopSideRunsUnder } from "../sdk/btw.js";
 import {
@@ -389,6 +385,22 @@ export const slashCommands: ApplicationCommandData[] = [
         description: "Optional attachment for the question",
         type: ApplicationCommandOptionType.Attachment,
         required: false,
+      },
+    ],
+  },
+  {
+    name: "voice",
+    description: "Talk to the bot in a voice channel",
+    options: [
+      {
+        name: "join",
+        description: "Come to the voice channel you are in and be your secretary",
+        type: ApplicationCommandOptionType.Subcommand,
+      },
+      {
+        name: "leave",
+        description: "End the voice call",
+        type: ApplicationCommandOptionType.Subcommand,
       },
     ],
   },
@@ -777,6 +789,9 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
         break;
       case "btw":
         await handleBtw(interaction);
+        break;
+      case "voice":
+        await handleVoice(interaction);
         break;
       case "cache":
         await handleTuning(interaction, "cache", interaction.options.getString("time"));
@@ -2139,55 +2154,8 @@ async function handleThread(
   const shownChoice = `${shownModel}${effort ? `, ${effort} effort` : ""}`;
 
   try {
-    // Slash commands carry no message to thread on, so the opener is posted
-    // by the bot, attributed to the user. Mentions are inert.
-    const shown = prompt.length > 1800 ? `${prompt.slice(0, 1800)}…` : prompt;
-    const starter = await channel.send({
-      content: `**${displayName}** (${shownChoice}): ${shown}`,
-      allowedMentions: { parse: [] },
-    });
-    const thread = await starter.startThread({
-      name: generateThreadName(prompt, displayName),
-      autoArchiveDuration: 1440,
-    });
-    registerBotThread(thread.id);
-    setChannelConfig(thread.id, {
-      guildId: interaction.guildId ?? undefined,
-      settings: applyThreadModelChoice(getChannelConfig(thread.id)?.settings, choice),
-    });
-    if (effort) setTuning("effort", effort, { channelId: thread.id, guildId: interaction.guildId });
-    markThreadForTitle({
-      threadId: thread.id,
-      parentId: channel.id,
-      guildId: interaction.guildId,
-      name: thread.name,
-      ask: prompt,
-    });
-
-    let text = prompt;
-    if (file) {
-      const result = await saveSdkAttachments(
-        starter.id,
-        [{ name: file.name, url: file.url, size: file.size, contentType: file.contentType }],
-        { inboxDir: sdkSessionInboxDir(thread.id, channel.id) },
-      );
-      const block = formatAttachmentBlock(result);
-      if (block) text = `${text}\n${block}`;
-    }
-
-    await dispatchToSdkSession({
-      target: thread as unknown as SdkChannelTarget,
-      replyTarget: thread,
-      text,
-      userId: user.id,
-      userName: displayName,
-      sessionThreadId: thread.id,
-      channelId: channel.id,
-      guildId: interaction.guildId ?? undefined,
-      isDM: false,
-      channelName: channel.name,
-      discordMessageId: starter.id,
-      attachmentNames: file ? [file.name] : [],
+    const thread = await openThread({
+      channel, prompt, userId: user.id, userName: displayName, note: shownChoice, choice, effort, file,
     });
 
     await interaction.editReply(`Started <#${thread.id}> on ${shownChoice}.`);

@@ -10,6 +10,7 @@
 // options, and the final answer/status.
 // ---------------------------------------------------------------------------
 
+import { threadEvents } from "../shared/thread-events.js";
 import { randomUUID } from "crypto";
 import { getDb } from "../db/index.js";
 import type { FormAnswer } from "./forms.js";
@@ -248,6 +249,7 @@ export function waitForAnswer(
     // Don't hold the event loop open purely for a pending question.
     waiter.timer.unref?.();
     waiters.set(question.id, waiter);
+    threadEvents.emit("asking", { channelId: askedFrom, question: question.question, options });
   });
 }
 
