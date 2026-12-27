@@ -603,10 +603,11 @@ It starts with your `SOUL.md`, the channels and their projects, and the threads 
 count the open threads of the server, and search the bot's memory.
 
 1. Create an API key at [Boson AI](https://www.boson.ai/workspace/api-key), and claim the trial credit there. Calls fail without credit.
-2. Put it into `.env` as `BOSON_API_KEY`, and run `/restart`.
+2. Run `/voice setup` in Discord and paste the key into the pop-up. The bot tries it out, saves it, and calls work at once. Only the operator can do this. The key is kept in `data/voice/auth.json`. As with `.env`, other users of the machine cannot read it, but the agents can.
 3. The bot needs the permissions Connect and Speak. If you added it before it asked for them, give them to its role.
 
-- It comes by itself only for the operator (`discord.operatorUserId`), and leaves when they do. Others who may use the bot call it with `/voice join`. `/voice leave` sends it away. To turn all of it off, remove the key.
+- It comes by itself only for the operator (`discord.operatorUserId`), and leaves when they do. Others who may use the bot call it with `/voice join`. `/voice leave` sends it away. To turn all of it off, send `/voice setup` with an empty field.
+- You can also put the key into `.env` as `BOSON_API_KEY` and run `/restart`. The one from `/voice setup` comes first.
 - It does not come by itself to the AFK channel, stage channels, or servers in `discord.mentionOnlyGuildIds`.
 - It hears only the person it came for, but everybody in the channel hears what it says. It leaves out private threads, and threads that person cannot see.
 - Threads on a [model server](#other-model-servers-modelservers) of your own stay out of it too, because what it reads goes to Boson. Use those in writing.
@@ -626,7 +627,7 @@ count the open threads of the server, and search the bot's memory.
 | `CLAUDE_CODE_USE_BEDROCK` and similar | No | Use a cloud account. See [What Claude runs on](#what-claude-runs-on) |
 | `CODEX_BIN` | No | Your own copy of Codex, instead of the one `npm run codex:setup` installs. The bot expects one version, and says at boot when your copy is another |
 | `ANTHROPIC_MODEL` | No | Fallback model name (default: `claude-opus-5-5`, or `anthropic.claude-opus-5-5` behind a proxy). A `/model set` choice takes precedence. |
-| `BOSON_API_KEY` | No | Turns on `/voice`. See [Voice calls](#voice-calls) |
+| `BOSON_API_KEY` | No | Turns on voice calls, like `/voice setup`, whose key comes first. See [Voice calls](#voice-calls) |
 | `BROWSER_ENABLED` | No | `1` gives sessions the `browser_*` tools (default: off). Needs Chromium; `BROWSER_BIN` sets its path |
 | `BROWSER_VIEW_HOST` | No | Address the browser's live view listens on (default: `127.0.0.1`, this machine only) |
 | `BROWSER_VIEW_PORT` | No | Its port (default: `3000`) |

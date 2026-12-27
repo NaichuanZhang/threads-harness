@@ -56,6 +56,7 @@ import { handleFormInteraction } from "./form-interactions.js";
 import { askCommand, handleAskForm, isAskCustomId, openAskForm } from "./message-ask.js";
 import { handleBtw } from "./btw.js";
 import { handleVoice } from "./voice.js";
+import { handleVoiceSetup, openVoiceSetup, VOICE_SETUP_ID } from "./voice-setup.js";
 import { openThread } from "./open-thread.js";
 import { canFork, forkParent, forkThread, NOTHING_TO_FORK } from "./fork.js";
 import { answeringCount, stopAllSideRuns, stopSideRunsUnder } from "../sdk/btw.js";
@@ -402,6 +403,11 @@ export const slashCommands: ApplicationCommandData[] = [
         description: "End the voice call",
         type: ApplicationCommandOptionType.Subcommand,
       },
+      {
+        name: "setup",
+        description: "Turn voice calls on with a Boson API key (operator only)",
+        type: ApplicationCommandOptionType.Subcommand,
+      },
     ],
   },
   {
@@ -725,10 +731,11 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
     return;
   }
 
-  // Besides slash commands only "Ask about this message" is left, and the question that goes with it.
+  // Besides slash commands only "Ask about this message" is left, and the pop-ups of the two.
   if (!interaction.isChatInputCommand()) {
     if (interaction.isMessageContextMenuCommand()) await openAskForm(interaction);
     else if (interaction.isModalSubmit() && isAskCustomId(interaction.customId)) await handleAskForm(interaction);
+    else if (interaction.isModalSubmit() && interaction.customId === VOICE_SETUP_ID) await handleVoiceSetup(interaction);
     return;
   }
 
@@ -791,7 +798,7 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
         await handleBtw(interaction);
         break;
       case "voice":
-        await handleVoice(interaction);
+        await (interaction.options.getSubcommand() === "setup" ? openVoiceSetup(interaction) : handleVoice(interaction));
         break;
       case "cache":
         await handleTuning(interaction, "cache", interaction.options.getString("time"));

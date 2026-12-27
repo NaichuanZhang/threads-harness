@@ -6,14 +6,15 @@ import { guestThreadFor, isMentionOnlyGuild } from "../shared/access.js";
 import { getAppConfig } from "../shared/config.js";
 import { isRestarting } from "../restart.js";
 import { callIn, isJoining, startCall } from "../voice/call.js";
+import { bosonKey } from "../voice/key.js";
 import { Secretary } from "./voice-secretary.js";
 
 const channelOf = (guild: Guild, userId: string) => guild.voiceStates.cache.get(userId)?.channel ?? null;
 
 /** Come to where this person is. Throws with a reason that can be shown. */
 async function join(guild: Guild, userId: string, usualChannelId?: string | null): Promise<string> {
-  const apiKey = process.env.BOSON_API_KEY;
-  if (!apiKey) throw new Error("voice calls are not set up on this bot, they need `BOSON_API_KEY` in `.env`");
+  const apiKey = bosonKey();
+  if (!apiKey) throw new Error("voice calls are not set up on this bot. Its operator can do that with `/voice setup`");
   const channel = channelOf(guild, userId);
   if (!channel) throw new Error("join a voice channel first");
   if (!channel.permissionsFor(guild.members.me ?? guild.client.user!)?.has(["ViewChannel", "Connect", "Speak"])) {
@@ -43,7 +44,7 @@ async function join(guild: Guild, userId: string, usualChannelId?: string | null
 
 /** Where the operator is, if the bot should come there by itself. */
 function shouldAttend(guild: Guild): boolean {
-  if (!process.env.BOSON_API_KEY || !guild.available) return false;
+  if (!bosonKey() || !guild.available) return false;
   const channel = channelOf(guild, getAppConfig().discord.operatorUserId);
   return channel?.type === ChannelType.GuildVoice
     && channel.id !== guild.afkChannelId

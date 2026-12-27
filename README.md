@@ -97,7 +97,7 @@ account, and answers only the operator until you
 | `/thread` | Start a thread on a model and effort you choose |
 | Right-click a message → **Apps** → **Ask about this message** | Hand any message to the bot, whoever wrote it, with a question about it |
 | `/btw` | Ask a side question while the bot works. A copy of the conversation answers it, and the work goes on |
-| `/voice join`, `/voice leave` | Talk with the bot in your voice channel. It looks after the threads for you, and joins the operator by itself. Needs a [Boson AI key](docs/configuration.md#voice-calls) |
+| `/voice join`, `/voice leave` | Talk with the bot in your voice channel. It looks after the threads for you, and joins the operator by itself. Needs a [Boson AI key](docs/configuration.md#voice-calls), which `/voice setup` takes |
 | `/fork` | Copy this thread's conversation into a new thread and carry on there |
 | `/model set` | Change the model of this conversation, of a channel's new threads, or everywhere |
 | `/model show` | Show model, effort, cost and cache time (in a channel: the defaults) |
