@@ -160,6 +160,49 @@ describe("the realtime model", () => {
     realtime.close();
   });
 
+  it("waits for all tools, and for the reply that is under way, before it asks for one about them", async () => {
+    const fake = await model(accept);
+    const on = handlers();
+    const finish = new Map<string, () => void>();
+    on.onToolCall.mockImplementation(((name: string) => new Promise((done) => finish.set(name, () => done({ name })))) as never);
+    const realtime = await Realtime.open("key", setup, on, fake.url);
+    const sent = () => fake.seen.slice(1).map((event) => event.item?.call_id ?? event.item?.content?.[0].text ?? event.type);
+    const settled = () => new Promise((r) => setTimeout(r, 30));
+
+    const call = (name: string) => ({ type: "function_call", call_id: name, name, arguments: "{}" });
+    fake.say({ type: "response.done", response: { status: "completed", output: [call("quick"), call("slow")] } });
+    await vi.waitFor(() => expect(finish.size).toBe(2));
+    realtime.tell("news");
+    finish.get("quick")!();
+    await settled();
+    expect(sent()).not.toContain("response.create"); // it would answer without the slow one
+
+    // The person says something meanwhile, and is answered.
+    fake.say({ type: "response.created", response: { id: "r2" } });
+    await settled();
+    finish.get("slow")!();
+    await settled();
+    expect(sent()).not.toContain("response.create"); // it would cut that answer off
+    fake.say({ type: "response.done", response: { id: "r2", status: "completed" } });
+    await vi.waitFor(() => expect(sent()).toContain("response.create"));
+    await settled();
+    expect(sent()).toEqual(["quick", "slow", "news", "response.create"]);
+    realtime.close();
+  });
+
+  it("passes on news one reply at a time, also after a refusal", async () => {
+    const fake = await model(accept);
+    const realtime = await Realtime.open("key", setup, handlers(), fake.url);
+    const asked = () => fake.seen.filter((event) => event.type === "response.create").length;
+    realtime.tell("one");
+    realtime.tell("two"); // the reply to the first has not begun yet
+    await new Promise((r) => setTimeout(r, 30));
+    expect(asked()).toBe(1);
+    fake.say({ type: "error", error: { code: "user_speech_in_progress" } });
+    await vi.waitFor(() => expect(asked()).toBe(2));
+    realtime.close();
+  });
+
   it("refuses a bad key with a reason", async () => {
     const fake = await model((_event, socket) => socket.close(3000));
     await expect(Realtime.open("key", setup, handlers(), fake.url)).rejects.toThrow("API key");

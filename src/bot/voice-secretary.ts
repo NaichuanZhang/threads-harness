@@ -3,15 +3,16 @@
 //
 // It acts for one person and sees what they see. Its words are heard by everybody in
 // the channel, so private threads stay out, and so does what guests wrote: that could
-// otherwise tell it what to do.
+// otherwise tell it what to do. Threads on a model server stay out as well, because
+// everything it sees goes to the voice model's cloud.
 
 import { ChannelType, type GuildMember, type TextChannel, type ThreadChannel, type VoiceBasedChannel } from "discord.js";
 import { findLiveQuestionForMessage, resolveQuestion } from "../agent/questions.js";
 import { handleDiscordTool } from "../agent/tools.js";
 import { getChannelConfig } from "../db/index.js";
-import { findThreads } from "../db/threads.js";
-import { handleThreadTool } from "../sdk/find-threads.js";
-import { interruptSdkSession, isSdkSessionBusy, refusedProvider, type SdkChannelTarget } from "../sdk/index.js";
+import { findThreads, providersIn } from "../db/threads.js";
+import { handleThreadTool, isOnSameServer } from "../sdk/find-threads.js";
+import { interruptSdkSession, isSdkSessionBusy, plannedAgent, refusedProvider, type SdkChannelTarget } from "../sdk/index.js";
 import { guestThreadFor, refusalNote } from "../shared/access.js";
 import { threadEvents } from "../shared/thread-events.js";
 import type { RealtimeSetup, VoiceTool } from "../voice/realtime.js";
@@ -23,6 +24,9 @@ const LISTED_THREADS = 10;
 const READ_MESSAGES = 8;
 const MAX_MESSAGE_CHARS = 1_200;
 const MAX_NEWS_CHARS = 1_500;
+
+/** Without this in the answers of the tools, the model looks into the thread again and again, and talks each time. */
+export const AT_WORK = "The agent is at work. You will get news when it is done. Say so and wait: do not look into the thread before that.";
 
 const shorten = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
@@ -55,7 +59,8 @@ export class Secretary {
         && !guestThreadFor(one.id))
       .sort((a, b) => a.rawPosition - b.rawPosition);
     const recent = findThreads({ scope: { guildId: channel.guild.id }, self: channel.id }, LISTED_THREADS).map((t) => t.parentId);
-    this.usual = [usualChannelId, ...recent].map((id) => this.channels.find((one) => one.id === id)).find(Boolean) ?? this.channels[0];
+    const open = this.channels.filter((one) => !plannedAgent(one.id).server);
+    this.usual = [usualChannelId, ...recent].map((id) => open.find((one) => one.id === id)).find(Boolean) ?? open[0];
     this.setup = {
       instructions: instructionsFor(member.displayName),
       tools: toolsFor(this.channels.slice(0, MAX_CHANNELS).map((one) => one.name), this.usual?.name),
@@ -115,9 +120,11 @@ export class Secretary {
     const answer = JSON.parse(await handleDiscordTool("get_channel_history", { channel_id: thread.id, limit: READ_MESSAGES }, this.place));
     if (answer.error) return answer;
     const messages = answer.messages.filter((one: { untrusted?: true }) => !one.untrusted);
+    const busy = isSdkSessionBusy(thread.id);
     return {
       title: thread.name,
-      status: isSdkSessionBusy(thread.id) ? "busy" : "idle",
+      status: busy ? "busy" : "idle",
+      ...(busy && this.watched.has(thread.id) ? { next: AT_WORK } : {}),
       messages: messages.map((one: { author: string; content: string }) => ({ by: one.author, text: shorten(one.content, MAX_MESSAGE_CHARS) })),
     };
   }
@@ -126,13 +133,16 @@ export class Secretary {
     const named = channelName.replace(/^#/, "").toLowerCase();
     const channel = named ? this.channels.find((one) => one.name.toLowerCase() === named) : this.usual;
     if (!channel) return { error: named ? `There is no channel ${named} to start a thread in` : "There is no channel to start a thread in" };
+    if (plannedAgent(channel.id).server) {
+      return { error: `Threads in ${channel.name} run on a model server of their own, and a voice call would take them to the cloud. They can only be used in writing` };
+    }
     const { member } = this.options;
-    const refused = refusedProvider(member.id, channel.id, channel.parentId);
+    const refused = refusedProvider(member.id, channel.id);
     if (refused) return { error: refusalNote(refused) };
     const thread = await openThread({ channel, prompt: task, userId: member.id, userName: member.displayName, note: "🎙️ voice" });
     this.watched.add(thread.id);
     this.post(`🎙️ Started <#${thread.id}>`);
-    return { started: true, thread: this.numberOf(thread.id), channel: channel.name };
+    return { started: true, thread: this.numberOf(thread.id), channel: channel.name, next: AT_WORK };
   }
 
   private async send(thread: ThreadChannel, message: string): Promise<object> {
@@ -142,7 +152,7 @@ export class Secretary {
     this.watched.add(thread.id);
     const echo = await thread.send({ content: `**${member.displayName}** (🎙️ voice): ${shorten(message, 1_800)}`, allowedMentions: { parse: [] } });
     const question = findLiveQuestionForMessage(thread.id, member.id);
-    if (question && resolveQuestion(question.id, message, "voice") !== null) return { answered_its_question: true };
+    if (question && resolveQuestion(question.id, message, "voice") !== null) return { answered_its_question: true, next: AT_WORK };
     await dispatchToSdkSession({
       target: thread as unknown as SdkChannelTarget,
       replyTarget: thread,
@@ -157,21 +167,27 @@ export class Secretary {
       discordMessageId: echo.id,
       attachmentNames: [],
     });
-    return { sent: true };
+    return { sent: true, next: AT_WORK };
   }
 
   private async stop(thread: ThreadChannel): Promise<object> {
     if (!isSdkSessionBusy(thread.id)) return { error: "Nothing is running there" };
+    // They know. It reports again with the next work it gets.
+    const reports = this.watched.delete(thread.id);
     const result = await interruptSdkSession(thread.id);
-    return result?.ok ? { stopped: true } : { error: "It could not be stopped" };
+    if (result?.ok) return { stopped: true };
+    if (reports) this.watched.add(thread.id);
+    return { error: "It could not be stopped" };
   }
 
   // --- Reports ------------------------------------------------------------------
 
-  private readonly onAnswered = ({ channelId, reply, error }: { channelId: string; reply: string; error?: string }) => {
+  private readonly onAnswered = ({ channelId, reply, error, stopped }: { channelId: string; reply: string; error?: string; stopped?: true }) => {
     // With work left it goes on by itself, and another answer comes.
     if (!this.watched.has(channelId) || isSdkSessionBusy(channelId)) return;
-    const what = error ? `stopped with an error: ${error}` : `finished. Its answer: ${reply || "(no text)"}`;
+    const what = stopped ? "was stopped before it was done."
+      : error ? `stopped with an error: ${error}`
+      : `answered: ${reply || "(no text)"}`;
     void this.report(channelId, what);
   };
 
@@ -199,12 +215,13 @@ export class Secretary {
     return thread;
   }
 
-  /** The thread, if the person can see it and it may be spoken about in the channel. */
+  /** The thread, if the person can see it, and it may be spoken about in the channel and to the voice model. */
   private async visible(threadId: string): Promise<ThreadChannel | undefined> {
     const { channel, member } = this.options;
     const thread = await channel.client.channels.fetch(threadId).catch(() => null);
     if (!thread?.isThread() || thread.guildId !== channel.guild.id || thread.type === ChannelType.PrivateThread) return undefined;
     if (guestThreadFor(thread.id) || !thread.permissionsFor(member)?.has("ViewChannel")) return undefined;
+    if (!isOnSameServer(thread, providersIn([thread.id]).get(thread.id) ?? [], undefined)) return undefined;
     return thread;
   }
 

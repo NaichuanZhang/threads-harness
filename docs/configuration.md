@@ -606,6 +606,7 @@ you when a thread it gave work to is done or has a question. You can interrupt i
 - It comes by itself only for the operator (`discord.operatorUserId`), and leaves when they do. Others who may use the bot call it with `/voice join`. `/voice leave` sends it away. To turn all of it off, remove the key.
 - It does not come by itself to the AFK channel, stage channels, or servers in `discord.mentionOnlyGuildIds`.
 - It hears only the person it came for, but everybody in the channel hears what it says. It leaves out private threads, and threads that person cannot see.
+- Threads on a [model server](#other-model-servers-modelservers) of your own stay out of it too, because what it reads goes to Boson. Use those in writing.
 - What you say goes to Boson, and so does what it reads in threads for you. Boson's Higgs Realtime model answers.
 - New threads go to the channel you name, or else to the one used last. With `/voice join`, to the one you typed it in.
 - There is one call per server. It needs Node 22.12 or newer; on an older one the rest of the bot works as before.

@@ -3,8 +3,8 @@
 import { EventEmitter } from "node:events";
 
 interface ThreadEvents {
-  /** An agent finished its turn. */
-  answered: [event: { channelId: string; reply: string; error?: string }];
+  /** An agent's turn is over. `stopped`: somebody stopped it, or it ran too long. */
+  answered: [event: { channelId: string; reply: string; error?: string; stopped?: true }];
   /** An agent asks something, and waits. */
   asking: [event: { channelId: string; question: string; options: string[] }];
 }

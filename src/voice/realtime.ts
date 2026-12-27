@@ -51,12 +51,18 @@ interface ServerEvent {
 }
 
 export class Realtime {
+  /** The reply the model is giving. */
   private response: string | undefined;
+  /** A reply is asked for, or on its way. Asking for another one now would cut it off. */
   private responding = false;
+  /** Replies whose tools are still at work. One asked for now would not know what they found. */
+  private working = 0;
+  /** There are results of tools that the model has not spoken about. */
+  private owesReply = false;
   private item: string | undefined;
   /** The reply that was talked over. What still arrives of it is dropped. */
   private cut: string | undefined;
-  /** News that waits until the model has finished speaking. */
+  /** News that waits until the model is free. */
   private news: string[] = [];
   private noCredit = false;
   private closed = false;
@@ -112,7 +118,7 @@ export class Realtime {
   /** Something the person did not say, for the model to speak about when it is quiet. */
   tell(text: string): void {
     this.news.push(text);
-    if (!this.responding) this.passOnNews();
+    this.askForReply();
   }
 
   close(): void {
@@ -130,12 +136,23 @@ export class Realtime {
     if (this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(event));
   }
 
-  private passOnNews(): void {
-    if (this.news.length === 0) return;
+  /** Have the model speak about what tools found and about news, once it is free. */
+  private askForReply(): void {
+    if (this.responding || this.working > 0 || (!this.owesReply && this.news.length === 0)) return;
     const text = this.news.splice(0).join("\n\n");
-    this.send({ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
-    // Refused while the person speaks. The answer to them then takes the news into account.
+    if (text) this.send({ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
+    this.owesReply = false;
+    this.responding = true;
+    // Refused while the person speaks. The answer to them then takes all of it into account.
     this.send({ type: "response.create" });
+  }
+
+  private async runTools(calls: FunctionCall[]): Promise<void> {
+    this.working++;
+    await Promise.all(calls.map((call) => this.runTool(call)));
+    this.working--;
+    this.owesReply = true;
+    if (!this.closed) this.askForReply();
   }
 
   private async runTool({ call_id, name, arguments: json }: FunctionCall): Promise<void> {
@@ -148,7 +165,6 @@ export class Realtime {
     const result = await this.handlers.onToolCall(name, args);
     if (this.closed) return;
     this.send({ type: "conversation.item.create", item: { type: "function_call_output", call_id, output: JSON.stringify(result) } });
-    this.send({ type: "response.create" });
   }
 
   private take(event: ServerEvent): void {
@@ -174,6 +190,7 @@ export class Realtime {
         if (event.transcript) this.handlers.onSaid("user", event.transcript);
         break;
       case "response.done": {
+        this.response = undefined;
         this.responding = false;
         // A reply that failed half way has no other end.
         if (this.item) this.handlers.onAudioDone(this.item);
@@ -183,8 +200,8 @@ export class Realtime {
         const calls = (event.response?.output ?? []).filter(
           (item) => item.type === "function_call" && item.executor !== "server" && item.status !== "incomplete",
         );
-        for (const call of calls) void this.runTool(call);
-        this.passOnNews();
+        if (calls.length > 0) void this.runTools(calls);
+        this.askForReply();
         break;
       }
       case "input_audio_buffer.speech_started":
@@ -193,8 +210,14 @@ export class Realtime {
         break;
       case "error":
         if (event.error?.type === "insufficient_quota") this.noCredit = true;
-        if (event.error?.code === "user_speech_in_progress") break; // see passOnNews()
-        console.warn(`[voice] Error from the voice model: ${event.error?.code ?? event.error?.type}: ${event.error?.message}`);
+        if (event.error?.code !== "user_speech_in_progress") { // see askForReply()
+          console.warn(`[voice] Error from the voice model: ${event.error?.code ?? event.error?.type}: ${event.error?.message}`);
+        }
+        // Perhaps it refused to reply. A reply that has begun ends with response.done.
+        if (!this.response) {
+          this.responding = false;
+          this.askForReply();
+        }
         break;
     }
   }

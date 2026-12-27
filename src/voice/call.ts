@@ -7,6 +7,7 @@
 // after some minutes of silence, and is opened again when there is something to say.
 
 import type { VoiceBasedChannel } from "discord.js";
+// @ts-ignore The build has to pass without the optional packages. With them, types are checked.
 import type { AudioPlayer, AudioResource, VoiceConnection } from "@discordjs/voice";
 import { FRAME_MS, Reply, SAMPLE_RATE, SILENT_OPUS, SilenceFiller } from "./audio.js";
 import { Realtime, type RealtimeSetup } from "./realtime.js";
@@ -22,6 +23,7 @@ const MAX_LINE_CHARS = 400;
 /** Optional packages, because they need a newer Node than the bot does. */
 async function loadPackages() {
   try {
+    // @ts-ignore see above
     const [voice, opus] = await Promise.all([import("@discordjs/voice"), import("@discordjs/opus")]);
     return { voice, OpusEncoder: opus.default.OpusEncoder };
   } catch (err) {
@@ -106,8 +108,8 @@ export class Call {
   async start(): Promise<void> {
     const { voice } = this.packages;
     const { connection, player } = this;
-    connection.on("error", (err) => console.warn("[voice] Connection error:", err.message));
-    player.on("error", (err) => console.warn("[voice] Player error:", err.message));
+    connection.on("error", (err: Error) => console.warn("[voice] Connection error:", err.message));
+    player.on("error", (err: Error) => console.warn("[voice] Player error:", err.message));
     player.on(voice.AudioPlayerStatus.Idle, () => {
       this.playing = undefined;
       this.playNext();
@@ -223,7 +225,7 @@ export class Call {
       this.silence.heard(Date.now());
       this.hear(pcm);
     });
-    stream.on("error", (err) => {
+    stream.on("error", (err: Error) => {
       console.warn("[voice] Lost the incoming audio, listening again:", err.message);
       this.renewEncryption();
     });

@@ -19,11 +19,11 @@ vi.mock("../../src/shared/config.js", async (original) => {
   return { ...real, getAppConfig: () => config };
 });
 vi.mock("../../src/sdk/index.js", () => ({
-  isSdkSessionBusy: () => false, interruptSdkSession: vi.fn(), refusedProvider: () => undefined,
+  isSdkSessionBusy: () => false, interruptSdkSession: vi.fn(), refusedProvider: () => undefined, plannedAgent: () => ({}),
 }));
 
 const { initDb } = await import("../../src/db/index.js");
-const { Secretary } = await import("../../src/bot/voice-secretary.js");
+const { AT_WORK, Secretary } = await import("../../src/bot/voice-secretary.js");
 const { attendAll, followVoiceState } = await import("../../src/bot/voice.js");
 const { threadEvents } = await import("../../src/shared/thread-events.js");
 const { createQuestion, waitForAnswer } = await import("../../src/agent/questions.js");
@@ -80,7 +80,7 @@ describe("the secretary", () => {
 
   it("starts a thread in the named channel and reports when it is done, until the call ends", async () => {
     const { secretary, news, stop } = await withThread();
-    expect(await secretary.run("start_thread", { task: "Fix it", channel: "code" })).toMatchObject({ started: true, thread: 1, channel: "code" });
+    expect(await secretary.run("start_thread", { task: "Fix it", channel: "code" })).toMatchObject({ started: true, thread: 1, channel: "code", next: AT_WORK });
     expect(openThread.mock.calls[0][0]).toMatchObject({ prompt: "Fix it", userId: OPERATOR, channel: { id: "2" } });
     threadEvents.emit("answered", { channelId: "77", reply: "somebody else's" });
     threadEvents.emit("answered", { channelId: "50", reply: "It is fixed." });
@@ -97,10 +97,10 @@ describe("the secretary", () => {
     await secretary.run("start_thread", { task: "Fix it" });
     const answer = waitForAnswer(createQuestion({ channelId: "50", userId: OPERATOR, question: "Which one?", options: ["a", "b"] }), 5);
     await vi.waitFor(() => expect(news[0]).toContain("Which one? Choices: a / b"));
-    expect(await secretary.run("send_to_thread", { thread: 1, message: "b" })).toEqual({ answered_its_question: true });
+    expect(await secretary.run("send_to_thread", { thread: 1, message: "b" })).toMatchObject({ answered_its_question: true });
     expect((await answer)?.answer).toBe("b");
     expect(dispatch).not.toHaveBeenCalled();
-    expect(await secretary.run("send_to_thread", { thread: 1, message: "and more" })).toEqual({ sent: true });
+    expect(await secretary.run("send_to_thread", { thread: 1, message: "and more" })).toEqual({ sent: true, next: AT_WORK });
     expect(dispatch.mock.calls[0][0]).toMatchObject({ text: "and more", userId: OPERATOR, sessionThreadId: "50" });
     stop();
   });
