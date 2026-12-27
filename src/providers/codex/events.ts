@@ -116,7 +116,11 @@ export class CodexEvents {
   /** Every subagent announced so far, since Codex can mention one more than once. */
   private readonly announced = new Set<string>();
 
-  constructor(private readonly threadId: string) {}
+  constructor(
+    private readonly threadId: string,
+    /** Without one, as on a model server, signing in again does not help, and limits are not the plan's. */
+    private readonly connection: { hasSignIn: boolean } = { hasSignIn: true },
+  ) {}
 
   /** The running turn of one subagent, to stop it. */
   agentTurn(agentThreadId: string): string | undefined {
@@ -130,7 +134,7 @@ export class CodexEvents {
 
   private read({ method, params }: Notification): AgentEvent[] {
     if (method === "account/rateLimits/updated") {
-      const usage = codexPlanUsage(params.rateLimits);
+      const usage = this.connection.hasSignIn ? codexPlanUsage(params.rateLimits) : undefined;
       return usage ? [{ type: "plan-usage", usage }] : [];
     }
     const item = isRecord(params.item) ? params.item : undefined;
@@ -209,7 +213,7 @@ export class CodexEvents {
   private explain(error: unknown): string {
     if (!isRecord(error)) return "Codex gave no reason";
     const reason = text(error.message) || "Codex gave no reason";
-    return error.codexErrorInfo === "unauthorized" ? `${reason} ${SIGN_IN_HINT}` : reason;
+    return error.codexErrorInfo === "unauthorized" && this.connection.hasSignIn ? `${reason} ${SIGN_IN_HINT}` : reason;
   }
 
   // Subagents: each one is a Codex thread of its own, and can start more.

@@ -2,13 +2,21 @@
 
 import { claude } from "./claude/index.js";
 import { codex } from "./codex/index.js";
+import type { ServerProtocol } from "../shared/model-servers.js";
 import type { AgentProvider } from "./types.js";
 
-/** In order of preference: the first one that is set up answers by default. */
+/**
+ * In order of preference: the first one that is set up answers by default.
+ *
+ * From a module that needs this list (`shared/local-model.ts`, say) a provider may import
+ * only types. Otherwise the list can be made before the provider is.
+ */
 export const PROVIDERS: readonly AgentProvider[] = [claude, codex];
 
-/** Runs the threads on a model server. */
-export const LOCAL_PROVIDER = PROVIDERS.find((provider) => provider.runsLocalModels) ?? PROVIDERS[0];
+/** Runs the conversations on a model server that speaks this. */
+export function serverProvider(protocol: ServerProtocol): AgentProvider {
+  return PROVIDERS.find(({ serverProtocol }) => serverProtocol === protocol) ?? claude;
+}
 
 /** The provider a model belongs to. */
 export function providerOf(model: string): AgentProvider {

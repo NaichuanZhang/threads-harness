@@ -84,7 +84,7 @@ account, and answers only the operator until you
 - **A channel per project:** `/config set-project` lets the threads of a channel [work in one folder](docs/configuration.md#project-folders-config-set-project), or each in a git worktree of it. The agents can [find the other threads](docs/configuration.md#how-threads-find-each-other), and see who edited a file.
 - **Skills:** add folders to `data/skills/`, or use `/skills add-github`.
 - **More tools:** add MCP servers under `mcpServers` in `data/config.json`.
-- **More models:** add [model servers](docs/configuration.md#other-model-servers-modelservers) under `modelServers` in `data/config.json`. Whoever runs one sees the whole conversation and decides which commands run on the bot's machine.
+- **More models:** add [model servers](docs/configuration.md#other-model-servers-modelservers) under `modelServers` in `data/config.json`, with Anthropic's or OpenAI's API. Whoever runs one sees the whole conversation and decides which commands run on the bot's machine.
 - **Browser:** install Chromium and set `BROWSER_ENABLED=1` in `.env`. It is a plain headless browser and does not hide that from websites.
 - **Voice messages:** run `./scripts/setup-whispercpp.sh` once.
 - **Automatic model choice:** `/model set name:auto where:everywhere` uses a cheaper model for everyday requests. It looks for English keywords.

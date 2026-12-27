@@ -57,6 +57,7 @@ import {
   loseConversation,
   openConversation,
   storedProvider,
+  storedServer,
   type Opened,
   type Place,
 } from "./conversation-store.js";
@@ -154,7 +155,7 @@ const MAX_LIVE_BOARDS = 4;
 // Who answers
 // ---------------------------------------------------------------------------
 
-export { loadSdkSessionId, storedProvider };
+export { loadSdkSessionId, storedProvider, storedServer };
 
 /** Who answers the next message in a channel, see destination.ts. */
 export function plannedProvider(channelId: string, parentId?: string | null, override?: string): AgentProvider {

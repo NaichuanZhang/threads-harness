@@ -11,9 +11,9 @@
 
 import { getChannelConfig } from "../db/index.js";
 import { claude } from "../providers/claude/index.js";
-import { LOCAL_PROVIDER, providerOf } from "../providers/registry.js";
+import { providerOf } from "../providers/registry.js";
 import type { AgentProvider } from "../providers/types.js";
-import { getModelServer, hasOwnServer, resolveServerName, serverProblem } from "../shared/local-model.js";
+import { getModelServer, hasOwnServer, resolveServerName, serverAgent, serverProblem } from "../shared/local-model.js";
 import { modelWindow, resolveSessionModel, resolveSessionModelFor } from "../shared/models.js";
 import { isAutoMode } from "../shared/model-router.js";
 import { resolveThreadModel } from "../shared/thread-model.js";
@@ -47,7 +47,7 @@ export function planFrom(own: Settings, channel: Settings, override?: string): P
 
   const server =
     hasOwnServer(own) || having?.server === undefined ? resolveServerName(own, channel) : having.server || undefined;
-  if (server) return { provider: LOCAL_PROVIDER, server };
+  if (server) return { provider: serverAgent(server), server };
 
   // As written, even while that provider cannot run: it comes back, and so should
   // the conversation.

@@ -266,7 +266,7 @@ threads-harness/
 │   │   ├── types.ts           # AgentProvider, AgentSession, AgentEvent: the contract
 │   │   ├── registry.ts        # The providers there are
 │   │   ├── claude/            # Claude Agent SDK: sign-in, models, session, notes, events, transcripts
-│   │   └── codex/             # Codex app-server: sign-in, models, session, events, setup
+│   │   └── codex/             # Codex app-server: sign-in, models, session, events, setup, model servers
 │   ├── sdk/                   # The Discord side: one session per thread/DM/channel
 │   │   ├── session.ts         # Message queue, relay, usage footer, resume self-heal, idle reap, orphan sweep
 │   │   ├── session-prompt.ts  # What an agent is told when a session starts

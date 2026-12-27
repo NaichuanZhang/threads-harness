@@ -75,6 +75,19 @@ describe("a Codex turn", () => {
     expect(result).toMatchObject({ type: "turn-end", error: expect.stringContaining("codex:setup") });
   });
 
+  it("does not say so on a model server, where there is no login", () => {
+    const events = new CodexEvents(THREAD, { hasSignIn: false });
+    startTurn(events);
+    const turn = { id: "t1", status: "failed", error: { message: "Bad key.", codexErrorInfo: "unauthorized" } };
+    expect(events.translate(note("turn/completed", { turn }))).toMatchObject([{ type: "turn-end", error: "Bad key." }]);
+  });
+
+  it("takes plan limits only from the account it is signed in with, not from a model server", () => {
+    const limits = { method: "account/rateLimits/updated", params: { rateLimits: { primary: { usedPercent: 7, windowDurationMins: 300 } } } };
+    expect(make().translate(limits)).toMatchObject([{ type: "plan-usage" }]);
+    expect(new CodexEvents(THREAD, { hasSignIn: false }).translate(limits)).toEqual(QUIET);
+  });
+
   it("ignores threads that are not its own", () => {
     const events = make();
     startTurn(events);

@@ -3,6 +3,9 @@
 // ---------------------------------------------------------------------------
 
 import { spawn } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import type { ModelServer } from "../../shared/local-model.js";
+import { gatewayEnv } from "./gateway.js";
 import { CODEX_HOME, codexBinary } from "./install.js";
 import { onLine } from "./lines.js";
 
@@ -36,6 +39,8 @@ export interface AppServer {
 export interface AppServerOptions {
   cwd: string;
   signal?: AbortSignal;
+  /** The model server its conversations are on, instead of its own connection. */
+  modelServer?: ModelServer;
   /** How long an answer may take. Default: a minute. */
   answerWithinMs?: number;
 }
@@ -59,11 +64,14 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const bin = codexBinary();
   if (!bin) throw new Error("Codex is not installed. Run `npm run codex:setup` on the bot's machine.");
 
+  // Codex does not start without it, and a model server needs no sign-in that made it.
+  mkdirSync(CODEX_HOME, { recursive: true, mode: 0o700 });
+
   // Its own process group, so closing it also ends the commands it started.
   const child = spawn(bin, ARGS, {
     cwd: options.cwd,
     // The whole environment, like every session.
-    env: { ...process.env, CODEX_HOME, DISCORDCLAW_SDK: "1" },
+    env: { ...process.env, ...gatewayEnv(options.modelServer), CODEX_HOME, DISCORDCLAW_SDK: "1" },
     stdio: ["pipe", "pipe", "pipe"],
     detached: true,
   });

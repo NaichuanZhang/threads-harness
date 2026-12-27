@@ -57,6 +57,8 @@ function turnsIn(threadId) {
 /** Something that takes a while. The CLI refuses a long `sleep`. */
 const WORK = `node -e "setTimeout(() => console.log('slept'), 15000)"`;
 const after = (list, id) => list.filter((m) => BigInt(m.id) > BigInt(id));
+/** What the bot said in a fork, without its opener and the notice of a new title, which can both have the word. */
+const answersIn = (list) => textOf(list.filter((m) => m.author.id === me.id && m.type === 0 && !m.content.startsWith("🍴")));
 const hasFooter = (list) => list.some((m) => m.author.id === me.id && m.content.includes("-# 📊"));
 async function untilAtWork(threadId, asked) {
   await until(threadId, "the command to start", (l) => after(l, asked).length > 0, 90);
@@ -153,7 +155,7 @@ await Promise.all([
       const answer = await slash(kept, "fork", { prompt: "What is the code word here? One word." }, { waitMs: 40000 });
       const id = answer.text.match(/<#(\d+)>/)?.[1];
       check(id, "/fork links the new thread", answer.text);
-      await until(id, "the fork's answer", (l) => /heron/i.test(textOf(l.filter((m) => m.author.id === me.id && !/code word/i.test(m.content)))) && /📊/.test(textOf(l)));
+      await until(id, "the fork's answer", (l) => /heron/i.test(answersIn(l)) && /📊/.test(textOf(l)));
       forked = id;
       const told = await turn(id, "Your instructions say whether this thread is a fork. If it is, reply with only the id of the thread it was copied from, else with NO. Do not use tools.");
       has(told, new RegExp(kept), "the fork knows that it is one, and of what");
@@ -493,8 +495,9 @@ if (process.env.LIVE_BROWSER) await scenario("the browser, its board and the liv
   check((await fetch(link.replace(/t=[^&]+/, "t=wrong"))).status >= 400, "a wrong token is refused");
 });
 
-if (process.env.LIVE_CODEX) await scenario("a Codex thread: answers, tools, memory of the thread", async () => {
-  const { id, first } = await newThread(channel, "[codex] The code word is OTTER. Reply with exactly: CODEX-OK", { seconds: 150 });
+/** What a thread on Codex has to be able to do, wherever its model is. */
+async function codexThread(prefix, name) {
+  const { id, first } = await newThread(channel, `[${prefix}] The code word is OTTER. Reply with exactly: CODEX-OK`, { seconds: 150 });
   has(first, /CODEX-OK/, "it answered");
   has(first, /🟠|running on/, "it says what it runs on");
   has(await turn(id, "Run this in the shell: echo $((6*7*1001)). Reply with only its output."), /42042/, "it ran a command");
@@ -509,9 +512,27 @@ if (process.env.LIVE_CODEX) await scenario("a Codex thread: answers, tools, memo
   has(await turn(id, "The code word again? One word."), /otter/i, "it resumed after /stop");
   const fork = (await slash(id, "fork", { prompt: "What is the code word here? One word." }, { waitMs: 60000 })).text.match(/<#(\d+)>/)?.[1];
   check(fork, "/fork works");
-  await until(fork, "the fork's answer", (l) => /otter/i.test(textOf(l.filter((m) => m.author.id === me.id && !/code word/i.test(m.content)))));
-  has((await slash(id, "model show")).text, /codex|gpt/i, "/model show names it");
+  await until(fork, "the fork's answer", (l) => /otter/i.test(answersIn(l)));
+  has((await slash(id, "model show")).text, name, "/model show names it");
+  return { id, first, fork };
+}
+
+const agentOf = (threadId) => [...new Set(turnsIn(threadId).map((t) => t.provider))].join();
+
+if (process.env.LIVE_CODEX) await scenario("a Codex thread: answers, tools, memory of the thread", async () => {
+  await codexThread("codex", /codex|gpt/i);
 });
+
+// LIVE_GATEWAY: the name of a server in `modelServers` that speaks OpenAI's Responses API.
+const GATEWAY = process.env.LIVE_GATEWAY;
+if (GATEWAY) {
+  await scenario("a gateway thread on Codex: answers, tools, memory of the thread", async () => {
+    const { id, first, fork } = await codexThread(GATEWAY, new RegExp(GATEWAY));
+    has(first, /cost not tracked/, "it claims no price");
+    check(agentOf(id) === `local:${GATEWAY}` && agentOf(fork) === `local:${GATEWAY}`, "every turn was on the gateway", `${agentOf(id)}, ${agentOf(fork)}`);
+  });
+  await scenario("a conversation changes to the gateway and back", () => thereAndBack(GATEWAY, new RegExp(`now goes to the server \`${GATEWAY}\``)));
+}
 
 if (process.env.LIVE_CODEX) await scenario("a conversation changes to Codex and back", () => thereAndBack("codex/default", /now goes to Codex/));
 

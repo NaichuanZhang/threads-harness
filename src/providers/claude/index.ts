@@ -11,7 +11,7 @@ export const claude: AgentProvider = {
   id: "claude",
   label: "Claude",
   modelPrefix: "",
-  runsLocalModels: true,
+  serverProtocol: "anthropic",
   auth: () => claudeAuth(),
   status: () => claudeStatus(),
   // The CLI comes with the bot, and a session says what is missing.

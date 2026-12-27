@@ -134,9 +134,17 @@ or access to other conversations. Slash commands and other channels stay closed.
 ### Other model servers (`modelServers`)
 
 A thread or channel can run on another model server instead of your main one: a
-gateway, a hosted provider, or a second machine of yours. The server must speak
-Anthropic's Messages API (`/v1/messages`), tool calls included. For one that only
-speaks OpenAI's, put a gateway in front.
+gateway, a hosted provider, or a second machine of yours. It must be able to call tools,
+and speak one of these:
+
+| `protocol` | API | Who runs the conversation |
+|---|---|---|
+| `anthropic` (default) | Anthropic's Messages API, `/v1/messages` | Claude's agent |
+| `openai-responses` | OpenAI's Responses API, `/v1/responses`, with streaming | Codex |
+
+Codex has to be installed for the second one, but needs no OpenAI account:
+`npm run codex:setup -- --no-login`. For a server that only speaks OpenAI's older Chat
+Completions API, put a gateway in front.
 
 **Whoever runs the server sees the whole conversation**, including the files and command
 output in it. **They also decide which commands run on the bot's machine:** the model
@@ -158,6 +166,13 @@ Only add a server whose owner you would give a shell to.
     "baseUrl": "http://gpu-box:8080",
     "model": "my-model",
     "contextTokens": 131072
+  },
+  "team": {
+    "protocol": "openai-responses",
+    "baseUrl": "https://gateway.example.com/v1",
+    "model": "some-model",
+    "apiKey": "${TEAM_GATEWAY_KEY}",
+    "contextTokens": 200000
   }
 }
 ```
@@ -169,9 +184,10 @@ The name is yours: 2 to 32 lowercase letters, digits or `-`. To use the server:
 
 | Field | Description |
 |---|---|
-| `baseUrl`, `model` | Required |
+| `baseUrl`, `model` | Required. A `/v1` at the end of the address may be there or not |
+| `protocol` | See above |
 | `apiKey` | Keep the key in `.env` and refer to it as `${NAME}`. Leave the field out if the server needs no key |
-| `contextTokens`, `maxOutputTokens` | How much the model can hold and write, in tokens. Default: 32768 and 8192 |
+| `contextTokens`, `maxOutputTokens` | How much the model can hold and write, in tokens. Default: 32768 and 8192. Codex has no setting for the second |
 | `lean` | `true` = short prompt and a few tools, `false` = everything. Default: `true` below 65536 tokens of context |
 | `emoji`, `description` | Shown in Discord. Say in the description when the server is not private |
 
@@ -190,14 +206,18 @@ The name is yours: 2 to 32 lowercase letters, digits or `-`. To use the server:
 - **A scheduled job runs on a server when the thread or channel it posts in does:** use
   a thread on it, such as one opened with `/thread model:free`. A job cannot have a server
   as its `model:`. If one in `jobs.json` does, it fails, and `/cron show` says why.
-- **The server is sent its own key, not your Anthropic one.** What you set for the main
+- **The server is sent its own key, not your Anthropic or OpenAI one.** What you set for the main
   connection stays there: `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_EXTRA_BODY`,
   `CLAUDE_CODE_EXTRA_METADATA`, `ANTHROPIC_UNIX_SOCKET` and switches such as
   `CLAUDE_CODE_USE_BEDROCK`. This is also true for the local model.
 - **Discord shows the host of `baseUrl` and nothing else of it.** Where a reply or an error
-  quotes the rest, you see `…`. This can miss a key that is quoted in another form, so
+  quotes the rest or the key, you see `…`. This can miss a key that is quoted in another form, so
   keep keys in `apiKey` wherever the server allows it.
 - The footer shows no price, because the bot does not know it.
+- **With Codex** the server gets no `/effort`, and Codex's web search is off.
+- **Everybody on the allowlist can use a server**, also while Codex itself is on your ChatGPT
+  plan. But a bot that has no API key, proxy or cloud account of its own answers only the
+  operator, on a server too.
 - A version of the bot from before this setting refuses a config that has it, and then
   answers nobody. Remove `modelServers` before you go back to one.
 
@@ -331,6 +351,8 @@ separate from any Codex you use yourself. Restart the bot afterwards.
   determined one: anyone with a session has a shell on the machine.
 - **API key:** `printenv OPENAI_API_KEY | npm run codex:setup -- --api-key`
 - **Sign in again:** `npm run codex:setup -- --login`
+- **Without OpenAI:** `npm run codex:setup -- --no-login` only installs it, for
+  [model servers](#other-model-servers-modelservers) that speak OpenAI's Responses API
 
 **Before you use a ChatGPT plan**, know what OpenAI says about it (December 2026):
 

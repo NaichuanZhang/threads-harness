@@ -28,6 +28,7 @@ export {
   plannedProvider,
   refusedProvider,
   storedProvider,
+  storedServer,
   initSdk,
   interruptSdkSession,
   resetSdkSession,

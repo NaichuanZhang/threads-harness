@@ -3,6 +3,7 @@
 //   npm run codex:setup                                        sign in with ChatGPT
 //   printenv OPENAI_API_KEY | npm run codex:setup -- --api-key  use an API key
 //   npm run codex:setup -- --login                              sign in again
+//   npm run codex:setup -- --no-login                           only install it, for a model server of your own
 //
 // The sign-in is OpenAI's own. It shows a code to enter in a browser on any
 // device, so it also works on a server.
@@ -28,6 +29,11 @@ function main(options: string[]): void {
   }
   const bin = codexBinary();
   if (!bin) throw new Error("Codex is not where it should be. Check CODEX_BIN.");
+
+  if (options.includes("--no-login")) {
+    console.log("\nCodex is installed. It can run on the `openai-responses` servers under `modelServers` in data/config.json.");
+    return;
+  }
 
   // The login file in here is as good as a password.
   mkdirSync(CODEX_HOME, { recursive: true });
