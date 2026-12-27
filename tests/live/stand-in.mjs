@@ -81,12 +81,13 @@ function install(client, MessageManager) {
 
   const actions = {
     /** Post a real message and have the bot take it as this user's. */
-    async say({ channelId, text, userId, file }) {
+    async say({ channelId, text, userId, file, replyTo }) {
       const mark = `\`t${Math.random().toString(16).slice(2, 8).padEnd(6, "0")}\``;
       speakers.set(mark, (await user(userId)).id);
       writeFileSync(speakersFile, JSON.stringify(Object.fromEntries(speakers)));
       const channel = await client.channels.fetch(channelId);
-      const sent = await channel.send({ content: `${mark} ${text}`, ...(file ? { files: [{ name: file.name, attachment: Buffer.from(file.text) }] } : {}) });
+      const reply = replyTo ? { reply: { messageReference: replyTo } } : {};
+      const sent = await channel.send({ content: `${mark} ${text}`, ...reply, ...(file ? { files: [{ name: file.name, attachment: Buffer.from(file.text) }] } : {}) });
       return { id: sent.id };
     },
     /** A slash command, button, menu or form, as this user. Resolves with everything the bot answered. */

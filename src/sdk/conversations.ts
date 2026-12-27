@@ -192,6 +192,11 @@ export function withTurn(
   };
 }
 
+/** With what a side question cost. It counts for the thread, and for none of its conversations. */
+export function withSpent(settings: Settings | undefined, usd: number): Settings {
+  return { ...settings, [SPENT_SETTING]: spentUsd(settings) + usd };
+}
+
 function withAside(settings: Settings, aside: Conversation[]): Settings {
   const { [ASIDE_SETTING]: _before, ...others } = settings;
   return aside.length > 0 ? { ...others, [ASIDE_SETTING]: aside.slice(0, MAX_ASIDE) } : others;

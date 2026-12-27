@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 
 const sessionSrc = readFileSync("src/sdk/session.ts", "utf-8");
+const setupSrc = readFileSync("src/sdk/agent-setup.ts", "utf-8");
+const targetSrc = readFileSync("src/sdk/channel-target.ts", "utf-8");
 const commandsSrc = readFileSync("src/bot/commands.ts", "utf-8");
 const sdkIndexSrc = readFileSync("src/sdk/index.ts", "utf-8");
 const indexSrc = readFileSync("src/index.ts", "utf-8");
@@ -26,18 +28,16 @@ function fnBody(src: string, marker: string, length = 1600): string {
 
 describe("channel settings fall back to the parent channel", () => {
   it("tracks the parent id on the target and the session", () => {
-    expect(sessionSrc).toMatch(/parentId\?: string \| null/);
+    expect(targetSrc).toMatch(/parentId\?: string \| null/);
     expect(sessionSrc).toContain("this.parentId = target.parentId ?? null");
   });
 
   it("reads own config first, then the parent", () => {
-    const read = fnBody(sessionSrc, "private channelSettings<T>(");
-    expect(read).toContain("getChannelConfig(this.channelId)");
-    expect(read).toContain("getChannelConfig(this.parentId)");
+    const read = fnBody(setupSrc, "function placeSetting<T>(");
+    expect(read).toContain("getChannelConfig(channelId)");
+    expect(read).toContain("getChannelConfig(parentId)");
     // Own value wins whenever it is actually set.
-    expect(read.indexOf("getChannelConfig(this.channelId)")).toBeLessThan(
-      read.indexOf("getChannelConfig(this.parentId)"),
-    );
+    expect(read.indexOf("getChannelConfig(channelId)")).toBeLessThan(read.indexOf("getChannelConfig(parentId)"));
   });
 
   it("keeps parentId current when the target moves", () => {

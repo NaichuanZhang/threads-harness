@@ -40,6 +40,8 @@ export interface Message {
   durationMs?: number;
   /** Set on the turns of a `/fork` copy: the thread the conversation came from. */
   forkedFrom?: string;
+  /** Set on a side question and its answers: which one (side-sessions.ts). The thread's own agent has not seen them. */
+  sideSession?: string;
 }
 
 /** A message with session context for cross-session queries */
@@ -140,7 +142,8 @@ export function initDb(): void {
       effort TEXT,
       cost_usd REAL,
       duration_ms INTEGER,
-      forked_from TEXT
+      forked_from TEXT,
+      side_session TEXT
     );
 
     CREATE TABLE IF NOT EXISTS channel_configs (
@@ -218,6 +221,25 @@ export function initDb(): void {
     );
     CREATE INDEX IF NOT EXISTS idx_file_edits_path ON file_edits(path);
     CREATE INDEX IF NOT EXISTS idx_file_edits_tool ON file_edits(channel_id, tool_id);
+
+    -- See side-sessions.ts
+    CREATE TABLE IF NOT EXISTS side_sessions (
+      id TEXT PRIMARY KEY,
+      channel_id TEXT NOT NULL,
+      parent_id TEXT,
+      sdk_session_id TEXT,
+      provider TEXT NOT NULL,
+      server TEXT,
+      model TEXT,
+      instructions_hash TEXT,
+      cost_usd REAL NOT NULL DEFAULT 0,
+      used_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS side_messages (
+      message_id TEXT PRIMARY KEY,
+      side_id TEXT NOT NULL REFERENCES side_sessions(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_side_messages_side ON side_messages(side_id);
   `);
 
   // ---------------------------------------------------------------------------
@@ -252,7 +274,8 @@ export function initDb(): void {
         effort TEXT,
         cost_usd REAL,
         duration_ms INTEGER,
-        forked_from TEXT
+        forked_from TEXT,
+        side_session TEXT
       );
 
       CREATE INDEX idx_message_history_created_at ON message_history(created_at);
@@ -342,6 +365,7 @@ function rowToMessage(row: Record<string, unknown>): Message {
     costUsd: (row.cost_usd as number) ?? undefined,
     durationMs: (row.duration_ms as number) ?? undefined,
     forkedFrom: (row.forked_from as string) ?? undefined,
+    sideSession: (row.side_session as string) ?? undefined,
   };
 }
 
@@ -418,8 +442,8 @@ export function deleteSession(id: string): void {
   const del = d.transaction(() => {
     // Archive messages before deleting
     d.prepare(`
-      INSERT INTO message_history (session_id, discord_key, guild_id, channel_id, user_id, role, content, discord_message_id, created_at, model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, provider, effort, cost_usd, duration_ms, forked_from, archived_at)
-      SELECT m.session_id, s.discord_key, s.guild_id, s.channel_id, s.user_id, m.role, m.content, m.discord_message_id, m.created_at, m.model, m.input_tokens, m.output_tokens, m.cache_creation_tokens, m.cache_read_tokens, m.provider, m.effort, m.cost_usd, m.duration_ms, m.forked_from, ?
+      INSERT INTO message_history (session_id, discord_key, guild_id, channel_id, user_id, role, content, discord_message_id, created_at, model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, provider, effort, cost_usd, duration_ms, forked_from, side_session, archived_at)
+      SELECT m.session_id, s.discord_key, s.guild_id, s.channel_id, s.user_id, m.role, m.content, m.discord_message_id, m.created_at, m.model, m.input_tokens, m.output_tokens, m.cache_creation_tokens, m.cache_read_tokens, m.provider, m.effort, m.cost_usd, m.duration_ms, m.forked_from, m.side_session, ?
       FROM messages m
       JOIN sessions s ON m.session_id = s.id
       WHERE m.session_id = ?
@@ -442,12 +466,13 @@ export function addMessage(opts: {
   content: string;
   discordMessageId?: string;
   usage?: TokenUsage;
+  sideSession?: string;
 }): number {
   const now = Date.now();
   getDb()
     .prepare(
-      `INSERT INTO messages (session_id, role, content, discord_message_id, created_at, model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, provider, effort, cost_usd, duration_ms, forked_from)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO messages (session_id, role, content, discord_message_id, created_at, model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, provider, effort, cost_usd, duration_ms, forked_from, side_session)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       opts.sessionId,
@@ -465,6 +490,7 @@ export function addMessage(opts: {
       opts.usage?.costUsd ?? null,
       opts.usage?.durationMs ?? null,
       opts.usage?.forkedFrom ?? null,
+      opts.sideSession ?? null,
     );
   return now;
 }
@@ -488,7 +514,7 @@ export function messageLoggedAt(sessionId: string, discordMessageId: string): nu
  */
 export const READABLE_MESSAGES = `
   WITH logged AS (
-    SELECT m.id, m.session_id, m.role, m.content, m.discord_message_id, m.created_at, m.provider,
+    SELECT m.id, m.session_id, m.role, m.content, m.discord_message_id, m.created_at, m.provider, m.side_session,
            m.model, m.input_tokens, m.output_tokens, m.cache_creation_tokens, m.cache_read_tokens,
            s.discord_key, s.guild_id, s.channel_id, s.user_id, 1 AS live
     FROM messages m
@@ -497,7 +523,7 @@ export const READABLE_MESSAGES = `
 
     UNION ALL
 
-    SELECT id, session_id, role, content, discord_message_id, created_at, provider,
+    SELECT id, session_id, role, content, discord_message_id, created_at, provider, side_session,
            model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
            discord_key, guild_id, channel_id, user_id, 0 AS live
     FROM message_history

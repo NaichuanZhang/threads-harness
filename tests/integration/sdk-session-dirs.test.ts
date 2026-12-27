@@ -200,7 +200,8 @@ describe("session wiring", () => {
   });
 
   it("tells the session where its artifacts belong", () => {
-    expect(sessionSrc).toContain("this.sessionDir()");
+    const setup = read(new URL("../../src/sdk/agent-setup.ts", import.meta.url), "utf8");
+    expect(setup).toContain("dir: sdkSessionDir(channelId, parentId)");
   });
 
   it("sweeps orphans by prefix, so nested session cwds are still caught", () => {

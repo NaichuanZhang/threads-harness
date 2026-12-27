@@ -1,0 +1,131 @@
+// ---------------------------------------------------------------------------
+// How an agent is set up in a channel, thread or DM
+//
+// Shared by a place's own session (session.ts) and the side questions asked there
+// (btw.ts). Both have to come out the same to the letter: a side question goes on
+// with a copy of the conversation, and what the model is sent before the first
+// difference is read from the cache instead of being paid for again.
+// ---------------------------------------------------------------------------
+
+import { createHash } from "node:crypto";
+import { getChannelConfig, type ChannelConfig } from "../db/index.js";
+import { createLogger } from "../logging/logger.js";
+import type { AgentProvider, StartOptions, ToolServer } from "../providers/types.js";
+import { getAppConfig } from "../shared/config.js";
+import { LOCAL_BRIDGE_TOOLS, type ModelServer } from "../shared/local-model.js";
+import { resolveMcpServers } from "../shared/mcp-servers.js";
+import { resolveFallbackModel } from "../shared/models.js";
+import { BRIDGE_MCP_SERVER_NAME, createBridgeMcpServer, type SdkBridgeOptions } from "./bridge.js";
+import type { SdkChannelTarget } from "./channel-target.js";
+import type { Place } from "./conversation-store.js";
+import { refusedProvider } from "./destination.js";
+import { compactAtPercent, pickSdkEnv } from "./env.js";
+import { SDK_WORKSPACE_DIR, sdkSessionDir } from "./session-dirs.js";
+import { buildSessionPrompt } from "./session-prompt.js";
+import { connectMcpServers } from "./shared-mcp.js";
+import { sessionTuning, type SessionTuning } from "./tuning.js";
+import type { WorkDir } from "./work-dir.js";
+
+const log = createLogger("sdk");
+
+/** Who answers, and where. */
+export interface Seat extends Place {
+  target: Pick<SdkChannelTarget, "guildId" | "recipientId">;
+  provider: AgentProvider;
+  /** The model server it runs on instead of the provider's own connection. */
+  local?: ModelServer;
+  model: string;
+  /** The channel's project. Without one it works in the session's own folder. */
+  work?: WorkDir;
+}
+
+/** What the tools need from the session they are called in. */
+type ToolHooks = Pick<SdkBridgeOptions, "isBusy" | "openEditable" | "submitChat" | "side"> & Required<Pick<SdkBridgeOptions, "getUserId">>;
+
+export interface AgentSetup {
+  /** Fingerprint of the instructions. */
+  instructionsHash: string;
+  options: Omit<StartOptions, "messages" | "abort" | "resume" | "newInstructions" | "scheduled">;
+}
+
+/** Where the agent works. */
+export const seatDir = ({ channelId, parentId, work }: Place & Pick<Seat, "work">): string => work?.dir ?? sdkSessionDir(channelId, parentId);
+
+/** The current `/cache` and `/effort`, without what this agent has no setting for. */
+export function wantedTuning({ channelId, parentId, provider, local }: Place & Pick<Seat, "provider" | "local">): SessionTuning {
+  // Other model servers know neither.
+  if (local) return {};
+  const { cache, effort } = sessionTuning(channelId, parentId);
+  return {
+    cache: provider.tuningDefault("cache") && cache,
+    effort: provider.tuningDefault("effort") && effort,
+  };
+}
+
+/**
+ * A setting of the place, its own row first and then the parent's. A session is keyed
+ * to a thread, but `/config set-prompt` is usually typed in the channel above it.
+ */
+function placeSetting<T>({ channelId, parentId }: Place, read: (config: ChannelConfig | undefined) => T): T {
+  const own = read(getChannelConfig(channelId));
+  if (own !== undefined && own !== null && own !== "") return own;
+  return parentId ? read(getChannelConfig(parentId)) : own;
+}
+
+/** The operator's own MCP servers, from `mcpServers` in data/config.json. */
+function configuredTools(): Record<string, ToolServer> {
+  const { servers, skipped } = resolveMcpServers(getAppConfig().mcpServers, process.env);
+  for (const { server, variable } of skipped) {
+    log.warn(`MCP server "${server}" skipped: ${variable} is not set`);
+  }
+  return connectMcpServers(servers);
+}
+
+/** The bot's own tools. */
+function bridgeTools({ channelId, parentId, target, local }: Seat, hooks: ToolHooks): ToolServer {
+  return {
+    type: "in-process",
+    create: () =>
+      createBridgeMcpServer({
+        channelId,
+        guildId: target.guildId,
+        dmUserId: target.recipientId,
+        parentId,
+        server: local?.name,
+        sessionDir: sdkSessionDir(channelId, parentId),
+        mayRunIn: (id) => !refusedProvider(hooks.getUserId() ?? "", id, getChannelConfig(id)?.parentId),
+        ...hooks,
+        ...(local?.lean ? { onlyTools: LOCAL_BRIDGE_TOOLS } : {}),
+      }),
+  };
+}
+
+export function setUpAgent(seat: Seat, hooks: ToolHooks): AgentSetup {
+  const { channelId, parentId, provider, local, model, work } = seat;
+  const instructions = buildSessionPrompt({
+    agent: provider.label,
+    channelId,
+    dir: sdkSessionDir(channelId, parentId),
+    work,
+    channelPrompt: placeSetting(seat, (config) => config?.systemPrompt),
+    settings: getChannelConfig(channelId)?.settings,
+    local,
+  });
+  return {
+    instructionsHash: createHash("sha256").update(instructions).digest("base64url"),
+    options: {
+      cwd: seatDir(seat),
+      workspace: SDK_WORKSPACE_DIR,
+      model,
+      fallbackModel: resolveFallbackModel(model, pickSdkEnv(process.env, "FALLBACK_MODEL"), undefined, process.env.ANTHROPIC_MODEL),
+      instructions,
+      tools: {
+        [BRIDGE_MCP_SERVER_NAME]: bridgeTools(seat, hooks),
+        ...(local?.lean ? {} : configuredTools()),
+      },
+      compactAtPercent: compactAtPercent(),
+      tuning: wantedTuning(seat),
+      local,
+    },
+  };
+}

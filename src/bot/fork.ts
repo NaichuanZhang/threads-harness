@@ -1,0 +1,174 @@
+// ---------------------------------------------------------------------------
+// Forking a thread: `/fork`, and a message that ends with `. fork`
+//
+// Opens a sibling thread that starts with a copy of the conversation. The original
+// is only read, so it can be idle or in the middle of a turn. What travels along is
+// in sdk/fork.ts.
+// ---------------------------------------------------------------------------
+
+import { ChannelType, type Channel, type Message, type TextChannel, type ThreadChannel } from "discord.js";
+import { getChannelConfig, setChannelConfig } from "../db/index.js";
+import type { SideSession } from "../db/side-sessions.js";
+import { createLogger } from "../logging/logger.js";
+import { getProvider, PROVIDERS } from "../providers/registry.js";
+import { isSideAnswering } from "../sdk/btw.js";
+import { dropCurrent } from "../sdk/conversations.js";
+import {
+  forkSettings,
+  isSdkSessionBusy,
+  loadSdkSessionId,
+  sdkSessionDir,
+  seedForkNotes,
+  storedProvider,
+  storedServer,
+  type ForkOrigin,
+  type SdkChannelTarget,
+} from "../sdk/index.js";
+import { forkWorkDir, readWorkDir, withoutPaths, withWorkDir } from "../sdk/work-dir.js";
+import { getModelServer, hideAddress } from "../shared/local-model.js";
+import { markThreadForTitle } from "../shared/thread-title.js";
+import { dispatchToSdkSession, generateThreadName, registerBotThread } from "./messages.js";
+
+const log = createLogger("bot");
+
+/** What is shown of the first message, so that the line around it still fits. */
+const MAX_SHOWN_CHARS = 1700;
+
+/** A copy of a side question was told only to answer it. */
+const NOT_ASIDE_ANY_MORE =
+  "(This side question goes on as a thread of its own. What you were told about only answering it no longer applies.)\n\n";
+
+export const NO_FORK_HERE = "Forking works inside a thread of a server text channel.";
+export const NOTHING_TO_FORK = "There is no conversation here to fork yet.";
+
+/** The channel a fork of this thread goes in. Null where there is no forking. */
+export function forkParent(channel: Channel | null): TextChannel | null {
+  const parent = channel?.isThread() ? channel.parent : null;
+  return parent?.type === ChannelType.GuildText ? parent : null;
+}
+
+/** Is there a conversation to copy? */
+export const canFork = (threadId: string, from?: SideSession): boolean =>
+  from ? from.sdkSessionId !== null : loadSdkSessionId(threadId) !== undefined;
+
+export interface ForkRequest {
+  source: ThreadChannel;
+  parent: TextChannel;
+  /** Copy this side question instead of the thread's own conversation. */
+  from?: SideSession;
+  /** The first message in the new thread. Empty: it waits for one. */
+  prompt: string;
+  /** With what belongs to it, such as files. Only the prompt is shown. */
+  text?: string;
+  attachmentNames?: readonly string[];
+  user: { id: string; name: string };
+}
+
+/** Which conversation is copied: who has it, and the settings that belong to it. */
+function original({ source, from }: ForkRequest) {
+  const settings = getChannelConfig(source.id)?.settings;
+  if (!from) {
+    return {
+      provider: storedProvider(source.id) ?? PROVIDERS[0],
+      serverName: storedServer(source.id),
+      sdkSessionId: loadSdkSessionId(source.id),
+      midTurn: isSdkSessionBusy(source.id),
+      settings,
+    };
+  }
+  const { provider, server, model, instructionsHash, sdkSessionId } = from;
+  return {
+    provider: getProvider(provider),
+    serverName: server ?? undefined,
+    sdkSessionId: sdkSessionId ?? undefined,
+    midTurn: isSideAnswering(from.id),
+    settings: {
+      ...dropCurrent(settings),
+      provider,
+      server: server ?? false,
+      ...(model ? { model } : {}),
+      ...(instructionsHash ? { instructionsHash } : {}),
+    },
+  };
+}
+
+export async function forkThread(request: ForkRequest): Promise<{ thread: ThreadChannel; midTurn: boolean }> {
+  const { source, parent, from, prompt, text = prompt, attachmentNames = [], user } = request;
+  const { provider, serverName, sdkSessionId, midTurn, settings } = original(request);
+  if (!sdkSessionId) throw new Error(NOTHING_TO_FORK);
+  const server = serverName ? getModelServer(serverName) : undefined;
+  const work = readWorkDir(settings);
+  const origin: ForkOrigin = { channelId: source.id, parentId: parent.id, ...(work ? { dir: work.dir } : {}), midTurn };
+  // First, so that a conversation that cannot be copied leaves no empty thread.
+  const copy = await provider.fork(sdkSessionId, work?.dir ?? sdkSessionDir(source.id, parent.id), server).catch((err: unknown) => {
+    // Shown in the channel, and an agent can quote what it was given.
+    throw server && err instanceof Error ? new Error(hideAddress(err.message, server)) : err;
+  });
+
+  // No starter message in the parent: a fork of a private thread is private
+  // too, and its prompt must not show up in the channel.
+  const thread = (await parent.threads.create({
+    name: generateThreadName(prompt || `Fork of ${source.name}`, user.name),
+    autoArchiveDuration: 1440,
+    type: source.type === ChannelType.PrivateThread ? ChannelType.PrivateThread : ChannelType.PublicThread,
+  })) as ThreadChannel;
+  registerBotThread(thread.id);
+  const ownWork = await forkWorkDir(work, { channelId: thread.id, parentId: parent.id });
+  setChannelConfig(thread.id, {
+    guildId: source.guildId,
+    // So a /clear in the channel reaches it before its first turn.
+    parentId: parent.id,
+    systemPrompt: getChannelConfig(source.id)?.systemPrompt,
+    settings: withWorkDir(forkSettings(settings, copy, origin), ownWork),
+  });
+  seedForkNotes(origin, { channelId: thread.id, parentId: parent.id, name: thread.name });
+  await thread.members.add(user.id).catch((err) => log.warn("Could not add somebody to a fork", { threadId: thread.id, error: String(err) }));
+
+  const shown = prompt.length > MAX_SHOWN_CHARS ? `${prompt.slice(0, MAX_SHOWN_CHARS)}…` : prompt;
+  const opener = await thread.send({
+    content:
+      `🍴 Forked from <#${source.id}> with its conversation so far. The two are separate from here.` +
+      (prompt ? `\n**${user.name}**: ${shown}` : ""),
+    allowedMentions: { parse: [] },
+  });
+
+  if (text) {
+    markThreadForTitle({ threadId: thread.id, parentId: parent.id, guildId: source.guildId, name: thread.name, ask: text });
+    await dispatchToSdkSession({
+      target: thread as unknown as SdkChannelTarget,
+      replyTarget: thread,
+      text: from ? NOT_ASIDE_ANY_MORE + text : text,
+      userId: user.id,
+      userName: user.name,
+      sessionThreadId: thread.id,
+      channelId: parent.id,
+      guildId: source.guildId,
+      isDM: false,
+      channelName: parent.name,
+      discordMessageId: opener.id,
+      attachmentNames,
+    });
+  }
+  return { thread, midTurn };
+}
+
+/** A message that ends with `. fork`. Says in the thread where it went, or why not. */
+export async function forkFromMessage(
+  message: Message,
+  said: Pick<ForkRequest, "from" | "prompt" | "text" | "attachmentNames">,
+): Promise<void> {
+  const source = message.channel;
+  const parent = forkParent(source);
+  if (!source.isThread() || !parent) {
+    await message.reply(NO_FORK_HERE);
+    return;
+  }
+  try {
+    const name = message.author.displayName ?? message.author.username;
+    const { thread } = await forkThread({ ...said, source, parent, user: { id: message.author.id, name } });
+    await message.reply({ content: `-# 🍴 Forked into <#${thread.id}>.`, allowedMentions: { repliedUser: false } });
+  } catch (err) {
+    log.error("Could not fork a thread", err, { channelId: source.id });
+    await message.reply(`Couldn't fork this thread: ${withoutPaths(err instanceof Error ? err.message : String(err))}`);
+  }
+}

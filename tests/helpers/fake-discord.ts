@@ -12,6 +12,7 @@ export interface FakeMessage {
   content: string;
   author: { id: string; bot: boolean; tag: string; username: string; displayName: string };
   replies: string[];
+  reference: { messageId: string; type: number } | null;
   [key: string]: unknown;
 }
 
@@ -132,15 +133,27 @@ export class FakeChannel {
     return this.messageList.filter((m) => m.author.bot).map((m) => m.content);
   }
 
-  send = async (payload: string | { content?: string }) => {
+  /** The channel a thread is in. */
+  get parent(): FakeChannel | null {
+    return (this.parentId && this.discord.channels.get(this.parentId)) || null;
+  }
+  threads = { create: async () => this.discord.channel(ChannelType.PublicThread, { parentId: this.id }) };
+  members = { add: async () => {} };
+
+  /** What the bot said in reply to a message. */
+  repliesTo = (messageId: string): string[] =>
+    this.messageList.filter((m) => m.author.bot && m.reference?.messageId === messageId).map((m) => m.content);
+
+  send = async (payload: string | { content?: string; reply?: { messageReference: string } }) => {
     if (this.problem) throw this.problem;
-    const message = this.add(BOT, typeof payload === "string" ? payload : (payload.content ?? ""));
+    const isText = typeof payload === "string";
+    const message = this.add(BOT, isText ? payload : (payload.content ?? ""), undefined, isText ? undefined : payload.reply?.messageReference);
     return Object.assign(message, { edit: async (next: { content?: string }) => void (message.content = next.content ?? "") });
   };
 
   /** Somebody writes here. The bot hears of it when it is connected. */
-  write(authorId: string, content: string, at?: number): FakeMessage {
-    const message = this.add(authorId, content, at);
+  write(authorId: string, content: string, at?: number, replyTo?: string): FakeMessage {
+    const message = this.add(authorId, content, at, replyTo);
     const { client } = this.discord;
     // The raw packet always comes first. A server's has a guild_id.
     client?.emit("raw", {
@@ -166,20 +179,21 @@ export class FakeChannel {
     },
   };
 
-  private add(authorId: string, content: string, at?: number): FakeMessage {
+  private add(authorId: string, content: string, at?: number, replyTo?: string): FakeMessage {
     const { discord } = this;
     const id = discord.nextId(at);
     const channel = this;
     const replies: string[] = [];
     const message: FakeMessage = {
       id, content, replies, channel, channelId: this.id, guildId: this.guildId, embeds: [], system: false, partial: false,
+      reference: replyTo ? { messageId: replyTo, type: 0 } : null,
       author: { id: authorId, bot: authorId === BOT, tag: "someone", username: "someone", displayName: "someone" },
       attachments: new Collection(), mentions: { has: () => content.includes(`<@${BOT}>`) },
       flags: { has: (flag: number) => flag === MessageFlags.HasThread && discord.channels.has(id) },
       get hasThread() { return discord.channels.has(id); },
       get client() { return discord.client; },
       react: async () => discord.beforeReaction(),
-      reply: async (text: string) => void replies.push(text),
+      reply: async (text: string | { content: string }) => void replies.push(typeof text === "string" ? text : text.content),
       startThread: async () => {
         if (discord.channels.has(id)) throw new Error("The message already has a thread");
         const thread = discord.channel(ChannelType.PublicThread, { id, parentId: channel.id });

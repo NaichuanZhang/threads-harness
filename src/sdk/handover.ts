@@ -98,8 +98,8 @@ function madeAt(id: string): number {
 function saidIn(channelId: string, since: number): MessageWithContext[] {
   // The database looks at the clock again, a moment later.
   const rows = getRecentMessages({ scope: { channelId }, sinceMs: Date.now() - since + 1000, limit: MAX_ROWS });
-  // Without text it is a turn that only used tools.
-  return rows.filter(({ createdAt, content }) => createdAt >= since && content.trim()).reverse();
+  // Without text it is a turn that only used tools. A side question is no part of the conversation.
+  return rows.filter(({ createdAt, content, sideSession }) => createdAt >= since && content.trim() && !sideSession).reverse();
 }
 
 /** What was said here, and for a fork also what it was copied with. Oldest first. */

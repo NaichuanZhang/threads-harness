@@ -31,6 +31,9 @@ import { DATA_DIR } from "../shared/paths.js";
  */
 export const SDK_SESSIONS_DIR = path.join(DATA_DIR, "sdk", "workspace", "sessions");
 
+/** The folder all of it is in, as far up as notes for an agent count. */
+export const SDK_WORKSPACE_DIR = path.dirname(SDK_SESSIONS_DIR);
+
 /**
  * One path segment, safe to join. Discord ids are numeric snowflakes, but this
  * also takes cron and test ids (`chan-1`, `dm-1`) — so the rule is an allowlist

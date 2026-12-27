@@ -8,8 +8,7 @@ import {
   ChannelType,
 } from "discord.js";
 import { basename, extname } from "path";
-import { resolveSession } from "../agent/sessions.js";
-import { getChannelConfig, setChannelConfig, addMessage, messageLoggedAt } from "../db/index.js";
+import { getChannelConfig, setChannelConfig } from "../db/index.js";
 import { addWaiting, addWaitingCommand, forgetWaiting } from "../db/waiting.js";
 import {
   findLiveQuestionForMessage,
@@ -20,6 +19,7 @@ import {
   formatAttachmentBlock,
 } from "../sdk/attachments.js";
 import { isRestarting } from "../restart.js";
+import { sideKey } from "../sdk/btw.js";
 import { transcribeAudio, getLastTranscriptionFailureSummary } from "../audio/transcribe.js";
 import { createLogger } from "../logging/logger.js";
 import {
@@ -52,6 +52,10 @@ import {
   formatForwardedBlock,
   snapshotsFromMessage,
 } from "./forwarded.js";
+import { askAside, readMessage, stillHere, type ReadMessage } from "./btw.js";
+import { forkFromMessage } from "./fork.js";
+import { logUserMessage } from "./log-message.js";
+import { parseSuffix } from "./suffix.js";
 
 const log = createLogger("bot");
 
@@ -557,11 +561,22 @@ async function passOn(message: DiscordMessage): Promise<boolean> {
     if (rest || message.attachments.size > 0) cleanContent = rest;
   }
 
+  // `. btw`, `. fork`, or a reply to a side question. Before 3b: a question that waits
+  // for an answer must not take these for one. A message that opens a thread has
+  // nothing to be next to yet, so it only loses the word.
+  const read = (typed: string): ReadMessage =>
+    shouldCreateThread
+      ? { text: parseSuffix(typed)?.text ?? typed }
+      : readMessage(message, typed, isThreadChannel(message) ? configChannelId(message) : null);
+  let request: ReadMessage["request"];
+  ({ text: cleanContent, request } = read(cleanContent));
+
   // 3b. If a pending ask_user question is waiting in this channel, this
   // message IS the answer — hand it to the blocked agent turn instead of
   // starting a new one. Unless it is meant for a thread on another server.
-  const liveQuestion =
-    serverPrefix && shouldCreateThread ? null : findLiveQuestionForMessage(message.channelId, message.author.id);
+  const isForOthers = (serverPrefix && shouldCreateThread) || request?.kind === "ask" || request?.kind === "fork";
+  const asker = request?.kind === "go-on" ? sideKey(request.side.id) : undefined;
+  const liveQuestion = isForOthers ? null : findLiveQuestionForMessage(message.channelId, message.author.id, asker);
   if (liveQuestion) {
     if (cleanContent) {
       const recorded = resolveQuestion(liveQuestion.id, cleanContent + (await filesOfAnswer(message)), "message");
@@ -623,7 +638,7 @@ async function passOn(message: DiscordMessage): Promise<boolean> {
       if (cleanContent) {
         cleanContent = `${cleanContent}\n\n[Voice message transcription]: ${transcript}`;
       } else {
-        cleanContent = transcript;
+        ({ text: cleanContent, request } = read(transcript));
       }
     } else if (!cleanContent && !hasImages && !hasDocuments) {
       // No transcription available and no text content and no images and no documents.
@@ -741,9 +756,9 @@ async function passOn(message: DiscordMessage): Promise<boolean> {
 
   const channelName =
     "name" in message.channel && message.channel.name ? message.channel.name : "DM";
-  await dispatchToSdkSession({
+  const attachmentNames = allAttachments.map((a) => a.name ?? "attachment");
+  const input = {
     target,
-    replyTarget,
     text,
     userId: message.author.id,
     userName: message.author.displayName ?? message.author.username,
@@ -751,11 +766,14 @@ async function passOn(message: DiscordMessage): Promise<boolean> {
     channelId: message.channelId,
     guildId: message.guildId || undefined,
     isDM,
-    channelName,
     discordMessageId: message.id,
-    attachmentNames: allAttachments.map((a) => a.name ?? "attachment"),
-    react: (emoji) => message.react(emoji),
-  });
+  };
+  if (request?.kind === "fork") {
+    await forkFromMessage(message, { from: stillHere(request.from), prompt: cleanContent, text, attachmentNames });
+    return false; // the new thread looks after it
+  }
+  if (request) return askAside(input, request);
+  await dispatchToSdkSession({ ...input, replyTarget, channelName, attachmentNames, react: (emoji) => message.react(emoji) });
   return true;
 }
 
@@ -813,32 +831,7 @@ export async function dispatchToSdkSession(input: DispatchInput): Promise<void> 
   // Log the human side into the normal conversation tables so the thread is
   // visible to /history, the archive and get_conversation_history. The assistant
   // side is written by the session itself, once per turn.
-  let logSessionId: string | undefined;
-  let loggedAt: number | undefined;
-  try {
-    const sessionRow = resolveSession({
-      threadId: input.sessionThreadId,
-      channelId: input.channelId,
-      userId: input.userId,
-      guildId: input.guildId,
-      isDM: input.isDM,
-    });
-    logSessionId = sessionRow.id;
-    // A message that a restart brought back is there already.
-    loggedAt =
-      (input.discordMessageId ? messageLoggedAt(sessionRow.id, input.discordMessageId) : undefined) ??
-      addMessage({
-        sessionId: sessionRow.id,
-        role: "user",
-        content: text,
-        ...(input.discordMessageId ? { discordMessageId: input.discordMessageId } : {}),
-      });
-  } catch (err) {
-    console.error(
-      `[bot] Failed to log message for ${target.id}:`,
-      err instanceof Error ? err.message : err,
-    );
-  }
+  const { logSessionId, loggedAt } = logUserMessage(input);
 
   // 7c. Model routing. It picks a model when an agent is about to start here, or when
   // the user asks for a stronger one, which the running agent then goes on with.

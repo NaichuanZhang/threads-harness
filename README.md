@@ -96,6 +96,7 @@ account, and answers only the operator until you
 |---|---|
 | `/thread` | Start a thread on a model and effort you choose |
 | Right-click a message → **Apps** → **Ask about this message** | Hand any message to the bot, whoever wrote it, with a question about it |
+| `/btw` | Ask a side question while the bot works. A copy of the conversation answers it, and the work goes on |
 | `/fork` | Copy this thread's conversation into a new thread and carry on there |
 | `/model set` | Change the model of this conversation, of a channel's new threads, or everywhere |
 | `/model show` | Show model, effort, cost and cache time (in a channel: the defaults) |
@@ -108,6 +109,11 @@ account, and answers only the operator until you
 | `/config`, `/soul` | Channel settings (`/config show` lists every setting of the place, model and tuning included) and personality |
 | `/ping`, `/logs` | Status and recent errors |
 | `/restart` | Update and restart the bot |
+
+**Ask something while the bot works:** end your message with `. btw`, or put `btw` on its last line. A
+copy of the conversation answers as a reply, and the work goes on without seeing either. Reply to the
+answer to ask more. The copy can use the same tools, but is told to change nothing unless you ask for
+it. End a message with `. fork` instead to go on in a new thread.
 
 ## Run it permanently
 

@@ -73,7 +73,8 @@ export async function stopBot(signal = "SIGTERM") {
 }
 export const exitOf = () => (child.exitCode !== null ? Promise.resolve(child.exitCode) : new Promise((r) => child.once("exit", (c) => r(c))));
 
-export const say = (channelId, text, { as = OPERATOR, file } = {}) => onSocket(SOCKET, "/say", { channelId, text, userId: as, file });
+/** `replyTo`: the id of the message it is a reply to. */
+export const say = (channelId, text, { as = OPERATOR, file, replyTo } = {}) => onSocket(SOCKET, "/say", { channelId, text, userId: as, file, replyTo });
 
 /** Post as the operator while the bot is not running. */
 export async function sayWhileDown(channelId, text) {

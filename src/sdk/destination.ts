@@ -10,6 +10,7 @@
 // ---------------------------------------------------------------------------
 
 import { getChannelConfig } from "../db/index.js";
+import { mayUse } from "../shared/access.js";
 import { claude } from "../providers/claude/index.js";
 import { providerOf } from "../providers/registry.js";
 import type { AgentProvider } from "../providers/types.js";
@@ -57,6 +58,23 @@ export function planFrom(own: Settings, channel: Settings, override?: string): P
   const fromChannel = resolveThreadModel(undefined, channel);
   const provider = having ? agentOf(having) : providerOf(fromChannel ?? resolveSessionModel(override));
   return { provider, ...(fromChannel && providerOf(fromChannel) === provider ? { pinned: fromChannel } : {}) };
+}
+
+/** Who answers the next message in a channel. */
+export function plannedProvider(channelId: string, parentId?: string | null, override?: string): AgentProvider {
+  return plannedAgent(channelId, parentId, override).provider;
+}
+
+/** The provider this user's next message here would go to, if they may not use it. */
+export function refusedProvider(
+  userId: string,
+  channelId: string,
+  parentId?: string | null,
+  override?: string,
+): AgentProvider | undefined {
+  const { provider, server } = plannedAgent(channelId, parentId, override);
+  // Another model server is nobody's subscription.
+  return server || mayUse(userId, provider) ? undefined : provider;
 }
 
 /** Is the model up to the router? It only knows Claude's. */

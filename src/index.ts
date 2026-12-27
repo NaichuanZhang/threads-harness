@@ -30,6 +30,7 @@ import { readLeftBehind, recoverMessages } from "./bot/recovery.js";
 import { setHealthDiscordClient, setServicesReady } from "./control/health.js";
 import { pruneLogs } from "./logging/queries.js";
 import { pruneFileEdits } from "./db/file-edits.js";
+import { pruneSideSessions } from "./db/side-sessions.js";
 import { pruneMessageIndex } from "./db/threads.js";
 import { ensureThread } from "./shared/discord-utils.js";
 import { warmModelCache } from "./shared/models.js";
@@ -281,6 +282,7 @@ async function main(): Promise<void> {
     try {
       pruneLogs();
       pruneFileEdits();
+      pruneSideSessions();
       pruneMessageIndex();
     } catch (err) {
       console.error("[discordclaw] Log cleanup error:", err);
