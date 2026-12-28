@@ -8,6 +8,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleDiscordTool, setDiscordClient } from "../../src/agent/tools.js";
 import { waveform } from "../../src/audio/voice-message.js";
 import { initDb } from "../../src/db/index.js";
+import { createBridgeMcpServer } from "../../src/sdk/bridge.js";
 
 const SERVER = "100000000000000001", PLACE = "100000000000000002", MESSAGE = "100000000000000003", NEW = "100000000000000004";
 const folder = mkdtempSync(join(tmpdir(), "posts-"));
@@ -238,5 +239,15 @@ describe("get_channel_history", () => {
       "[Embed: Build — failed]",
       "[Embed x1]",
     ]);
+  });
+
+  it("says who the session is talking to, also when the request itself is not in the channel", async () => {
+    discord();
+    let speaker = "100000000000000005";
+    const { instance } = createBridgeMcpServer({ channelId: PLACE, guildId: SERVER, getUserId: () => speaker });
+    const read = async () => JSON.parse((await (instance as any)._registeredTools.get_channel_history.handler({}, {})).content[0].text);
+    expect(await read()).toMatchObject({ current_user_id: "100000000000000005", messages: [] });
+    speaker = "100000000000000006";
+    expect(await read()).toMatchObject({ current_user_id: "100000000000000006" });
   });
 });

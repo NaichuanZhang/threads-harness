@@ -63,6 +63,24 @@ function skills(): string {
   ].join("\n");
 }
 
+/**
+ * When to involve the person. Tool calls are not gated, so this is the only
+ * thing that makes an agent stop and ask. It is here and not in a skill because
+ * it has to hold when no skill is read. How to ask is in skills/discord-component.
+ */
+const WORKING_WITH_PEOPLE = `
+
+## Working with people
+
+No tool call waits for approval, so it is up to you to stop at the right moment.
+- Look before you ask: memory, this conversation, the files. Do not ask what you can find out.
+- Easy to undo: do it, and say what you assumed.
+- Hard to undo, or it reaches other people (send, publish, delete, pay, change many things at once): show the exact change and who or how much it touches, then ask with ask_user. When they already asked for exactly that, do it.
+- Ask only what would change the work, at most two questions before you start. Offer the likely answers and say which you would pick and why.
+- No answer is not a yes. After a timeout take the safe way, or say what you are waiting for and end the turn. In a scheduled turn probably nobody is watching: ask in your message.
+- When a request works against what they want, say so once, with a better way. Then do what they decide.
+- Report the result first, then whether anything needs them, and how to undo what you changed.`;
+
 const WORKSPACE_DIR = path.join(DATA_DIR, "sdk", "workspace");
 
 /** A session that works in its own folder. */
@@ -183,5 +201,5 @@ export function buildSessionPrompt(context: SessionPromptContext): string {
   const about = identity() + channelInstructions(context.channelPrompt) + buildForkPrompt(context.settings);
   const { local } = context;
   if (local?.lean) return lean(context, local) + about;
-  return full(context) + about + skills() + (local ? modelServerNote(local) : "");
+  return full(context) + WORKING_WITH_PEOPLE + about + skills() + (local ? modelServerNote(local) : "");
 }

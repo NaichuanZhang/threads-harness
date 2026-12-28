@@ -4,7 +4,7 @@ import path from "node:path";
 import { createLogger } from "../logging/logger.js";
 import { saveSdkAttachments } from "../sdk/attachments.js";
 import { formSchema, renderClosedFormCard, renderFormCard, type FormAnswer, type FormSpec } from "./forms.js";
-import { createQuestion, getQuestion, MAX_WAIT_SECONDS, postAndWait, type AnswerResult, type AskedAside } from "./questions.js";
+import { createQuestion, getQuestion, MAX_WAIT_SECONDS, noAnswerNote, postAndWait, type AnswerResult, type AskedAside } from "./questions.js";
 
 const log = createLogger("agent");
 
@@ -74,7 +74,7 @@ function noAnswer(questionId: string, waitSeconds: number): Record<string, unkno
     status: cancelled ? "cancelled" : "timeout",
     note: cancelled
       ? "This form was cancelled. Stop and wait for the next message."
-      : `No answer within ${waitSeconds}s. Do NOT keep waiting — either proceed with a stated default assumption or tell the user you'll wait for their reply.`,
+      : noAnswerNote(waitSeconds),
   };
 }
 

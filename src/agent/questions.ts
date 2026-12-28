@@ -21,6 +21,12 @@ export const QUESTION_CUSTOM_ID_PREFIX = "q";
 export const MAX_WAIT_SECONDS = 300;
 export const DEFAULT_WAIT_SECONDS = 120;
 
+/** What the agent is told when nobody answers. Nothing else holds it back, so this must not read as a yes. */
+export const noAnswerNote = (waitSeconds: number): string =>
+  `No answer within ${waitSeconds}s, and that is not a yes. Do not keep waiting. ` +
+  "When you asked for a go-ahead, leave that step undone, say what you are waiting for and end the turn. " +
+  "Otherwise go on with the safe choice and say which one you took.";
+
 /** Discord allows max 5 buttons per action row. Above that we use a select menu. */
 export const MAX_BUTTON_OPTIONS = 5;
 /** Discord allows max 25 options in a select menu. */

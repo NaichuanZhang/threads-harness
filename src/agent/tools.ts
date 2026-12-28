@@ -21,6 +21,7 @@ import {
   MAX_SELECT_OPTIONS,
   MAX_WAIT_SECONDS,
   DEFAULT_WAIT_SECONDS,
+  noAnswerNote,
 } from "./questions.js";
 import { askForm } from "./ask-form.js";
 import { sendCard } from "./cards.js";
@@ -222,6 +223,8 @@ export async function handleDiscordTool(
         return JSON.stringify({
           fetched: all.length,
           returned: formatted.length,
+          // The agent knows people by their display name only, and a job needs the id.
+          ...(input.user_id ? { current_user_id: input.user_id } : {}),
           ...(notes.length > 0 ? { note: notes.join("; ") } : {}),
           messages: formatted,
         });
@@ -376,7 +379,7 @@ export async function handleDiscordTool(
           channel_id: channelId,
           note: cancelled
             ? "This question was cancelled. Stop and wait for the next message."
-            : `No answer within ${waitSeconds}s. Do NOT keep waiting — either proceed with a stated default assumption or tell the user you'll wait for their reply.`,
+            : noAnswerNote(waitSeconds),
         });
       }
 

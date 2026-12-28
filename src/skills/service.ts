@@ -226,7 +226,7 @@ export class SkillService {
    */
   private removeIfExists(name: string): void {
     const existing = this.getByName(name);
-    if (existing) {
+    if (existing && existing.source.type !== "bundled") {
       this.remove(existing.id);
     } else if (this.store.skillDirExists(name)) {
       // Orphan directory with no metadata — clean it up
@@ -238,7 +238,8 @@ export class SkillService {
   /**
    * Install an uploaded SKILL.md. Of a skill that is already there it replaces
    * that one file: an upload cannot bring the others back, and whoever switched
-   * the skill off did not ask for it to be on again.
+   * the skill off did not ask for it to be on again. A bundled skill is not
+   * changed: the upload is installed next to it and used instead.
    */
   async installFromUpload(opts: SkillInstallUpload): Promise<Skill> {
     if (!opts.content.trim()) throw new Error("The file is empty");
@@ -248,7 +249,9 @@ export class SkillService {
     );
     if (!SkillStore.validateName(name))
       throw new Error(`Invalid skill name: ${name}`);
-    const existing = this.getByName(name);
+    const found = this.getByName(name);
+    const isBundled = found?.source.type === "bundled";
+    const existing = isBundled ? undefined : found;
     // The list does not notice a folder that was moved away by hand.
     if (existing && !this.store.skillDirExists(name)) this.remove(existing.id);
     const updated = existing && this.getByName(name) && (await this.update(existing.id, { content: opts.content }));
@@ -256,9 +259,8 @@ export class SkillService {
 
     const source: SkillSource = { type: "upload" };
     const meta = this.store.addSkill(name, opts.content, source);
-    const skill = this.parseSkillFile(name, opts.content, meta);
-    this.skills.set(skill.id, skill);
-    return skill;
+    if (isBundled && !found.enabled) this.store.updateSkillMeta(meta.id, { enabled: false });
+    return this.added(meta, opts.content);
   }
 
   async installFromGitHub(opts: SkillInstallGitHub): Promise<Skill> {
@@ -326,7 +328,13 @@ export class SkillService {
     // Read the installed content and parse
     const installedContent =
       this.store.readSkillContent(meta.name) || content;
-    const skill = this.parseSkillFile(meta.name, installedContent, meta);
+    return this.added(meta, installedContent);
+  }
+
+  private added(meta: SkillMeta, content: string): Skill {
+    const skill = this.parseSkillFile(meta.name, content, meta);
+    const replaced = this.getByName(meta.name);
+    if (replaced) this.skills.delete(replaced.id);
     this.skills.set(skill.id, skill);
     return skill;
   }
@@ -335,6 +343,10 @@ export class SkillService {
     const existing = this.skills.get(id);
     if (!existing) return undefined;
 
+    if (patch.content !== undefined && existing.source.type === "bundled") {
+      const own = await this.installFromUpload({ name: existing.name, content: patch.content });
+      return patch.enabled === undefined ? own : this.update(own.id, { enabled: patch.enabled });
+    }
     if (patch.content !== undefined) {
       this.store.updateSkillContent(existing.name, patch.content);
     }
@@ -353,10 +365,17 @@ export class SkillService {
     return skill;
   }
 
+  /** Throws for a bundled skill, which an update would bring back. */
   remove(id: string): boolean {
+    const skill = this.skills.get(id);
+    if (skill?.source.type === "bundled") {
+      throw new Error(`${skill.name} comes with the bot and cannot be removed, only switched off`);
+    }
     const removed = this.store.removeSkill(id);
     if (removed) {
-      this.skills.delete(id);
+      // A bundled skill of the same name is used again.
+      this.store.load();
+      this.reloadAll();
     }
     return removed;
   }
@@ -407,7 +426,7 @@ export class SkillService {
     meta: SkillMeta,
   ): Skill {
     const { frontmatter, body } = parseFrontmatter(content);
-    const skillDir = this.store.getSkillDir(name);
+    const skillDir = this.store.findSkillDir(name);
 
     return {
       id: meta.id,

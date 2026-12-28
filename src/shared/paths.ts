@@ -17,3 +17,6 @@ export const DATA_DIR = process.env.DISCORDCLAW_DATA_DIR
 
 /** Absolute path to the data/skills/ directory. */
 export const SKILLS_DIR = join(DATA_DIR, "skills");
+
+/** The skills that come with the bot. They are part of the code: nothing writes here. */
+export const BUNDLED_SKILLS_DIR = join(PROJECT_ROOT, "skills");

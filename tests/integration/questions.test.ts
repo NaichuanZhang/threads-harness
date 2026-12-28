@@ -13,6 +13,7 @@ import {
   getQuestion,
   expireStalePendingQuestions,
   liveQuestionCount,
+  noAnswerNote,
 } from "../../src/agent/questions.js";
 
 beforeAll(() => {
@@ -156,6 +157,14 @@ describe("a card that Discord has not confirmed yet", () => {
     await expect.poll(() => findLiveQuestionForMessage("chan-8", PERSON), { timeout: 3000 }).not.toBeNull();
     resolveQuestion(findLiveQuestionForMessage("chan-8", PERSON)!.id, "Red", "message");
     expect(await asked).toMatchObject({ answered: true, answer: "Red" });
+  });
+
+  it("does not take silence for a yes", async () => {
+    const { note, ...result } = await ask("chan-10", () => undefined, 1);
+    expect(result).toMatchObject({ answered: false, status: "timeout" });
+    expect(note).toBe(noAnswerNote(1));
+    expect(note).toContain("not a yes");
+    expect(note).not.toMatch(/proceed|assum/);
   });
 
   it("leaves nothing waiting when Discord refuses it", async () => {

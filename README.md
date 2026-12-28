@@ -22,7 +22,7 @@ things and runs scheduled tasks.
 - 🧵 **One thread, one session.** Every conversation gets its own thread and context, and survives restarts.
 - ↩️ **Steer it mid-task.** Send another message while it works and it adapts.
 - 🧠 **Memory.** Markdown notes with full-text search, plus optional mem9 cloud memory.
-- 📦 **Skills.** Drop a `SKILL.md` folder into `data/skills/`, or install one from GitHub.
+- 📦 **Skills.** Comes with a few for Discord. Drop your own `SKILL.md` folder into `data/skills/`, or install one from GitHub.
 - ⏰ **Scheduled tasks.** Cron jobs that run the agent and post the result.
 - 🌐 **Browser (optional).** Drives a headless Chromium you can watch live and take over.
 - 🎤 **Voice messages (optional).** Transcribed on your machine with whisper.cpp.
@@ -82,7 +82,7 @@ account, and answers only the operator until you
 - **Personality:** edit `data/SOUL.md`, or send a new one with `/soul file:`.
 - **Only when mentioned:** the bot answers everything you write in the channels it can see. `/config answer-all enabled:false` makes it wait for a mention in one channel, and [`mentionOnlyGuildIds`](docs/configuration.md#dataconfigjson) in a whole server.
 - **A channel per project:** `/config set-project` lets the threads of a channel [work in one folder](docs/configuration.md#project-folders-config-set-project), or each in a git worktree of it. The agents can [find the other threads](docs/configuration.md#how-threads-find-each-other), and see who edited a file.
-- **Skills:** add folders to `data/skills/`, or use `/skills add-github`.
+- **Skills:** add folders to `data/skills/`, or use `/skills add-github`. Those in `skills/` come with the bot: `/skills disable` switches one off, and your own skill of the same name replaces it.
 - **More tools:** add MCP servers under `mcpServers` in `data/config.json`.
 - **More models:** add [model servers](docs/configuration.md#other-model-servers-modelservers) under `modelServers` in `data/config.json`, with Anthropic's or OpenAI's API. Whoever runs one sees the whole conversation and decides which commands run on the bot's machine.
 - **Browser:** install Chromium and set `BROWSER_ENABLED=1` in `.env`. It is a plain headless browser and does not hide that from websites.

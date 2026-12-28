@@ -6,7 +6,7 @@ import { Client, ComponentType, LabelBuilder, ModalBuilder, ModalSubmitInteracti
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { askForm } from "../../src/agent/ask-form.js";
 import { formSchema, parseFormCustomId, renderFormModal, type FormField } from "../../src/agent/forms.js";
-import { cancelQuestionsFor, encodeQuestionCustomId, liveQuestionCount, parseQuestionCustomId, resolveQuestion } from "../../src/agent/questions.js";
+import { cancelQuestionsFor, encodeQuestionCustomId, liveQuestionCount, noAnswerNote, parseQuestionCustomId, resolveQuestion } from "../../src/agent/questions.js";
 import { handleFormInteraction } from "../../src/bot/form-interactions.js";
 import { initDb } from "../../src/db/index.js";
 
@@ -196,7 +196,7 @@ describe("asking", () => {
   it("gives somebody who was too late their text back", async () => {
     const { send, card, result } = ask([{ label: "Name", type: "text" }], { wait_seconds: 1 });
     const id = await questionIdOf(send);
-    await expect(result).resolves.toMatchObject({ answered: false, status: "timeout" });
+    await expect(result).resolves.toMatchObject({ answered: false, status: "timeout", note: noAnswerNote(1) });
     expect(card.edit.mock.calls[0][0].components).toEqual([]);
     const late = submission(id, [{ type: 4, value: "a long story" }]);
     await handleFormInteraction(late.interaction, id);
