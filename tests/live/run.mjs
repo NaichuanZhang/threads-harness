@@ -589,8 +589,17 @@ if (process.env.LIVE_COMPACT) await scenario("a long conversation is compacted a
   while (!transcripts().some((t) => t.includes("compact_boundary")) && steps++ < 8)
     await turn(id, `Use Bash to run exactly: seq ${steps * 10000} ${steps * 10000 + 3500} | tr '\\n' ' '. Then reply only DONE.`, { seconds: 150 });
   check(transcripts().some((t) => t.includes("compact_boundary")), `it was compacted within ${steps} steps`);
+  // The turn that made it necessary may be over: then the next one has the summary.
   has(await turn(id, "What is the code word? One word."), new RegExp(word, "i"), "the fact survived");
-  return `after ${steps} steps`;
+  has(await messages(id), /📊.*summarised \d+×/, "the footer says that it was summarised");
+  has((await slash(id, "model show")).text, /Summarised at[\s\S]*64k tokens[\s\S]*in use/, "/model show has the limit and how full it is");
+  has(log.join("\n"), /summarises a conversation at 64k tokens/, "the log at the start has the limit");
+  has(log.join("\n"), /leaves little room to work.*Raise `CLAUDE_CODE_AUTO_COMPACT_WINDOW`/, "and warns that it is low");
+  const size = /Conversation summarised: ([^{\n]*)/.exec(log.join("\n"))?.[1];
+  check(size, "the log has the summary");
+  // The prompt and the tools alone are thousands: less means that the cached ones were not counted.
+  check(/\b\d+(\.\d+)?k left/.test(size), `what the summary left is plausible: ${size}`);
+  return `after ${steps} steps, ${size.trim()}`;
 });
 
 await scenario("effort and cache time settings", async () => {

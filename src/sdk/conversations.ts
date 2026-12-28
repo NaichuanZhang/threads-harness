@@ -31,9 +31,9 @@ const MAX_ASIDE = 4;
  * Assumed for a conversation that was never measured: more than a small server
  * takes, and what any cloud model does.
  */
-const UNMEASURED_TOKENS = 150_000;
+const UNMEASURED_TOKENS = 140_000;
 
-/** Above this share of its window an agent would have to shrink the conversation at once. */
+/** Above this share of its window an agent would have to shrink the conversation at once, where it does not say when. */
 const USABLE_SHARE = 0.8;
 
 type Settings = Record<string, unknown>;
@@ -230,6 +230,11 @@ export interface Destination {
   model?: string;
   /** How many tokens the model takes, when that is known. */
   window?: number;
+  /**
+   * The largest conversation the model can go on with before its own window makes the
+   * agent shrink it. Not the operator's limit, which counts for every model alike.
+   */
+  takesUpTo?: number;
 }
 
 /**
@@ -238,11 +243,11 @@ export interface Destination {
  * refuses every message after it. With the model it had, yes, however full it is: its
  * agent shrinks it by itself. Another model has to have room for it.
  */
-export function fits(one: Conversation, { server, model, window }: Destination): boolean {
+export function fits(one: Conversation, { server, model, window, takesUpTo }: Destination): boolean {
   if (one.server === undefined) return true;
   if (one.server !== (server ?? false)) return false;
   if (server !== undefined || one.model === model || window === undefined) return true;
-  return (one.contextTokens ?? UNMEASURED_TOKENS) <= window * USABLE_SHARE;
+  return (one.contextTokens ?? UNMEASURED_TOKENS) <= (takesUpTo ?? window * USABLE_SHARE);
 }
 
 /**

@@ -11,10 +11,13 @@ import { EmbedBuilder } from "discord.js";
 import { getChannelConfig } from "../db/index.js";
 import { isAgentsChoice, providerOf } from "../providers/registry.js";
 import type { AgentProvider } from "../providers/types.js";
-import { spentUsd } from "../sdk/conversations.js";
+import { summaryLimit } from "../sdk/compaction.js";
+import { currentConversation, spentUsd, type Destination } from "../sdk/conversations.js";
+import { compactAtPercent } from "../sdk/env.js";
 import { activeSdkSessions, destinationOf, plannedAgent, plannedProvider, routerDecides } from "../sdk/index.js";
 import { formatPlanUsage, latestPlanUsage } from "../sdk/plan-usage.js";
 import { resolveTuning, type TuningKind, type TuningValue } from "../sdk/tuning.js";
+import { fmtSize } from "../shared/format.js";
 import { LOCAL_SERVER, getModelServer, serverCost, serverProblem } from "../shared/local-model.js";
 import { modelLabel, serverLabel } from "../shared/model-label.js";
 import {
@@ -156,6 +159,15 @@ function tuningLine(kind: TuningKind, channelId: string, parentId?: string | nul
   return now ? `**${now.words}**\n${now.source}` : `not used by ${provider.label}`;
 }
 
+/** At how many tokens the conversation there is summarised, and how many it has. */
+function summaryText(channelId: string, to: Destination): string {
+  const limit = summaryLimit(to);
+  const percent = compactAtPercent();
+  const unknown = percent === undefined ? `when ${to.provider.label} sees fit` : `${percent}% of the model's window`;
+  const filled = currentConversation(getChannelConfig(channelId)?.settings)?.contextTokens;
+  return `**${limit === undefined ? unknown : `${fmtSize(limit)} tokens`}**\n${filled ? `${fmtSize(filled)} in use` : "not measured yet"}`;
+}
+
 /** Would a restart change the model? `codex/default` can be any of Codex's. */
 function isSameModel(running: string, next: string): boolean {
   if (isAgentsChoice(next)) return providerOf(running) === providerOf(next);
@@ -193,6 +205,7 @@ export function buildConversationView(channelId: string, parentId?: string | nul
         value: next.server ? serverCost(next.server) : costText(channelId, plannedProvider(channelId, parentId)),
         inline: true,
       },
+      { name: "Summarised at", value: summaryText(channelId, live?.destination ?? destinationOf(plannedAgent(channelId, parentId))), inline: true },
     )
     .setFooter({ text: "Change with /model set, /effort, /cache · run /model show in a channel for the defaults" });
 }
@@ -226,7 +239,11 @@ export function buildDefaultsView(channelId: string, list: ModelList): EmbedBuil
   };
 
   const info = list.models.find((m) => m.id === start.model);
-  const context = info?.maxInputTokens ? `\n${info.maxInputTokens.toLocaleString("en-US")} tokens of context` : "";
+  const limit = start.model ? summaryLimit(destinationOf(plannedAgent(channelId))) : undefined;
+  const context = [
+    ...(info?.maxInputTokens && !start.server ? [`${info.maxInputTokens.toLocaleString("en-US")} tokens of context`] : []),
+    ...(limit === undefined ? [] : [`summarised at ${fmtSize(limit)}`]),
+  ].join(", ");
 
   const embed = new EmbedBuilder()
     .setTitle("🧠 Defaults for new threads here")
@@ -235,7 +252,7 @@ export function buildDefaultsView(channelId: string, list: ModelList): EmbedBuil
       {
         name: "Model",
         value: start.model
-          ? `${modelEmoji(start.model, start.server)} \`${startLabel(start)}\`\n${start.source}${context}`
+          ? `${modelEmoji(start.model, start.server)} \`${startLabel(start)}\`\n${start.source}${context && `\n${context}`}`
           : `**auto**: ${routerTierSummary()}\n${start.source}`,
         inline: false,
       },

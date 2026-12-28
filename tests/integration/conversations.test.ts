@@ -145,24 +145,32 @@ describe("what the thread cost", () => {
 });
 
 describe("which conversation goes on", () => {
-  const to = (change: Partial<Destination> = {}): Destination => ({ provider: claude, model: "claude-sonnet-5-5", window: 200_000, ...change });
+  const to = (change: Partial<Destination> = {}): Destination => ({ provider: claude, model: "claude-sonnet-5-5", window: 200_000, takesUpTo: 144_000, ...change });
 
   it("the current one, with another model that has room for it", () => {
     expect(conversationFor(CLAUDE, to())?.sdkSessionId).toBe("claude-1");
     expect(conversationFor({ ...CLAUDE, contextTokens: 170_000 }, to())).toBeUndefined();
-    expect(conversationFor({ ...CLAUDE, contextTokens: 170_000 }, to({ window: 1_000_000 }))).toBeDefined();
+    expect(conversationFor({ ...CLAUDE, contextTokens: 170_000 }, to({ window: 1_000_000, takesUpTo: 784_000 }))).toBeDefined();
+  });
+
+  it("not where it would be summarised at once, although it still fits in the window", () => {
+    expect(fits({ ...CLAUDE, contextTokens: 144_000 }, to())).toBe(true);
+    expect(fits({ ...CLAUDE, contextTokens: 150_000 }, to())).toBe(false);
+    // The agent decides that itself and does not say when.
+    expect(fits({ ...CLAUDE, contextTokens: 150_000 }, to({ takesUpTo: undefined }))).toBe(true);
+    expect(fits({ ...CLAUDE, contextTokens: 170_000 }, to({ takesUpTo: undefined }))).toBe(false);
   });
 
   it("however full it is with the model it had, or when nobody knows how much the new one takes", () => {
     const full = { ...CLAUDE, contextTokens: 199_000 };
     expect(conversationFor(full, to({ model: CLAUDE.model }))).toBeDefined();
-    expect(conversationFor(full, to({ window: undefined }))).toBeDefined();
+    expect(conversationFor(full, to({ window: undefined, takesUpTo: undefined }))).toBeDefined();
   });
 
   it("is taken for a long one when it was never measured", () => {
     const { contextTokens: _unknown, ...unmeasured } = CLAUDE;
     expect(fits(unmeasured, to())).toBe(true);
-    expect(fits(unmeasured, to({ window: 100_000 }))).toBe(false);
+    expect(fits(unmeasured, to({ window: 100_000, takesUpTo: 64_000 }))).toBe(false);
   });
 
   it("not on another server, in neither direction", () => {
@@ -187,13 +195,13 @@ describe("which conversation goes on", () => {
   it("the one that was there from the beginning before one with only a summary", () => {
     const summary = { ...CLAUDE, sdkSessionId: "claude-2", partial: true, contextTokens: 5_000 } satisfies Conversation;
     const both = { ...putAside({ ...CLAUDE, contextTokens: 170_000 }, 1), ...summary };
-    expect(conversationFor(both, to({ window: 1_000_000 }))?.sdkSessionId).toBe("claude-1");
+    expect(conversationFor(both, to({ window: 1_000_000, takesUpTo: 784_000 }))?.sdkSessionId).toBe("claude-1");
     expect(conversationFor(both, to())?.sdkSessionId).toBe("claude-2");
     // It was left for being too long. Without a model list nobody knows whether it still is.
-    expect(conversationFor(both, to({ window: undefined }))?.sdkSessionId).toBe("claude-2");
-    expect(conversationFor(both, to({ window: undefined, model: CLAUDE.model }))?.sdkSessionId).toBe("claude-2");
+    expect(conversationFor(both, to({ window: undefined, takesUpTo: undefined }))?.sdkSessionId).toBe("claude-2");
+    expect(conversationFor(both, to({ window: undefined, takesUpTo: undefined, model: CLAUDE.model }))?.sdkSessionId).toBe("claude-2");
     const other = { ...both, model: "claude-haiku-5-5" };
-    expect(conversationFor(other, to({ window: undefined, model: CLAUDE.model }))?.sdkSessionId).toBe("claude-1");
+    expect(conversationFor(other, to({ window: undefined, takesUpTo: undefined, model: CLAUDE.model }))?.sdkSessionId).toBe("claude-1");
   });
 });
 

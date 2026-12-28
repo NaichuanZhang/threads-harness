@@ -67,6 +67,18 @@ describe("a Codex turn", () => {
     expect(events.context).toEqual({ used: 125, window: 1000 });
   });
 
+  it("reports that the conversation was summarised, with how full it was before", () => {
+    const events = make();
+    startTurn(events);
+    events.translate(usage(600, 795));
+    const item = { type: "contextCompaction", id: "c1" };
+    expect(events.translate(note("item/started", { item }))).toEqual(QUIET);
+    // Codex counts the summary's own request and the new size before it says that it is done.
+    events.translate(usage(900, 295));
+    events.translate(usage(900, 95));
+    expect(events.translate(note("item/completed", { item }))).toEqual([{ type: "compacted", before: 800, after: 100 }]);
+  });
+
   it("says how to sign in again when the login is gone", () => {
     const events = make();
     startTurn(events);

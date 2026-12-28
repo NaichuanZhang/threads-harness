@@ -3,6 +3,7 @@
 import type { AgentProvider } from "../types.js";
 import { askCodex } from "./ask.js";
 import { codexAuth, codexStatus } from "./auth.js";
+import { codexCompaction } from "./compaction.js";
 import { codexBinary } from "./install.js";
 import { CODEX_DEFAULT_MODEL, CODEX_PREFIX, listCodexModels } from "./models.js";
 import { forkCodexThread, startCodex } from "./session.js";
@@ -23,6 +24,7 @@ export const codex: AgentProvider = {
   // OpenAI decides itself how long it keeps a conversation cached.
   tuningDefault: (kind) => (kind === "effort" ? {} : undefined),
   reportsCost: false,
+  compaction: codexCompaction,
   start: startCodex,
   fork: forkCodexThread,
   ask: askCodex,

@@ -150,6 +150,9 @@ const keepEffort = (err: unknown): undefined => {
 const atMost = (ms: number, work: Promise<void>) =>
   Promise.race([work, new Promise<void>((resolve) => void setTimeout(resolve, ms).unref())]);
 
+/** What a turn of our own still reports: that it shrank the conversation, and what is not part of it. */
+const SHOWN_WHILE_QUIET: ReadonlySet<AgentEvent["type"]> = new Set(["compacted", "subagent", "plan-usage"]);
+
 export function startCodex(options: StartOptions): AgentSession {
   const { signal } = options.abort;
   const outbox = new Outbox();
@@ -207,8 +210,6 @@ export function startCodex(options: StartOptions): AgentSession {
     // Up to Codex, which has a limit of its own.
     if (compactAtPercent === undefined) return;
     if (!context?.window || (context.used / context.window) * 100 < compactAtPercent) return;
-    // Measured again after the next turn.
-    state.context = undefined;
     quiet = true;
     try {
       const done = nextTurnEnd();
@@ -216,6 +217,8 @@ export function startCodex(options: StartOptions): AgentSession {
       await done;
     } finally {
       quiet = false;
+      // Measured again after the next turn.
+      state.context = undefined;
     }
   };
 
@@ -300,8 +303,7 @@ export function startCodex(options: StartOptions): AgentSession {
 
     codex.onNotification((notification) => {
       const reported = state.translate(notification);
-      // Subagents and plan limits are not part of the hidden turn.
-      outbox.push(...(quiet ? reported.filter(({ type }) => type === "subagent" || type === "plan-usage") : reported));
+      outbox.push(...(quiet ? reported.filter(({ type }) => SHOWN_WHILE_QUIET.has(type)) : reported));
       if (notification.method === "turn/completed" && notification.params.threadId === threadId) {
         settle((notification.params.turn as { id?: string } | undefined)?.id ?? "");
         turnEnded();

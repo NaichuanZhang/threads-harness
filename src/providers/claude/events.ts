@@ -2,8 +2,9 @@
 
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { TaskEvent } from "../../sdk/subagent-board.js";
-import type { AgentEvent, TurnUsage } from "../types.js";
+import type { AgentEvent, RunsOn, TurnUsage } from "../types.js";
 import { signInProblem } from "./auth.js";
+import { isThrashing, thrashingText } from "./compaction.js";
 
 type Fields = Record<string, unknown>;
 
@@ -144,8 +145,9 @@ const contentOf = (message: SDKMessage): Fields[] => {
 const SIGN_IN_ADVICE =
   /(?<!\S)\/login\b|claude auth login|setup-token|claude\.ai account|to use your subscription|\b(?:log|sign) in again\b/i;
 
-/** The CLI's own words for an error, with what the bot needs in place of that advice. */
-function errorText(text: string): string {
+/** The CLI's own words for an error, with what the bot needs in place of its advice. */
+function errorText(text: string, on: RunsOn): string {
+  if (isThrashing(text)) return thrashingText(on);
   const parts = text.split(/(?<= · |\. )/);
   const others = parts.filter((part) => !SIGN_IN_ADVICE.test(part));
   if (others.length === parts.length) return text;
@@ -154,7 +156,7 @@ function errorText(text: string): string {
   return problem && problem !== "Not logged in" ? `${problem} · ${signInProblem()}` : signInProblem();
 }
 
-function fromAssistant(message: SDKMessage): AgentEvent[] {
+function fromAssistant(message: SDKMessage, on: RunsOn): AgentEvent[] {
   // Set when the CLI writes an error as if the model had said it.
   const failed = str((message as { error?: unknown }).error) !== undefined;
   const parent = (message as { parent_tool_use_id?: unknown }).parent_tool_use_id;
@@ -162,7 +164,7 @@ function fromAssistant(message: SDKMessage): AgentEvent[] {
   const said = contentOf(message).flatMap((block): AgentEvent[] => {
     if (block.type === "text") {
       if (typeof block.text !== "string") return [];
-      return [{ type: "text", text: failed ? errorText(block.text) : block.text }];
+      return [{ type: "text", text: failed ? errorText(block.text, on) : block.text }];
     }
     if (block.type !== "tool_use") return [];
     const id = str(block.id);
@@ -188,18 +190,10 @@ function fromToolResults(message: SDKMessage): AgentEvent[] {
   });
 }
 
-/**
- * What the conversation filled with one reply of the main agent: all the model was
- * sent for it, and what it answered. Undefined for every other message.
- */
-export function contextTokens(message: SDKMessage): number | undefined {
-  if (message.type !== "assistant" || message.parent_tool_use_id != null) return undefined;
-  const usage = message.message?.usage as unknown as Fields | undefined;
-  if (!usage) return undefined;
-  const { input_tokens, cache_read_input_tokens, cache_creation_input_tokens, output_tokens } = usage;
-  const total = num(input_tokens) + num(cache_read_input_tokens) + num(cache_creation_input_tokens) + num(output_tokens);
-  // An error that the CLI words as a reply has none.
-  return total || undefined;
+/** How large the CLI takes a model to be, which is what it goes by. */
+export function windowOf(message: SDKMessage, model: string | undefined): number | undefined {
+  const { modelUsage } = message as { modelUsage?: Record<string, Fields | undefined> };
+  return (model && n(modelUsage?.[model]?.contextWindow)) || undefined;
 }
 
 /**
@@ -220,7 +214,25 @@ function usageOf(result: Fields): TurnUsage | undefined {
   };
 }
 
-function translate(message: SDKMessage): AgentEvent[] {
+function resultError(result: Fields, on: RunsOn): string {
+  if (result.terminal_reason === "rapid_refill_breaker") return thrashingText(on);
+  return errorText(str(result.result) ?? str(result.subtype) ?? "unknown error", on);
+}
+
+/** The conversation's size when the CLI summarised it. Undefined for every other message. */
+export function summarisedAt(message: SDKMessage): { before?: number } | undefined {
+  if (message.type !== "system" || message.subtype !== "compact_boundary") return undefined;
+  return { before: n((message.compact_metadata as Fields | undefined)?.pre_tokens) };
+}
+
+/** Why the CLI could not summarise. It goes on, and tries again. */
+export function summaryFailure(message: SDKMessage): string | undefined {
+  const { type, subtype, compact_result, compact_error } = message as Fields;
+  if (type !== "system" || subtype !== "status" || compact_result !== "failed") return undefined;
+  return str(compact_error) ?? "no reason given";
+}
+
+function translate(message: SDKMessage, on: RunsOn): AgentEvent[] {
   switch (message.type) {
     case "system": {
       if ((message as { subtype?: string }).subtype === "init") {
@@ -231,20 +243,20 @@ function translate(message: SDKMessage): AgentEvent[] {
       return event ? [{ type: "subagent", event }] : [];
     }
     case "assistant":
-      return fromAssistant(message);
+      return fromAssistant(message, on);
     case "user":
       return fromToolResults(message);
     case "result": {
       const result = message as Fields;
-      const error = result.is_error ? errorText(str(result.result) ?? str(result.subtype) ?? "unknown error") : undefined;
-      return [{ type: "turn-end", error, usage: usageOf(result) }];
+      return [{ type: "turn-end", error: result.is_error ? resultError(result, on) : undefined, usage: usageOf(result) }];
     }
     default:
       return [];
   }
 }
 
-export function claudeEvents(message: SDKMessage): AgentEvent[] {
-  const events = translate(message);
+/** `on`: what the conversation is on, because an error may have to name the setting to change. */
+export function claudeEvents(message: SDKMessage, on: RunsOn = {}): AgentEvent[] {
+  const events = translate(message, on);
   return events.length > 0 ? events : [{ type: "activity" }];
 }

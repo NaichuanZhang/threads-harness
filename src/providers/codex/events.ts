@@ -109,6 +109,8 @@ export class CodexEvents {
   /** Tokens in the conversation and the room for them, from the latest report. */
   context: { used: number; window: number } | undefined;
 
+  /** How full the conversation was when Codex began to summarise it. It reports the new size before it is done. */
+  private summarisedAt: number | undefined;
   private usage = NO_USAGE;
   private totalTokens: number | undefined;
   /** Subagents still running: their thread id, and their turn once it is known. */
@@ -149,7 +151,7 @@ export class CodexEvents {
         this.countTokens(params.tokenUsage);
         return [];
       case "item/started":
-        return item ? this.toolStarted(item) : [];
+        return item ? this.started(item) : [];
       case "item/completed":
         return item ? this.completed(item) : [];
       case "turn/completed":
@@ -161,9 +163,21 @@ export class CodexEvents {
 
   private completed(item: Fields): AgentEvent[] {
     if (item.type === "agentMessage") return [{ type: "text", text: text(item.text) }];
+    if (item.type === "contextCompaction") return [this.summarised()];
     if (item.type === "subAgentActivity") return this.agentActivity(item);
     if (item.type === "collabAgentToolCall") return this.agentCall(item);
     return this.toolEnded(item);
+  }
+
+  private summarised(): AgentEvent {
+    const before = this.summarisedAt;
+    const after = this.context?.used;
+    return { type: "compacted", before, ...(after === before ? {} : { after }) };
+  }
+
+  private started(item: Fields): AgentEvent[] {
+    if (item.type === "contextCompaction") this.summarisedAt = this.context?.used;
+    return this.toolStarted(item);
   }
 
   private toolStarted(item: Fields): AgentEvent[] {
@@ -205,7 +219,7 @@ export class CodexEvents {
         cacheReadTokens: cached,
         cacheWriteTokens: 0,
         durationMs: count(turn.durationMs),
-        ...(this.context ? { contextTokens: this.context.used } : {}),
+        ...(this.context ? { contextTokens: this.context.used, window: this.context.window || undefined } : {}),
       },
     };
   }

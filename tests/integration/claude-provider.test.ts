@@ -1,12 +1,14 @@
 import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { claudeEvents } from "../../src/providers/claude/events.js";
+import { ConversationSize } from "../../src/providers/claude/size.js";
 import { claudeOptions, startClaude } from "../../src/providers/claude/session.js";
 import { claude } from "../../src/providers/claude/index.js";
-import { ConversationGoneError, type StartOptions } from "../../src/providers/types.js";
+import { ConversationGoneError, type AgentEvent, type StartOptions } from "../../src/providers/types.js";
 import { initDb } from "../../src/db/index.js";
+import { getRecentLogs } from "../../src/logging/queries.js";
 import { getModelServer } from "../../src/shared/local-model.js";
-import { clearSelectedModel, resolveSessionModel, setSelectedModel } from "../../src/shared/models.js";
+import { clearSelectedModel, resolveSessionModel, setSelectedModel, usedWindow } from "../../src/shared/models.js";
 import { compactAtPercent } from "../../src/sdk/env.js";
 import { buildSessionPrompt } from "../../src/sdk/session-prompt.js";
 import { SdkSession } from "../../src/sdk/session.js";
@@ -45,14 +47,47 @@ describe("what Claude's CLI is started with", () => {
     expect(options.env).toMatchObject({
       ANTHROPIC_MODEL: "claude-opus-5-5",
       CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "80",
-      CLAUDE_CODE_AUTO_COMPACT_WINDOW: "400000",
+      // It would win over the setting, where each model can have its own.
+      CLAUDE_CODE_AUTO_COMPACT_WINDOW: "",
     });
+    expect(options.settings).toMatchObject({ autoCompactWindow: 400_000 });
+  });
+
+  it("tells the CLI how much each model really takes, where that is less than the operator's window", () => {
+    const modelWindows = { big: 1_000_000, medium: 200_000, small: 128_000, tiny: 32_000 };
+    const settings = (more: Partial<StartOptions> = {}) => claudeOptions(start({ modelWindows, ...more })).settings;
+    const tiny = { autoCompactWindow: 100_000 }; // the CLI takes no less
+    expect(settings()).toMatchObject({ autoCompactWindow: 400_000 });
+    expect(settings()).toHaveProperty("modelSettings", { medium: { autoCompactWindow: 200_000 }, small: { autoCompactWindow: 128_000 }, tiny });
+    expect(settings({ local })).not.toHaveProperty("autoCompactWindow");
+    expect(settings({ local })).not.toHaveProperty("modelSettings");
+    vi.stubEnv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "150000");
+    expect(settings()).toMatchObject({ autoCompactWindow: 150_000 });
+    expect(settings()).toHaveProperty("modelSettings", { small: { autoCompactWindow: 128_000 }, tiny });
+  });
+
+  it("gives two sizes of one model the window of the one that starts, because the CLI cannot tell them apart", () => {
+    const [medium, large] = ["bedrock-claude-opus-5-5", "bedrock-claude-opus-5-5-1m"];
+    const sizes = (model: string) =>
+      (claudeOptions(start({ model, modelWindows: { [medium]: 200_000, [large]: 1_000_000 } })).settings as { modelSettings: object }).modelSettings;
+    expect(sizes(large)).toEqual({});
+    expect(sizes(medium)).toEqual({ [medium]: { autoCompactWindow: 200_000 } });
+    // With another model at the start: too early is better than too late.
+    expect(sizes("claude-sonnet-5-5")).toEqual({ [medium]: { autoCompactWindow: 200_000 } });
+  });
+
+  it("has another way for a model below the smallest window the setting takes", () => {
+    const env = (model: string) => claudeOptions(start({ model, modelWindows: { tiny: 64_000, small: 128_000 } })).env;
+    expect(env("tiny")).toMatchObject({ CLAUDE_CODE_MAX_CONTEXT_TOKENS: "64000" });
+    expect(env("small")).not.toHaveProperty("CLAUDE_CODE_MAX_CONTEXT_TOKENS");
   });
 
   it("summarises when it would by itself once both variables are 0", () => {
     const off = { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "0", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "0" };
     for (const [name, value] of Object.entries(off)) vi.stubEnv(name, value);
-    expect(claudeOptions(start({ compactAtPercent: compactAtPercent() })).env).toMatchObject(off);
+    const options = claudeOptions(start({ compactAtPercent: compactAtPercent(), modelWindows: { small: 128_000 } }));
+    expect(options.env).toMatchObject(off);
+    expect(options.settings).not.toHaveProperty("autoCompactWindow");
   });
 
   it("keeps a lean local model small, and never falls back to the cloud", () => {
@@ -156,6 +191,31 @@ describe("Claude failing to start", () => {
   });
 });
 
+describe("Claude summarising a conversation", () => {
+  const reply = (input: number) => ({ type: "assistant", parent_tool_use_id: null, message: { model: "m", content: [{ type: "text", text: "x" }], usage: { input_tokens: input, output_tokens: 0 } } });
+  const boundary = { type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "auto", pre_tokens: 64_800, post_tokens: 9_000 } };
+  const result = { type: "result", subtype: "success", is_error: false, usage: { input_tokens: 1, output_tokens: 1 } };
+
+  async function reported(...messages: object[]) {
+    const all = (async function* () {
+      yield { type: "system", subtype: "init", session_id: "a", model: "m" };
+      yield* messages;
+    })();
+    const seen = [];
+    for await (const event of startClaude(start(), (() => all) as never)) seen.push(event);
+    return seen.filter(({ type }) => type === "compacted" || type === "turn-end").map((event) => (event.type === "compacted" ? event : event.type));
+  }
+
+  it("is reported with what the next reply really carries, not with the CLI's own figure", async () => {
+    const summary = { type: "compacted", before: 64_800, after: 54_700 };
+    expect(await reported(reply(60_000), boundary, reply(54_700), reply(60_000), result)).toEqual([summary, "turn-end"]);
+  });
+
+  it("is reported before the turn ends when no reply came after it", async () => {
+    expect(await reported(reply(60_000), boundary, result)).toEqual([{ type: "compacted", before: 64_800 }, "turn-end"]);
+  });
+});
+
 describe("a session whose own side breaks", () => {
   it("lets go of the agent", async () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
@@ -174,6 +234,44 @@ describe("a session whose own side breaks", () => {
   });
 });
 
+describe("how full a conversation is", () => {
+  const usage = (input: number, cached?: number | null) => ({ input_tokens: input, output_tokens: 1, cache_read_input_tokens: cached });
+  const reply = (id: string, used: object, parent: string | null = null) => ({ type: "assistant", parent_tool_use_id: parent, message: { id, usage: used, content: [] } });
+  const streamed = (event: object, parent: string | null = null) => ({ type: "stream_event", parent_tool_use_id: parent, event });
+  const start = (id: string, used: object) => ({ type: "message_start", message: { id, usage: used } });
+  const reading = () => {
+    const size = new ConversationSize();
+    return { size, read: (message: object) => size.read(message as SDKMessage) };
+  };
+
+  it("is what the end of a streamed reply says, not what the CLI passes on before that", () => {
+    const { size, read } = reading();
+    expect(read(streamed(start("a", usage(2))))).toBe(false);
+    expect(read(reply("a", usage(2)))).toBe(false);
+    expect(size.tokens).toBeUndefined();
+    expect(read(streamed({ type: "message_delta", usage: usage(2, 38_000) }))).toBe(true);
+    expect(size.tokens).toBe(38_003);
+  });
+
+  it("keeps what only the start said, as with Anthropic's own API", () => {
+    const { size, read } = reading();
+    read(streamed(start("a", usage(2, 38_000))));
+    read(streamed({ type: "message_delta", usage: { input_tokens: null, cache_read_input_tokens: null, output_tokens: 100 } }));
+    expect(size.tokens).toBe(38_102);
+  });
+
+  it("is in the reply itself when that was not streamed, and leaves out subagents and errors", () => {
+    const { size, read } = reading();
+    read(streamed(start("a", usage(2))));
+    expect(read(reply("b", usage(500, 500)))).toBe(true);
+    expect(size.tokens).toBe(1_001);
+    expect(read(reply("c", usage(9_000), "task"))).toBe(false);
+    expect(read(streamed({ type: "message_delta", usage: usage(9_000) }, "task"))).toBe(false);
+    expect(read(reply("d", { input_tokens: 0, output_tokens: 0 }))).toBe(false);
+    expect(size.tokens).toBe(1_001);
+  });
+});
+
 describe("Claude's messages as events", () => {
   const events = (message: object) => claudeEvents(message as SDKMessage);
 
@@ -183,6 +281,28 @@ describe("Claude's messages as events", () => {
     expect(events({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "q" }] } })).toEqual([
       { type: "subagent", event: { kind: "ask_answered", askToolUseId: "q" } },
     ]);
+  });
+
+  const THRASHING = "Autocompact is thrashing: the context refilled to the limit within 3 turns. Try /clear to start fresh.";
+
+  it("words the end of a conversation that fills up again and again itself, both times the CLI says it", () => {
+    vi.stubEnv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "100000");
+    const reply = { type: "assistant", error: "invalid_request", parent_tool_use_id: null, message: { content: [{ type: "text", text: THRASHING }] } };
+    const [said] = events(reply);
+    const [end] = events({ type: "result", is_error: true, subtype: "success", terminal_reason: "rapid_refill_breaker", result: THRASHING });
+    expect(end).toMatchObject({ type: "turn-end", error: expect.stringContaining("Raise `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (now 100000) in .env") });
+    // The same words, so the session shows them once.
+    expect(said).toEqual({ type: "text", text: (end as { error: string }).error });
+    expect((end as { error: string }).error.length).toBeLessThan(500);
+    expect((end as { error: string }).error).not.toContain("/clear to start fresh");
+  });
+
+  it("names the server's own settings there", () => {
+    const gateway = { ...local, name: "gateway", lean: false };
+    const result = { type: "result", is_error: true, terminal_reason: "rapid_refill_breaker", result: THRASHING };
+    const [end] = claudeEvents(result as unknown as SDKMessage, { server: gateway });
+    expect(end).toMatchObject({ error: expect.stringMatching(/`contextTokens` of `gateway`.*`lean: true`/) });
+    expect(end).not.toMatchObject({ error: expect.stringContaining("COMPACT_WINDOW") });
   });
 
   it("turns anything else into a sign of life, so a quiet session is not taken for idle", () => {
@@ -211,6 +331,54 @@ describe("the session's side", () => {
     const lean = buildSessionPrompt({ ...context, local: { ...local, lean: true } });
     expect(lean.length).toBeLessThan(full.length);
     expect(lean).toContain("Answer in French.");
+  });
+
+  describe("when a conversation is summarised", () => {
+    /** One turn with these summaries, on a limit of 64,000 tokens. */
+    async function turnWith(id: string, ...summaries: { before: number; after?: number }[]) {
+      vi.stubEnv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "100000");
+      const sent: string[] = [];
+      const session = new SdkSession({ id, send: async (text) => void sent.push(text) });
+      Object.assign(session, { at: { provider: claude, model: "claude-opus-5-5" } });
+      const { handle } = session as unknown as { handle(event: AgentEvent): void };
+      for (const summary of summaries) handle.call(session, { type: "compacted", ...summary });
+      handle.call(session, { type: "turn-end", usage: { inputTokens: 5, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, durationMs: 0 } });
+      await vi.waitFor(() => expect(sent.join("\n")).toContain("📊"));
+      return { sent, end: () => handle.call(session, { type: "turn-end", usage: { inputTokens: 5, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, durationMs: 0 } }) };
+    }
+    const LITTLE_ROOM = /⚠️ .*55k of the 64k tokens.*Raise `CLAUDE_CODE_AUTO_COMPACT_WINDOW`/;
+
+    it("counts it in the footer of that turn only", async () => {
+      const { sent, end } = await turnWith("100000000000000031", { before: 64_500, after: 20_000 }, { before: 64_900, after: 21_000 });
+      expect(sent.join("\n")).toContain("· summarised 2×");
+      expect(sent.join("\n")).not.toContain("⚠️");
+      sent.length = 0;
+      end();
+      await vi.waitFor(() => expect(sent.join("\n")).toContain("📊"));
+      expect(sent.join("\n")).not.toContain("summarised");
+    });
+
+    it("warns at the first one that leaves too little room, and once", async () => {
+      const { sent } = await turnWith("100000000000000032", { before: 80_000, after: 54_700 }, { before: 80_000, after: 54_700 });
+      expect(sent.filter((line) => LITTLE_ROOM.test(line))).toHaveLength(1);
+    });
+
+    it("keeps the window an agent reports, but not for a model that took over in that turn", () => {
+      const session = new SdkSession({ id: "100000000000000034", send: async () => undefined });
+      const { handle } = session as unknown as { handle(event: AgentEvent): void };
+      const usage = { inputTokens: 5, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, durationMs: 0, window: 200_000 };
+      Object.assign(session, { at: { provider: claude, model: "some-model" }, earlierModels: ["another-model"] });
+      handle.call(session, { type: "turn-end", usage });
+      expect(usedWindow("some-model")).toBeUndefined();
+      handle.call(session, { type: "turn-end", usage });
+      expect(usedWindow("some-model")).toBe(200_000);
+    });
+
+    it("logs every one, with the limit", async () => {
+      await turnWith("100000000000000033", { before: 64_500, after: 20_000 });
+      const said = getRecentLogs({ sinceMs: 60_000, limit: 5, all: true }).map(({ level, message }) => `${level}: ${message}`);
+      expect(said).toContain("info: Conversation summarised: at 65k tokens, limit 64k, 20k left");
+    });
   });
 
   /** The footer of one turn that started on `started` and was answered by `answered`. */

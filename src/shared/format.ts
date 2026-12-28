@@ -12,6 +12,12 @@ export function fmtTokens(n: number): string {
   return String(n);
 }
 
+/** A round number of tokens: 98304 → "98k", 1000000 → "1M". */
+export function fmtSize(n: number): string {
+  if (n < 1000) return String(n);
+  return n >= 950_000 ? `${Number((n / 1_000_000).toFixed(1))}M` : `${Math.round(n / 1000)}k`;
+}
+
 /** Format duration in seconds: 45200 → "45.2s", 125000 → "2m 5s" */
 export function fmtDuration(ms: number): string {
   const secs = ms / 1000;

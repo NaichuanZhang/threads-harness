@@ -48,3 +48,26 @@ it("a mention opens a thread, where the agent asks, gets a click and answers", a
     -# 📊 usage"
   `);
 }, 120_000);
+
+it("a conversation with too little room says so before it fails, and then which setting to change", async () => {
+  vi.stubEnv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "100000");
+  // Every request is over the limit of 64,000 tokens, also right after a summary.
+  server = await openServer((request) =>
+    /detailed summary/i.test(newest(request))
+      ? { text: "<summary>We counted.</summary>", tokens: 1_000 }
+      : { tool: "Bash", input: { command: "true", description: "Counting" }, tokens: 66_000 });
+  const { mention, shown } = server;
+
+  const { id } = await mention("count the files");
+  await vi.waitFor(async () => expect(await shown(id)).toContain("📊"), SOON);
+
+  const all = await server.discord.thread(id).text({});
+  const setting = "Raise `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (now 100000) in .env and restart the bot.";
+  const lines = all.split("\n").filter((line) => line.includes(setting));
+  expect(lines).toEqual([
+    expect.stringMatching(/^-# ⚠️ Little room here: right after a summary this conversation still fills 66k of the 64k tokens/),
+    expect.stringMatching(/^I stopped, because this conversation has to be summarised again and again/),
+  ]);
+  expect(all).not.toContain("thrashing");
+  expect(all).toMatch(/📊 .* · summarised 3×/);
+}, 120_000);

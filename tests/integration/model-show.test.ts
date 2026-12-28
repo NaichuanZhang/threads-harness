@@ -30,7 +30,7 @@ vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ data: offered.m
 
 const { deleteConfig, getChannelConfig, initDb, setChannelConfig } = await import("../../src/db/index.js");
 const { handleInteraction } = await import("../../src/bot/commands.js");
-const { getSelectedModel, invalidateModelCache, setSelectedModel } = await import("../../src/shared/models.js");
+const { getSelectedModel, invalidateModelCache, rememberWindow, setSelectedModel } = await import("../../src/shared/models.js");
 const { isAutoMode, isModelRouterEnabled } = await import("../../src/shared/model-router.js");
 const { setTuning } = await import("../../src/sdk/tuning.js");
 const { rememberPlanUsage } = await import("../../src/sdk/plan-usage.js");
@@ -40,10 +40,10 @@ const sdk = await import("../../src/sdk/session.js");
 let n = 0;
 let guildId: string, channelId: string, threadId: string;
 
-async function talk(id: string, parentId: string | null, scheduled = false) {
+async function talk(id: string, parentId: string | null, scheduled = false, modelOverride?: string) {
   sdk.submitToSdkSession(
     { id, parentId, guildId, send: async () => ({ id: "m", edit: async () => {} }), sendTyping: async () => {} } as never,
-    { text: "hello", userId: OPERATOR, userName: "someone", scheduled },
+    { text: "hello", userId: OPERATOR, userName: "someone", scheduled, modelOverride },
   );
   for (let i = 0; !getChannelConfig(id)?.settings.sdkSessionId || sdk.isSdkSessionBusy(id); i++) {
     if (i > 2_000) throw new Error("the session never settled");
@@ -100,11 +100,19 @@ describe("/model show in a thread", () => {
 
     const { title, fields } = await show();
     expect(title).toContain("This conversation");
-    expect(Object.keys(fields)).toEqual(["Model", "Effort", "Cache time", "Cost"]);
+    expect(Object.keys(fields)).toEqual(["Model", "Effort", "Cache time", "Cost", "Summarised at"]);
     expect(fields.Model).toContain("`opus-5-5 · Claude`\nrunning now");
     expect(fields.Effort).toBe("**low**\nset here");
     expect(fields["Cache time"]).toBe("**1 hour**\nset everywhere");
     expect(fields.Cost).toContain("$1.23");
+  });
+
+  it("says when the running model's conversation is summarised, not that of the next start", async () => {
+    await talk(threadId, channelId, false, "claude-haiku-5-5");
+    rememberWindow("claude-haiku-5-5", 200_000);
+    expect((await show()).fields["Summarised at"]).toMatch(/^\*\*144k tokens\*\*/);
+    await sdk.stopSdkSession(threadId);
+    expect((await show()).fields["Summarised at"]).toMatch(/^\*\*304k tokens\*\*/);
   });
 
   it("names the env variable when that is what sets the cache time", async () => {

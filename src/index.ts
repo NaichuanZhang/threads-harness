@@ -34,7 +34,9 @@ import { pruneFileEdits } from "./db/file-edits.js";
 import { pruneSideSessions } from "./db/side-sessions.js";
 import { pruneMessageIndex } from "./db/threads.js";
 import { ensureThread } from "./shared/discord-utils.js";
-import { warmModelCache } from "./shared/models.js";
+import { createLogger } from "./logging/logger.js";
+import { listModels, warmModelCache } from "./shared/models.js";
+import { compactionReport } from "./sdk/compaction.js";
 import { hasDirectApi } from "./providers/claude/auth.js";
 import { startupReport } from "./providers/registry.js";
 import { accessWarnings } from "./shared/access.js";
@@ -318,6 +320,14 @@ async function main(): Promise<void> {
   console.log(`[discordclaw] mem9: ${mem9Ready ? "enabled (cloud memory)" : "disabled (local only)"}`);
   console.log(`[discordclaw] Browser: ${browserStatus}`);
   console.log("[discordclaw] ========================================");
+  // The sizes of the models come from their providers, which the start does not wait for.
+  void listModels()
+    .then(() => {
+      const { summaries, warnings } = compactionReport();
+      for (const summary of summaries) console.log(`[discordclaw] ${summary}`);
+      for (const warning of warnings) createLogger("sdk").warn(warning);
+    })
+    .catch((err: unknown) => createLogger("sdk").error("Could not say when conversations are summarised", err));
 
   // ---------------------------------------------------------------------------
   // Graceful shutdown
