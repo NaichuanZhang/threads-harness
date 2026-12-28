@@ -34,7 +34,7 @@ import { modelFamilyEmoji, shortModelName, smallModelFor } from "../shared/model
 import { createTitler, maybeTitleThread } from "../shared/thread-title.js";
 import { decideTurnModel } from "./turn-model.js";
 import { sendChunked } from "../shared/discord-utils.js";
-import { fmtDuration, fmtTokens } from "../shared/format.js";
+import { fmtDuration, fmtSize, fmtTokens } from "../shared/format.js";
 import { pickSdkEnv, turnTimeoutMs } from "./env.js";
 import { seatDir, setUpAgent, wantedTuning, type Seat } from "./agent-setup.js";
 import { forgetSideRunsUnder, stopAllSideRuns } from "./btw.js";
@@ -59,6 +59,7 @@ import {
   type Opened,
   type Place,
 } from "./conversation-store.js";
+import { adviceFor, hasLittleRoom, noteWindow, summaryLimit } from "./compaction.js";
 import { conversationFor, currentConversation, hasConversation, type Destination } from "./conversations.js";
 import { destinationOf, plannedAgent, plannedProvider, refusedProvider, routerDecides } from "./destination.js";
 import { dropFileEdits, noteFileEdits } from "./file-edits.js";
@@ -239,7 +240,7 @@ interface SubagentBoardMessage {
  * Give a running agent another model. False when it ended meanwhile, so that this says
  * nothing. Throws when it refuses the model.
  */
-async function switchWhileRunning(agent: AgentSession, model: string, running: AbortSignal): Promise<boolean> {
+async function switchWhileRunning(agent: AgentSession, { model = "" }: Destination, running: AbortSignal): Promise<boolean> {
   const ended = new Promise<void>((resolve) => running.addEventListener("abort", () => resolve(), { once: true }));
   try {
     await Promise.race([agent.switchModel(model), ended]);
@@ -333,6 +334,10 @@ export class SdkSession {
   private turnModels: string[] = [];
   /** The models it was given up for another one during this turn; reset with it. */
   private earlierModels: string[] = [];
+  /** How often the conversation was summarised during this turn; reset with it. */
+  private summaries = 0;
+  /** The channel was told that a summary leaves too little room. Once is enough. */
+  private saidLittleRoom = false;
   /**
    * React callbacks for messages submitted before the handshake reported the
    * model. Drained (and reacted) the moment `activeModel` is known.
@@ -484,7 +489,7 @@ export class SdkSession {
         return this.stay() ? "now" : null;
       }
       if (this.goesOnWith(to)) {
-        const isRunning = await switchWhileRunning(agent, to.model ?? "", running);
+        const isRunning = await switchWhileRunning(agent, to, running);
         if (!isRunning) return this.changeModel(chosen);
         this.goOnWith(to, model);
         return "now";
@@ -649,6 +654,11 @@ export class SdkSession {
     return this.activeModel;
   }
 
+  /** Where its agent is. Undefined before the first one started. */
+  get destination(): Destination | undefined {
+    return this.at;
+  }
+
   /** Name of the model server it runs on. */
   get server(): string | undefined {
     return this.local?.name;
@@ -767,6 +777,7 @@ export class SdkSession {
     this.turnActive = false;
     this.turnModels = [];
     this.earlierModels = [];
+    this.summaries = 0;
     this.sawTurnOutput = false;
     this.steerCount = 0;
     this.closeActivity();
@@ -1206,6 +1217,9 @@ export class SdkSession {
       case "plan-usage":
         rememberPlanUsage(this.provider.id, event.usage);
         return;
+      case "compacted":
+        this.noteSummary(event);
+        return;
       case "turn-end":
         this.finishTurn(event);
         return;
@@ -1241,9 +1255,37 @@ export class SdkSession {
     this.sayProgress(`-# ⚠️ **${name}** failed${event.detail ? ` · ${event.detail}` : ""}`);
   }
 
+  /**
+   * The agent made room. Often is a sign of a limit that is too low: what stays after a
+   * summary then fills most of it. That is said at the first one, because an agent that
+   * has to do this again and again gives up in the middle of its work.
+   */
+  private noteSummary({ before, after }: { before?: number; after?: number }): void {
+    this.summaries += 1;
+    const limit = this.at && summaryLimit(this.at);
+    const sizes = [
+      ...(before === undefined ? [] : [`at ${fmtSize(before)} tokens`]),
+      ...(limit === undefined ? [] : [`limit ${fmtSize(limit)}`]),
+      ...(after === undefined ? [] : [`${fmtSize(after)} left`]),
+    ];
+    log.info(`Conversation summarised${sizes.length > 0 ? `: ${sizes.join(", ")}` : ""}`, {
+      channelId: this.channelId, model: this.activeModel, before, after, limit, inThisTurn: this.summaries,
+    });
+
+    // The model list can be wrong about a model's size. The agent acted on what it knows.
+    const known = [limit, before].filter((tokens) => tokens !== undefined);
+    if (this.saidLittleRoom || after === undefined || known.length === 0 || !this.at) return;
+    const real = Math.min(...known);
+    if (!hasLittleRoom(real, after)) return;
+    this.saidLittleRoom = true;
+    const problem = `Little room here: right after a summary this conversation still fills ${fmtSize(after)} of the ${fmtSize(real)} tokens at which it is summarised again.`;
+    log.warn(problem, { channelId: this.channelId });
+    this.sayProgress(`-# ⚠️ ${problem} ${adviceFor(this.at)}`);
+  }
+
   private finishTurn(event: { error?: string; usage?: TurnUsage }): void {
     const subagents = this.subagentReport();
-    const ranOn = { turnModels: this.turnModels, earlierModels: this.earlierModels };
+    const ranOn = { turnModels: this.turnModels, earlierModels: this.earlierModels, summaries: this.summaries };
     const lastText = this.turnText.at(-1);
     this.endTurn(event.usage);
     threadEvents.emit("answered", {
@@ -1260,6 +1302,8 @@ export class SdkSession {
     const footer = foldSubagentReport(event.usage ? this.formatUsage(event.usage, ranOn) : null, subagents);
     if (footer) this.say(footer);
     void this.outbound.flush();
+    // After a change of model in the turn, Codex still reports the window of the one before.
+    if (event.usage?.window && this.at && ranOn.earlierModels.length === 0) noteWindow(this.at, event.usage.window);
     this.keepTotals(event);
     // Before it begins with a message that came too late for this turn.
     if (this.moving) this.endAgent();
@@ -1429,7 +1473,10 @@ export class SdkSession {
    * The `-# 📊` line at the end of a turn. The provider's cost is a running total,
    * so the one shown is the difference to the previous turn's.
    */
-  private formatUsage(usage: TurnUsage, ranOn: { turnModels: readonly string[]; earlierModels: readonly string[] }): string | null {
+  private formatUsage(
+    usage: TurnUsage,
+    { summaries, ...ranOn }: { turnModels: readonly string[]; earlierModels: readonly string[]; summaries: number },
+  ): string | null {
     const read = usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
     if (read + usage.outputTokens === 0) return null;
 
@@ -1448,6 +1495,7 @@ export class SdkSession {
       `${fmtTokens(read)} in${cached} / ${fmtTokens(usage.outputTokens)} out`,
       ...this.spent(usage.totalCostUsd === undefined ? undefined : turnCost),
       ...(usage.durationMs > 0 ? [fmtDuration(usage.durationMs)] : []),
+      ...(summaries > 0 ? [`summarised ${summaries}×`] : []),
     ];
     const footer = `-# 📊 ${parts.join(" · ")}`;
     if (!this.local && !this.onPlan && SDK_TURN_MAX_COST_USD > 0 && turnCost > SDK_TURN_MAX_COST_USD) {
@@ -1597,6 +1645,7 @@ export interface SdkLiveSession {
   model: string | null;
   /** The model server it runs on instead of the provider's own connection. */
   server?: string;
+  destination?: Destination;
   /** Started as a scheduled job, see `StartOptions.scheduled`. */
   scheduled: boolean;
 }
@@ -1611,6 +1660,7 @@ export function activeSdkSessions(): SdkLiveSession[] {
       parentId: session.parentId,
       model: session.model,
       server: session.server,
+      destination: session.destination,
       scheduled: session.isScheduled,
     });
   }

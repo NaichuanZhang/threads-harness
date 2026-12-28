@@ -3,6 +3,9 @@ import { createLogger } from "../logging/logger.js";
 import { providerOf, setUpProviders } from "../providers/registry.js";
 import type { AgentProvider, ProviderId, ProviderModel } from "../providers/types.js";
 import { pickSdkEnv } from "../sdk/env.js";
+import { parseModelFamily } from "./model-id.js";
+
+export { parseModelFamily, type ParsedModelId } from "./model-id.js";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -33,38 +36,6 @@ export function defaultModel(): string {
 
 /** Order tried when a model (or its whole family) is gone from the catalog. */
 export const FAMILY_FALLBACK_ORDER: readonly string[] = ["opus", "sonnet", "haiku"];
-
-const KNOWN_FAMILIES = ["opus", "sonnet", "haiku", "fable", "mythos"] as const;
-
-export interface ParsedModelId {
-  family: string;
-  /** [major, minor]; minor is 0 when the id carries none. */
-  version: [number, number];
-}
-
-/**
- * Read the model family and version out of an id, whatever the provider
- * prefix: `anthropic.claude-opus-5-5`, `bedrock-claude-opus-5-1m`,
- * `claude-sonnet-4-20250514`, `claude-3-5-sonnet`, `claude-opus-5.5`. A
- * trailing `-1m` is a context-window suffix and 8 digits are a date; neither
- * is a version. Undefined when no known family appears in the id, and version
- * [0, 0] when the id names a family but no version.
- */
-export function parseModelFamily(id: string): ParsedModelId | undefined {
-  const s = id.toLowerCase();
-  const fam = KNOWN_FAMILIES.join("|");
-
-  const after = new RegExp(`(${fam})-(\\d{1,2})(?!\\d|m\\b)(?:[-.](\\d{1,2})(?!\\d|m\\b))?`).exec(s);
-  if (after) {
-    return { family: after[1], version: [Number(after[2]), after[3] ? Number(after[3]) : 0] };
-  }
-  const before = new RegExp(`claude-(\\d+)(?:[-.](\\d{1,2}))?-(${fam})`).exec(s);
-  if (before) {
-    return { family: before[3], version: [Number(before[1]), before[2] ? Number(before[2]) : 0] };
-  }
-  const bare = new RegExp(`(${fam})`).exec(s);
-  return bare ? { family: bare[1], version: [0, 0] } : undefined;
-}
 
 /**
  * The newest model of a family among `ids` (highest version; the first listed
@@ -152,6 +123,8 @@ export interface ModelResolution {
 
 /** The last list each provider gave. One that fails must not cost the others theirs. */
 const catalogs = new Map<ProviderId, { models: ProviderModel[]; fetchedAt: number }>();
+/** How large an agent took a model to be when it ran, by id or `local:<server>`. It goes by that, whatever the list says. */
+const windowsSeen = new Map<string, number>();
 const failedAt = new Map<ProviderId, number>();
 const inflight = new Map<ProviderId, Promise<ProviderModel[] | undefined>>();
 
@@ -258,6 +231,7 @@ export function getCachedModelList(): ModelList | undefined {
 
 export function invalidateModelCache(): void {
   catalogs.clear();
+  windowsSeen.clear();
   failedAt.clear();
 }
 
@@ -294,9 +268,26 @@ export function knownModelIds(): string[] {
   return selectableModelIds({ models, source: "cache" });
 }
 
+/** An agent said how many tokens it takes this model, or the one of `local:<server>`, to hold. */
+export function rememberWindow(id: string, tokens: number): void {
+  windowsSeen.set(id, tokens);
+}
+
+/** How many tokens each model takes that a provider last listed for conversations, by id. Sync. */
+export function modelWindows(provider: AgentProvider): Record<string, number> {
+  const models = (catalogs.get(provider.id)?.models ?? []).filter(isChatCapable);
+  return Object.fromEntries(models.flatMap(({ id, maxInputTokens }) => (maxInputTokens ? [[id, maxInputTokens]] : [])));
+}
+
 /** How many tokens a model takes, when its provider said so. Sync. */
 export function modelWindow(id: string): number | undefined {
   return catalogs.get(providerOf(id).id)?.models.find((model) => model.id === id)?.maxInputTokens;
+}
+
+/** How many of them its agent uses: all, or less when it said so. Sync. */
+export function usedWindow(id: string, takes = modelWindow(id)): number | undefined {
+  const seen = windowsSeen.get(id);
+  return seen === undefined ? takes : Math.min(seen, takes ?? seen);
 }
 
 /**

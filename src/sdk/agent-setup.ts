@@ -14,7 +14,7 @@ import type { AgentProvider, StartOptions, ToolServer } from "../providers/types
 import { getAppConfig } from "../shared/config.js";
 import { LOCAL_BRIDGE_TOOLS, type ModelServer } from "../shared/local-model.js";
 import { resolveMcpServers } from "../shared/mcp-servers.js";
-import { resolveFallbackModel } from "../shared/models.js";
+import { modelWindows, resolveFallbackModel } from "../shared/models.js";
 import { BRIDGE_MCP_SERVER_NAME, createBridgeMcpServer, type SdkBridgeOptions } from "./bridge.js";
 import type { SdkChannelTarget } from "./channel-target.js";
 import type { Place } from "./conversation-store.js";
@@ -117,6 +117,7 @@ export function setUpAgent(seat: Seat, hooks: ToolHooks): AgentSetup {
       cwd: seatDir(seat),
       workspace: SDK_WORKSPACE_DIR,
       model,
+      ...(local ? {} : { modelWindows: modelWindows(provider) }),
       fallbackModel: resolveFallbackModel(model, pickSdkEnv(process.env, "FALLBACK_MODEL"), undefined, process.env.ANTHROPIC_MODEL),
       instructions,
       tools: {

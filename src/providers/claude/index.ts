@@ -3,6 +3,7 @@
 import type { AgentProvider } from "../types.js";
 import { askClaude } from "./ask.js";
 import { claudeAuth, claudeStatus, claudeTuningDefault } from "./auth.js";
+import { claudeCompaction } from "./compaction.js";
 import { builtinModelIds, listClaudeModels } from "./models.js";
 import { startClaude } from "./session.js";
 import { forkTranscript } from "./transcripts.js";
@@ -20,6 +21,7 @@ export const claude: AgentProvider = {
   listModels: listClaudeModels,
   tuningDefault: (kind, scheduled) => claudeTuningDefault(kind, process.env, scheduled),
   reportsCost: true,
+  compaction: claudeCompaction,
   start: startClaude,
   fork: forkTranscript,
   ask: (question) => askClaude(question),

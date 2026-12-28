@@ -324,6 +324,7 @@ export class SideRun {
         this.release(event.messages);
         return;
       case "subagent":
+      case "compacted":
       case "activity":
         return;
     }

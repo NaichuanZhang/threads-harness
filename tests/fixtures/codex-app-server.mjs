@@ -76,7 +76,13 @@ const handlers = {
   },
   "thread/compact/start": () => {
     begin();
-    setTimeout(() => end(), 20);
+    setTimeout(() => {
+      const item = { type: "contextCompaction", id: "c1" };
+      note("item/started", { threadId, turnId: active, item });
+      usage(1000, 100);
+      note("item/completed", { threadId, turnId: active, item });
+      end();
+    }, 20);
     return {};
   },
   "turn/start": ({ input }) => {

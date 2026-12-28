@@ -160,7 +160,8 @@ function sessionClaudeMd(
     "## Notes",
     "",
     "<!-- Scaffolded by the SDK session. Keep Status current and log decisions",
-    "     here as you go: this file outlives the transcript. -->",
+    "     here as you go: this file outlives the transcript. It is loaded all the",
+    "     time, so keep it short, with details in files of their own. -->",
     "",
   ].join("\n");
 }

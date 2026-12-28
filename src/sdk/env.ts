@@ -12,7 +12,7 @@ export function pickSdkEnv(
 export const turnTimeoutMs = (env: NodeJS.ProcessEnv = process.env): number =>
   Number(pickSdkEnv(env, "TURN_TIMEOUT_MS") || 15 * 60 * 1000);
 
-const DEFAULT_COMPACT_PCT = 80;
+export const DEFAULT_COMPACT_PCT = 80;
 
 /**
  * How full the context window may get before a conversation is summarised. The

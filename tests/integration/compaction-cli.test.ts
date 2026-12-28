@@ -1,0 +1,165 @@
+// When the real CLI summarises a conversation. Only the Messages API is a stand-in,
+// which says how many tokens each request had. The bot works out the limit itself
+// (providers/claude/compaction.ts), from a rule that no document promises.
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { claudeCompaction } from "../../src/providers/claude/compaction.js";
+import { startClaude } from "../../src/providers/claude/session.js";
+import type { AgentEvent, StartOptions } from "../../src/providers/types.js";
+import { getModelServer, type ModelServer } from "../../src/shared/local-model.js";
+import { dropOwnEnvironment, messagesApi, type Answer, type MessagesRequest } from "../helpers/messages-api.js";
+
+dropOwnEnvironment(); // the CLI inherits it
+
+const TIMEOUT_MS = 60_000;
+/** The CLI adds an estimate of what came since the last reply, here a few words. */
+const NEAR = 1_500;
+
+/** What the model answers in each conversation, by the name in its instructions. */
+const scripts = new Map<string, (request: MessagesRequest) => Answer>();
+const isSummary = ({ messages }: MessagesRequest) => /detailed summary/i.test(JSON.stringify(messages.at(-1)));
+const api = messagesApi((body) => {
+  const name = /conversation-[\w-]+/.exec(body)?.[0];
+  const request = JSON.parse(body) as MessagesRequest;
+  if (isSummary(request)) return { text: "<summary>We ran a command.</summary>", tokens: 1_000 };
+  return (name && scripts.get(name)?.(request)) || { text: "ok" };
+});
+let home: string;
+
+beforeAll(async () => {
+  await api.listen();
+  home = realpathSync(mkdtempSync(path.join(tmpdir(), "harness-compaction-cli-")));
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("ANTHROPIC_BASE_URL", api.url());
+  vi.stubEnv("ANTHROPIC_API_KEY", "fake-key");
+  vi.stubEnv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+  vi.stubEnv("IS_SANDBOX", "1"); // else the CLI refuses to run as root, as in a container
+});
+afterAll(() => {
+  api.close();
+  vi.unstubAllEnvs();
+  rmSync(home, { recursive: true, force: true, maxRetries: 5 }); // the CLI may still be writing
+});
+
+type Setup = Partial<Pick<StartOptions, "model" | "modelWindows" | "local" | "compactAtPercent">>;
+
+/** Say something, and collect what is reported until it is answered. */
+function converse(name: string, setup: Setup) {
+  const waiting = ["go"];
+  let wake = () => {};
+  const abort = new AbortController();
+  const session = startClaude({
+    messages: (async function* () {
+      while (!abort.signal.aborted) {
+        while (waiting.length > 0) yield { id: randomUUID(), text: waiting.shift()! };
+        await new Promise<void>((resolve) => (wake = resolve));
+      }
+    })(),
+    cwd: home, workspace: home, abort, model: "claude-opus-5-5", instructions: name, tools: {}, compactAtPercent: 80, tuning: {}, ...setup,
+  });
+  const events = session[Symbol.asyncIterator]();
+  return {
+    session,
+    say: (text: string) => void (waiting.push(text), wake()),
+    async answered(): Promise<AgentEvent[]> {
+      const seen: AgentEvent[] = [];
+      for (;;) {
+        const { value, done } = await events.next();
+        if (done) throw new Error("ended before the message was answered");
+        seen.push(value);
+        if (value.type === "answered") return seen;
+      }
+    },
+    async stop() {
+      abort.abort();
+      wake();
+      for (;;) if ((await events.next().catch(() => ({ done: true }))).done) return;
+    },
+  };
+}
+
+/** What happened in a turn, in short. */
+const story = (seen: AgentEvent[]) =>
+  seen.flatMap((event) => (event.type === "tool" ? ["tool"] : event.type === "compacted" ? ["summary"] : event.type === "text" ? [event.text] : []));
+
+/** The model runs a command per size, and says that its request had that many tokens. */
+const working = (...sizes: number[]) => (): Answer => {
+  const tokens = sizes.shift();
+  return tokens === undefined ? { text: "done", tokens: 2_000 } : { tool: "Bash", input: { command: "true", description: "x" }, tokens };
+};
+/** Behind LiteLLM: the start of a reply does not say yet how many tokens came from the cache. */
+const late = (answer: () => Answer) => (): Answer => ({ ...answer(), late: true });
+
+const server = (contextTokens: number, lean: boolean): ModelServer => ({ ...getModelServer("local"), baseUrl: api.url(), contextTokens, lean });
+
+it.concurrent.each([
+  // Who answers, the operator's window, what counts in the end, the percentage.
+  ["a 1M model", { model: "claude-opus-5-5" }, "", 400_000, 128_000],
+  ["a 200K model", { model: "claude-haiku-4-5" }, "", 200_000, 32_000],
+  ["one the CLI does not know", { model: "some-proxy-model", modelWindows: { "some-proxy-model": 128_000 } }, "", 128_000, 32_000],
+  ["a small one it does not know", { model: "some-small-model", modelWindows: { "some-small-model": 64_000 } }, "", 64_000, 32_000],
+  ["the large one of two sizes", { model: "claude-opus-5-5[1m]", modelWindows: { "claude-opus-5-5": 200_000, "claude-opus-5-5[1m]": 1_000_000 } }, "", 400_000, 128_000],
+  ["the small one of two sizes", { model: "bedrock-claude-opus-5-5", modelWindows: { "bedrock-claude-opus-5-5": 200_000, "bedrock-claude-opus-5-5-1m": 1_000_000 } }, "", 200_000, 128_000],
+  ["one whose size comes late", { model: "claude-haiku-4-5", isLate: true }, "", 200_000, 32_000],
+  ["a window in thousands", { model: "claude-opus-5-5" }, "150k", 150_000, 128_000],
+  ["a lower window", { model: "claude-opus-5-5", modelWindows: { "claude-opus-5-5": 1_000_000 } }, "150000", 150_000, 128_000],
+  ["a window below the smallest", { model: "claude-haiku-4-5" }, "20000", 100_000, 32_000],
+  ["a lower percentage", { model: "claude-haiku-4-5", compactAtPercent: 50 }, "", 200_000, 32_000],
+  ["a server", { local: () => server(131_072, false) }, "150000", 131_072, 8_192],
+  ["a small server", { local: () => server(65_536, true) }, "", 65_536, 8_192],
+  ["the smallest server", { local: () => server(32_768, true) }, "", 32_768, 8_192],
+] as const)("%s is summarised at the limit the bot works out", async (who, setup, operatorWindow, window, maxOutput) => {
+  const name = `conversation-${who.replaceAll(" ", "-")}`;
+  const limit = claudeCompaction.limit({ window, maxOutput }, "compactAtPercent" in setup ? setup.compactAtPercent : 80)!;
+  // The CLI does not summarise a conversation of one or two replies.
+  const answers = working(1_000, 1_000, limit - NEAR, limit + NEAR);
+  scripts.set(name, "isLate" in setup ? late(answers) : answers);
+  // Read when the session starts, before anything else runs.
+  vi.stubEnv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", operatorWindow);
+  const chat = converse(name, { ...setup, local: "local" in setup ? setup.local() : undefined });
+  const seen = await chat.answered();
+  await chat.stop();
+
+  expect(story(seen)).toEqual(["tool", "tool", "tool", "tool", "done", "summary"]);
+  const summary = seen.find((event) => event.type === "compacted");
+  expect(summary).toMatchObject({ after: 2_001 });
+  expect(seen.find((event) => event.type === "turn-end")).toMatchObject({ usage: { contextTokens: 2_001 } });
+  expect(Math.abs((summary as { before: number }).before - (limit + NEAR))).toBeLessThan(NEAR);
+  // Never less than the bot counts with, or it would go by that from then on.
+  const end = seen.find((event) => event.type === "turn-end");
+  expect((end as { usage: { window: number } }).usage.window).toBeGreaterThanOrEqual(window);
+}, TIMEOUT_MS);
+
+it("goes by the new model after a change while it runs", async () => {
+  vi.stubEnv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "");
+  const small = claudeCompaction.limit({ window: 128_000, maxOutput: 32_000 }, 80)!;
+  scripts.set("conversation-switch", working(1_000, 1_000, small + NEAR));
+  const chat = converse("conversation-switch", { modelWindows: { "claude-opus-5-5": 1_000_000, "some-proxy-model": 128_000 } });
+  expect(story(await chat.answered())).toEqual(["tool", "tool", "tool", "done"]);
+
+  await chat.session.switchModel("some-proxy-model");
+  scripts.set("conversation-switch", working(small - NEAR, small + NEAR));
+  chat.say("go on");
+  const seen = await chat.answered();
+  await chat.stop();
+  expect(story(seen)).toEqual(["tool", "tool", "done", "summary"]);
+  // It takes a model it does not know for a large one.
+  expect(seen.find((event) => event.type === "turn-end")).toMatchObject({ usage: { window: 1_000_000 } });
+}, TIMEOUT_MS);
+
+it("says which setting to change when the CLI gives up", async () => {
+  vi.stubEnv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "100000");
+  scripts.set("conversation-full", working(...Array<number>(30).fill(66_000)));
+  const chat = converse("conversation-full", {});
+  const seen = await chat.answered();
+  await chat.stop();
+  const said = seen.findLast((event) => event.type === "text");
+  const end = seen.find((event) => event.type === "turn-end");
+  expect(end).toMatchObject({ error: expect.stringContaining("Raise `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (now 100000) in .env") });
+  // The CLI says it twice. In the same words, so the channel gets it once.
+  expect(said).toEqual({ type: "text", text: (end as { error: string }).error });
+  expect(seen.filter((event) => event.type === "compacted")).toMatchObject([{ after: 66_001 }, { after: 66_001 }, { after: 66_001 }]);
+}, TIMEOUT_MS);

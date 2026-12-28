@@ -15,21 +15,7 @@
 // ---------------------------------------------------------------------------
 
 import { pickSdkEnv } from "../../sdk/env.js";
-
-/**
- * The window that `StartOptions.compactAtPercent` counts from, in tokens. The CLI
- * takes the model's own window when that is smaller, and keeps 20,000 tokens free
- * for a reply: with 80%, a 1M model is summarised at 304,000 tokens and a 200K
- * one at 144,000.
- *
- * Set the two together. A percentage alone makes the CLI drop the 400,000 window
- * it uses by itself behind a proxy, so it summarises later than without one, and
- * it does nothing on a 200K model. The CLI ignores "0" for both.
- *
- * Its getContextUsage() shows the window but not the percentage, so do not check
- * the percentage with that.
- */
-const DEFAULT_AUTO_COMPACT_WINDOW = "400000";
+import { DEFAULT_AUTO_COMPACT_WINDOW } from "./compaction.js";
 
 export interface ClaudeEnvOptions {
   /** Source environment. Defaults to process.env. */

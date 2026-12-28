@@ -147,6 +147,12 @@ export function listModelServers(): ModelServer[] {
   return modelServerNames().filter((name) => !serverProblem(name)).map(getModelServer);
 }
 
+/** The same without the local one when nothing about it was set: it can always be named, but may not exist. */
+export function listSetUpServers(source: NodeJS.ProcessEnv = process.env): ModelServer[] {
+  const hasLocal = Boolean(source.LOCAL_LLM_BASE_URL?.trim() || getAppConfig().localLlm.baseUrl);
+  return listModelServers().filter(({ name }) => hasLocal || name !== LOCAL_SERVER);
+}
+
 /** Does a row decide for itself? Anything else (unset, garbage) inherits. */
 export function hasOwnServer(settings: Record<string, unknown> | undefined): boolean {
   const value = settings?.[LOCAL_MODEL_SETTING];
@@ -216,13 +222,17 @@ export function serverCost(name: string): string {
   return name === LOCAL_SERVER ? "local, $0" : `${name}, cost not tracked`;
 }
 
-/** Below this window the full claude_code preset + tool schemas do not fit. */
-export const LEAN_CONTEXT_THRESHOLD = 65536;
+/**
+ * Below this window a full session has too little room: the preset, all tools and the
+ * notes take 25,000 to 35,000 tokens, and stay when a conversation is summarised. With
+ * 65536 the CLI gave up after three summaries in a row, with 131072 it worked.
+ */
+export const LEAN_CONTEXT_THRESHOLD = 128_000;
 
 /**
  * Lean (short prompt, 6 built-ins + 3 bridged tools) or full (normal preset,
  * skills, project CLAUDE.md, every bridged tool).
- * `LOCAL_LLM_LEAN=on|off|auto` (default auto: lean below 64K context).
+ * `LOCAL_LLM_LEAN=on|off|auto` (default auto: lean below LEAN_CONTEXT_THRESHOLD).
  */
 export function isLeanLocal(source: NodeJS.ProcessEnv = process.env): boolean {
   const mode = (source.LOCAL_LLM_LEAN ?? "auto").trim().toLowerCase();

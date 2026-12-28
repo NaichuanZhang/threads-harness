@@ -5,11 +5,13 @@ import { query, type McpServerConfig, type Options, type SDKMessage, type SDKUse
 import { createLogger } from "../../logging/logger.js";
 import { ConversationGoneError, type AgentEvent, type AgentSession, type StartOptions, type ToolServer } from "../types.js";
 import { claudeTuningDefault } from "./auth.js";
+import { windowOptions } from "./compaction.js";
 import { buildClaudeEnv } from "./env.js";
-import { claudeEvents, contextTokens } from "./events.js";
+import { claudeEvents, summarisedAt, summaryFailure, windowOf } from "./events.js";
 import { buildLocalModelEnv, LOCAL_BUILTIN_TOOLS } from "./local.js";
 import { notesOutside } from "./notes.js";
 import { dropNotesOutside } from "./old-notes.js";
+import { ConversationSize } from "./size.js";
 import { claudeProjectDir, migrateTranscript } from "./transcripts.js";
 import { workspaceMark } from "../../sdk/session-dirs.js";
 
@@ -51,6 +53,7 @@ export function claudeOptions(options: StartOptions): Options {
   const { local, model, instructions } = options;
   const lean = local?.lean === true;
   const promptCacheTtl = cacheTtl(options);
+  const windows = local ? undefined : windowOptions(model, options.modelWindows);
   return {
     // No cloud fallback for a local model: its address is the local server.
     ...(options.fallbackModel && !local ? { fallbackModel: options.fallbackModel } : {}),
@@ -60,13 +63,15 @@ export function claudeOptions(options: StartOptions): Options {
         ...(local ? buildLocalModelEnv(local) : { ANTHROPIC_MODEL: model }),
         // The CLI takes "0" as not set.
         CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(options.compactAtPercent ?? 0),
+        ...windows?.env,
       },
     }),
     // Unguarded by operator choice: no permission prompts, no canUseTool.
     permissionMode: "bypassPermissions",
     allowDangerouslySkipPermissions: true,
     abortController: options.abort,
-    includePartialMessages: false,
+    // For ConversationSize. Nothing else reads them.
+    includePartialMessages: true,
     // The CLI repeats each message once the model gets it, see `taken`.
     extraArgs: { "replay-user-messages": null },
     // 'project' loads the workspace CLAUDE.md and .claude/settings.json — the
@@ -85,6 +90,7 @@ export function claudeOptions(options: StartOptions): Options {
       },
       // Of the conversation itself. Subagents, which nobody goes on with, stay at five minutes.
       ...(promptCacheTtl ? { promptCacheTtl } : {}),
+      ...windows?.settings,
     },
     ...(options.tuning.effort ? { effort: options.tuning.effort } : {}),
     mcpServers: Object.fromEntries(Object.entries(options.tools).map(([name, server]) => [name, mcpServer(server)])),
@@ -150,10 +156,14 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
   let capabilities: unknown[] = [];
   /** A model that has taken over since the last `init`, which would have named it. */
   let switchedTo: string | undefined;
+  /** By the name the CLI has for it, and by the one it was asked for. */
+  let model: string | undefined;
+  let asked = options.model;
   /** `/cache` and `/effort` as the CLI has them. */
   let { tuning } = options;
-  /** How full the conversation was at the last reply. */
-  let filled: number | undefined;
+  const size = new ConversationSize();
+  /** A summary that no reply has followed yet, so nobody knows how much it left. */
+  let summary: { before?: number } | undefined;
   let ready = false;
   let refused = false;
   let interrupted = false;
@@ -191,6 +201,12 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
 
   const stream = run({ prompt: messages(), options: claudeOptions(options) });
 
+  /** Reports a summary once the next reply says what it left, or the turn ends without one. */
+  function* reportSummary(after?: number): Generator<AgentEvent> {
+    if (summary) yield { type: "compacted", ...summary, ...(after === undefined ? {} : { after }) };
+    summary = undefined;
+  }
+
   async function* events(): AsyncGenerator<AgentEvent> {
     try {
       for await (const message of stream) {
@@ -200,6 +216,7 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
           // subagent that finished, say.
           beginTurn();
           sessionId = message.session_id;
+          model = message.model;
           capabilities = (message as { capabilities?: unknown[] }).capabilities ?? [];
           switchedTo = undefined;
           checkTranscriptLocation((message as { transcript_path?: unknown }).transcript_path, cwd);
@@ -209,6 +226,8 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
           refused ||= message.type === "result";
           continue;
         }
+        if (size.read(message)) yield* reportSummary(size.tokens);
+        if (message.type === "stream_event") continue;
         if (switchedTo && turn) {
           yield { type: "ready", sessionId, model: switchedTo };
           switchedTo = undefined;
@@ -217,13 +236,16 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
           yield { type: "taken", messages: [message.uuid] };
           continue;
         }
-        filled = contextTokens(message) ?? filled;
-        for (const event of claudeEvents(message)) {
+        const failure = summaryFailure(message);
+        if (failure) log.warn(`Conversation ${sessionId} could not be summarised: ${failure}`);
+        if (message.type === "result") yield* reportSummary();
+        summary = summarisedAt(message) ?? summary;
+        for (const event of claudeEvents(message, { server: options.local, window: options.modelWindows?.[asked] })) {
           if (event.type !== "turn-end") {
             yield event;
             continue;
           }
-          const usage = event.usage && { ...event.usage, contextTokens: filled };
+          const usage = event.usage && { ...event.usage, contextTokens: size.tokens, window: windowOf(message, model) };
           // The CLI calls an interrupted turn an error.
           const error = interrupted ? undefined : event.error;
           endTurn();
@@ -272,9 +294,11 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
       tuning = next;
     },
     /** The CLI asks the API about the model first, and uses it from the next request on, also within a turn. */
-    async switchModel(model) {
-      await stream.setModel(model);
-      switchedTo = model;
+    async switchModel(next) {
+      await stream.setModel(next);
+      model = next;
+      asked = next;
+      switchedTo = next;
     },
   };
 }

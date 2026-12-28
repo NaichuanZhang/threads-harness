@@ -1,5 +1,6 @@
 // Stands in for the Messages API, so a test can run the real Claude CLI and see
 // what it sends.
+import { randomUUID } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -13,11 +14,17 @@ export interface MessagesRequest {
   tools: Array<{ name: string }>;
 }
 
-/** What the model answers: text, or a tool it wants to use. */
-export type Answer = { text: string } | { tool: string; input: object };
+/**
+ * What the model answers: text, or a tool it wants to use. `tokens`: the size it says
+ * the request had. `late`: only at the end of the reply, as LiteLLM does with cached ones.
+ */
+export type Answer = ({ text: string } | { tool: string; input: object }) & { tokens?: number; late?: boolean };
 
 const usage = { input_tokens: 1, output_tokens: 1 };
-const reply = { id: "msg_1", type: "message", role: "assistant", model: "stand-in", stop_sequence: null, usage };
+const reply = { type: "message", role: "assistant", model: "stand-in", stop_sequence: null, usage };
+
+/** Every reply has ids of its own: the CLI takes two with the same one for parts of one reply. */
+const newId = (kind: "msg" | "toolu"): string => `${kind}_${randomUUID().replaceAll("-", "")}`;
 
 /** One streamed reply. */
 function stream(res: http.ServerResponse, answer: Answer): void {
@@ -25,18 +32,22 @@ function stream(res: http.ServerResponse, answer: Answer): void {
     "text" in answer
       ? [{ type: "text", text: "" }, { type: "text_delta", text: answer.text }, "end_turn"]
       : [
-          { type: "tool_use", id: "toolu_1", name: answer.tool, input: {} },
+          { type: "tool_use", id: newId("toolu"), name: answer.tool, input: {} },
           { type: "input_json_delta", partial_json: JSON.stringify(answer.input) },
           "tool_use",
         ];
-  const message = { ...reply, content: [], stop_reason: null };
+  const tokens = answer.tokens ?? usage.input_tokens;
+  const [atStart, atEnd] = answer.late
+    ? [usage, { ...usage, cache_read_input_tokens: tokens - usage.input_tokens }]
+    : [{ ...usage, input_tokens: tokens }, { output_tokens: 1 }];
+  const message = { ...reply, id: newId("msg"), content: [], stop_reason: null, usage: atStart };
   res.writeHead(200, { "content-type": "text/event-stream" });
   for (const event of [
     { type: "message_start", message },
     { type: "content_block_start", index: 0, content_block: content },
     { type: "content_block_delta", index: 0, delta },
     { type: "content_block_stop", index: 0 },
-    { type: "message_delta", delta: { stop_reason, stop_sequence: null }, usage: { output_tokens: 1 } },
+    { type: "message_delta", delta: { stop_reason, stop_sequence: null }, usage: atEnd },
     { type: "message_stop" },
   ]) res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
   res.end();
@@ -46,7 +57,7 @@ function stream(res: http.ServerResponse, answer: Answer): void {
 function answerProbe(res: http.ServerResponse, isKnown: boolean, model: string): void {
   res.writeHead(isKnown ? 200 : 404, { "content-type": "application/json" });
   const error = { type: "not_found_error", message: `model: ${model}` };
-  res.end(JSON.stringify(isKnown ? { ...reply, content: [{ type: "text", text: "ok" }], stop_reason: "max_tokens" } : { type: "error", error }));
+  res.end(JSON.stringify(isKnown ? { ...reply, id: newId("msg"), content: [{ type: "text", text: "ok" }], stop_reason: "max_tokens" } : { type: "error", error }));
 }
 
 /**

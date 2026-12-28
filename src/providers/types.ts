@@ -60,6 +60,7 @@ export interface AgentProvider {
 
   /** False when it does not say what its work costs. */
   readonly reportsCost: boolean;
+  readonly compaction: Compaction;
 
   /** Start or resume a conversation. */
   start(options: StartOptions): AgentSession;
@@ -113,6 +114,36 @@ export interface ProviderModel {
   maxOutputTokens?: number;
 }
 
+/** How many tokens a model takes, as far as its agent knows. */
+export interface ModelRoom {
+  window?: number;
+  /** Only where the agent is told, which is on a model server. */
+  maxOutput?: number;
+}
+
+/** What a conversation is on: a model server, or a model that takes `window` tokens. */
+export interface RunsOn {
+  server?: ModelServer;
+  window?: number;
+}
+
+/** When an agent summarises a conversation to make room. Each one counts in its own way. */
+export interface Compaction {
+  /**
+   * At how many tokens, for a model with this room and `StartOptions.compactAtPercent`.
+   * Undefined when only the agent knows.
+   */
+  limit(room: ModelRoom, percent: number | undefined): number | undefined;
+  /** The operator's own window, which counts where the model's is larger. Not on a model server. */
+  windowCap(): number | undefined;
+  /** What the model of a server takes, counted as this agent does. Its entry says what the model holds. */
+  serverRoom(server: Pick<ModelServer, "contextTokens" | "maxOutputTokens">): ModelRoom;
+  /** What a conversation typically still fills right after a summary. Undefined: never measured. */
+  leftAfter(server?: Pick<ModelServer, "lean">): number | undefined;
+  /** What to change when that leaves too little room to work. In sentences, with the setting's name. */
+  advice(on: RunsOn): string;
+}
+
 // ---------------------------------------------------------------------------
 // Conversations
 // ---------------------------------------------------------------------------
@@ -138,6 +169,11 @@ export interface StartOptions {
   workspace: string;
   abort: AbortController;
   model: string;
+  /**
+   * How many tokens each model takes, by id, as its provider's list says. All of them,
+   * because `switchModel()` can go to any. An agent can think otherwise by itself.
+   */
+  modelWindows?: Readonly<Record<string, number>>;
   /** Used while `model` is overloaded, where the provider supports that. */
   fallbackModel?: string;
   /**
@@ -215,6 +251,11 @@ export type AgentEvent =
   | { type: "tool-failed"; id?: string; detail: string }
   | { type: "subagent"; event: TaskEvent }
   | { type: "plan-usage"; usage: PlanUsage }
+  /**
+   * The agent summarised the conversation to make room, at `before` tokens. `after`:
+   * what it still fills, everything the model is sent included.
+   */
+  | { type: "compacted"; before?: number; after?: number }
   /** `error` is for the channel, in words. */
   | { type: "turn-end"; error?: string; usage?: TurnUsage }
   /**
@@ -248,6 +289,8 @@ export interface TurnUsage {
   totalCostUsd?: number;
   /** Tokens the conversation fills now, everything the model is sent included. Absent when not reported. */
   contextTokens?: number;
+  /** How many tokens the agent takes its model to hold. Absent when not reported. */
+  window?: number;
   /** The model that wrote most, when known. */
   model?: string;
 }

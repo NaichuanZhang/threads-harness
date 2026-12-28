@@ -94,8 +94,11 @@ describe("local model sessions", () => {
     expect(LOCAL_BRIDGE_TOOLS).toEqual(["send_message", "send_file", "memory_search"]);
   });
 
-  it("is lean below 64K context unless overridden", () => {
+  it("is lean below 128000 tokens of context unless overridden", () => {
     expect(isLeanLocal({})).toBe(true);
+    // The full set of tools and the notes would be summarised again and again there.
+    expect(isLeanLocal({ LOCAL_LLM_CONTEXT: "65536" })).toBe(true);
+    expect(isLeanLocal({ LOCAL_LLM_CONTEXT: "128000" })).toBe(false);
     expect(isLeanLocal({ LOCAL_LLM_CONTEXT: "131072" })).toBe(false);
     expect(isLeanLocal({ LOCAL_LLM_CONTEXT: "131072", LOCAL_LLM_LEAN: "on" })).toBe(true);
     expect(isLeanLocal({ LOCAL_LLM_CONTEXT: "32768", LOCAL_LLM_LEAN: "off" })).toBe(false);

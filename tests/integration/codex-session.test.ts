@@ -176,7 +176,9 @@ describe("a Codex thread", () => {
     await t.say("go on");
     await t.until(/answer to \[op\]: go on[\s\S]*📊/);
     expect(askedFor("thread/compact/start")).toHaveLength(1);
-    expect(t.sent.filter((line) => line.includes("📊"))).toHaveLength(2);
+    const footers = t.sent.filter((line) => line.includes("📊"));
+    expect(footers).toHaveLength(2);
+    expect(footers.map((line) => line.includes("summarised 1×"))).toEqual([false, true]);
   });
 
   it("leaves that to Codex when CLAUDE_AUTOCOMPACT_PCT_OVERRIDE is 0", async () => {
@@ -280,6 +282,7 @@ describe("/model show for a Codex conversation", () => {
       Effort: "**the model's own default**\nnothing set",
       "Cache time": "not used by Codex",
       Cost: "**plan 5h 7%**\nused by the whole account",
+      "Summarised at": expect.stringMatching(/^\*\*800 tokens\*\*\n\d+ in use$/),
     });
     login({ OPENAI_API_KEY: "fake" });
     expect(show(t.id).Cost).toBe("Codex does not report it");
