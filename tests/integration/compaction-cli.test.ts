@@ -8,7 +8,9 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { claudeCompaction } from "../../src/providers/claude/compaction.js";
 import { startClaude } from "../../src/providers/claude/session.js";
+import type { CompactAt } from "../../src/providers/compact-at.js";
 import type { AgentEvent, StartOptions } from "../../src/providers/types.js";
+import { compactAtNow } from "../../src/sdk/tuning.js";
 import { getModelServer, type ModelServer } from "../../src/shared/local-model.js";
 import { dropOwnEnvironment, messagesApi, type Answer, type MessagesRequest } from "../helpers/messages-api.js";
 
@@ -44,7 +46,7 @@ afterAll(() => {
   rmSync(home, { recursive: true, force: true, maxRetries: 5 }); // the CLI may still be writing
 });
 
-type Setup = Partial<Pick<StartOptions, "model" | "modelWindows" | "local" | "compactAtPercent">>;
+type Setup = Partial<Pick<StartOptions, "model" | "modelWindows" | "local" | "tuning">>;
 
 /** Say something, and collect what is reported until it is answered. */
 function converse(name: string, setup: Setup) {
@@ -58,7 +60,7 @@ function converse(name: string, setup: Setup) {
         await new Promise<void>((resolve) => (wake = resolve));
       }
     })(),
-    cwd: home, workspace: home, abort, model: "claude-opus-5-5", instructions: name, tools: {}, compactAtPercent: 80, tuning: {}, ...setup,
+    cwd: home, workspace: home, abort, model: "claude-opus-5-5", instructions: name, tools: {}, tuning: {}, ...setup,
   });
   const events = session[Symbol.asyncIterator]();
   return {
@@ -95,31 +97,57 @@ const late = (answer: () => Answer) => (): Answer => ({ ...answer(), late: true 
 
 const server = (contextTokens: number, lean: boolean): ModelServer => ({ ...getModelServer("local"), baseUrl: api.url(), contextTokens, lean });
 
-it.concurrent.each([
-  // Who answers, the operator's window, what counts in the end, the percentage.
-  ["a 1M model", { model: "claude-opus-5-5" }, "", 400_000, 128_000],
-  ["a 200K model", { model: "claude-haiku-4-5" }, "", 200_000, 32_000],
-  ["one the CLI does not know", { model: "some-proxy-model", modelWindows: { "some-proxy-model": 128_000 } }, "", 128_000, 32_000],
-  ["a small one it does not know", { model: "some-small-model", modelWindows: { "some-small-model": 64_000 } }, "", 64_000, 32_000],
-  ["the large one of two sizes", { model: "claude-opus-5-5[1m]", modelWindows: { "claude-opus-5-5": 200_000, "claude-opus-5-5[1m]": 1_000_000 } }, "", 400_000, 128_000],
-  ["the small one of two sizes", { model: "bedrock-claude-opus-5-5", modelWindows: { "bedrock-claude-opus-5-5": 200_000, "bedrock-claude-opus-5-5-1m": 1_000_000 } }, "", 200_000, 128_000],
-  ["one whose size comes late", { model: "claude-haiku-4-5", isLate: true }, "", 200_000, 32_000],
-  ["a window in thousands", { model: "claude-opus-5-5" }, "150k", 150_000, 128_000],
-  ["a lower window", { model: "claude-opus-5-5", modelWindows: { "claude-opus-5-5": 1_000_000 } }, "150000", 150_000, 128_000],
-  ["a window below the smallest", { model: "claude-haiku-4-5" }, "20000", 100_000, 32_000],
-  ["a lower percentage", { model: "claude-haiku-4-5", compactAtPercent: 50 }, "", 200_000, 32_000],
-  ["a server", { local: () => server(131_072, false) }, "150000", 131_072, 8_192],
-  ["a small server", { local: () => server(65_536, true) }, "", 65_536, 8_192],
-  ["the smallest server", { local: () => server(32_768, true) }, "", 32_768, 8_192],
-] as const)("%s is summarised at the limit the bot works out", async (who, setup, operatorWindow, window, maxOutput) => {
-  const name = `conversation-${who.replaceAll(" ", "-")}`;
-  const limit = claudeCompaction.limit({ window, maxOutput }, "compactAtPercent" in setup ? setup.compactAtPercent : 80)!;
+interface Row extends Omit<Setup, "local" | "tuning"> {
+  compactAt?: CompactAt;
+  local?: () => ModelServer;
+  isLate?: boolean;
+  /** The operator's window and percentage. */
+  env?: [window: string, percent?: string];
+}
+const LARGE = { "claude-opus-5-5": 1_000_000 };
+/** What a proxy lists, the usual small model included. */
+const LIST = { ...LARGE, "claude-haiku-4-5": 200_000, "some-proxy-model": 128_000, "some-small-model": 64_000 };
+const opus = { model: "claude-opus-5-5", modelWindows: LIST };
+const haiku = { model: "claude-haiku-4-5", modelWindows: LIST };
+
+it.concurrent.each<[who: string, setup: Row, limit: number]>([
+  ["a 1M model", opus, 300_000],
+  ["a 200K model", haiku, 140_000],
+  ["a 200K model that nobody told us of", { model: "claude-haiku-4-5", modelWindows: LARGE }, 140_400],
+  ["the newest model", { model: "claude-opus-5-6", modelWindows: { "claude-opus-5-6": 1_000_000 } }, 300_000],
+  ["one the CLI does not know", { model: "some-proxy-model", modelWindows: LIST }, 90_000],
+  ["a small one it does not know", { model: "some-small-model", modelWindows: LIST }, 31_000],
+  ["the large one of two sizes", { model: "claude-opus-5-5[1m]", modelWindows: { "claude-opus-5-5": 200_000, "claude-opus-5-5[1m]": 1_000_000 } }, 300_000],
+  ["the small one of two sizes", { model: "bedrock-claude-opus-5-5", modelWindows: { "bedrock-claude-opus-5-5": 200_000, "bedrock-claude-opus-5-5-1m": 1_000_000 } }, 140_000],
+  ["one whose size comes late", { ...haiku, isLate: true }, 140_000],
+  ["a low share", { ...opus, compactAt: 15 }, 150_000],
+  ["a high share", { ...opus, compactAt: 60 }, 600_000],
+  ["nearly all of a large model", { ...opus, compactAt: 90 }, 900_000],
+  ["nearly all of a 200K model", { ...haiku, compactAt: 80 }, 160_000],
+  ["more than there is room for", { ...haiku, compactAt: 95 }, 167_000],
+  ["a server", { local: () => server(131_072, false) }, 91_750],
+  ["a server with a share", { local: () => server(131_072, false), compactAt: 75 }, 98_304],
+  ["a small server", { local: () => server(65_536, true) }, 44_344],
+  ["the smallest server", { local: () => server(32_768, true) }, 11_576],
+  // By the operator's variables.
+  ["the operator's percentage", { ...opus, env: ["", "80"] }, 304_000],
+  ["a window in thousands", { ...opus, env: ["150k"] }, 104_000],
+  ["a window below the smallest", { ...haiku, env: ["20000"] }, 64_000],
+  ["a lower percentage", { ...haiku, env: ["", "50"] }, 90_000],
+  ["a server by the operator's percentage", { local: () => server(131_072, false), env: ["150000", "80"] }, 98_304],
+])("%s is summarised at the limit the bot works out", async (who, { env, isLate, local, compactAt, ...setup }, limit) => {
+  const name = `conversation-${who.replaceAll(" ", "-").replaceAll("'", "")}`;
   // The CLI does not summarise a conversation of one or two replies.
   const answers = working(1_000, 1_000, limit - NEAR, limit + NEAR);
-  scripts.set(name, "isLate" in setup ? late(answers) : answers);
+  scripts.set(name, isLate ? late(answers) : answers);
   // Read when the session starts, before anything else runs.
-  vi.stubEnv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", operatorWindow);
-  const chat = converse(name, { ...setup, local: "local" in setup ? setup.local() : undefined });
+  vi.stubEnv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", env?.[0] ?? "");
+  vi.stubEnv("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", env?.[1] ?? "");
+  const at = compactAt ?? compactAtNow();
+  const chat = converse(name, { ...setup, local: local?.(), tuning: { compactAt: at } });
+  const { model, modelWindows, local: on } = { local: local?.(), ...setup };
+  const room = on ? claudeCompaction.serverRoom(on) : claudeCompaction.cloudRoom(modelWindows?.[model!], at);
+  const expected = claudeCompaction.limit(room, at);
   const seen = await chat.answered();
   await chat.stop();
 
@@ -128,14 +156,16 @@ it.concurrent.each([
   expect(summary).toMatchObject({ after: 2_001 });
   expect(seen.find((event) => event.type === "turn-end")).toMatchObject({ usage: { contextTokens: 2_001 } });
   expect(Math.abs((summary as { before: number }).before - (limit + NEAR))).toBeLessThan(NEAR);
+  // What the bot says. Of a model that nobody told us of it knows less than the CLI, which then says so.
+  const end = seen.find((event) => event.type === "turn-end") as { usage: { window: number } };
+  if (on || modelWindows?.[model!]) expect(expected).toBe(limit);
   // Never less than the bot counts with, or it would go by that from then on.
-  const end = seen.find((event) => event.type === "turn-end");
-  expect((end as { usage: { window: number } }).usage.window).toBeGreaterThanOrEqual(window);
+  if (modelWindows?.[model!]) expect(end.usage.window).toBeGreaterThanOrEqual(modelWindows[model!]!);
 }, TIMEOUT_MS);
 
 it("goes by the new model after a change while it runs", async () => {
   vi.stubEnv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "");
-  const small = claudeCompaction.limit({ window: 128_000, maxOutput: 32_000 }, 80)!;
+  const small = claudeCompaction.limit({ window: 128_000 }, "usual")!;
   scripts.set("conversation-switch", working(1_000, 1_000, small + NEAR));
   const chat = converse("conversation-switch", { modelWindows: { "claude-opus-5-5": 1_000_000, "some-proxy-model": 128_000 } });
   expect(story(await chat.answered())).toEqual(["tool", "tool", "tool", "done"]);
@@ -153,7 +183,7 @@ it("goes by the new model after a change while it runs", async () => {
 it("says which setting to change when the CLI gives up", async () => {
   vi.stubEnv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "100000");
   scripts.set("conversation-full", working(...Array<number>(30).fill(66_000)));
-  const chat = converse("conversation-full", {});
+  const chat = converse("conversation-full", { tuning: { compactAt: "env" } });
   const seen = await chat.answered();
   await chat.stop();
   const said = seen.findLast((event) => event.type === "text");

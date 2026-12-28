@@ -8,6 +8,7 @@ import type { ModelServer } from "../../shared/local-model.js";
 import { ConversationGoneError, type AgentEvent, type AgentMessage, type AgentSession, type StartOptions, type ToolServer } from "../types.js";
 import { startAppServer, withAppServer, type AppServer } from "./app-server.js";
 import { codexAuth } from "./auth.js";
+import { codexCompaction } from "./compaction.js";
 import { usualEffort, usualModel } from "./effort.js";
 import { CodexEvents, codexPlanUsage } from "./events.js";
 import { gatewayParams } from "./gateway.js";
@@ -206,10 +207,10 @@ export function startCodex(options: StartOptions): AgentSession {
 
   const compactIfFull = async (codex: AppServer, state: CodexEvents) => {
     const { context } = state;
-    const { compactAtPercent } = options;
-    // Up to Codex, which has a limit of its own.
-    if (compactAtPercent === undefined) return;
-    if (!context?.window || (context.used / context.window) * 100 < compactAtPercent) return;
+    if (!context?.window) return;
+    const limit = codexCompaction.limit({ window: context.window }, tuning.compactAt ?? "usual");
+    // Without one it is up to Codex, which has a limit of its own.
+    if (limit === undefined || context.used < limit) return;
     quiet = true;
     try {
       const done = nextTurnEnd();

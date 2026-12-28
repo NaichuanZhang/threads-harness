@@ -11,12 +11,11 @@ import { EmbedBuilder } from "discord.js";
 import { getChannelConfig } from "../db/index.js";
 import { isAgentsChoice, providerOf } from "../providers/registry.js";
 import type { AgentProvider } from "../providers/types.js";
-import { summaryLimit } from "../sdk/compaction.js";
+import { limitInWords } from "../sdk/compaction.js";
 import { currentConversation, spentUsd, type Destination } from "../sdk/conversations.js";
-import { compactAtPercent } from "../sdk/env.js";
 import { activeSdkSessions, destinationOf, plannedAgent, plannedProvider, routerDecides } from "../sdk/index.js";
 import { formatPlanUsage, latestPlanUsage } from "../sdk/plan-usage.js";
-import { resolveTuning, type TuningKind, type TuningValue } from "../sdk/tuning.js";
+import { compactAtNow, resolveTuning, type TuningKind, type TuningValue } from "../sdk/tuning.js";
 import { fmtSize } from "../shared/format.js";
 import { LOCAL_SERVER, getModelServer, serverCost, serverProblem } from "../shared/local-model.js";
 import { modelLabel, serverLabel } from "../shared/model-label.js";
@@ -159,13 +158,10 @@ function tuningLine(kind: TuningKind, channelId: string, parentId?: string | nul
   return now ? `**${now.words}**\n${now.source}` : `not used by ${provider.label}`;
 }
 
-/** At how many tokens the conversation there is summarised, and how many it has. */
+/** When the conversation there is summarised, and how many tokens it has. */
 function summaryText(channelId: string, to: Destination): string {
-  const limit = summaryLimit(to);
-  const percent = compactAtPercent();
-  const unknown = percent === undefined ? `when ${to.provider.label} sees fit` : `${percent}% of the model's window`;
   const filled = currentConversation(getChannelConfig(channelId)?.settings)?.contextTokens;
-  return `**${limit === undefined ? unknown : `${fmtSize(limit)} tokens`}**\n${filled ? `${fmtSize(filled)} in use` : "not measured yet"}`;
+  return `**${limitInWords(to, compactAtNow())}**\n${filled ? `${fmtSize(filled)} in use` : "not measured yet"}`;
 }
 
 /** Would a restart change the model? `codex/default` can be any of Codex's. */
@@ -238,12 +234,9 @@ export function buildDefaultsView(channelId: string, list: ModelList): EmbedBuil
     return elsewhere ? `${line} (elsewhere: ${elsewhere.words})` : line;
   };
 
-  const info = list.models.find((m) => m.id === start.model);
-  const limit = start.model ? summaryLimit(destinationOf(plannedAgent(channelId))) : undefined;
-  const context = [
-    ...(info?.maxInputTokens && !start.server ? [`${info.maxInputTokens.toLocaleString("en-US")} tokens of context`] : []),
-    ...(limit === undefined ? [] : [`summarised at ${fmtSize(limit)}`]),
-  ].join(", ");
+  const planned = plannedAgent(channelId);
+  // The router picks the model, and with it the size.
+  const to: Destination = start.model ? destinationOf(planned) : { provider: planned.provider };
 
   const embed = new EmbedBuilder()
     .setTitle("🧠 Defaults for new threads here")
@@ -252,12 +245,13 @@ export function buildDefaultsView(channelId: string, list: ModelList): EmbedBuil
       {
         name: "Model",
         value: start.model
-          ? `${modelEmoji(start.model, start.server)} \`${startLabel(start)}\`\n${start.source}${context && `\n${context}`}`
+          ? `${modelEmoji(start.model, start.server)} \`${startLabel(start)}\`\n${start.source}`
           : `**auto**: ${routerTierSummary()}\n${start.source}`,
         inline: false,
       },
       { name: "Effort", value: tuning("effort"), inline: true },
       { name: "Cache time", value: tuning("cache"), inline: true },
+      { name: "Summarised at", value: `**${limitInWords(to, compactAtNow())}**`, inline: true },
       { name: "Local model", value: start.server ? `**${start.server === LOCAL_SERVER ? "on" : start.server}** here` : "**off**", inline: true },
       {
         name: "Router",

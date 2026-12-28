@@ -5,7 +5,7 @@ import { query, type McpServerConfig, type Options, type SDKMessage, type SDKUse
 import { createLogger } from "../../logging/logger.js";
 import { ConversationGoneError, type AgentEvent, type AgentSession, type StartOptions, type ToolServer } from "../types.js";
 import { claudeTuningDefault } from "./auth.js";
-import { windowOptions } from "./compaction.js";
+import { cliLimits, percentSetting, type CliLimits } from "./compaction.js";
 import { buildClaudeEnv } from "./env.js";
 import { claudeEvents, summarisedAt, summaryFailure, windowOf } from "./events.js";
 import { buildLocalModelEnv, LOCAL_BUILTIN_TOOLS } from "./local.js";
@@ -48,12 +48,21 @@ function cacheTtl({ tuning, local, scheduled }: StartOptions): "5m" | "1h" | und
   return claudeTuningDefault("cache", process.env, scheduled).value as "5m" | "1h";
 }
 
+/**
+ * Also in the environment, see env.ts. The CLI puts the `env` of ~/.claude.json and of
+ * settings files over that, but not over this.
+ */
+const settingsEnv = ({ workspace }: StartOptions): Record<string, string> => ({
+  CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+  // For the boot sweep: settings are on the command line, where it looks.
+  DISCORDCLAW_WORKSPACE: workspaceMark(workspace),
+});
+
 /** Everything the CLI is started with. Exported for tests. */
-export function claudeOptions(options: StartOptions): Options {
+export function claudeOptions(options: StartOptions, limits: CliLimits = cliLimits(options)): Options {
   const { local, model, instructions } = options;
   const lean = local?.lean === true;
   const promptCacheTtl = cacheTtl(options);
-  const windows = local ? undefined : windowOptions(model, options.modelWindows);
   return {
     // No cloud fallback for a local model: its address is the local server.
     ...(options.fallbackModel && !local ? { fallbackModel: options.fallbackModel } : {}),
@@ -61,9 +70,7 @@ export function claudeOptions(options: StartOptions): Options {
     env: buildClaudeEnv({
       overrides: {
         ...(local ? buildLocalModelEnv(local) : { ANTHROPIC_MODEL: model }),
-        // The CLI takes "0" as not set.
-        CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(options.compactAtPercent ?? 0),
-        ...windows?.env,
+        ...limits.env,
       },
     }),
     // Unguarded by operator choice: no permission prompts, no canUseTool.
@@ -81,16 +88,10 @@ export function claudeOptions(options: StartOptions): Options {
     settingSources: lean ? [] : ["project"],
     settings: {
       claudeMdExcludes: [notesOutside(notesFrom(options))],
-      // Also in the environment, see env.ts. The CLI puts the `env` of
-      // ~/.claude.json and of settings files over that, but not over this.
-      env: {
-        CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-        // For the boot sweep: settings are on the command line, where it looks.
-        DISCORDCLAW_WORKSPACE: workspaceMark(options.workspace),
-      },
+      env: settingsEnv(options),
       // Of the conversation itself. Subagents, which nobody goes on with, stay at five minutes.
       ...(promptCacheTtl ? { promptCacheTtl } : {}),
-      ...windows?.settings,
+      ...limits.settings,
     },
     ...(options.tuning.effort ? { effort: options.tuning.effort } : {}),
     mcpServers: Object.fromEntries(Object.entries(options.tools).map(([name, server]) => [name, mcpServer(server)])),
@@ -199,7 +200,17 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
     return done.filter((id) => unanswered.delete(id));
   };
 
-  const stream = run({ prompt: messages(), options: claudeOptions(options) });
+  const limits = cliLimits(options);
+  /** At which percentage the CLI summarises, of the window it has for the model. */
+  let { percent } = limits;
+  const stream = run({ prompt: messages(), options: claudeOptions(options, limits) });
+
+  /** Takes effect with the next request. The rest of `env` goes along, because this replaces all of it. */
+  const summariseAt = async (next: number) => {
+    if (next === percent) return;
+    await stream.applyFlagSettings({ env: { ...settingsEnv(options), ...percentSetting(next) } });
+    percent = next;
+  };
 
   /** Reports a summary once the next reply says what it left, or the turn ends without one. */
   function* reportSummary(after?: number): Generator<AgentEvent> {
@@ -240,7 +251,7 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
         if (failure) log.warn(`Conversation ${sessionId} could not be summarised: ${failure}`);
         if (message.type === "result") yield* reportSummary();
         summary = summarisedAt(message) ?? summary;
-        for (const event of claudeEvents(message, { server: options.local, window: options.modelWindows?.[asked] })) {
+        for (const event of claudeEvents(message, { server: options.local, window: options.modelWindows?.[asked], ...tuning })) {
           if (event.type !== "turn-end") {
             yield event;
             continue;
@@ -299,6 +310,12 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
       model = next;
       asked = next;
       switchedTo = next;
+      try {
+        await summariseAt(limits.percentFor(next, tuning.compactAt ?? "usual") ?? percent);
+      } catch (err) {
+        // It has the model all the same, and is only summarised a little earlier or later.
+        log.warn(`Could not change when a conversation with ${next} is summarised: ${err instanceof Error ? err.message : String(err)}`);
+      }
     },
   };
 }

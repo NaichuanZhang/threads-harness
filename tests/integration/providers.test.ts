@@ -124,7 +124,6 @@ function open(rig: Rig, resume?: string) {
     resume,
     instructions: "be kind",
     tools: {},
-    compactAtPercent: 80,
     tuning: {},
   });
   const events = session[Symbol.asyncIterator]();

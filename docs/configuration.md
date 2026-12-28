@@ -66,6 +66,7 @@ A script or monitor that called `/api/...` on the dashboard's port can use the
 | `discord.guestServers` | Servers where listed members who are *not* on the allowlist can chat with the bot, see below. Empty = off |
 | `localLlm.baseUrl`, `localLlm.model` | Local llama.cpp server, called `local` in the list of models |
 | `modelServers` | Other model servers a thread can run on, see below |
+| `modelWindows` | How many tokens a model takes, by id, when the list of your proxy is wrong. See [Long conversations](#long-conversations) |
 | `mcpServers` | Extra tools for every session, see below |
 
 Ids are strings, in quotes. Edits apply without a restart, but the bot reads `.env` only
@@ -579,66 +580,79 @@ Codex. Guest threads are not in there.
 ## Long conversations
 
 When a conversation gets long, the session replaces it with a summary. That keeps
-it inside the model's window and keeps messages cheap. Two variables in `.env`
-decide when: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` is a number of tokens (`200000` or `200k`), and
-`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` is how much of it to fill, in percent.
+it inside the model's window and keeps messages cheap. It happens at 70% of what the
+model takes, and at 300,000 tokens at the latest, because every request sends the whole
+conversation:
 
-Each model has its own limit. For Claude it is
+| Model takes | Summarised at | |
+|---|---|---|
+| 1M | 30% | 300,000 tokens |
+| 200K | 70% | 140,000 |
+| 128K | 70% | 90,000 |
+| 258K, most Codex models | 70% | 181,000 |
 
-    (window − 20,000) × percentage
+**The bot says what applies.** The `📊` line after each answer has how full the
+conversation is and when it is summarised, both as a share of the model's window, and
+says when a turn had a summary:
 
-where the window is the smaller of the variable and what the model takes, and the
-20,000 tokens are kept free for a reply. At least 13,000 more stay free, whatever the
-percentage.
+    context 120k of 1M (12%) · summarises at 30% · summarised 1×
 
-| Window | 1M model | 200K model | |
-|---|---|---|---|
-| `400000` (default) | 304,000 | 144,000 | |
-| `250000` | 184,000 | 144,000 | |
-| `150000` | 104,000 | 104,000 | Summarised often |
-| `100000`, the smallest there is | 64,000 | 64,000 | Too little: long turns fail |
+`/model show` has the same for a conversation, or for new ones in a channel. The log at
+the start has the limit for each size of model and each model server, and
+`/logs all:true` has every summary.
 
-**The bot says what applies.** `/model show` has the limit of a conversation and how
-full it is. The log at the start has it for each size of model and each model server,
-and `/logs all:true` has every summary. The `📊` line after each answer says how full the
-conversation is and when a turn had a summary:
-
-    context 39k of 64k (61%) · summarised 2×
-
-The 64k is where the conversation is summarised, not the model's window, so at 100% a
-summary is due. With both variables at `0` only the agent knows where that is. The line
-then counts up to the end of the window and says so: `context 39k of 200k window (20%)`.
-
-**Do not set it too low.** Instructions, tools, the CLAUDE.md files, the summary and
+**There is a lowest limit.** Instructions, tools, the CLAUDE.md files, the summary and
 the last tool result are still there after a summary, some 60,000 tokens in all. When
 that is most of the limit, the conversation is full again after a few tool calls, and
-after three summaries in a row the agent gives up. The bot warns at the start when the
-model for new conversations has a limit below 90,000 tokens (a window of about 135,000),
-and in the thread when a summary really leaves little room. For Codex it warns only in
-the thread. Then raise the limit, or shorten the CLAUDE.md files.
+after three summaries in a row the agent gives up. So the bot goes no lower than 90,000
+tokens, or 9,000 for a lean session on a [model server](#other-model-servers-modelservers),
+and no higher than what leaves room for a reply: 33,000 tokens before the end of the
+window. When a summary really leaves little room, the bot says so in the thread, with
+what to change.
 
-To get the Claude Code CLI's own defaults back, set both to `0`. Set both, not
-one: with only the window at `0`, a 1M model waits until 784,000 tokens.
+**Model servers** go by their `contextTokens`, the local model by `LOCAL_LLM_CONTEXT`,
+with their own `maxOutputTokens` for the reply when that is less than 20,000. Codex goes by
+the window it reports once it runs. That is 95% of what the model takes, and at most 258,400
+tokens for a model that Codex does not know, also with a larger `contextTokens`.
 
-| Summarised at, in tokens | Default | Both `0` |
-|---|---|---|
-| 1M model, Anthropic API key | 304,000 | 967,000 |
-| 1M model, behind a proxy | 304,000 | 367,000 |
-| 200K model | 144,000 | 200,000, when the API refuses the message |
+**Behind a proxy**, the size of a model comes from the proxy's list (`max_input_tokens`).
+LiteLLM says 200,000 for a Claude model that it does not know yet. The bot takes that for
+1M from Claude 5 on, unless the list has the model in both sizes. When a list is wrong in
+another way, or your proxy really takes no more, set the size in `data/config.json`:
 
-Sessions on the local model use the window in `LOCAL_LLM_CONTEXT` instead, and
-those on another model server its `contextTokens`, both with their own
-`maxOutputTokens` in place of the 20,000 when that is less. With 131072 and 8192, that
-is 98,304 tokens.
+```json
+"modelWindows": { "anthropic.claude-opus-5-6": 200000 }
+```
 
-Behind a proxy, the bot gives the CLI the window that the proxy's model list has for
-each model (`max_input_tokens`). The CLI would take a model it does not know for a 1M one.
 When the list has one model in two sizes, a conversation keeps the limit of the size it
 started with until its agent starts again.
 
-Codex threads use the percentage too, but of the window that Codex reports once it runs.
-That is 95% of what the model takes, and at most 258,400 tokens for a model that Codex
-does not know, also with a larger `contextTokens`. At `0`, Codex decides itself.
+### In tokens, with the CLI's own variables
+
+Two variables of Claude Code in `.env` set the limit in another way. Once one of them
+is set, they count instead of the share above, for every conversation:
+
+    (window − 20,000) × percentage
+
+The window is the smaller of `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (tokens, as `200000` or
+`200k`; default `400000`, at least `100000`) and what the model takes. The percentage is
+`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` (default `80`). At least 13,000 more tokens stay free,
+whatever the percentage. For Codex and model servers only the percentage counts, of
+their own window.
+
+| Window, at 80% | 1M model | 200K model | |
+|---|---|---|---|
+| `400000` | 304,000 | 144,000 | |
+| `150000` | 104,000 | 104,000 | Summarised often |
+| `100000` | 64,000 | 64,000 | Too little: long turns fail |
+
+The bot does not correct these, but warns at the start when the model for new
+conversations has a limit below 90,000 tokens.
+
+To leave it to the agents, set both to `0`. Set both, not one: with only the window at
+`0`, a 1M model waits until 784,000 tokens. Claude then summarises a 1M model at 967,000
+tokens, or 367,000 behind a proxy, and a 200K one when the API refuses the message. Codex
+decides itself.
 
 ## Voice calls
 
@@ -686,8 +700,7 @@ count the open threads of the server, and search the bot's memory.
 | `DISCORDCLAW_DATA_DIR` | No | Where all runtime state lives (default: `data/` in the checkout). `/restart` does not apply a change; stop the bot and start it again |
 | `DISCORDCLAW_CONFIG` | No | Path to the deployment config (default: `config.json` in the data directory) |
 | `OPERATOR_USER_ID`, `ALLOWED_USER_IDS`, `MENTION_ONLY_GUILD_IDS` | No | Override the matching fields in `data/config.json` |
-| `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` | No | Summarise a conversation once it fills this percentage of the window below (default: `80`). See [Long conversations](#long-conversations) |
-| `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | No | That window, in tokens (default: `400000`, minimum `100000`). A model with a smaller window uses its own. Below about `135000` there is too little room to work |
+| `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | No | Claude Code's own way to say when a conversation is summarised, in place of the bot's. See [In tokens](#in-tokens-with-the-clis-own-variables) |
 | `SDK_IDLE_MS` | No | Session idle timeout before teardown (default: `1800000` = 30 min) |
 | `SDK_TURN_TIMEOUT_MS` | No | Interrupt a turn that runs longer than this (default: `900000` = 15 min) |
 | `SDK_TURN_MAX_COST_USD` | No | Soft cost cap per turn — over it, the usage footer says so. `0` (default) disables the warning |

@@ -3,6 +3,7 @@ import { createLogger } from "../logging/logger.js";
 import { providerOf, setUpProviders } from "../providers/registry.js";
 import type { AgentProvider, ProviderId, ProviderModel } from "../providers/types.js";
 import { pickSdkEnv } from "../sdk/env.js";
+import { getAppConfig } from "./config.js";
 import { parseModelFamily } from "./model-id.js";
 
 export { parseModelFamily, type ParsedModelId } from "./model-id.js";
@@ -273,15 +274,21 @@ export function rememberWindow(id: string, tokens: number): void {
   windowsSeen.set(id, tokens);
 }
 
-/** How many tokens each model takes that a provider last listed for conversations, by id. Sync. */
+/** How many tokens each model of a provider uses, by id: those it last listed for conversations. Sync. */
 export function modelWindows(provider: AgentProvider): Record<string, number> {
-  const models = (catalogs.get(provider.id)?.models ?? []).filter(isChatCapable);
-  return Object.fromEntries(models.flatMap(({ id, maxInputTokens }) => (maxInputTokens ? [[id, maxInputTokens]] : [])));
+  const listed = (catalogs.get(provider.id)?.models ?? []).filter(isChatCapable).map(({ id }) => id);
+  const corrected = Object.keys(getAppConfig().modelWindows).filter((id) => providerOf(id) === provider);
+  const ids = [...new Set([...listed, ...corrected])];
+  return Object.fromEntries(ids.flatMap((id) => {
+    const tokens = usedWindow(id);
+    return tokens ? [[id, tokens]] : [];
+  }));
 }
 
-/** How many tokens a model takes, when its provider said so. Sync. */
+/** How many tokens a model takes, when the operator or its provider said so. Sync. */
 export function modelWindow(id: string): number | undefined {
-  return catalogs.get(providerOf(id).id)?.models.find((model) => model.id === id)?.maxInputTokens;
+  const { [id]: corrected } = getAppConfig().modelWindows;
+  return corrected ?? catalogs.get(providerOf(id).id)?.models.find((model) => model.id === id)?.maxInputTokens;
 }
 
 /** How many of them its agent uses: all, or less when it said so. Sync. */

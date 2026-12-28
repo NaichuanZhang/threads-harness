@@ -180,7 +180,7 @@ describe("a Codex thread", () => {
     expect(footers).toHaveLength(2);
     expect(footers.map((line) => line.includes("summarised 1×"))).toEqual([false, true]);
     // The first one too, although Codex tells its window only with that turn.
-    for (const footer of footers) expect(footer).toMatch(/ · context \d+k? of \d+k? \(\d+%\)/);
+    for (const footer of footers) expect(footer).toMatch(/ · context \d+k? of \d+k? \(\d+%\) · summarises at 70%/);
   });
 
   it("leaves that to Codex when CLAUDE_AUTOCOMPACT_PCT_OVERRIDE is 0", async () => {
@@ -284,7 +284,7 @@ describe("/model show for a Codex conversation", () => {
       Effort: "**the model's own default**\nnothing set",
       "Cache time": "not used by Codex",
       Cost: "**plan 5h 7%**\nused by the whole account",
-      "Summarised at": expect.stringMatching(/^\*\*800 tokens\*\*\n\d+ in use$/),
+      "Summarised at": expect.stringMatching(/^\*\*70% of 1k \(700 tokens\)\*\*\n\d+ in use$/),
     });
     login({ OPENAI_API_KEY: "fake" });
     expect(show(t.id).Cost).toBe("Codex does not report it");

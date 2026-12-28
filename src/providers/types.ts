@@ -19,6 +19,7 @@ import type { TaskEvent } from "../sdk/subagent-board.js";
 import type { SessionTuning, TuningKind } from "../sdk/tuning.js";
 import type { ModelServer } from "../shared/local-model.js";
 import type { ServerProtocol } from "../shared/model-servers.js";
+import type { CompactAt } from "./compact-at.js";
 
 export type ProviderId = "claude" | "codex";
 
@@ -119,25 +120,29 @@ export interface ModelRoom {
   window?: number;
   /** Only where the agent is told, which is on a model server. */
   maxOutput?: number;
+  /** A lower limit leaves too little room. Absent: the usual one of the agent. */
+  least?: number;
 }
 
-/** What a conversation is on: a model server, or a model that takes `window` tokens. */
+/** What a conversation is on: a model server, or a model that takes `window` tokens. And when it is summarised there. */
 export interface RunsOn {
   server?: ModelServer;
   window?: number;
+  compactAt?: CompactAt;
 }
 
 /** When an agent summarises a conversation to make room. Each one counts in its own way. */
 export interface Compaction {
   /**
-   * At how many tokens, for a model with this room and `StartOptions.compactAtPercent`.
-   * Undefined when only the agent knows.
+   * At how many tokens, for a model with this room. A share that leaves too little room to
+   * work, or none for a reply, becomes the nearest one that does. Undefined when only the
+   * agent knows.
    */
-  limit(room: ModelRoom, percent: number | undefined): number | undefined;
-  /** The operator's own window, which counts where the model's is larger. Not on a model server. */
-  windowCap(): number | undefined;
+  limit(room: ModelRoom, at: CompactAt): number | undefined;
+  /** What counts for a model of the provider that takes `window` tokens, or nobody knows how many. */
+  cloudRoom(window: number | undefined, at: CompactAt): ModelRoom;
   /** What the model of a server takes, counted as this agent does. Its entry says what the model holds. */
-  serverRoom(server: Pick<ModelServer, "contextTokens" | "maxOutputTokens">): ModelRoom;
+  serverRoom(server: Pick<ModelServer, "contextTokens" | "maxOutputTokens" | "lean">): ModelRoom;
   /** What a conversation typically still fills right after a summary. Undefined: never measured. */
   leftAfter(server?: Pick<ModelServer, "lean">): number | undefined;
   /** What to change when that leaves too little room to work. In sentences, with the setting's name. */
@@ -170,7 +175,7 @@ export interface StartOptions {
   abort: AbortController;
   model: string;
   /**
-   * How many tokens each model takes, by id, as its provider's list says. All of them,
+   * How many tokens each model takes, by id, as far as the bot knows. All of them,
    * because `switchModel()` can go to any. An agent can think otherwise by itself.
    */
   modelWindows?: Readonly<Record<string, number>>;
@@ -194,9 +199,7 @@ export interface StartOptions {
    */
   scheduled?: boolean;
   tools: Record<string, ToolServer>;
-  /** Shrink the conversation once it fills this share of the context window. Absent: when the provider sees fit. */
-  compactAtPercent?: number;
-  /** `/cache` and `/effort`. What is not set is up to the provider. */
+  /** `/cache`, `/effort` and when to summarise. What is not set is up to the provider. */
   tuning: SessionTuning;
   /** Run on this model server instead of the provider's own. `lean`: only the basics, for a small context window. */
   local?: ModelServer;

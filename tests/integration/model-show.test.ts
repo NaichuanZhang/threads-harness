@@ -110,9 +110,9 @@ describe("/model show in a thread", () => {
   it("says when the running model's conversation is summarised, not that of the next start", async () => {
     await talk(threadId, channelId, false, "claude-haiku-5-5");
     rememberWindow("claude-haiku-5-5", 200_000);
-    expect((await show()).fields["Summarised at"]).toMatch(/^\*\*144k tokens\*\*/);
+    expect((await show()).fields["Summarised at"]).toMatch(/^\*\*70% of 200k \(140k tokens\)\*\*/);
     await sdk.stopSdkSession(threadId);
-    expect((await show()).fields["Summarised at"]).toMatch(/^\*\*304k tokens\*\*/);
+    expect((await show()).fields["Summarised at"]).toMatch(/^\*\*300k tokens\*\*/);
   });
 
   it("names the env variable when that is what sets the cache time", async () => {

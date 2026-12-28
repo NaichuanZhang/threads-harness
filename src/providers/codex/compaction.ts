@@ -1,8 +1,9 @@
 // When a conversation with Codex is summarised. The bot asks for it before a turn
-// (`compactIfFull` in session.ts), at a percentage of the model's whole window. Codex
-// tells that window only while it runs, and without a percentage it decides itself.
+// (`compactIfFull` in session.ts), at a share of the model's whole window. Codex tells
+// that window only while it runs.
 
 import { compactAtPercent, DEFAULT_COMPACT_PCT } from "../../sdk/env.js";
+import { wantedTokens } from "../compact-at.js";
 import type { Compaction } from "../types.js";
 
 /**
@@ -12,15 +13,25 @@ import type { Compaction } from "../types.js";
  */
 const OWN_SHARE = 0.95;
 
+/**
+ * Below this, a conversation could be summarised before every turn. A guess: what stays
+ * after a summary was never measured. At most half of a small window.
+ */
+const LEAST = 60_000;
+
 export const codexCompaction: Compaction = {
-  limit: ({ window }, percent) => (window === undefined || percent === undefined ? undefined : Math.floor((window * percent) / 100)),
-  windowCap: () => undefined,
-  serverRoom: ({ contextTokens }) => ({ window: Math.floor(contextTokens * OWN_SHARE) }),
-  // Never measured.
-  leftAfter: () => undefined,
-  advice({ server }) {
+  limit({ window }, at) {
+    if (window === undefined) return undefined;
+    if (at !== "env") return Math.max(wantedTokens(window, at), Math.min(LEAST, Math.floor(window / 2)));
     const percent = compactAtPercent();
-    if (percent !== undefined && percent < DEFAULT_COMPACT_PCT) {
+    return percent === undefined ? undefined : Math.floor((window * percent) / 100);
+  },
+  cloudRoom: (window) => ({ window }),
+  serverRoom: ({ contextTokens }) => ({ window: Math.floor(contextTokens * OWN_SHARE) }),
+  leftAfter: () => undefined,
+  advice({ server, compactAt }) {
+    const percent = compactAtPercent();
+    if (compactAt === "env" && percent !== undefined && percent < DEFAULT_COMPACT_PCT) {
       return `Raise \`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE\` (now ${percent}) in .env and restart the bot. It counts for Codex too.`;
     }
     return server

@@ -13,13 +13,13 @@ import { getChannelConfig } from "../db/index.js";
 import { mayUse } from "../shared/access.js";
 import { claude } from "../providers/claude/index.js";
 import { providerOf } from "../providers/registry.js";
+import { USUAL_PERCENT } from "../providers/compact-at.js";
 import type { AgentProvider } from "../providers/types.js";
 import { getModelServer, hasOwnServer, resolveServerName, serverAgent, serverProblem } from "../shared/local-model.js";
 import { modelWindow, resolveSessionModel, resolveSessionModelFor } from "../shared/models.js";
 import { isAutoMode } from "../shared/model-router.js";
 import { resolveThreadModel } from "../shared/thread-model.js";
 import { agentOf, nextAgent, type Destination } from "./conversations.js";
-import { compactAtPercent } from "./env.js";
 
 export interface PlannedAgent {
   provider: AgentProvider;
@@ -95,5 +95,5 @@ export function destinationOf(planned: PlannedAgent, chosen?: string): Destinati
   const model = resolveSessionModelFor(provider, [chosen, pinned]);
   // Not what an agent said while it ran, or it would depend on that who keeps a conversation.
   const window = modelWindow(model);
-  return { provider, model, window, takesUpTo: provider.compaction.limit({ window }, compactAtPercent()) };
+  return { provider, model, window, takesUpTo: provider.compaction.limit({ window }, USUAL_PERCENT) };
 }

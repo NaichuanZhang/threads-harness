@@ -32,3 +32,9 @@ export function parseModelFamily(id: string): ParsedModelId | undefined {
   const bare = new RegExp(`(${fam})`).exec(s);
   return bare ? { family: bare[1], version: [0, 0] } : undefined;
 }
+
+/** The same for ids of one model that differ in their provider, date or size only. */
+export function bareName(id: string): string {
+  const parsed = parseModelFamily(id);
+  return parsed && parsed.version[0] > 0 ? `${parsed.family}-${parsed.version.join("-")}` : id;
+}

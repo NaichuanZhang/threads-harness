@@ -9,7 +9,6 @@ import { initDb } from "../../src/db/index.js";
 import { getRecentLogs } from "../../src/logging/queries.js";
 import { getModelServer } from "../../src/shared/local-model.js";
 import { clearSelectedModel, resolveSessionModel, setSelectedModel, usedWindow } from "../../src/shared/models.js";
-import { compactAtPercent } from "../../src/sdk/env.js";
 import { buildSessionPrompt } from "../../src/sdk/session-prompt.js";
 import { SdkSession } from "../../src/sdk/session.js";
 import { relayTo } from "../helpers/relay.js";
@@ -24,7 +23,6 @@ const start = (more: Partial<StartOptions> = {}): StartOptions => ({
   model: "claude-opus-5-5",
   instructions: "You are a Discord agent",
   tools: {},
-  compactAtPercent: 80,
   tuning: {},
   ...more,
 });
@@ -46,16 +44,43 @@ describe("what Claude's CLI is started with", () => {
     });
     expect(options.env).toMatchObject({
       ANTHROPIC_MODEL: "claude-opus-5-5",
-      CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "80",
+      CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "78",
       // It would win over the setting, where each model can have its own.
       CLAUDE_CODE_AUTO_COMPACT_WINDOW: "",
     });
-    expect(options.settings).toMatchObject({ autoCompactWindow: 400_000 });
+    // 78% of it, without the 20,000 for a reply, are the 300,000 tokens of a 1M model.
+    expect(options.settings).toMatchObject({ autoCompactWindow: 404_616 });
+  });
+
+  it("gives each model the window that has its own limit, at one percentage for all", () => {
+    const modelWindows = { big: 1_000_000, medium: 200_000, small: 128_000, tiny: 32_000 };
+    const { settings, env } = claudeOptions(start({ modelWindows }));
+    expect(env).toMatchObject({ CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "78" });
+    expect(settings).toHaveProperty("modelSettings", {
+      medium: { autoCompactWindow: 199_488 },
+      small: { autoCompactWindow: 128_000 },
+      tiny: { autoCompactWindow: 100_000 }, // the CLI takes no less
+    });
+  });
+
+  it("raises the percentage only for a limit that the model's window has no room for otherwise", () => {
+    const limits = (model: string, compactAt: number) => {
+      const { settings, env } = claudeOptions(start({ model, modelWindows: { big: 1_000_000, medium: 200_000 }, tuning: { compactAt } }));
+      const { autoCompactWindow: other, modelSettings } = settings as { autoCompactWindow: number; modelSettings: Record<string, { autoCompactWindow: number }> };
+      return [Number(env!.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE), other, modelSettings.medium?.autoCompactWindow];
+    };
+    expect(limits("big", 15)).toEqual([78, 212_308, 135_385]);
+    expect(limits("big", 50)).toEqual([78, 661_026, 148_206]);
+    const [percent, , window] = limits("medium", 80);
+    expect(percent).toBe(88.89); // 160,000 of 180,000
+    expect(window).toBe(199_998);
+    expect(limits("medium", 95)).toEqual([100, 983_000, 200_000]);
   });
 
   it("tells the CLI how much each model really takes, where that is less than the operator's window", () => {
     const modelWindows = { big: 1_000_000, medium: 200_000, small: 128_000, tiny: 32_000 };
-    const settings = (more: Partial<StartOptions> = {}) => claudeOptions(start({ modelWindows, ...more })).settings;
+    const settings = (more: Partial<StartOptions> = {}) =>
+      claudeOptions(start({ modelWindows, tuning: { compactAt: "env" }, ...more })).settings;
     const tiny = { autoCompactWindow: 100_000 }; // the CLI takes no less
     expect(settings()).toMatchObject({ autoCompactWindow: 400_000 });
     expect(settings()).toHaveProperty("modelSettings", { medium: { autoCompactWindow: 200_000 }, small: { autoCompactWindow: 128_000 }, tiny });
@@ -69,7 +94,7 @@ describe("what Claude's CLI is started with", () => {
   it("gives two sizes of one model the window of the one that starts, because the CLI cannot tell them apart", () => {
     const [medium, large] = ["bedrock-claude-opus-5-5", "bedrock-claude-opus-5-5-1m"];
     const sizes = (model: string) =>
-      (claudeOptions(start({ model, modelWindows: { [medium]: 200_000, [large]: 1_000_000 } })).settings as { modelSettings: object }).modelSettings;
+      (claudeOptions(start({ model, modelWindows: { [medium]: 200_000, [large]: 1_000_000 }, tuning: { compactAt: "env" } })).settings as { modelSettings: object }).modelSettings;
     expect(sizes(large)).toEqual({});
     expect(sizes(medium)).toEqual({ [medium]: { autoCompactWindow: 200_000 } });
     // With another model at the start: too early is better than too late.
@@ -85,7 +110,7 @@ describe("what Claude's CLI is started with", () => {
   it("summarises when it would by itself once both variables are 0", () => {
     const off = { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "0", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "0" };
     for (const [name, value] of Object.entries(off)) vi.stubEnv(name, value);
-    const options = claudeOptions(start({ compactAtPercent: compactAtPercent(), modelWindows: { small: 128_000 } }));
+    const options = claudeOptions(start({ tuning: { compactAt: "env" }, modelWindows: { small: 128_000 } }));
     expect(options.env).toMatchObject(off);
     expect(options.settings).not.toHaveProperty("autoCompactWindow");
   });
@@ -287,9 +312,11 @@ describe("Claude's messages as events", () => {
 
   it("words the end of a conversation that fills up again and again itself, both times the CLI says it", () => {
     vi.stubEnv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "100000");
+    const on = { compactAt: "env" as const };
     const reply = { type: "assistant", error: "invalid_request", parent_tool_use_id: null, message: { content: [{ type: "text", text: THRASHING }] } };
-    const [said] = events(reply);
-    const [end] = events({ type: "result", is_error: true, subtype: "success", terminal_reason: "rapid_refill_breaker", result: THRASHING });
+    const [said] = claudeEvents(reply as unknown as SDKMessage, on);
+    const result = { type: "result", is_error: true, subtype: "success", terminal_reason: "rapid_refill_breaker", result: THRASHING };
+    const [end] = claudeEvents(result as unknown as SDKMessage, on);
     expect(end).toMatchObject({ type: "turn-end", error: expect.stringContaining("Raise `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (now 100000) in .env") });
     // The same words, so the session shows them once.
     expect(said).toEqual({ type: "text", text: (end as { error: string }).error });
@@ -363,8 +390,8 @@ describe("the session's side", () => {
       const { sent, end } = await turnWith("100000000000000035");
       expect(sent.join("\n")).not.toContain("context");
       sent.length = 0;
-      end({ contextTokens: 39_000 });
-      await vi.waitFor(() => expect(sent.join("\n")).toMatch(/📊 .* · context 39k of 64k \(61%\)$/m));
+      end({ contextTokens: 39_000, window: 1_000_000 });
+      await vi.waitFor(() => expect(sent.join("\n")).toMatch(/📊 .* · context 39k of 1M \(4%\) · summarises at 6%$/m));
     });
 
     it("warns at the first one that leaves too little room, and once", async () => {
