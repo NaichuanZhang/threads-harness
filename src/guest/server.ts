@@ -2,8 +2,8 @@
 // Guest servers — Discord side
 //
 // Listed members of a server chat with the bot wherever it answers there, by the
-// same rules as for everybody else: mentions, its own threads, channels where it
-// answers every message. They get the limited assistant of the guest threads,
+// same rules as for everybody else: every message, or only mentions where a channel
+// or the server is set to that. They get the limited assistant of the guest threads,
 // without any tools, and never an agent, also when one works in the same thread.
 // ---------------------------------------------------------------------------
 

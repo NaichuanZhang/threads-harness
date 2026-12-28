@@ -61,7 +61,7 @@ A script or monitor that called `/api/...` on the dashboard's port can use the
 |---|---|
 | `discord.operatorUserId` | You. Always allowed; also receives cron DM fallbacks, and is the only one who can have the bot read every server and DM (`scope: "all"`, from their own DM). **The bot answers nobody until this or `allowedUserIds` is set** |
 | `discord.allowedUserIds` | Other people who may use the bot. Each one gets full shell access: see [SECURITY.md](../SECURITY.md) |
-| `discord.mentionOnlyGuildIds` | Servers where the bot only answers a direct @mention |
+| `discord.mentionOnlyGuildIds` | Servers where the bot only answers a direct @mention, also in its own threads. Elsewhere it answers every message of the people above, in all channels it can see. For one channel: `/config answer-all enabled:false` |
 | `discord.guestThreads` | Threads where people who are *not* on the allowlist get a limited assistant, see below. Empty = off |
 | `discord.guestServers` | Servers where listed members who are *not* on the allowlist can chat with the bot, see below. Empty = off |
 | `localLlm.baseUrl`, `localLlm.model` | Local llama.cpp server, called `local` in the list of models |
@@ -142,10 +142,10 @@ or access to other conversations. Slash commands and other channels stay closed.
 ### Guest servers (`discord.guestServers`)
 
 Lets chosen members of one server chat with the bot there, without giving them a
-shell. They get an answer wherever and whenever you would: in threads the bot
-opened and in channels where it answers everything (`/config answer-all`) without a
-mention, elsewhere with one. `mentionOnlyGuildIds` and `/config toggle` count for
-them too. In other servers and in DMs they get nothing.
+shell. They get an answer wherever and whenever you would, so to everything they
+write in the channels the bot can see. `/config answer-all enabled:false`,
+`mentionOnlyGuildIds` and `/config toggle` count for them too. In other servers and
+in DMs they get nothing.
 
 It can be the server you work in yourself. You and `allowedUserIds` keep full access
 there, agents and commands included, in the same channels and threads as the members.

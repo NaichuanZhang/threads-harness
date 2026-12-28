@@ -68,7 +68,7 @@ by git. All settings, and how to do this by hand:
 npm run dev
 ```
 
-@mention the bot in a channel, and it answers in a new thread. Or send it a DM.
+Write in a channel the bot can see, and it answers in a new thread. Or send it a DM.
 
 **If it stays silent:** look at the output. `Ignored message from non-allowlisted
 user` shows the id you wrote from: run `npm run setup` again to make it the
@@ -80,7 +80,7 @@ account, and answers only the operator until you
 ## Make it yours
 
 - **Personality:** edit `data/SOUL.md`, or send a new one with `/soul file:`.
-- **No mention needed:** `/config answer-all` makes the bot answer everything in a channel.
+- **Only when mentioned:** the bot answers everything you write in the channels it can see. `/config answer-all enabled:false` makes it wait for a mention in one channel, and [`mentionOnlyGuildIds`](docs/configuration.md#dataconfigjson) in a whole server.
 - **A channel per project:** `/config set-project` lets the threads of a channel [work in one folder](docs/configuration.md#project-folders-config-set-project), or each in a git worktree of it. The agents can [find the other threads](docs/configuration.md#how-threads-find-each-other), and see who edited a file.
 - **Skills:** add folders to `data/skills/`, or use `/skills add-github`.
 - **More tools:** add MCP servers under `mcpServers` in `data/config.json`.

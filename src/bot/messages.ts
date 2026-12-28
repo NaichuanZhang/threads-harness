@@ -1,4 +1,4 @@
-import { isDirectMention, isMentionOnlyGuild, refusalNote } from "../shared/access.js";
+import { answersEveryMessage, isDirectMention, isMentionOnlyGuild, refusalNote } from "../shared/access.js";
 import {
   type Client,
   type Message as DiscordMessage,
@@ -428,38 +428,6 @@ function isBotCreatedThread(message: DiscordMessage): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Monitored channel helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Check if a channel is "monitored" — meaning the bot should respond to all
- * messages without requiring an @mention, creating threads for top-level
- * messages and responding directly in threads under monitored channels.
- *
- * The `monitor` flag is stored in the channel_configs settings JSON:
- *   { "monitor": true }
- */
-function isMonitoredChannel(message: DiscordMessage): boolean {
-  // Determine the base channel ID to check config for
-  let channelIdToCheck: string;
-
-  if (isThreadChannel(message)) {
-    // For threads, check the parent channel's config
-    const parentId = (message.channel as ThreadChannel).parentId;
-    if (!parentId) return false;
-    channelIdToCheck = parentId;
-  } else {
-    channelIdToCheck = message.channelId;
-  }
-
-  const config = getChannelConfig(channelIdToCheck);
-  return config?.settings?.monitor === true;
-}
-
-
-
-
-// ---------------------------------------------------------------------------
 // Main message handler
 // ---------------------------------------------------------------------------
 
@@ -488,39 +456,39 @@ export function isForBot(message: DiscordMessage): boolean {
 
   const isDM = message.channel.isDMBased();
   const inBotThread = isBotCreatedThread(message);
-  const inMonitoredChannel = !isDM && isMonitoredChannel(message);
+  const channelConfig = getChannelConfig(configChannelId(message));
+  const answersAll = answersEveryMessage(channelConfig?.settings);
 
   console.log(
-    `[bot] Message from ${message.author.tag} isDM=${isDM} isVoice=${isVoiceMessage(message)} attachments=${message.attachments.size} inBotThread=${inBotThread} monitored=${inMonitoredChannel} content="${message.content.slice(0, 80)}"`,
+    `[bot] Message from ${message.author.tag} isDM=${isDM} isVoice=${isVoiceMessage(message)} attachments=${message.attachments.size} inBotThread=${inBotThread} answersAll=${answersAll} content="${message.content.slice(0, 80)}"`,
   );
 
-  // 2. Filter: in guild channels, respond when mentioned OR when in a bot-created thread OR when in a monitored channel
+  // 2. Filter: in guild channels, respond to everything, unless the channel or the server is set to mentions
   if (!isDM) {
     const botUser = botClient?.user;
     if (!botUser) {
       console.log("[bot] Skipping — botClient.user is null");
       return false;
     }
-    // Mention-only servers: a direct @mention every time, no exceptions for
-    // bot-created threads or monitored channels.
+    // Mention-only servers: a direct @mention every time, no exception for
+    // bot-created threads.
     if (isMentionOnlyGuild(message.guildId) && !isDirectMention(message.content, botUser.id)) {
       console.log("[bot] Skipping — mention-only server and bot not directly mentioned");
       return false;
     }
-    // In bot-created threads, monitored channels (and their threads), respond to all messages (no mention needed)
-    // In other channels/threads, require a mention
+    // A channel set to mentions: they are not needed in threads the bot created there.
     if (
       !inBotThread &&
-      !inMonitoredChannel &&
+      !answersAll &&
       !message.mentions.has(botUser)
     ) {
-      console.log("[bot] Skipping — bot not mentioned and not in bot thread or monitored channel");
+      console.log("[bot] Skipping — channel set to mentions, bot not mentioned and not in bot thread");
       return false;
     }
   }
 
   // 3. Filter: check channel config
-  return getChannelConfig(configChannelId(message))?.enabled !== false;
+  return channelConfig?.enabled !== false;
 }
 
 /** Whose settings count for a message: for threads, the parent channel's. */

@@ -110,15 +110,17 @@ describe("where a member gets an answer", () => {
     expect(runAgent).not.toHaveBeenCalled();
   });
 
-  it("is any channel with a mention, and none without", async () => {
+  it("is a channel set to mentions only when they mention the bot, its threads included", async () => {
+    setChannelConfig(channel.id, { settings: { monitor: false } });
+    const peoples = discord.channel(ChannelType.PublicThread, { parentId: channel.id, ownerId: STRANGER });
     await write(channel, MEMBER, "hi");
+    await write(peoples, MEMBER, "hi");
     expect(runGuestTurn).not.toHaveBeenCalled();
     await write(channel, MEMBER, `<@${BOT}> hi`);
     expect(runGuestTurn).toHaveBeenCalledTimes(1);
   });
 
-  it("is a monitored channel, in a thread of its own that goes on without a mention", async () => {
-    setChannelConfig(channel.id, { settings: { monitor: true } });
+  it("is any other channel, in a thread of its own, without a mention", async () => {
     const message = await write(channel, MEMBER, "what is this?");
     const opened = discord.channels.get(message.id)!;
     expect(message.replies).toEqual([]);
@@ -130,6 +132,11 @@ describe("where a member gets an answer", () => {
     expect(given(1).map((line) => [line.role, line.text])).toEqual([
       ["guest", "what is this?"], ["assistant", `<@${MEMBER}> hello`], ["guest", "and that?"],
     ]);
+  });
+
+  it("is a thread that somebody else opened there, without a mention", async () => {
+    const peoples = discord.channel(ChannelType.PublicThread, { parentId: channel.id, ownerId: STRANGER });
+    expect((await write(peoples, MEMBER, "hi")).replies).toEqual(["hello"]);
   });
 
   it("is not a channel that is switched off", async () => {
@@ -249,7 +256,6 @@ describe("in the operator's own server", () => {
   afterEach(() => vi.unstubAllEnvs());
 
   it("everybody on the allowlist keeps their agent, next to members in the same thread", async () => {
-    setChannelConfig(channel.id, { settings: { monitor: true } });
     await write(thread, MEMBER, "hi");
     for (const userId of [OPERATOR, COLLEAGUE]) {
       await write(thread, userId, "fix it");
