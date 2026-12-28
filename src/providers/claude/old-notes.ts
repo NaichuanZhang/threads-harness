@@ -3,8 +3,9 @@
 // The CLI saves the notes and rules it showed the model in the transcript, and
 // sends them again whenever the conversation is resumed. So one that started
 // before the bot left out the notes above the workspace (see notes.ts) still
-// holds the private ones of the person hosting it. This takes them out of the
-// stored conversation. Everything that was said stays.
+// holds the private ones of the person hosting it. And one that was copied to
+// another channel holds those of the channel it came from. This takes them out of
+// the stored conversation. Everything that was said stays.
 //
 // The transcript format is the CLI's own and not documented. An entry that does
 // not look as expected is left as it is; session-isolation.test.ts checks the
@@ -13,7 +14,7 @@
 import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isInsideDir } from "../../sdk/session-dirs.js";
-import { realFolder } from "./notes.js";
+import { realFolder, type NotePlaces } from "./notes.js";
 
 /** The entries that hold notes: read at the start, added for a file, and recalled from memory. */
 const HOLDS_NOTES = /"type":"(instructions|nested_memory|relevant_memories)"/;
@@ -61,14 +62,22 @@ function cleanLine(line: string, wanted: (file: string) => boolean): string {
   }
 }
 
+/** Which notes are for a conversation: those in the workspace and in its own folder, but not another channel's. */
+function wantedNotes({ workspace, cwd, leftChannel }: NotePlaces): (file: string) => boolean {
+  const isIn = (folder: string) => {
+    const real = realFolder(folder).normalize("NFC");
+    return (file: string) => isInsideDir(real, file.normalize("NFC"));
+  };
+  const [inWorkspace, inCwd, isLeft] = [isIn(workspace), isIn(cwd), leftChannel ? isIn(leftChannel) : () => false];
+  return (file) => inCwd(file) || (inWorkspace(file) && !isLeft(file));
+}
+
 /**
- * Take every note from outside `folders` out of a stored conversation and its
+ * Take every note that is not for it out of a stored conversation and its
  * subagents'. Only writes when there is one, so once.
  */
-export function dropNotesOutside(folders: string[], transcriptDir: string, sessionId: string): void {
-  const inside = folders.map((folder) => realFolder(folder).normalize("NFC"));
-  const wanted = (file: string) => inside.some((folder) => isInsideDir(folder, file.normalize("NFC")));
-
+export function dropUnwantedNotes(places: NotePlaces, transcriptDir: string, sessionId: string): void {
+  const wanted = wantedNotes(places);
   const own = path.join(transcriptDir, sessionId);
   const subagents = existsSync(own) ? readdirSync(own, { recursive: true, encoding: "utf-8" }) : [];
   const transcripts = [`${own}.jsonl`, ...subagents.filter((name) => name.endsWith(".jsonl")).map((name) => path.join(own, name))];

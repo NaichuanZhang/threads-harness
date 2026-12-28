@@ -482,6 +482,13 @@ does that for all its threads. A thread that gets the same worktree again finds 
 files as they were. `/fork` works in the same shared folder, or gets a worktree of its
 own that starts from the last commit in the original's.
 
+**`/fork to:` another channel** takes that channel's project, so you can plan in one
+channel and build in another. When both are worktrees of the same repository, the fork
+starts from the last commit in the original's. When the other channel has no project, the
+folder is chosen as if the fork had stayed. The fork follows the other channel's prompt,
+notes, effort and cache time, but stays with the agent and model server that have
+the conversation.
+
 **Notes and uploads stay apart.** Every thread keeps its own folder for them. The
 project's own notes are loaded too: `CLAUDE.md` by Claude, `AGENTS.md` by Codex, which
 takes `CLAUDE.md` when there is none. Notes in the folders above a shared project folder

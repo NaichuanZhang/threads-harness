@@ -3,7 +3,7 @@
 // at every resume, whatever the bot passes. So these run the real CLI, started by
 // the real session code. Only the Messages API and the Discord channel are
 // stand-ins.
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
@@ -12,6 +12,7 @@ import { dropOwnEnvironment, messagesApi, type MessagesRequest } from "../helper
 dropOwnEnvironment(); // the CLI inherits it
 
 const CHANNEL = "111111111111111111";
+const OTHER_CHANNEL = "555555555555555555";
 const THREAD = "222222222222222222";
 const FORK = "444444444444444444";
 
@@ -53,11 +54,11 @@ afterEach(async () => {
 });
 
 /** One message to a thread, in a session that starts for it and is closed after it. */
-async function visit(id: string, more: { scheduled?: boolean } = {}): Promise<MessagesRequest[]> {
+async function visit(id: string, { parentId = CHANNEL, ...more }: { parentId?: string; scheduled?: boolean } = {}): Promise<MessagesRequest[]> {
   const from = requests.length;
   const said: string[] = [];
   sdk.submitToSdkSession(
-    { id, parentId: CHANNEL, send: async (text) => ({ id: String(said.push(text)), edit: async () => {} }), sendTyping: async () => {} },
+    { id, parentId, send: async (text) => ({ id: String(said.push(text)), edit: async () => {} }), sendTyping: async () => {} },
     { text: "hello", userId: "333333333333333333", userName: "sam", ...more },
   );
   await vi.waitFor(() => expect(said.join("\n")).toContain("📊"), { timeout: 60_000, interval: 50 });
@@ -103,6 +104,41 @@ it("a fork is told that it is one, and where it is", async () => {
   expect(system(forked)).toContain("## This thread is a fork");
   expect(system(forked)).toContain(`wired directly to Discord channel ${FORK}`);
   expect(system(forked)).toContain(sdkSessionDir(FORK, CHANNEL));
+}, 90_000);
+
+it.each(["its own folder", "the old channel's project"])("a fork in another channel reads that channel's notes and not the old one's, in %s", async (where) => {
+  const { claude } = await import("../../src/providers/claude/index.js");
+  const { forkSettings } = await import("../../src/sdk/fork.js");
+  const { ownProjectDir } = await import("../../src/sdk/project.js");
+  const { sdkSessionDir } = await import("../../src/sdk/session-dirs.js");
+  const { withWorkDir } = await import("../../src/sdk/work-dir.js");
+  const note = (dir: string, text: string) => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "CLAUDE.md"), text);
+  };
+  note(sdkSessionDir(CHANNEL), "The old channel speaks French.");
+  note(sdkSessionDir(OTHER_CHANNEL), "The new channel speaks Dutch.");
+  // The folder threads share when nobody names one. It is in the old channel's.
+  const project = where === "its own folder" ? undefined : ownProjectDir(CHANNEL);
+  if (project) {
+    note(project, "The project uses tabs.");
+    db.setChannelConfig(THREAD, { parentId: CHANNEL, settings: withWorkDir({}, { dir: project }) });
+  }
+  const [first] = await visit(THREAD);
+  expect(JSON.stringify(first)).toContain("speaks French");
+
+  const copy = await claude.fork(sdk.loadSdkSessionId(THREAD)!, project ?? sdkSessionDir(THREAD, CHANNEL));
+  const origin = { channelId: THREAD, parentId: CHANNEL, moved: true, midTurn: false };
+  db.setChannelConfig(FORK, { parentId: OTHER_CHANNEL, settings: forkSettings(db.getChannelConfig(THREAD)?.settings, copy, origin) });
+  const [forked] = await visit(FORK, { parentId: OTHER_CHANNEL });
+  expect(JSON.stringify(forked.messages)).toContain("done");
+  expect(JSON.stringify(forked)).not.toContain("speaks French");
+  if (project) {
+    expect(JSON.stringify(forked)).toContain("uses tabs");
+    expect(system(forked)).toContain(path.join(sdkSessionDir(OTHER_CHANNEL), "CLAUDE.md"));
+  } else {
+    expect(JSON.stringify(forked)).toContain("speaks Dutch");
+  }
 }, 90_000);
 
 const ttls = (request: MessagesRequest) => [...new Set(JSON.stringify(request).match(/"cache_control":\{[^}]*\}/g))].map((control) => /"ttl":"(\w+)"/.exec(control)?.[1] ?? "5m");

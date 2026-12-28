@@ -175,7 +175,7 @@ async function slash(commandName: string, options: Record<string, string>, where
   await handleInteraction({
     commandName, guildId: GUILD, channelId: where.id, channel: channelObject(where), inGuild: () => true,
     user: { id: userId, tag: "someone", username: "someone", displayName: "someone" },
-    options: { getSubcommand: () => options.sub, getString: (name: string) => options[name] ?? null, getAttachment: () => null },
+    options: { getSubcommand: () => options.sub, getString: (name: string) => options[name] ?? null, getChannel: () => null, getAttachment: () => null },
     isAutocomplete: () => false, isButton: () => false, isStringSelectMenu: () => false, isModalSubmit: () => false,
     isChatInputCommand: () => true, deferReply: async () => {}, reply, editReply: reply,
   } as never);
@@ -729,7 +729,7 @@ describe("a new thread", () => {
       commandName: "thread", guildId: GUILD, channelId: CHANNEL, inGuild: () => true,
       channel: { ...channelObject({ id: CHANNEL, parentId: null }), name: "general", send: starter },
       user: { id: OPERATOR, tag: "someone", username: "someone", displayName: "someone" },
-      options: { getString: (name: string) => options[name] ?? null, getAttachment: () => null },
+      options: { getString: (name: string) => options[name] ?? null, getChannel: () => null, getAttachment: () => null },
       isAutocomplete: () => false, isButton: () => false, isStringSelectMenu: () => false, isModalSubmit: () => false,
       isChatInputCommand: () => true, deferReply: async () => {}, reply, editReply: reply,
     } as never);

@@ -20,6 +20,8 @@ export const OPERATOR = "100000000000000001";
 export const GUEST = "100000000000000002";
 const BOT = "100000000000000009";
 const CHANNEL = "100000000000000030";
+/** A second channel, where nobody talks to the bot. */
+export const OTHER_CHANNEL = "100000000000000031";
 
 /** The CLI takes seconds to start, more on a busy machine. */
 export const SOON = { timeout: 60_000, interval: 50 };
@@ -43,7 +45,7 @@ async function connect(restUrl: string): Promise<{ stop: () => Promise<void> }> 
   };
 }
 
-/** A server with one channel, one person and the bot. `answer` is what the model says to a request. */
+/** A server with the bot and people. `mention` talks to it in one channel. `answer` is what the model says to a request. */
 export async function openServer(answer: (request: MessagesRequest) => Answer | Promise<Answer>) {
   const requests: MessagesRequest[] = [];
   const api = messagesApi((body) => {
@@ -58,7 +60,10 @@ export async function openServer(answer: (request: MessagesRequest) => Answer | 
   const discord = new DigitalDiscord({
     dbUrl: `file:${path.join(home, "discord.db")}`,
     botUser: { id: BOT, username: "bot" },
-    channels: [{ id: CHANNEL, name: "general", type: ChannelType.GuildText }],
+    channels: [
+      { id: CHANNEL, name: "general", type: ChannelType.GuildText },
+      { id: OTHER_CHANNEL, name: "other", type: ChannelType.GuildText },
+    ],
     users: [{ id: OPERATOR, username: "someone" }, { id: GUEST, username: "guest" }],
   });
   await discord.start();

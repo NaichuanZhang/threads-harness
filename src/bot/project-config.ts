@@ -89,7 +89,7 @@ export function describeProject(channelId: string, settingsChannelId: string): s
   if (work) {
     return work.worktree
       ? `\`${work.dir}\`\nA git worktree of \`${work.worktree.repo}\``
-      : `\`${work.dir}\`\nShared by the threads of this channel`;
+      : `\`${work.dir}\`\nShared with other threads`;
   }
   const project = readProject(getChannelConfig(settingsChannelId)?.settings);
   if (!project || hasConversation(settings)) return "_Not set_: each thread works in its own folder";

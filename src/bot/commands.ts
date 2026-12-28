@@ -58,7 +58,7 @@ import { handleBtw } from "./btw.js";
 import { handleVoice } from "./voice.js";
 import { handleVoiceSetup, openVoiceSetup, VOICE_SETUP_ID } from "./voice-setup.js";
 import { openThread } from "./open-thread.js";
-import { canFork, forkParent, forkThread, NOTHING_TO_FORK } from "./fork.js";
+import { canFork, forkParent, forkThread, NOTHING_TO_FORK, whyNotTo } from "./fork.js";
 import { answeringCount, stopAllSideRuns, stopSideRunsUnder } from "../sdk/btw.js";
 import {
   activeSdkChannelIds,
@@ -368,6 +368,13 @@ export const slashCommands: ApplicationCommandData[] = [
         type: ApplicationCommandOptionType.String,
         required: false,
         max_length: 4000,
+      },
+      {
+        name: "to",
+        description: "Channel for the new thread (default: this one)",
+        type: ApplicationCommandOptionType.Channel,
+        required: false,
+        channelTypes: [ChannelType.GuildText],
       },
     ],
   },
@@ -2185,26 +2192,45 @@ async function handleThread(
 // /fork
 // ---------------------------------------------------------------------------
 
+const FORK_IN_THREAD = "Use `/fork` inside a thread of a server text channel.";
+
+/** The channel a /fork goes to, or why there can be none. */
+function forkTarget(
+  interaction: import("discord.js").ChatInputCommandInteraction,
+  source: import("discord.js").AnyThreadChannel,
+): { to: import("discord.js").TextChannel; moved: boolean } | { refused: string } {
+  const chosen = interaction.options.getChannel("to");
+  if (!chosen || chosen.id === source.parentId) {
+    const parent = interaction.inGuild() ? forkParent(source) : null;
+    return parent ? { to: parent, moved: false } : { refused: FORK_IN_THREAD };
+  }
+  if (!interaction.inCachedGuild()) return { refused: FORK_IN_THREAD };
+  const to = interaction.options.getChannel("to", true);
+  const refused = whyNotTo(to, { source, person: interaction.member, me: interaction.guild.members.me });
+  return refused ? { refused } : { to: to as import("discord.js").TextChannel, moved: true };
+}
+
 async function handleFork(interaction: import("discord.js").ChatInputCommandInteraction): Promise<void> {
   const source = interaction.channel;
-  const parent = interaction.inGuild() ? forkParent(source) : null;
-  if (!source?.isThread() || !parent) {
-    await interaction.reply({ content: "Use `/fork` inside a thread of a server text channel.", ephemeral: true });
+  if (!source?.isThread()) {
+    await interaction.reply({ content: FORK_IN_THREAD, ephemeral: true });
     return;
   }
-  if (!canFork(source.id)) {
-    await interaction.reply({ content: NOTHING_TO_FORK, ephemeral: true });
+  const target = canFork(source.id) ? forkTarget(interaction, source) : { refused: NOTHING_TO_FORK };
+  if ("refused" in target) {
+    await interaction.reply({ content: target.refused, ephemeral: true });
     return;
   }
+  const { to, moved } = target;
 
   await interaction.deferReply({ ephemeral: true });
   const { user, member } = interaction;
   const name = member && "displayName" in member ? (member.displayName as string) : user.displayName ?? user.username;
   try {
     const prompt = interaction.options.getString("prompt")?.trim() ?? "";
-    const { thread, midTurn } = await forkThread({ source, parent, prompt, user: { id: user.id, name } });
+    const { thread, midTurn } = await forkThread({ source, to, prompt, user: { id: user.id, name } });
     await interaction.editReply(
-      `Forked into <#${thread.id}>.` +
+      `Forked into <#${thread.id}>${moved ? ` in <#${to.id}>` : ""}.` +
         (midTurn ? " I was still working here, so the copy stops partway through this turn." : ""),
     );
     console.log(`[bot] /fork ${source.id} -> ${thread.id} by ${user.tag}`);

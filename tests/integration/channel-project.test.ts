@@ -106,18 +106,18 @@ let said: string[];
 const thread = (name: string) => `${channelId}-${name}`;
 const settings = (id: string) => getChannelConfig(id)?.settings as Record<string, any> | undefined;
 
-function submit(name: string, text = "hello"): void {
+function submit(name: string, text = "hello", parentId = channelId): void {
   sdk.submitToSdkSession(
-    { id: thread(name), parentId: channelId, send: async (line) => ({ id: String(said.push(line)), edit: async () => {} }) },
+    { id: thread(name), parentId, send: async (line) => ({ id: String(said.push(line)), edit: async () => {} }) },
     { text, userId: OPERATOR, userName: "someone" },
   );
 }
 
 /** Say something in a thread, and return the agent that heard it. */
-async function say(name: string, text = "hello") {
+async function say(name: string, text = "hello", parentId = channelId) {
   const count = children.length;
   const lines = said.length;
-  submit(name, text);
+  submit(name, text, parentId);
   await vi.waitFor(() => {
     if (!said.slice(lines).some((line) => /Answered|⚠️/.test(line))) throw new Error(`no answer: ${said.join(" | ")}`);
   }, { timeout: 10_000, interval: 5 });
@@ -137,7 +137,7 @@ async function command(commandName: string, options: Record<string, unknown> = {
     user: { id: OPERATOR, tag: "someone", username: "someone" },
     channel: { isThread: no },
     isAutocomplete: no, isButton: no, isStringSelectMenu: no, isModalSubmit: no, isRepliable: () => true, isChatInputCommand: () => true,
-    options: { getString: get, getBoolean: get, getInteger: get, getAttachment: get, getSubcommand: () => options.subcommand },
+    options: { getString: get, getBoolean: get, getInteger: get, getAttachment: get, getChannel: get, getSubcommand: () => options.subcommand },
     deferReply: async () => {}, reply: record, editReply: record,
     ...place,
   } as never);
@@ -435,12 +435,29 @@ describe("a worktree for each thread", () => {
 });
 
 describe("/fork in a channel with a project", () => {
-  async function fork(): Promise<void> {
-    const newThread = { id: thread("fork"), parentId: channelId, name: "Fork", send: async () => ({ id: "m" }), members: { add: async () => {} } };
-    const parent = { id: channelId, name: "general", type: ChannelType.GuildText, threads: { create: async () => newThread } };
-    const place = { channelId: thread("a"), channel: { id: thread("a"), name: "A", type: ChannelType.PublicThread, parent, isThread: () => true } };
-    expect((await command("fork", {}, place)).content).toContain("Forked into");
+  let opener: string;
+  const other = () => `${channelId}-other`;
+  const setOther = (project: { path?: string; worktrees?: boolean }) => setProject(project, { channelId: other() });
+  /** `to`: the other channel instead of the thread's own. */
+  async function tryFork({ to = false } = {}): Promise<string> {
+    const guildId = "100000000000000003";
+    opener = "";
+    const channel = (id: string) => ({
+      id, name: "general", type: ChannelType.GuildText, guildId, permissionsFor: () => ({ has: () => true }),
+      threads: {
+        create: async () => ({
+          id: thread("fork"), parentId: id, name: "Fork", members: { add: async () => {} },
+          send: async ({ content }: { content: string }) => ({ id: (opener = content) && "m" }),
+        }),
+      },
+    });
+    const place = {
+      channelId: thread("a"), inCachedGuild: () => true, guild: { id: guildId, members: { me: {} } }, member: { displayName: "someone" },
+      channel: { id: thread("a"), name: "A", type: ChannelType.PublicThread, parent: channel(channelId), parentId: channelId, guildId, isThread: () => true },
+    };
+    return (await command("fork", { to: to ? channel(other()) : null }, place)).content!;
   }
+  const fork = async (options?: { to: boolean }) => expect(await tryFork(options)).toContain("Forked into");
   /** What the CLI would have written, so there is something to copy. */
   async function talk(): Promise<string> {
     const { cwd } = (await say("a"))!.options;
@@ -491,6 +508,94 @@ describe("/fork in a channel with a project", () => {
     expect(systemPrompt.append).toContain(original);
     // Where the CLI looks for the copied conversation.
     expect(readFileSync(path.join(claudeProjectDir(cwd), `${resume}.jsonl`), "utf8")).toContain("marzipan");
+  });
+
+  describe("to another channel", () => {
+    const sayThere = async () => (await say("fork", "hello", other()))!.options;
+
+    it("works in that channel's project folder, and knows where the original's is", async () => {
+      const [old, site] = [folder("site-20", false), folder("site-21", false)];
+      await setProject({ path: old });
+      await setOther({ path: site });
+      await talk();
+      await fork({ to: true });
+      expect(opener).toContain("working in the project folder `site-21`");
+      const { cwd, resume, systemPrompt } = await sayThere();
+      expect(cwd).toBe(site);
+      expect(readFileSync(path.join(claudeProjectDir(cwd), `${resume}.jsonl`), "utf8")).toContain("marzipan");
+      expect(systemPrompt.append).toContain(old);
+      expect(systemPrompt.append).not.toMatch(/same folder/);
+    });
+
+    it("works in it also when the original has a folder of its own", async () => {
+      const site = folder("site-22", false);
+      await setOther({ path: site });
+      await talk();
+      await fork({ to: true });
+      const { cwd, systemPrompt } = await sayThere();
+      expect(cwd).toBe(site);
+      expect(systemPrompt.append).toContain(sdkSessionDir(thread("a"), channelId));
+    });
+
+    it("gets a worktree there, from the original's last commit when it is the same repository", async () => {
+      const app = folder("app-20");
+      await setProject({ path: app, worktrees: true });
+      await setOther({ path: path.join(app, "packages/web"), worktrees: true });
+      const head = addWork(await talk());
+      await fork({ to: true });
+      const { cwd } = await sayThere();
+      expect(cwd).toBe(path.join(sdkSessionDir(thread("fork"), other()), "worktrees/app-20/packages/web"));
+      expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+    });
+
+    it("starts from that channel's last commit when the original's does not have its folder", async () => {
+      const app = folder("app-22");
+      await setProject({ path: app, worktrees: true });
+      addWork(await talk());
+      mkdirSync(path.join(app, "packages/api"));
+      writeFileSync(path.join(app, "packages/api/main.txt"), "new");
+      commit(app, "api");
+      await setOther({ path: path.join(app, "packages/api"), worktrees: true });
+      await fork({ to: true });
+      const { cwd, systemPrompt } = await sayThere();
+      expect(readFileSync(path.join(cwd, "main.txt"), "utf8")).toBe("new");
+      expect(systemPrompt.append).not.toContain("starts from the last commit in the original's");
+    });
+
+    it("gets a worktree of that channel's repository when it is another one", async () => {
+      await setProject({ path: folder("app-21"), worktrees: true });
+      const library = folder("library-21");
+      await setOther({ path: library, worktrees: true });
+      const original = await talk();
+      addWork(original);
+      await fork({ to: true });
+      const { cwd, systemPrompt } = await sayThere();
+      expect(git(cwd, "rev-parse", "HEAD")).toBe(git(library, "rev-parse", "HEAD"));
+      expect(path.basename(cwd)).toBe("library-21");
+      expect(systemPrompt.append).toContain(original);
+      expect(systemPrompt.append).not.toContain("starts from the last commit in the original's");
+    });
+
+    it("stays in the original's folder when that channel has no project, and says so", async () => {
+      const site = folder("site-23", false);
+      await setProject({ path: site });
+      await talk();
+      await fork({ to: true });
+      expect(opener).toContain("`site-23`");
+      const { cwd, systemPrompt } = await sayThere();
+      expect(cwd).toBe(site);
+      expect(systemPrompt.append).toMatch(/same folder/);
+    });
+
+    it("opens no thread when that channel's project cannot be used", async () => {
+      const site = folder("site-24", false);
+      await setOther({ path: site });
+      await talk();
+      rmSync(site, { recursive: true });
+      expect(await tryFork({ to: true })).toContain("Couldn't fork");
+      expect(opener).toBe("");
+      expect(settings(thread("fork"))).toBeUndefined();
+    });
   });
 });
 

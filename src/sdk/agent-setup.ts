@@ -20,6 +20,7 @@ import type { SdkChannelTarget } from "./channel-target.js";
 import type { Place } from "./conversation-store.js";
 import { refusedProvider } from "./destination.js";
 import { pickSdkEnv } from "./env.js";
+import { readForkOrigin } from "./fork.js";
 import { SDK_WORKSPACE_DIR, sdkSessionDir } from "./session-dirs.js";
 import { buildSessionPrompt } from "./session-prompt.js";
 import { connectMcpServers } from "./shared-mcp.js";
@@ -101,6 +102,12 @@ function bridgeTools({ channelId, parentId, target, local }: Seat, hooks: ToolHo
   };
 }
 
+/** For a conversation that was copied here from another channel: that channel's folder. */
+function leftChannel(settings: ChannelConfig["settings"] | undefined): Pick<StartOptions, "leftChannel"> {
+  const origin = readForkOrigin(settings);
+  return origin?.moved && origin.parentId ? { leftChannel: sdkSessionDir(origin.parentId) } : {};
+}
+
 export function setUpAgent(seat: Seat, hooks: ToolHooks): AgentSetup {
   const { channelId, parentId, provider, local, model, work } = seat;
   const instructions = buildSessionPrompt({
@@ -117,6 +124,7 @@ export function setUpAgent(seat: Seat, hooks: ToolHooks): AgentSetup {
     options: {
       cwd: seatDir(seat),
       workspace: SDK_WORKSPACE_DIR,
+      ...leftChannel(getChannelConfig(channelId)?.settings),
       model,
       ...(local ? {} : { modelWindows: modelWindows(provider) }),
       fallbackModel: resolveFallbackModel(model, pickSdkEnv(process.env, "FALLBACK_MODEL"), undefined, process.env.ANTHROPIC_MODEL),

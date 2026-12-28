@@ -172,6 +172,12 @@ export interface StartOptions {
    * or private to the person hosting it, and must not reach the agent.
    */
   workspace: string;
+  /**
+   * The folder of another channel, where this conversation was copied from. Notes from
+   * it are not for this one, unless they are in `cwd`, and the copy can still have them.
+   * Only Claude can leave them out; for others, the instructions have to do.
+   */
+  leftChannel?: string;
   abort: AbortController;
   model: string;
   /**

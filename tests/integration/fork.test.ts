@@ -44,7 +44,15 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async (orig) => ({
   },
 }));
 
+/** Where guests write. */
+const guests: string[] = [];
+vi.mock("../../src/shared/access.js", async (orig) => ({
+  ...((await orig()) as object),
+  guestThreadFor: (id: string) => (guests.includes(id) ? { threadId: id } : undefined),
+}));
+
 const { getChannelConfig, getDb, initDb, setChannelConfig } = await import("../../src/db/index.js");
+const { plannedAgent } = await import("../../src/sdk/destination.js");
 const { handleInteraction } = await import("../../src/bot/commands.js");
 const { claudeProjectDir } = await import("../../src/providers/claude/transcripts.js");
 const { sdkSessionDir } = await import("../../src/sdk/session-dirs.js");
@@ -83,38 +91,48 @@ function haveConversation(settings: Record<string, unknown> = {}): void {
   setChannelConfig(threadId, { guildId, parentId: channelId, settings: { ...settings, sdkSessionId: sessionId } });
 }
 
+const everything = { has: () => true };
+/** All but these permissions. */
+const without = (...missing: string[]) => ({ has: (asked: string | string[]) => ![asked].flat().some((one) => missing.includes(one)) });
+const BOT = { id: "the-bot" };
+
+interface TextChannelLike { id: string; type: ChannelType; guildId: string; person: typeof everything; bot: typeof everything }
+
 async function fork(
   options: Record<string, string> = {},
-  where: { isThread?: boolean; type?: ChannelType } = {},
+  where: { isThread?: boolean; type?: ChannelType; parentType?: ChannelType; to?: Partial<TextChannelLike> } = {},
 ): Promise<string> {
   const replies: string[] = [];
-  const newThread = {
-    id: forkId, parentId: channelId, guildId,
+  const newThread = (parentId: string) => ({
+    id: forkId, parentId, guildId,
     send: async (m: string | { content: string }) => {
       posted.push(typeof m === "string" ? m : m.content);
       return { id: "opener", edit: async () => {} };
     },
     sendTyping: async () => {},
     members: { add: async () => {} },
-  };
-  const parent = {
-    id: channelId, name: "general", type: ChannelType.GuildText,
+  });
+  const textChannel = ({ id = channelId, type = ChannelType.GuildText, person = everything, bot = everything, ...more }: Partial<TextChannelLike>) => ({
+    id, name: "general", type, guildId, ...more,
+    permissionsFor: (who: unknown) => (who === BOT ? bot : person),
     threads: {
       create: async (input: { name: string }) => {
-        created.push(input);
-        return { ...newThread, name: input.name };
+        created.push({ ...input, in: id });
+        return { ...newThread(id), name: input.name };
       },
     },
-  };
+  });
+  const parent = textChannel({ type: where.parentType });
   const record = async (r: string | { content: string }) => void replies.push(typeof r === "string" ? r : r.content);
   await handleInteraction({
-    commandName: "fork", guildId, channelId: threadId, inGuild: () => true,
+    commandName: "fork", guildId, channelId: threadId, inGuild: () => true, inCachedGuild: () => true,
     user: { id: OPERATOR, tag: "someone", username: "someone" },
+    member: { id: OPERATOR, displayName: "someone" }, guild: { id: guildId, members: { me: BOT } },
     channel: {
-      id: threadId, name: "Original", type: where.type ?? ChannelType.PublicThread, parent,
+      id: threadId, name: "Original", type: where.type ?? ChannelType.PublicThread, parent, parentId: channelId, guildId,
       isThread: () => where.isThread ?? true,
     },
-    options: { getString: (name: string) => options[name] ?? null },
+    options: { getString: (name: string) => options[name] ?? null, getChannel: () => (where.to ? textChannel(where.to) : null) },
     isAutocomplete: () => false, isButton: () => false, isStringSelectMenu: () => false, isModalSubmit: () => false,
     isChatInputCommand: () => true,
     reply: record, editReply: record, deferReply: async () => {},
@@ -263,6 +281,122 @@ describe("/fork", () => {
   it("only works inside a thread", async () => {
     haveConversation();
     expect(await fork({}, { isThread: false })).toContain("inside a thread");
+    expect(created).toEqual([]);
+  });
+});
+
+describe("/fork to:<channel>", () => {
+  let other: string;
+  beforeEach(() => {
+    other = `${channelId}-other`;
+  });
+  const settingsOf = (id: string) => getChannelConfig(id)!.settings;
+
+  it("opens the copy in that channel, and it still finds the original's conversation, notes and files", async () => {
+    haveConversation();
+    const [before, count] = [readFileSync(transcript(sessionId, threadId), "utf8"), children.length];
+    const old = sdkSessionDir(threadId, channelId);
+    mkdirSync(old, { recursive: true });
+    writeFileSync(path.join(old, "CLAUDE.md"), "- we chose plan B\n");
+
+    const reply = await fork({ prompt: "go on here" }, { to: { id: other } });
+    expect(reply).toContain(`<#${forkId}>`);
+    expect(reply).toContain(`<#${other}>`);
+    expect(created).toEqual([expect.objectContaining({ in: other })]);
+    await until(() => children[count]?.heard.length);
+
+    const { cwd, resume, systemPrompt } = children[count]!.options;
+    expect(cwd).toBe(sdkSessionDir(forkId, other));
+    expect(readFileSync(path.join(claudeProjectDir(cwd), `${resume}.jsonl`), "utf8")).toContain("marzipan");
+    expect(systemPrompt.append).toContain("another channel");
+    expect(systemPrompt.append).toContain(old);
+    expect(readFileSync(path.join(cwd, "CLAUDE.md"), "utf8")).toContain("we chose plan B");
+    expect(getChannelConfig(forkId)?.parentId).toBe(other);
+    expect(readFileSync(transcript(sessionId, threadId), "utf8")).toBe(before);
+    await sdk.stopSdkSession(forkId);
+  });
+
+  it("follows the instructions and effort of that channel", async () => {
+    haveConversation();
+    setChannelConfig(channelId, { systemPrompt: "Speak French.", settings: { effort: "low" } });
+    setChannelConfig(other, { systemPrompt: "Speak Dutch.", settings: { effort: "high" } });
+    const count = children.length;
+    await fork({ prompt: "hello" }, { to: { id: other } });
+    await until(() => children[count]?.heard.length);
+    const { systemPrompt, effort } = children[count]!.options;
+    expect(systemPrompt.append).toContain("Speak Dutch.");
+    expect(systemPrompt.append).not.toContain("Speak French.");
+    expect(effort).toBe("high");
+    await sdk.stopSdkSession(forkId);
+  });
+
+  it.each([
+    ["a conversation from before its server was kept", {}],
+    ["one that is on no server", { provider: "claude", server: false }],
+  ])("does not hand %s to the channel's model server", async (_name, settings) => {
+    haveConversation(settings);
+    setChannelConfig(other, { settings: { localModel: true } });
+    expect(plannedAgent(`${other}-new`, other).server).toBe("local");
+    await fork({}, { to: { id: other } });
+    expect(plannedAgent(forkId, other).server).toBeUndefined();
+  });
+
+  it("does not take a conversation off its channel's model server", async () => {
+    haveConversation();
+    setChannelConfig(channelId, { settings: { localModel: true } });
+    await fork({}, { to: { id: other } });
+    expect(plannedAgent(forkId, other).server).toBe("local");
+  });
+
+  it("is cleared with its new channel and not with the old one", async () => {
+    haveConversation();
+    await fork({}, { to: { id: other } });
+    await sdk.resetSdkSessionScope(channelId);
+    expect(settingsOf(forkId).sdkSessionId).toBeTruthy();
+    await sdk.resetSdkSessionScope(other);
+    expect(settingsOf(forkId).sdkSessionId).toBeUndefined();
+  });
+
+  it("keeps a private thread's copy private", async () => {
+    haveConversation();
+    await fork({}, { type: ChannelType.PrivateThread, to: { id: other } });
+    expect(created).toEqual([expect.objectContaining({ in: other, type: ChannelType.PrivateThread })]);
+  });
+
+  it("takes a forum post to a text channel", async () => {
+    haveConversation();
+    expect(await fork({}, { parentType: ChannelType.GuildForum })).toContain("inside a thread");
+    expect(await fork({}, { parentType: ChannelType.GuildForum, to: { id: other } })).toContain("Forked into");
+  });
+
+  it("is the usual fork when it names the channel the thread is in", async () => {
+    haveConversation();
+    const count = children.length;
+    await fork({ prompt: "hello" }, { to: { id: channelId } });
+    await until(() => children[count]?.heard.length);
+    expect(children[count]!.options.systemPrompt.append).not.toContain("another channel");
+    await sdk.stopSdkSession(forkId);
+  });
+
+  it.each<[string, Partial<TextChannelLike>, ChannelType, RegExp]>([
+    ["of another Discord server", { guildId: "elsewhere" }, ChannelType.PublicThread, /this Discord server/],
+    ["that is no text channel", { type: ChannelType.GuildVoice }, ChannelType.PublicThread, /text channel/],
+    ["the person cannot see", { person: without("ViewChannel") }, ChannelType.PublicThread, /You cannot/],
+    ["the person cannot write in", { person: without("SendMessagesInThreads") }, ChannelType.PublicThread, /You cannot/],
+    ["the bot may not open threads in", { bot: without("CreatePublicThreads") }, ChannelType.PublicThread, /Create Public Threads/],
+    ["the bot may not open private threads in", { bot: without("CreatePrivateThreads") }, ChannelType.PrivateThread, /Create Private Threads/],
+  ])("refuses a channel %s", async (_name, to, type, reason) => {
+    haveConversation();
+    expect(await fork({}, { type, to: { id: other, ...to } })).toMatch(reason);
+    expect(created).toEqual([]);
+  });
+
+  it("refuses a channel where the bot is switched off, and one for guests", async () => {
+    haveConversation();
+    setChannelConfig(other, { enabled: false });
+    expect(await fork({}, { to: { id: other } })).toContain("switched off");
+    guests.push(`${other}-guests`);
+    expect(await fork({}, { to: { id: `${other}-guests` } })).toContain("guests");
     expect(created).toEqual([]);
   });
 });

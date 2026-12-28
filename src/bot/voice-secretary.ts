@@ -26,6 +26,7 @@ import { dispatchToSdkSession } from "./messages.js";
 import { choiceNamed } from "./model-choices.js";
 import { resolveStartModel, startLabel } from "./model-show.js";
 import { openThread } from "./open-thread.js";
+import { whyNoThreads } from "./thread-target.js";
 import { ago, instructionsFor, type KnownThread } from "./voice-context.js";
 import { modelNames, toolsFor } from "./voice-tools.js";
 
@@ -66,11 +67,7 @@ export class Secretary {
     const me = channel.guild.members.me;
     this.channels = [...channel.guild.channels.cache.values()]
       .filter((one): one is TextChannel =>
-        one.type === ChannelType.GuildText
-        && one.permissionsFor(member).has("ViewChannel")
-        && Boolean(me && one.permissionsFor(me).has(["ViewChannel", "SendMessages", "CreatePublicThreads", "SendMessagesInThreads"]))
-        && getChannelConfig(one.id)?.enabled !== false
-        && !guestThreadFor(one.id))
+        one.type === ChannelType.GuildText && !whyNoThreads(one, { person: member, me }, { bot: ["SendMessages", "CreatePublicThreads"] }))
       .sort((a, b) => a.rawPosition - b.rawPosition);
     const recent = findThreads({ scope: { guildId: channel.guild.id }, self: channel.id }, LISTED_THREADS).map((t) => t.parentId);
     const open = this.channels.filter((one) => !plannedAgent(one.id).server);
