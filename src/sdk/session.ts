@@ -16,6 +16,7 @@ import { isMentionOnlyGuild, mayUse, refusalNote } from "../shared/access.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { hasLittleRoom, type CompactAt } from "../providers/compact-at.js";
 import { plainModelId, PROVIDERS } from "../providers/registry.js";
 import {
   ConversationGoneError,
@@ -59,7 +60,7 @@ import {
   type Opened,
   type Place,
 } from "./conversation-store.js";
-import { adviceFor, contextUse, hasLittleRoom, noteWindow, summaryLimit } from "./compaction.js";
+import { adviceFor, contextUse, noteWindow, summaryLimit } from "./compaction.js";
 import { conversationFor, currentConversation, hasConversation, type Destination } from "./conversations.js";
 import { destinationOf, plannedAgent, plannedProvider, refusedProvider, routerDecides } from "./destination.js";
 import { dropFileEdits, noteFileEdits } from "./file-edits.js";
@@ -86,7 +87,7 @@ import { createLogger } from "../logging/logger.js";
 import { formatPlanUsage, latestPlanUsage, rememberPlanUsage } from "./plan-usage.js";
 import { computeTurnCost } from "./turn-cost.js";
 import { turnMetrics } from "./turn-metrics.js";
-import type { SessionTuning } from "./tuning.js";
+import { compactAtNow, type SessionTuning } from "./tuning.js";
 import { describeWorkDir, forgetWorkDir, openWorkDir, withoutPaths, type WorkDir } from "./work-dir.js";
 import {
   LOCAL_SERVER,
@@ -314,8 +315,12 @@ export class SdkSession {
 
   /** The running agent, to interrupt it or stop a subagent. */
   private agent: AgentSession | null = null;
-  /** `/cache` and `/effort` as the running agent has them. */
+  /** `/cache`, `/effort` and when to summarise, as the running agent has them. */
   private tuning: SessionTuning = {};
+  /** When its conversation is summarised. */
+  private get compactAt(): CompactAt {
+    return this.tuning.compactAt ?? compactAtNow();
+  }
 
   /**
    * Model the child reports in its `system/init` handshake — what is actually
@@ -1262,7 +1267,7 @@ export class SdkSession {
    */
   private noteSummary({ before, after }: { before?: number; after?: number }): void {
     this.summaries += 1;
-    const limit = this.at && summaryLimit(this.at);
+    const limit = this.at && summaryLimit(this.at, this.compactAt);
     const sizes = [
       ...(before === undefined ? [] : [`at ${fmtSize(before)} tokens`]),
       ...(limit === undefined ? [] : [`limit ${fmtSize(limit)}`]),
@@ -1280,7 +1285,7 @@ export class SdkSession {
     this.saidLittleRoom = true;
     const problem = `Little room here: right after a summary this conversation still fills ${fmtSize(after)} of the ${fmtSize(real)} tokens at which it is summarised again.`;
     log.warn(problem, { channelId: this.channelId });
-    this.sayProgress(`-# ⚠️ ${problem} ${adviceFor(this.at)}`);
+    this.sayProgress(`-# ⚠️ ${problem} ${adviceFor(this.at, this.compactAt)}`);
   }
 
   private finishTurn(event: { error?: string; usage?: TurnUsage }): void {
@@ -1495,7 +1500,7 @@ export class SdkSession {
       `${fmtTokens(read)} in${cached} / ${fmtTokens(usage.outputTokens)} out`,
       ...this.spent(usage.totalCostUsd === undefined ? undefined : turnCost),
       ...(usage.durationMs > 0 ? [fmtDuration(usage.durationMs)] : []),
-      ...(usage.contextTokens && this.at ? [contextUse(usage.contextTokens, this.at, usage.window)] : []),
+      ...(usage.contextTokens && this.at ? [contextUse(usage.contextTokens, this.at, this.compactAt, usage.window)] : []),
       ...(summaries > 0 ? [`summarised ${summaries}×`] : []),
     ];
     const footer = `-# 📊 ${parts.join(" · ")}`;

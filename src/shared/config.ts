@@ -126,6 +126,8 @@ const schema = z.strictObject({
     .prefault({}),
   /** More servers a conversation can run on, by name. `${NAME}` in a value is read from the environment. */
   modelServers: modelServersSchema,
+  /** How many tokens a model takes, by id, where the provider's list is wrong about it. */
+  modelWindows: z.record(z.string().min(1), z.number().int().positive()).default({}),
   /** Extra tools for every session. `${NAME}` in a value is read from the environment. */
   mcpServers: mcpServersSchema,
 });

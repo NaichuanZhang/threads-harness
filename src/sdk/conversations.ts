@@ -232,7 +232,7 @@ export interface Destination {
   window?: number;
   /**
    * The largest conversation the model can go on with before its own window makes the
-   * agent shrink it. Not the operator's limit, which counts for every model alike.
+   * agent shrink it. Not what people set, which counts for every model alike.
    */
   takesUpTo?: number;
 }

@@ -19,11 +19,11 @@ import { BRIDGE_MCP_SERVER_NAME, createBridgeMcpServer, type SdkBridgeOptions } 
 import type { SdkChannelTarget } from "./channel-target.js";
 import type { Place } from "./conversation-store.js";
 import { refusedProvider } from "./destination.js";
-import { compactAtPercent, pickSdkEnv } from "./env.js";
+import { pickSdkEnv } from "./env.js";
 import { SDK_WORKSPACE_DIR, sdkSessionDir } from "./session-dirs.js";
 import { buildSessionPrompt } from "./session-prompt.js";
 import { connectMcpServers } from "./shared-mcp.js";
-import { sessionTuning, type SessionTuning } from "./tuning.js";
+import { compactAtNow, sessionTuning, type SessionTuning } from "./tuning.js";
 import type { WorkDir } from "./work-dir.js";
 
 const log = createLogger("sdk");
@@ -51,14 +51,16 @@ export interface AgentSetup {
 /** Where the agent works. */
 export const seatDir = ({ channelId, parentId, work }: Place & Pick<Seat, "work">): string => work?.dir ?? sdkSessionDir(channelId, parentId);
 
-/** The current `/cache` and `/effort`, without what this agent has no setting for. */
+/** The current `/cache`, `/effort` and limit of a conversation, without what this agent has no setting for. */
 export function wantedTuning({ channelId, parentId, provider, local }: Place & Pick<Seat, "provider" | "local">): SessionTuning {
-  // Other model servers know neither.
-  if (local) return {};
+  const compactAt = compactAtNow();
+  // Other model servers know neither of the two.
+  if (local) return { compactAt };
   const { cache, effort } = sessionTuning(channelId, parentId);
   return {
     cache: provider.tuningDefault("cache") && cache,
     effort: provider.tuningDefault("effort") && effort,
+    compactAt,
   };
 }
 
@@ -124,7 +126,6 @@ export function setUpAgent(seat: Seat, hooks: ToolHooks): AgentSetup {
         [BRIDGE_MCP_SERVER_NAME]: bridgeTools(seat, hooks),
         ...(local?.lean ? {} : configuredTools()),
       },
-      compactAtPercent: compactAtPercent(),
       tuning: wantedTuning(seat),
       local,
     },

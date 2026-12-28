@@ -10,5 +10,6 @@
     "baseUrl": "http://localhost:8080",
     "model": "local-model"
   },
-  "modelServers": {}
+  "modelServers": {},
+  "modelWindows": {}
 }

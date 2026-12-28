@@ -6,7 +6,9 @@
 // wins. With nothing set the agent's provider decides (`tuningDefault()`).
 // ---------------------------------------------------------------------------
 
+import type { CompactAt } from "../providers/compact-at.js";
 import { deleteConfig, getChannelConfig, getConfig, setChannelConfig, setConfig } from "../db/index.js";
+import { setsCompaction } from "./env.js";
 
 export const TUNING = {
   /** How long the API keeps a conversation cached between two messages. */
@@ -29,6 +31,8 @@ export interface TuningValue {
 export interface SessionTuning {
   cache?: CacheTtl;
   effort?: Effort;
+  /** Absent: the usual for the size of the model. */
+  compactAt?: CompactAt;
 }
 
 function valid(kind: TuningKind, raw: unknown): string | undefined {
@@ -50,6 +54,11 @@ export function sessionTuning(channelId: string, parentId?: string | null): Sess
     cache: resolveTuning("cache", channelId, parentId).value as CacheTtl | undefined,
     effort: resolveTuning("effort", channelId, parentId).value as Effort | undefined,
   };
+}
+
+/** When conversations are summarised. */
+export function compactAtNow(): CompactAt {
+  return setsCompaction() ? "env" : "usual";
 }
 
 /** Store a value for one channel or thread, or for everything. No value clears that level. */

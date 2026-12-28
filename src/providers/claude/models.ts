@@ -1,6 +1,7 @@
 // Claude's model ids, and the list its API or proxy offers.
 
 import type Anthropic from "@anthropic-ai/sdk";
+import { bareName, parseModelFamily } from "../../shared/model-id.js";
 import type { ProviderModel } from "../types.js";
 import { hasDirectApi } from "./auth.js";
 import { anthropicClient } from "./client.js";
@@ -60,6 +61,26 @@ export function parseModelsResponse(json: unknown): ProviderModel[] {
   return models;
 }
 
+/** Every Claude model takes this many tokens from version 5 on. */
+const WINDOW_SINCE_5 = 1_000_000;
+/** What LiteLLM says of a Claude model that it does not know yet. */
+const PROXY_GUESS = 200_000;
+
+/**
+ * Put right the size of models that a proxy only guesses, or its conversations would be
+ * summarised far too early. A list that has a model in two sizes knows what it says. For
+ * a proxy that really takes no more, there is `modelWindows` in data/config.json.
+ */
+export function withKnownWindows(models: readonly ProviderModel[]): ProviderModel[] {
+  const hasLarger = ({ id, maxInputTokens = 0 }: ProviderModel) =>
+    models.some((other) => bareName(other.id) === bareName(id) && (other.maxInputTokens ?? 0) > maxInputTokens);
+  return models.map((model) => {
+    const [major] = parseModelFamily(model.id)?.version ?? [0];
+    const isGuess = (model.maxInputTokens ?? PROXY_GUESS) === PROXY_GUESS;
+    return major >= 5 && isGuess && !hasLarger(model) ? { ...model, maxInputTokens: WINDOW_SINCE_5 } : model;
+  });
+}
+
 /** Read the catalog from Anthropic's own API. Exported for tests. */
 export async function fetchAnthropicModels(client: Pick<Anthropic, "models">): Promise<ProviderModel[]> {
   const page = await client.models.list(
@@ -86,6 +107,6 @@ async function fetchProxyModels(baseUrl: string): Promise<ProviderModel[]> {
 /** Reads the environment on every call, so that changes and tests take effect. */
 export async function listClaudeModels(): Promise<ProviderModel[] | undefined> {
   const baseUrl = process.env.ANTHROPIC_BASE_URL;
-  if (baseUrl && !isAnthropicApi()) return fetchProxyModels(baseUrl);
+  if (baseUrl && !isAnthropicApi()) return withKnownWindows(await fetchProxyModels(baseUrl));
   return hasDirectApi() ? fetchAnthropicModels(anthropicClient) : undefined;
 }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { builtinModelIds, fetchAnthropicModels, isAnthropicApi, parseModelsResponse } from "../../src/providers/claude/models.js";
+import { builtinModelIds, fetchAnthropicModels, isAnthropicApi, parseModelsResponse, withKnownWindows } from "../../src/providers/claude/models.js";
 import { defaultModel, isModelOffered } from "../../src/shared/models.js";
 
 const saved = process.env.ANTHROPIC_BASE_URL;
@@ -57,5 +57,28 @@ describe("Anthropic model catalog", () => {
     const models = await fetchAnthropicModels({ models: { list } } as never);
     expect(models.map((m) => m.id)).toEqual(["claude-opus-5-5"]);
     expect(list).toHaveBeenCalledOnce();
+  });
+});
+
+describe("how much a model takes, by a proxy's list", () => {
+  const sizes = (listed: Record<string, number | undefined>) =>
+    Object.fromEntries(withKnownWindows(Object.entries(listed).map(([id, maxInputTokens]) => ({ id, maxInputTokens }))).map((m) => [m.id, m.maxInputTokens]));
+
+  it("is put right for a Claude model that the proxy only guesses", () => {
+    expect(sizes({ "anthropic.claude-opus-5-6": 200_000, "claude-sonnet-5-6": undefined, "claude-haiku-5-5": 1_000_000 })).toEqual({
+      "anthropic.claude-opus-5-6": 1_000_000, "claude-sonnet-5-6": 1_000_000, "claude-haiku-5-5": 1_000_000,
+    });
+  });
+
+  it("stays where the list knows better, or nobody else does", () => {
+    const listed = {
+      "claude-haiku-4-5": 200_000, // really has that
+      "claude-opus-5-5": 128_000, // somebody chose it
+      "bedrock-claude-sonnet-5-5": 200_000, // the other size is there too
+      "bedrock-claude-sonnet-5-5-1m": 1_000_000,
+      "some-model": 200_000,
+      "some-other": undefined,
+    };
+    expect(sizes(listed)).toEqual(listed);
   });
 });

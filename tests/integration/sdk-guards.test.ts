@@ -36,7 +36,7 @@ describe("buildClaudeEnv", () => {
     expect(env.DISCORDCLAW_SDK).toBe("1");
   });
 
-  it("summarises at 80% of the context unless the operator chose a percentage", () => {
+  it("reads the operator's percentage, which is 80 while only the window is set", () => {
     const pct = (value?: string) => compactAtPercent({ CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: value });
     expect([pct(), pct(""), pct("nonsense"), pct("60")]).toEqual([80, 80, 80, 60]);
     // The documented way back to the provider's own default.
