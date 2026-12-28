@@ -179,6 +179,8 @@ describe("a Codex thread", () => {
     const footers = t.sent.filter((line) => line.includes("📊"));
     expect(footers).toHaveLength(2);
     expect(footers.map((line) => line.includes("summarised 1×"))).toEqual([false, true]);
+    // The first one too, although Codex tells its window only with that turn.
+    for (const footer of footers) expect(footer).toMatch(/ · context \d+k? of \d+k? \(\d+%\)/);
   });
 
   it("leaves that to Codex when CLAUDE_AUTOCOMPACT_PCT_OVERRIDE is 0", async () => {

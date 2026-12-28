@@ -69,5 +69,5 @@ it("a conversation with too little room says so before it fails, and then which 
     expect.stringMatching(/^I stopped, because this conversation has to be summarised again and again/),
   ]);
   expect(all).not.toContain("thrashing");
-  expect(all).toMatch(/📊 .* · summarised 3×/);
+  expect(all).toMatch(/📊 .* · context 66k of 64k \(103%\) · summarised 3×/);
 }, 120_000);

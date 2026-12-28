@@ -44,6 +44,18 @@ export function summaryLimit({ provider, server, model }: Destination): number |
   return serverProblem(server) ? undefined : serverLimit(provider, getModelServer(server));
 }
 
+/**
+ * How full a conversation is, for the 📊 footer. 100% is where it is summarised, or the
+ * end of the model's window when only the agent knows where. More than that is a
+ * conversation that is summarised before its next request.
+ */
+export function contextUse(filled: number, to: Destination, window?: number): string {
+  const limit = summaryLimit(to);
+  const [end, what] = limit ? [limit, ""] : [window, " window"];
+  if (!end) return `context ${fmtSize(filled)}`;
+  return `context ${fmtSize(filled)} of ${fmtSize(end)}${what} (${Math.round((filled / end) * 100)}%)`;
+}
+
 /** What to change when that leaves too little room there. */
 export function adviceFor({ provider, server, model }: Destination): string {
   const usable = server && !serverProblem(server) ? getModelServer(server) : undefined;

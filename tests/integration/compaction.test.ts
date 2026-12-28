@@ -9,7 +9,7 @@ import { initDb, setChannelConfig } from "../../src/db/index.js";
 import { claude } from "../../src/providers/claude/index.js";
 import { codex } from "../../src/providers/codex/index.js";
 import type { ProviderModel } from "../../src/providers/types.js";
-import { compactionReport, hasLittleRoom, noteWindow, summaryLimit } from "../../src/sdk/compaction.js";
+import { compactionReport, contextUse, hasLittleRoom, noteWindow, summaryLimit } from "../../src/sdk/compaction.js";
 import { destinationOf } from "../../src/sdk/destination.js";
 import { resetAppConfigCache } from "../../src/shared/config.js";
 import { invalidateModelCache, listModels, rememberWindow } from "../../src/shared/models.js";
@@ -238,6 +238,24 @@ describe("room left after a summary", () => {
     [11_576, 6_000, false],
   ])("a limit of %d with %d left over: too little is %s", (limit, after, expected) => {
     expect(hasLittleRoom(limit, after)).toBe(expected);
+  });
+});
+
+describe("how full a conversation is, for the footer", () => {
+  it("counts up to where it is summarised, for each model", async () => {
+    await offer(OPUS, HAIKU);
+    expect(contextUse(59_400, { provider: claude, model: OPUS.id })).toBe("context 59k of 304k (20%)");
+    expect(contextUse(59_400, { provider: claude, model: HAIKU.id })).toBe("context 59k of 144k (41%)");
+    setWindow("100000");
+    expect(contextUse(66_000, { provider: claude, model: HAIKU.id })).toBe("context 66k of 64k (103%)");
+  });
+
+  it("counts up to the end of the window where the agent decides itself", () => {
+    setWindow("0");
+    setPercent("0");
+    expect(contextUse(39_000, { provider: claude, model: HAIKU.id }, 200_000)).toBe("context 39k of 200k window (20%)");
+    expect(contextUse(39_000, { provider: claude, model: HAIKU.id })).toBe("context 39k");
+    expect(contextUse(39_000, { provider: codex, model: "codex/default" })).toBe("context 39k");
   });
 });
 
