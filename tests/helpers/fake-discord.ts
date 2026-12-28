@@ -43,7 +43,7 @@ export class FakeDiscord {
     return SnowflakeUtil.generate({ timestamp: at }).toString();
   }
 
-  channel(type: ChannelType, options: { parentId?: string; guildId?: string | null; id?: string; recipientId?: string } = {}): FakeChannel {
+  channel(type: ChannelType, options: { parentId?: string; guildId?: string | null; id?: string; recipientId?: string; ownerId?: string } = {}): FakeChannel {
     const channel = new FakeChannel(this, options.id ?? this.nextId(), type, options);
     this.channels.set(channel.id, channel);
     return channel;
@@ -105,12 +105,12 @@ export class FakeChannel {
     private readonly discord: FakeDiscord,
     readonly id: string,
     readonly type: ChannelType,
-    options: { parentId?: string; guildId?: string | null; recipientId?: string },
+    options: { parentId?: string; guildId?: string | null; recipientId?: string; ownerId?: string },
   ) {
     this.parentId = options.parentId ?? null;
     this.guildId = options.guildId === undefined ? GUILD : options.guildId;
     this.recipientId = options.recipientId;
-    this.ownerId = this.isThread() ? BOT : undefined;
+    this.ownerId = this.isThread() ? options.ownerId ?? BOT : undefined;
   }
 
   /** Throws when it cannot be read now. */

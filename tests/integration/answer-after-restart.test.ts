@@ -430,6 +430,7 @@ describe("nothing is left waiting", () => {
 
   it("when the message was not for the bot, or could not be passed on", async () => {
     const bot = await start();
+    bot.db.setChannelConfig(channel.id, { settings: { monitor: false } });
     channel.write(OPERATOR, "talking to a friend");
     channel.write(OPERATOR, `<@${BOT}>`);
     channel.write(STRANGER, `<@${BOT}> hello`);
@@ -496,6 +497,7 @@ describe("sent while the bot was down", () => {
 
   it("goes through the same checks as any other message", async () => {
     const bot = await seenOnce();
+    bot.db.setChannelConfig(channel.id, { settings: { monitor: false } });
     await bot.restart();
     const quietServer = discord.channel(ChannelType.PublicThread, { guildId: MENTION_ONLY_GUILD, parentId: "1" });
     const guests = discord.channel(ChannelType.PublicThread, { id: GUEST_THREAD, parentId: channel.id });

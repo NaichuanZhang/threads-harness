@@ -18,7 +18,7 @@ How the pieces fit together. `CLAUDE.md` has the implementation-level notes.
 
 **Agent Runtime** — Every message and every scheduled `agentTurn` is handled by a [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk) session (`src/sdk/`) — one child process per Discord thread, DM or channel, keyed by target id. The tool loop, context compaction and duplicate-call handling are the SDK's; what this repo owns is the Discord side of it. See **Agent Sessions** below. A thread can use OpenAI's Codex instead, or change to it and back: both are behind one interface in `src/providers/`.
 
-**Thread-First Replies** — In guild text channels, every bot response creates a thread on the user's message. Bot-created threads don't require @mentions for follow-up. Monitored channels auto-respond to all messages without @mention. DMs bypass threading entirely.
+**Thread-First Replies** — In guild text channels, every bot response creates a thread on the user's message. No @mention is needed, unless a channel (`/config answer-all enabled:false`) or a server (`mentionOnlyGuildIds`) is set to mentions. Threads the bot opened in such a channel still need none. DMs bypass threading entirely.
 
 **File Attachments** — The agent can send files (PDFs, images, HTML, etc.) to Discord channels via the `send_file` tool. Files up to 20 MB are supported, more in a boosted server.
 
@@ -146,8 +146,8 @@ sequenceDiagram
     participant M as Memory
     participant DB as SQLite
 
-    U->>B: @mention, DM, or voice message
-    B->>B: Filter (bot? mention? monitored? bot thread?)
+    U->>B: Message, DM, or voice message
+    B->>B: Filter (bot? channel off? mention needed?)
 
     opt Voice Message Detected
         B->>V: transcribeAudio(attachment URL)

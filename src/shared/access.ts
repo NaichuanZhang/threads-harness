@@ -122,13 +122,22 @@ export function guestServerFor(
 }
 
 // ---------------------------------------------------------------------------
-// Mention-only servers
+// Who has to mention the bot
 // ---------------------------------------------------------------------------
+
+/**
+ * Does the bot answer every message in a channel and its threads? Yes, unless
+ * `/config answer-all enabled:false` set it to mentions. Takes the channel's settings,
+ * for a thread those of its parent.
+ */
+export function answersEveryMessage(settings: Record<string, unknown> | undefined): boolean {
+  return settings?.monitor !== false;
+}
 
 /**
  * Is this guild listed in `discord.mentionOnlyGuildIds`? In those servers the bot
  * never speaks unprompted: every message needs a direct @mention, even inside
- * a thread the bot created or a monitored channel. Who may mention it is still
+ * a thread the bot created, whatever the channel is set to. Who may mention it is still
  * decided by the user allowlist above.
  */
 export function isMentionOnlyGuild(

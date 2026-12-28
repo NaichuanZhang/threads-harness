@@ -271,7 +271,8 @@ await Promise.all([
       }
     });
     await scenario("asking about a message, from its right-click menu", async () => {
-      const { id } = await say(channel, "The door opens with HERON and a number.", { file: { name: "number.txt", text: "The number is 58." } });
+      // From somebody who may not use the bot, because everything else in a channel is answered anyway.
+      const { id } = await say(channel, "The door opens with HERON and a number.", { as: "100000000000000001", file: { name: "number.txt", text: "The number is 58." } });
       await sleep(3000);
       check((await messages(id)).length === 0, "the message alone is not answered");
       const answer = await askAbout(channel, id, "What opens the door? The number is in the file. Reply with exactly: DOOR- followed by the word and the number.");
@@ -398,15 +399,15 @@ await scenario("tokens, model and cost of every turn are kept", async () => {
 const commands = await discord(`/applications/${me.id}/commands`);
 const offers = (name, sub) => commands.some((c) => c.name === name && (!sub || c.options?.some((o) => o.name === sub)));
 
-if (offers("config", "answer-all")) await scenario("/config answer-all needs no mention", async () => {
-  await slash(channel, "config answer-all", { enabled: true });
+if (offers("config", "answer-all")) await scenario("a channel needs no mention, until /config answer-all turns that off", async () => {
+  const { id: answered } = await say(channel, "Reply with exactly: NO-MENTION");
+  await until(answered, "an answer without a mention", (l) => /📊/.test(textOf(l)));
+  await slash(channel, "config answer-all", { enabled: false });
   try {
-    const { id } = await say(channel, "Reply with exactly: NO-MENTION");
-    await until(id, "an answer without a mention", (l) => /📊/.test(textOf(l)));
-  } finally { await slash(channel, "config answer-all", { enabled: false }); }
-  const { id } = await say(channel, "This one should be ignored.");
-  await sleep(6000);
-  check((await messages(id)).length === 0, "and it is off again");
+    const { id } = await say(channel, "This one should be ignored.");
+    await sleep(6000);
+    check((await messages(id)).length === 0, "and none when it is off");
+  } finally { await slash(channel, "config answer-all", { enabled: true }); }
 });
 
 if (offers("config", "set-project")) await scenario("/config set-project: one folder for all threads, or a worktree each", async () => {

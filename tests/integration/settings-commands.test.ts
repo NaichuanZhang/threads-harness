@@ -178,6 +178,25 @@ describe("/config show", () => {
     expect(await shown("x".repeat(1024))).toBe("x".repeat(1024));
   });
 
+  it("says which messages get an answer: every one, unless the channel or the server is set to mentions", async () => {
+    const place = { guildId: "100000000000000003", channelId: "thread-7", channel: { isThread: () => true, parentId: "chan-7" } };
+    const answers = async () => {
+      const embed = (await run("config", { subcommand: "show" }, OPERATOR, place)).embeds?.[0].data as unknown as { fields: Array<{ name: string; value: string }> };
+      return embed.fields.find((field) => field.name === "Answers")?.value;
+    };
+    expect(await answers()).toBe("Every message");
+    setChannelConfig("chan-7", { settings: { effort: "low" } });
+    expect(await answers()).toBe("Every message");
+    setChannelConfig("chan-7", { settings: { monitor: false } });
+    expect(await answers()).toBe("Mentions");
+    vi.stubEnv("MENTION_ONLY_GUILD_IDS", place.guildId);
+    resetAppConfigCache();
+    setChannelConfig("chan-7", { settings: {} });
+    expect(await answers()).toBe("Mentions (set for the whole server)");
+    vi.stubEnv("MENTION_ONLY_GUILD_IDS", "");
+    resetAppConfigCache();
+  });
+
   it("shows the model, effort and cache time of the place next to the channel settings", async () => {
     setChannelConfig("c1", { settings: { effort: "low" } });
     const thread = { channel: { isThread: () => true, parentId: null } };

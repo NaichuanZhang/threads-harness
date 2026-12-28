@@ -48,7 +48,7 @@ import { getSoul, setSoul } from "../soul/soul.js";
 import { getRecentLogs } from "../logging/queries.js";
 import { formatLogs } from "./logs-list.js";
 import { triggerRestart } from "../restart.js";
-import { isMentionOnlyGuild, isUserAllowed, mayScheduleJobs, refusalNote, whyRefused } from "../shared/access.js";
+import { answersEveryMessage, isMentionOnlyGuild, isUserAllowed, mayScheduleJobs, refusalNote, whyRefused } from "../shared/access.js";
 import { guestButtonThread, handleGuestButton } from "../guest/buttons.js";
 import { parseFormCustomId } from "../agent/forms.js";
 import { handleFormInteraction } from "./form-interactions.js";
@@ -173,7 +173,7 @@ export const slashCommands: ApplicationCommandData[] = [
       },
       {
         name: "answer-all",
-        description: "Answer every message in this channel, not only mentions",
+        description: "Answer every message in this channel (the default), or only mentions",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           {
@@ -1069,7 +1069,7 @@ function settingsChannelId(interaction: import("discord.js").ChatInputCommandInt
 function describeAnswers(interaction: import("discord.js").ChatInputCommandInteraction): string {
   if (!interaction.guildId) return "Every message";
   if (isMentionOnlyGuild(interaction.guildId)) return "Mentions (set for the whole server)";
-  return getChannelConfig(settingsChannelId(interaction))?.settings?.monitor === true ? "Every message" : "Mentions";
+  return answersEveryMessage(getChannelConfig(settingsChannelId(interaction))?.settings) ? "Every message" : "Mentions";
 }
 
 /** Discord refuses an embed field over 1024 characters, and a prompt can have 6000. */

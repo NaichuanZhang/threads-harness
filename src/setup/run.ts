@@ -268,7 +268,7 @@ function finish(
     [
       "\nDone. Start the bot:\n",
       "  npm run dev\n",
-      "Then @mention it in a channel, and it answers in a new thread. Or send it a DM.",
+      "Then write in a channel it can see, and it answers in a new thread. Or send it a DM.",
       ...(done.configuredBefore ? ["If it is already running, stop it and start it again: /restart can keep the old values."] : []),
     ].join("\n"),
   );
