@@ -16,6 +16,8 @@ import { dropOwnEnvironment, messagesApi, type Answer, type MessagesRequest } fr
 dropOwnEnvironment(); // the CLI inherits it
 
 export const OPERATOR = "100000000000000001";
+/** Somebody else in the server, who may not use the bot. */
+export const GUEST = "100000000000000002";
 const BOT = "100000000000000009";
 const CHANNEL = "100000000000000030";
 
@@ -57,7 +59,7 @@ export async function openServer(answer: (request: MessagesRequest) => Answer | 
     dbUrl: `file:${path.join(home, "discord.db")}`,
     botUser: { id: BOT, username: "bot" },
     channels: [{ id: CHANNEL, name: "general", type: ChannelType.GuildText }],
-    users: [{ id: OPERATOR, username: "someone" }],
+    users: [{ id: OPERATOR, username: "someone" }, { id: GUEST, username: "guest" }],
   });
   await discord.start();
 

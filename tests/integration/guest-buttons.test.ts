@@ -161,6 +161,41 @@ describe("guest buttons", () => {
       expect(after).toHaveBeenCalled();
     });
 
+    /** A click that is still being handled, with two picks made meanwhile. */
+    async function picksDuringClick(result: { ok: boolean; text: string }, click = press(GUEST), firstPick = pick(["red"])) {
+      let finish = () => {};
+      const run = vi.fn().mockResolvedValue({ ok: true, text: "" })
+        .mockImplementationOnce(() => new Promise((r) => { finish = () => r(result); }));
+      const jobs = [handle(click, run)];
+      await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+      jobs.push(handle(firstPick, run), handle(pick(["blue"]), run));
+      finish();
+      await Promise.allSettled(jobs);
+      return run.mock.calls.map((c) => c[1]);
+    }
+
+    it("drops the picks that waited for a click, because the click was final", async () => {
+      expect(await picksDuringClick({ ok: true, text: "Sent" })).toEqual([{ value: "1" }]);
+    });
+
+    it("drops them too when the reply to that click cannot be posted", async () => {
+      const click = press(GUEST);
+      click.followUp.mockRejectedValue(new Error("Missing Access"));
+      expect(await picksDuringClick({ ok: true, text: "Sent" }, click)).toEqual([{ value: "1" }]);
+    });
+
+    it("drops the second one too when Discord no longer takes the answer to the first", async () => {
+      const late = pick(["red"]);
+      late.deferUpdate.mockRejectedValue(new Error("Unknown interaction"));
+      expect(await picksDuringClick({ ok: true, text: "" }, press(GUEST), late)).toEqual([{ value: "1" }]);
+    });
+
+    it("runs the picks that waited for a click that failed", async () => {
+      expect(await picksDuringClick({ ok: false, text: "broke" })).toEqual([
+        { value: "1" }, { value: "colors", picked: "red" }, { value: "colors", picked: "blue" },
+      ]);
+    });
+
     it("locks the menu with its picks once a button is clicked", async () => {
       const i = press(GUEST);
       const data = {
