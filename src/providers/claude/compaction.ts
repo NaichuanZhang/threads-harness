@@ -16,7 +16,7 @@ import type { Settings } from "@anthropic-ai/claude-agent-sdk";
 import { compactAtPercent, DEFAULT_COMPACT_PCT } from "../../sdk/env.js";
 import type { ModelServer } from "../../shared/local-model.js";
 import { bareName } from "../../shared/model-id.js";
-import { leastFor, wantedTokens, type CompactAt } from "../compact-at.js";
+import { canGoHigher, leastFor, RAISE_IT, wantedTokens, type CompactAt } from "../compact-at.js";
 import type { Compaction, ModelRoom, RunsOn, StartOptions } from "../types.js";
 
 /**
@@ -39,6 +39,8 @@ const EVERY_MODEL_TAKES = 200_000;
 const ASSUMED_WINDOW = 1_000_000;
 /** With this, a 200K model that nobody told us of is summarised where it usually would be. */
 const USUAL_CLI_PERCENT = 78;
+/** The least while a CLI runs: a 200K model of a subagent still gets 90,000 tokens then. */
+const LEAST_CLI_PERCENT = 50;
 
 /**
  * Measured, with a CLAUDE.md of 42,000 characters: 28,600 tokens before the first
@@ -105,6 +107,8 @@ export interface CliLimits {
    * Undefined when none does: it takes no other windows while it runs.
    */
   percentFor(model: string, at: CompactAt): number | undefined;
+  /** Below this percentage, start the CLI again instead: it counts for its other models too. */
+  leastPercent: number;
 }
 
 const limitOf = (takes: number, at: CompactAt): number | undefined =>
@@ -125,6 +129,7 @@ function withWindows(percent: number, other: number, perModel: Windows, { model,
   const givenTo = new Map(own.map(([id, tokens]) => [bareName(id), Math.max(tokens, SMALLEST_WINDOW)]));
   return {
     percent,
+    leastPercent: LEAST_CLI_PERCENT,
     settings: {
       autoCompactWindow: other,
       modelSettings: Object.fromEntries(own.map(([id]) => [id, { autoCompactWindow: givenTo.get(bareName(id)) }])),
@@ -150,7 +155,7 @@ function operatorLimits(model: string, takes: Windows): CliLimits {
   // The CLI takes "0" as not set.
   const percent = compactAtPercent() ?? 0;
   const cap = windowCap();
-  if (cap === undefined) return { percent, env: percentSetting(percent), percentFor: () => undefined };
+  if (cap === undefined) return { percent, leastPercent: 0, env: percentSetting(percent), percentFor: () => undefined };
   const smaller = windowPerModel(takes, model).filter(([, tokens]) => tokens < cap);
   return withWindows(percent, cap, Object.fromEntries(smaller), { model, takes });
 }
@@ -172,7 +177,7 @@ function serverLimits(server: ModelServer, at: CompactAt): CliLimits {
     return limit === undefined ? undefined : cliPercent(usableOf({ ...room, window: server.contextTokens }), limit);
   };
   const percent = (at === "env" ? compactAtPercent() : percentFor(server.model, at)) ?? 0;
-  return { percent, env: percentSetting(percent), percentFor };
+  return { percent, leastPercent: 0, env: percentSetting(percent), percentFor };
 }
 
 export function cliLimits({ model, modelWindows = {}, local, tuning }: Pick<StartOptions, "model" | "modelWindows" | "local" | "tuning">): CliLimits {
@@ -202,9 +207,15 @@ function serverAdvice({ name, lean }: ModelServer): string {
 function advice(on: RunsOn): string {
   const notes = "Shorter CLAUDE.md files help too.";
   const low = on.compactAt === "env" ? lowSettings(on, process.env) : [];
-  if (low.length > 0) return `Raise ${low.join(" and ")} in .env and restart the bot. ${notes}`;
-  if (on.server) return `${serverAdvice(on.server)} ${notes}`;
-  return "Shorten the CLAUDE.md files, or use a model with a larger context window.";
+  if (low.length > 0) return `Raise ${low.join(" and ")} in .env and restart the bot, or set a share with \`/autocompact\`. ${notes}`;
+  const { cloudRoom, serverRoom, limit } = claudeCompaction;
+  const roomFor = (at: CompactAt) => (on.server ? serverRoom(on.server) : cloudRoom(on.window, at));
+  const at = on.compactAt ?? "usual";
+  const tips = [
+    ...(canGoHigher(limit(roomFor(at), at), limit(roomFor(100), 100)) ? [RAISE_IT] : []),
+    ...(on.server ? [serverAdvice(on.server)] : []),
+  ];
+  return tips.length > 0 ? [...tips, notes].join(" ") : "Shorten the CLAUDE.md files, or use a model with a larger context window.";
 }
 
 const leftAfter = (server?: Pick<ModelServer, "lean">): number => (server?.lean ? LEFT_AFTER_LEAN : LEFT_AFTER);

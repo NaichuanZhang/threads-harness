@@ -106,6 +106,7 @@ account, and answers only the operator until you
 | `/clear` | Forget this conversation; in a channel, its threads too |
 | `/cache` | Keep conversations cached for 5 minutes or 1 hour between messages |
 | `/effort` | How hard the model thinks |
+| `/autocompact` | How full a conversation gets before it is summarised, in percent of what the model takes |
 | `/skills`, `/cron` | Manage skills and scheduled tasks |
 | `/config`, `/soul` | Channel settings (`/config show` lists every setting of the place, model and tuning included) and personality |
 | `/ping`, `/logs` | Status and recent errors |

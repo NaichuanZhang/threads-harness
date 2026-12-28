@@ -23,7 +23,7 @@ import { pickSdkEnv } from "./env.js";
 import { SDK_WORKSPACE_DIR, sdkSessionDir } from "./session-dirs.js";
 import { buildSessionPrompt } from "./session-prompt.js";
 import { connectMcpServers } from "./shared-mcp.js";
-import { compactAtNow, sessionTuning, type SessionTuning } from "./tuning.js";
+import { sessionTuning, type SessionTuning } from "./tuning.js";
 import type { WorkDir } from "./work-dir.js";
 
 const log = createLogger("sdk");
@@ -53,10 +53,9 @@ export const seatDir = ({ channelId, parentId, work }: Place & Pick<Seat, "work"
 
 /** The current `/cache`, `/effort` and limit of a conversation, without what this agent has no setting for. */
 export function wantedTuning({ channelId, parentId, provider, local }: Place & Pick<Seat, "provider" | "local">): SessionTuning {
-  const compactAt = compactAtNow();
-  // Other model servers know neither of the two.
+  const { cache, effort, compactAt } = sessionTuning(channelId, parentId);
+  // Other model servers know neither of the first two.
   if (local) return { compactAt };
-  const { cache, effort } = sessionTuning(channelId, parentId);
   return {
     cache: provider.tuningDefault("cache") && cache,
     effort: provider.tuningDefault("effort") && effort,

@@ -15,7 +15,7 @@ import { limitInWords } from "../sdk/compaction.js";
 import { currentConversation, spentUsd, type Destination } from "../sdk/conversations.js";
 import { activeSdkSessions, destinationOf, plannedAgent, plannedProvider, routerDecides } from "../sdk/index.js";
 import { formatPlanUsage, latestPlanUsage } from "../sdk/plan-usage.js";
-import { compactAtNow, resolveTuning, type TuningKind, type TuningValue } from "../sdk/tuning.js";
+import { compactAtFor, resolveTuning, type CompactAtValue, type TuningKind, type TuningValue } from "../sdk/tuning.js";
 import { fmtSize } from "../shared/format.js";
 import { LOCAL_SERVER, getModelServer, serverCost, serverProblem } from "../shared/local-model.js";
 import { modelLabel, serverLabel } from "../shared/model-label.js";
@@ -63,6 +63,9 @@ const TUNING_SOURCE: Record<TuningValue["source"], string> = {
   everywhere: "set everywhere",
   default: "nothing set",
 };
+
+/** Who decided when a conversation is summarised. */
+export const describeCompactSource = ({ source }: CompactAtValue): string => (source === "env" ? "from `.env`" : TUNING_SOURCE[source]);
 
 const CACHE_WORDS: Record<string, string> = { "5m": "5 minutes", "1h": "1 hour" };
 
@@ -158,10 +161,26 @@ function tuningLine(kind: TuningKind, channelId: string, parentId?: string | nul
   return now ? `**${now.words}**\n${now.source}` : `not used by ${provider.label}`;
 }
 
+/** Who answers here, as far as that is settled: the router picks the model, and with it the size. */
+export function answeringHere(channelId: string, parentId?: string | null): Destination {
+  const live = activeSdkSessions().find((s) => s.channelId === channelId);
+  if (live?.destination) return live.destination;
+  const planned = plannedAgent(channelId, parentId);
+  return routerDecides(planned) ? { provider: planned.provider } : destinationOf(planned);
+}
+
 /** When the conversation there is summarised, and how many tokens it has. */
-function summaryText(channelId: string, to: Destination): string {
+function summaryText(channelId: string, parentId?: string | null): string {
+  const to = answeringHere(channelId, parentId);
+  const set = compactAtFor(channelId, parentId);
+  const running = activeSdkSessions().find((s) => s.channelId === channelId)?.compactAt ?? set.at;
   const filled = currentConversation(getChannelConfig(channelId)?.settings)?.contextTokens;
-  return `**${limitInWords(to, compactAtNow())}**\n${filled ? `${fmtSize(filled)} in use` : "not measured yet"}`;
+  return [
+    `**${limitInWords(to, running)}**`,
+    // It could not change while it runs.
+    running === set.at ? describeCompactSource(set) : `next start: ${limitInWords(to, set.at)} (${describeCompactSource(set)})`,
+    filled ? `${fmtSize(filled)} in use` : "not measured yet",
+  ].join("\n");
 }
 
 /** Would a restart change the model? `codex/default` can be any of Codex's. */
@@ -201,9 +220,9 @@ export function buildConversationView(channelId: string, parentId?: string | nul
         value: next.server ? serverCost(next.server) : costText(channelId, plannedProvider(channelId, parentId)),
         inline: true,
       },
-      { name: "Summarised at", value: summaryText(channelId, live?.destination ?? destinationOf(plannedAgent(channelId, parentId))), inline: true },
+      { name: "Summarised at", value: summaryText(channelId, parentId), inline: true },
     )
-    .setFooter({ text: "Change with /model set, /effort, /cache · run /model show in a channel for the defaults" });
+    .setFooter({ text: "Change with /model set, /effort, /cache, /autocompact · run /model show in a channel for the defaults" });
 }
 
 /** A channel: what a new thread here starts with. */
@@ -234,9 +253,9 @@ export function buildDefaultsView(channelId: string, list: ModelList): EmbedBuil
     return elsewhere ? `${line} (elsewhere: ${elsewhere.words})` : line;
   };
 
-  const planned = plannedAgent(channelId);
-  // The router picks the model, and with it the size.
-  const to: Destination = start.model ? destinationOf(planned) : { provider: planned.provider };
+  const to = answeringHere(channelId);
+  const compactAt = compactAtFor(channelId);
+  const elsewhere = compactAt.source === "here" ? ` (elsewhere: ${limitInWords(to, compactAtFor("").at)})` : "";
 
   const embed = new EmbedBuilder()
     .setTitle("🧠 Defaults for new threads here")
@@ -251,7 +270,7 @@ export function buildDefaultsView(channelId: string, list: ModelList): EmbedBuil
       },
       { name: "Effort", value: tuning("effort"), inline: true },
       { name: "Cache time", value: tuning("cache"), inline: true },
-      { name: "Summarised at", value: `**${limitInWords(to, compactAtNow())}**`, inline: true },
+      { name: "Summarised at", value: `**${limitInWords(to, compactAt.at)}**\n${describeCompactSource(compactAt)}${elsewhere}`, inline: true },
       { name: "Local model", value: start.server ? `**${start.server === LOCAL_SERVER ? "on" : start.server}** here` : "**off**", inline: true },
       {
         name: "Router",
@@ -263,7 +282,7 @@ export function buildDefaultsView(channelId: string, list: ModelList): EmbedBuil
       { name: "Cron jobs", value: `\`${start.model ? startLabel(start) : modelLabel(cronModel)}\` unless the job sets its own`, inline: false },
       { name: "Available", value: `${selectableModelIds(list).length} models`, inline: false },
     )
-    .setFooter({ text: "Change with /model set, /effort, /cache · run /model show in a thread for that thread" });
+    .setFooter({ text: "Change with /model set, /effort, /cache, /autocompact · run /model show in a thread for that thread" });
   if (warnings.length > 0) embed.setDescription(warnings.join("\n"));
   return embed;
 }

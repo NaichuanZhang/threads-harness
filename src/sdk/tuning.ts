@@ -1,9 +1,10 @@
 // ---------------------------------------------------------------------------
-// Session tuning — `/cache` and `/effort`
+// Session tuning — `/cache`, `/effort` and `/autocompact`
 //
-// Two knobs that trade money for speed or depth. Each can be set for a thread,
-// for a channel (its threads inherit it) or for everything; the closest one
-// wins. With nothing set the agent's provider decides (`tuningDefault()`).
+// Three knobs that trade money for speed, depth or memory. Each can be set for a
+// thread, for a channel (its threads inherit it) or for everything; the closest one
+// wins. With nothing set the agent's provider decides (`tuningDefault()`), and for
+// `/autocompact` the operator's variables in .env, or else the size of the model.
 // ---------------------------------------------------------------------------
 
 import type { CompactAt } from "../providers/compact-at.js";
@@ -17,7 +18,14 @@ export const TUNING = {
   effort: { setting: "effort", config: "session_effort", values: ["low", "medium", "high", "xhigh", "max"] },
 } as const;
 
+/** `/autocompact`: a share of the model's window, in percent. Below, a summary comes all the time; above, too late. */
+export const LEAST_SHARE = 5;
+export const MOST_SHARE = 95;
+
+const SETTINGS = { ...TUNING, compactAt: { setting: "compactAt", config: "session_compact_at" } } as const;
+
 export type TuningKind = keyof typeof TUNING;
+type SettingKind = keyof typeof SETTINGS;
 export type CacheTtl = (typeof TUNING.cache.values)[number];
 export type Effort = (typeof TUNING.effort.values)[number];
 export type TuningSource = "here" | "channel" | "everywhere" | "default";
@@ -35,12 +43,20 @@ export interface SessionTuning {
   compactAt?: CompactAt;
 }
 
-function valid(kind: TuningKind, raw: unknown): string | undefined {
-  return typeof raw === "string" && (TUNING[kind].values as readonly string[]).includes(raw) ? raw : undefined;
+/** The share somebody typed, `30` or `30%`. */
+export function readShare(text: string): number | undefined {
+  const share = Number(/^\s*(\d{1,2})\s*%?\s*$/.exec(text)?.[1]);
+  return share >= LEAST_SHARE && share <= MOST_SHARE ? share : undefined;
 }
 
-export function resolveTuning(kind: TuningKind, channelId: string, parentId?: string | null): TuningValue {
-  const { setting, config } = TUNING[kind];
+function valid(kind: SettingKind, raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const isValid = kind === "compactAt" ? readShare(raw) !== undefined : (TUNING[kind].values as readonly string[]).includes(raw);
+  return isValid ? raw : undefined;
+}
+
+export function resolveTuning(kind: SettingKind, channelId: string, parentId?: string | null): TuningValue {
+  const { setting, config } = SETTINGS[kind];
   const own = valid(kind, getChannelConfig(channelId)?.settings?.[setting]);
   if (own) return { value: own, source: "here" };
   const channel = parentId ? valid(kind, getChannelConfig(parentId)?.settings?.[setting]) : undefined;
@@ -49,21 +65,33 @@ export function resolveTuning(kind: TuningKind, channelId: string, parentId?: st
   return all ? { value: all, source: "everywhere" } : { source: "default" };
 }
 
+export interface CompactAtValue {
+  at: CompactAt;
+  source: TuningSource | "env";
+}
+
+/** When a conversation there is summarised, and who decided it. */
+export function compactAtFor(channelId: string, parentId?: string | null): CompactAtValue {
+  const { value, source } = resolveTuning("compactAt", channelId, parentId);
+  const share = value === undefined ? undefined : readShare(value);
+  if (share !== undefined) return { at: share, source };
+  return setsCompaction() ? { at: "env", source: "env" } : { at: "usual", source: "default" };
+}
+
+/** The same where no place has a setting of its own. */
+export const compactAtNow = (): CompactAt => compactAtFor("").at;
+
 export function sessionTuning(channelId: string, parentId?: string | null): SessionTuning {
   return {
     cache: resolveTuning("cache", channelId, parentId).value as CacheTtl | undefined,
     effort: resolveTuning("effort", channelId, parentId).value as Effort | undefined,
+    compactAt: compactAtFor(channelId, parentId).at,
   };
 }
 
-/** When conversations are summarised. */
-export function compactAtNow(): CompactAt {
-  return setsCompaction() ? "env" : "usual";
-}
-
 /** Store a value for one channel or thread, or for everything. No value clears that level. */
-export function setTuning(kind: TuningKind, value: string | undefined, target: { channelId: string; guildId?: string | null } | "everywhere"): void {
-  const { setting, config } = TUNING[kind];
+export function setTuning(kind: SettingKind, value: string | undefined, target: { channelId: string; guildId?: string | null } | "everywhere"): void {
+  const { setting, config } = SETTINGS[kind];
   if (value !== undefined && !valid(kind, value)) throw new Error(`Unknown ${kind} value: ${value}`);
   if (target === "everywhere") {
     if (value) setConfig(config, value);
