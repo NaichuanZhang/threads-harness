@@ -10,8 +10,8 @@ import { cliLimits, percentSetting, type CliLimits } from "./compaction.js";
 import { buildClaudeEnv } from "./env.js";
 import { claudeEvents, summarisedAt, summaryFailure, windowOf } from "./events.js";
 import { buildLocalModelEnv, LOCAL_BUILTIN_TOOLS } from "./local.js";
-import { notesOutside } from "./notes.js";
-import { dropNotesOutside } from "./old-notes.js";
+import { unwantedNotes } from "./notes.js";
+import { dropUnwantedNotes } from "./old-notes.js";
 import { ConversationSize } from "./size.js";
 import { claudeProjectDir, migrateTranscript } from "./transcripts.js";
 import { workspaceMark } from "../../sdk/session-dirs.js";
@@ -26,9 +26,6 @@ const INTERRUPT_WAIT_MS = 10_000;
 function mcpServer(server: ToolServer): McpServerConfig {
   return server.type === "in-process" ? server.create() : server;
 }
-
-/** Whose notes a conversation gets: the workspace's and the session's own. */
-const notesFrom = ({ workspace, cwd }: StartOptions): string[] => [workspace, cwd];
 
 /**
  * `snapshot: false`, because the CLI otherwise records the prompt of the first
@@ -88,7 +85,7 @@ export function claudeOptions(options: StartOptions, limits: CliLimits = cliLimi
     // settings stay un-inherited. Lean has no room for either.
     settingSources: lean ? [] : ["project"],
     settings: {
-      claudeMdExcludes: [notesOutside(notesFrom(options))],
+      claudeMdExcludes: unwantedNotes(options),
       env: settingsEnv(options),
       // Of the conversation itself. Subagents, which nobody goes on with, stay at five minutes.
       ...(promptCacheTtl ? { promptCacheTtl } : {}),
@@ -121,9 +118,9 @@ function prepareTranscript(sessionId: string, options: StartOptions): void {
   }
   if (!result.to) return;
   try {
-    dropNotesOutside(notesFrom(options), result.to, sessionId);
+    dropUnwantedNotes(options, result.to, sessionId);
   } catch (err) {
-    log.error(`Could not take old private notes out of conversation ${sessionId}, which may still have them`, err);
+    log.error(`Could not take notes that are not for it out of conversation ${sessionId}, which may still have them`, err);
   }
 }
 

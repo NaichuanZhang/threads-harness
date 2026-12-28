@@ -14,8 +14,8 @@ import { forkSession } from "@anthropic-ai/claude-agent-sdk";
 // handshake, and the session starts fresh. `migrateTranscript()` closes that gap.
 // ---------------------------------------------------------------------------
 
-/** Where the CLI keeps per-project transcript directories. */
-export const CLAUDE_PROJECTS_DIR = path.join(homedir(), ".claude", "projects");
+/** Where the CLI keeps per-project transcript directories. It inherits the variable. */
+export const CLAUDE_PROJECTS_DIR = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), ".claude"), "projects");
 
 /** Longest key the CLI uses as is. A longer one is cut here and gets a hash. */
 const MAX_PROJECT_KEY = 200;

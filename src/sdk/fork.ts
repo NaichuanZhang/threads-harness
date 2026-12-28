@@ -29,6 +29,8 @@ export interface ForkOrigin {
   parentId: string | null;
   /** Where it worked, when that was not its own folder. */
   dir?: string;
+  /** The copy went to another channel. */
+  moved?: boolean;
   /** The original was in the middle of a turn, so the copy ends mid-work. */
   midTurn: boolean;
 }
@@ -59,13 +61,32 @@ export function readForkOrigin(
     channelId: raw.channelId,
     parentId: typeof raw.parentId === "string" ? raw.parentId : null,
     ...(typeof raw.dir === "string" ? { dir: raw.dir } : {}),
+    ...(raw.moved === true ? { moved: true } : {}),
     midTurn: raw.midTurn === true,
   };
+}
+
+/** The same for a fork that works in the project of another channel. */
+function filesElsewhere(origin: ForkOrigin, { worktree }: WorkDir): string[] {
+  const own = sdkSessionDir(origin.channelId, origin.parentId);
+  return [
+    "Whatever the copied part says about the current channel, project or working directory",
+    "describes the original; yours are the ones given above. The same goes for project notes",
+    "in it, such as a CLAUDE.md or AGENTS.md.",
+    worktree?.from
+      ? "Your worktree starts from the last commit in the original's. What was not committed there is missing from yours."
+      : "Files were not copied.",
+    "Relative paths in the copied part are under the original's folder:",
+    `  ${origin.dir ?? own}`,
+    ...(origin.dir ? [`Its own notes and uploads are in ${own}.`] : []),
+    "Read from there freely, but do not change anything there.",
+  ];
 }
 
 /** What the fork has to know about the files the copied conversation is about. */
 function forkFiles(origin: ForkOrigin, work: WorkDir | undefined): string[] {
   const own = sdkSessionDir(origin.channelId, origin.parentId);
+  if (origin.moved && work && work.dir !== origin.dir) return filesElsewhere(origin, work);
   if (work && !work.worktree) {
     return [
       "Whatever the copied part says about the current channel describes the original; yours is",
@@ -99,6 +120,12 @@ export function buildForkPrompt(settings: Record<string, unknown> | undefined): 
     "## This thread is a fork",
     "",
     `The conversation was copied from thread ${origin.channelId}, which carries on by itself.`,
+    ...(origin.moved
+      ? [
+          "That thread is in another channel. What that channel's instructions and notes say no",
+          "longer applies: follow those of this channel.",
+        ]
+      : []),
     ...forkFiles(origin, readWorkDir(settings)),
     "Background jobs, subagents, follow-ups and browsers started before the fork belong to",
     "the original and report there.",

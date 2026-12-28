@@ -252,6 +252,7 @@ threads-harness/
 │   │   ├── voice-context.ts   # What the voice model is told when it connects
 │   │   ├── voice-tools.ts     # Its tools, as it sees them, and which model a task gets
 │   │   ├── open-thread.ts     # Opens a thread for a task (/thread, voice)
+│   │   ├── thread-target.ts   # Whether somebody can have a thread opened in a channel
 │   │   ├── fork.ts            # /fork and `. fork`
 │   │   ├── log-message.ts     # Writes what a person said to the conversation tables
 │   │   └── commands.ts        # Slash commands: /ping /config /clear /soul /skills /cron /restart /stop /interrupt

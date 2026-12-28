@@ -242,16 +242,29 @@ export function forgetWorkDir(channelId: string): void {
   if (readWorkDir(settings)) setChannelConfig(channelId, { settings: withWorkDir(settings, undefined) });
 }
 
+/** The last commit in a worktree. Without a record there is nothing newer than the repository itself. */
+async function lastCommit({ repo, root }: Worktree): Promise<string | undefined> {
+  return recordOf(root, await recordedWorktrees(repo).catch(() => []))?.head;
+}
+
 /**
  * Where a fork of a thread works: the same shared folder, or a worktree of its
- * own that starts from the last commit of the original's.
+ * own that starts from the last commit of the original's. `project`: that of
+ * another channel it goes to, which then decides.
  */
-export async function forkWorkDir(original: WorkDir | undefined, fork: Place): Promise<WorkDir | undefined> {
+export async function forkWorkDir(original: WorkDir | undefined, fork: Place, project?: Project): Promise<WorkDir | undefined> {
+  if (project) {
+    const planned = await planWorkDir(project, fork);
+    if (!planned.worktree || !original?.worktree || original.worktree.repo !== planned.worktree.repo) return planned;
+    const { repo, root } = planned.worktree;
+    const from = await lastCommit(original.worktree);
+    // The original may not have the folder this channel works in.
+    const has = from && (await git(repo, "cat-file", "-e", `${from}:${path.relative(root, planned.dir)}`).then(() => true, () => false));
+    return has ? { ...planned, worktree: { ...planned.worktree, from } } : planned;
+  }
   if (!original?.worktree) return original;
   const { repo, root } = original.worktree;
-  // Without a record there is nothing newer than the repository itself.
-  const records = await recordedWorktrees(repo).catch(() => []);
-  return worktreeFor(fork, repo, path.relative(root, original.dir), recordOf(root, records)?.head);
+  return worktreeFor(fork, repo, path.relative(root, original.dir), await lastCommit(original.worktree));
 }
 
 /** An error for the channel: folders by name only, because a full path tells who hosts the bot. */

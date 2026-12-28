@@ -99,7 +99,7 @@ async function slash(commandName: string, here: Thread, options: Record<string, 
     commandName, guildId: GUILD, channelId: here.id, inGuild: () => true,
     channel: { id: here.id, name: "Original", parentId: CHANNEL, parent, type: ChannelType.PublicThread, isThread: () => true },
     user: { id: userId, tag: "someone", username: "someone", displayName: "someone" },
-    options: { getSubcommand: () => options.sub, getString: (name: string) => options[name] ?? null, getAttachment: () => null },
+    options: { getSubcommand: () => options.sub, getString: (name: string) => options[name] ?? null, getChannel: () => null, getAttachment: () => null },
     isAutocomplete: () => false, isButton: () => false, isStringSelectMenu: () => false, isModalSubmit: () => false,
     isChatInputCommand: () => true, deferReply: async () => {}, reply, editReply: reply,
   } as never);
