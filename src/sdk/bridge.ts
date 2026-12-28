@@ -463,7 +463,9 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
           options: z
             .array(z.string())
             .optional()
-            .describe("Answer choices (1-5 render as buttons, more as a dropdown)"),
+            .describe(
+              "Answer choices (1-5 render as buttons, more as a dropdown). The first one is highlighted and looks like the default: before something hard to undo, put the safe choice first, such as 'Keep them' before 'Delete 40 branches'.",
+            ),
           multiple: z.boolean().optional().describe("Let them pick more than one option"),
           context: z
             .string()

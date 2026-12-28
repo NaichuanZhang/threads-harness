@@ -1,5 +1,6 @@
 // The tools a session is given, read from the MCP server the SDK gets.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { browserFeatureEnabled, browserRequested } from "../../src/browser/launch.js";
 import { createBridgeMcpServer } from "../../src/sdk/bridge.js";
 
@@ -9,7 +10,7 @@ vi.mock("../../src/memory/mem9.js", async (original) => ({
   isMem9Enabled: () => mem9.enabled,
 }));
 
-type Registered = { _registeredTools: Record<string, { description?: string }> };
+type Registered = { _registeredTools: Record<string, { description?: string; inputSchema: z.ZodType }> };
 
 function bridgeTools(options: { onlyTools?: readonly string[] } = {}) {
   const server = createBridgeMcpServer({ channelId: "100000000000000001", ...options });
@@ -50,6 +51,12 @@ describe("bridged tools", () => {
     }
     vi.stubEnv("BROWSER_ENABLED", "1");
     expect(browserRequested()).toBe(true);
+  });
+
+  // An agent often asks without reading the skill about it, and the first button is the blue one.
+  it("say in ask_user itself that the safe choice comes first", () => {
+    const { properties } = z.toJSONSchema(bridgeTools().ask_user.inputSchema);
+    expect((properties?.options as { description: string }).description).toMatch(/first one is highlighted.*put the safe choice first/);
   });
 
   it("can be narrowed for a small context window", () => {
