@@ -600,8 +600,14 @@ percentage.
 
 **The bot says what applies.** `/model show` has the limit of a conversation and how
 full it is. The log at the start has it for each size of model and each model server,
-and `/logs all:true` has every summary. The `📊` line says when a turn had one:
-`summarised 2×`.
+and `/logs all:true` has every summary. The `📊` line after each answer says how full the
+conversation is and when a turn had a summary:
+
+    context 39k of 64k (61%) · summarised 2×
+
+The 64k is where the conversation is summarised, not the model's window, so at 100% a
+summary is due. With both variables at `0` only the agent knows where that is. The line
+then counts up to the end of the window and says so: `context 39k of 200k window (20%)`.
 
 **Do not set it too low.** Instructions, tools, the CLAUDE.md files, the summary and
 the last tool result are still there after a summary, some 60,000 tokens in all. When

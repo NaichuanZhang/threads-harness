@@ -59,7 +59,7 @@ import {
   type Opened,
   type Place,
 } from "./conversation-store.js";
-import { adviceFor, hasLittleRoom, noteWindow, summaryLimit } from "./compaction.js";
+import { adviceFor, contextUse, hasLittleRoom, noteWindow, summaryLimit } from "./compaction.js";
 import { conversationFor, currentConversation, hasConversation, type Destination } from "./conversations.js";
 import { destinationOf, plannedAgent, plannedProvider, refusedProvider, routerDecides } from "./destination.js";
 import { dropFileEdits, noteFileEdits } from "./file-edits.js";
@@ -1299,11 +1299,11 @@ export class SdkSession {
     this.pendingReplay = this.saysWhatItSaw ? this.pendingReplay.filter(({ id }) => !this.seen.has(id)) : [];
     // A refused request can arrive as a reply as well. Once is enough.
     if (event.error && event.error.trim() !== lastText) this.say(`⚠️ Turn ended with an error: ${event.error.slice(0, 500)}`);
+    // Before the footer, which counts with it. After a change of model in the turn, Codex still reports the window of the one before.
+    if (event.usage?.window && this.at && ranOn.earlierModels.length === 0) noteWindow(this.at, event.usage.window);
     const footer = foldSubagentReport(event.usage ? this.formatUsage(event.usage, ranOn) : null, subagents);
     if (footer) this.say(footer);
     void this.outbound.flush();
-    // After a change of model in the turn, Codex still reports the window of the one before.
-    if (event.usage?.window && this.at && ranOn.earlierModels.length === 0) noteWindow(this.at, event.usage.window);
     this.keepTotals(event);
     // Before it begins with a message that came too late for this turn.
     if (this.moving) this.endAgent();
@@ -1495,6 +1495,7 @@ export class SdkSession {
       `${fmtTokens(read)} in${cached} / ${fmtTokens(usage.outputTokens)} out`,
       ...this.spent(usage.totalCostUsd === undefined ? undefined : turnCost),
       ...(usage.durationMs > 0 ? [fmtDuration(usage.durationMs)] : []),
+      ...(usage.contextTokens && this.at ? [contextUse(usage.contextTokens, this.at, usage.window)] : []),
       ...(summaries > 0 ? [`summarised ${summaries}×`] : []),
     ];
     const footer = `-# 📊 ${parts.join(" · ")}`;

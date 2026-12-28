@@ -4,7 +4,7 @@ import { claudeEvents } from "../../src/providers/claude/events.js";
 import { ConversationSize } from "../../src/providers/claude/size.js";
 import { claudeOptions, startClaude } from "../../src/providers/claude/session.js";
 import { claude } from "../../src/providers/claude/index.js";
-import { ConversationGoneError, type AgentEvent, type StartOptions } from "../../src/providers/types.js";
+import { ConversationGoneError, type AgentEvent, type StartOptions, type TurnUsage } from "../../src/providers/types.js";
 import { initDb } from "../../src/db/index.js";
 import { getRecentLogs } from "../../src/logging/queries.js";
 import { getModelServer } from "../../src/shared/local-model.js";
@@ -342,9 +342,10 @@ describe("the session's side", () => {
       Object.assign(session, { at: { provider: claude, model: "claude-opus-5-5" } });
       const { handle } = session as unknown as { handle(event: AgentEvent): void };
       for (const summary of summaries) handle.call(session, { type: "compacted", ...summary });
-      handle.call(session, { type: "turn-end", usage: { inputTokens: 5, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, durationMs: 0 } });
+      const usage = { inputTokens: 5, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, durationMs: 0 };
+      handle.call(session, { type: "turn-end", usage });
       await vi.waitFor(() => expect(sent.join("\n")).toContain("📊"));
-      return { sent, end: () => handle.call(session, { type: "turn-end", usage: { inputTokens: 5, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, durationMs: 0 } }) };
+      return { sent, end: (more: Partial<TurnUsage> = {}) => handle.call(session, { type: "turn-end", usage: { ...usage, ...more } }) };
     }
     const LITTLE_ROOM = /⚠️ .*55k of the 64k tokens.*Raise `CLAUDE_CODE_AUTO_COMPACT_WINDOW`/;
 
@@ -356,6 +357,14 @@ describe("the session's side", () => {
       end();
       await vi.waitFor(() => expect(sent.join("\n")).toContain("📊"));
       expect(sent.join("\n")).not.toContain("summarised");
+    });
+
+    it("says in the footer how full the conversation is, once that is known", async () => {
+      const { sent, end } = await turnWith("100000000000000035");
+      expect(sent.join("\n")).not.toContain("context");
+      sent.length = 0;
+      end({ contextTokens: 39_000 });
+      await vi.waitFor(() => expect(sent.join("\n")).toMatch(/📊 .* · context 39k of 64k \(61%\)$/m));
     });
 
     it("warns at the first one that leaves too little room, and once", async () => {
