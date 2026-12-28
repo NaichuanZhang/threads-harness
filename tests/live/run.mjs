@@ -271,7 +271,8 @@ await Promise.all([
       }
     });
     await scenario("asking about a message, from its right-click menu", async () => {
-      const { id } = await say(channel, "The door opens with HERON and a number.", { file: { name: "number.txt", text: "The number is 58." } });
+      // From somebody who may not use the bot, because everything else in a channel is answered anyway.
+      const { id } = await say(channel, "The door opens with HERON and a number.", { as: "100000000000000001", file: { name: "number.txt", text: "The number is 58." } });
       await sleep(3000);
       check((await messages(id)).length === 0, "the message alone is not answered");
       const answer = await askAbout(channel, id, "What opens the door? The number is in the file. Reply with exactly: DOOR- followed by the word and the number.");
