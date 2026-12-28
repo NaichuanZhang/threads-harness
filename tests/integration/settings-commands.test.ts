@@ -228,6 +228,20 @@ describe("/skills enable and disable", () => {
   });
 });
 
+describe("/skills remove", () => {
+  it("keeps a skill that comes with the bot, and says when one is used again", async () => {
+    const service = new SkillService();
+    await service.init();
+    setCommandsSkillService(service);
+    const remove = async () => (await run("skills", { subcommand: "remove", name: "skill-manager" })).content;
+    expect(await remove()).toMatch(/cannot be removed.*\/skills disable/);
+    await service.installFromUpload({ content: "---\nname: skill-manager\ndescription: My own\n---\nHi" });
+    expect(await remove()).toContain("used again");
+    expect(service.getByName("skill-manager")?.source.type).toBe("bundled");
+    service.stop();
+  });
+});
+
 describe("/skills add-file", () => {
   const skillMd = (body: string) => `---\nname: keeper\ndescription: A demo\n---\n${body}`;
   const dir = join(DATA_DIR, "skills", "keeper");

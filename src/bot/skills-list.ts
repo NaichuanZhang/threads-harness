@@ -49,6 +49,8 @@ function sourceLabel(type: string): string {
       return "GitHub";
     case "upload":
       return "Upload";
+    case "bundled":
+      return "Built in";
     default:
       return "Local";
   }

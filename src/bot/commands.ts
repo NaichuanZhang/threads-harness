@@ -1545,6 +1545,14 @@ async function handleSkills(
         return;
       }
 
+      if (skill.source.type === "bundled") {
+        await interaction.reply({
+          content: `**${name}** comes with Threads Harness and cannot be removed. \`/skills disable\` switches it off.`,
+          ephemeral: true,
+        });
+        return;
+      }
+
       const removed = skillService.remove(skill.id);
       if (!removed) {
         await interaction.reply({
@@ -1555,7 +1563,10 @@ async function handleSkills(
       }
 
       await interaction.reply({
-        content: `Skill **${name}** removed.` + sessionSkillsNote(),
+        content:
+          `Skill **${name}** removed.` +
+          (skillService.getByName(name) ? " The one that comes with Threads Harness is used again." : "") +
+          sessionSkillsNote(),
         ephemeral: true,
       });
       console.log(`[bot] Skill removed via /skills remove: ${name}`);

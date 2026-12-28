@@ -124,7 +124,7 @@ async function handle(req: IncomingMessage, services: ControlServices): Promise<
       return skill ? ok(skill) : notFound("skill");
     }
     case "DELETE skills/:id":
-      return skillService.remove(id!) ? ok({ ok: true }) : notFound("skill");
+      return checked(() => skillService.remove(id!), undefined) ? ok({ ok: true }) : notFound("skill");
 
     default:
       return notFound("route");

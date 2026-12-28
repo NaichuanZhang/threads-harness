@@ -1,10 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { nanoid } from "nanoid";
-import { SKILLS_DIR } from "../shared/paths.js";
+import { BUNDLED_SKILLS_DIR, SKILLS_DIR } from "../shared/paths.js";
 import type { SkillMeta, SkillSource } from "./types.js";
 
 const MAX_SKILL_SIZE = 256 * 1024; // 256 KB
+
+/** Names of the bundled skills that are switched off. Their own folders belong to the checkout. */
+const BUNDLED_OFF_PATH = path.join(SKILLS_DIR, ".bundled-off.json");
 
 function log(...args: unknown[]): void {
   console.log("[skills-store]", ...args);
@@ -29,6 +32,8 @@ export class SkillStore {
    * Scan the skills directory for subdirectories containing SKILL.md.
    * Each skill's own .meta.json provides id, source, enabled state.
    * If .meta.json is missing, we create defaults (local source, enabled).
+   * The bundled skills come after them, except those that have an installed
+   * skill of the same name: that one is used instead.
    */
   load(): SkillMeta[] {
     this.skills = [];
@@ -36,7 +41,6 @@ export class SkillStore {
     if (!fs.existsSync(SKILLS_DIR)) {
       fs.mkdirSync(SKILLS_DIR, { recursive: true });
       log("Created skills directory");
-      return this.skills;
     }
 
     const entries = fs.readdirSync(SKILLS_DIR, { withFileTypes: true });
@@ -79,6 +83,7 @@ export class SkillStore {
       });
     }
 
+    this.skills.push(...this.bundledSkills());
     log(`Scanned ${this.skills.length} skill(s) from disk`);
     return this.skills;
   }
@@ -98,6 +103,12 @@ export class SkillStore {
     return this.skills.find((s) => s.name === name);
   }
 
+  /** Whether somebody installed a skill of this name. A bundled one can be replaced. */
+  private isInstalled(name: string): boolean {
+    const meta = this.getMetaByName(name);
+    return meta !== undefined && meta.source.type !== "bundled";
+  }
+
   /** Add a new skill from content and source. */
   addSkill(name: string, content: string, source: SkillSource): SkillMeta {
     if (!SkillStore.validateName(name)) {
@@ -106,7 +117,7 @@ export class SkillStore {
       );
     }
 
-    if (this.getMetaByName(name)) {
+    if (this.isInstalled(name)) {
       throw new Error(`Skill "${name}" already exists`);
     }
 
@@ -129,6 +140,7 @@ export class SkillStore {
       updatedAt: now,
     };
     this.writePerSkillMeta(skillDir, perMeta);
+    this.forgetBundled(name);
 
     const meta: SkillMeta = {
       id: perMeta.id,
@@ -168,6 +180,14 @@ export class SkillStore {
     Object.assign(meta, patch);
     meta.updatedAt = Date.now();
 
+    if (meta.source.type === "bundled") {
+      const off = this.skills.filter((s) => s.source.type === "bundled" && !s.enabled).map((s) => s.name);
+      // One that is replaced by an installed skill is not in the list, and stays as it was.
+      const replaced = readBundledOff().filter((name) => this.getMetaByName(name)?.source.type !== "bundled");
+      fs.writeFileSync(BUNDLED_OFF_PATH, JSON.stringify([...replaced, ...off]), "utf-8");
+      return meta;
+    }
+
     // Persist to the skill's own .meta.json
     const skillDir = this.getSkillDir(meta.name);
     this.writePerSkillMeta(skillDir, {
@@ -198,7 +218,7 @@ export class SkillStore {
 
   /** Read the SKILL.md content for a skill, or null if not found. */
   readSkillContent(name: string): string | null {
-    const filePath = path.join(this.getSkillDir(name), "SKILL.md");
+    const filePath = path.join(this.findSkillDir(name), "SKILL.md");
     try {
       return fs.readFileSync(filePath, "utf-8");
     } catch (err: unknown) {
@@ -229,7 +249,7 @@ export class SkillStore {
       );
     }
 
-    if (this.getMetaByName(name)) {
+    if (this.isInstalled(name)) {
       throw new Error(`Skill "${name}" already exists`);
     }
 
@@ -257,6 +277,7 @@ export class SkillStore {
       updatedAt: now,
     };
     this.writePerSkillMeta(destDir, perMeta);
+    this.forgetBundled(name);
 
     const meta: SkillMeta = {
       id: perMeta.id,
@@ -272,7 +293,13 @@ export class SkillStore {
     return meta;
   }
 
-  /** Get the absolute path to a skill's directory. */
+  /** Where a skill is read from: the installed one, or the one that comes with the bot. */
+  findSkillDir(name: string): string {
+    const installed = this.getSkillDir(name);
+    return hasSkillMd(installed) ? installed : path.join(BUNDLED_SKILLS_DIR, name);
+  }
+
+  /** Get the absolute path to an installed skill's directory. */
   getSkillDir(name: string): string {
     return path.join(SKILLS_DIR, name);
   }
@@ -296,9 +323,44 @@ export class SkillStore {
   // Private helpers
   // ---------------------------------------------------------------------------
 
+  private bundledSkills(): SkillMeta[] {
+    if (!fs.existsSync(BUNDLED_SKILLS_DIR)) return [];
+    const off = readBundledOff();
+    return fs
+      .readdirSync(BUNDLED_SKILLS_DIR)
+      .filter((name) => hasSkillMd(path.join(BUNDLED_SKILLS_DIR, name)) && !this.getMetaByName(name))
+      .map((name) => {
+        const changedAt = fs.statSync(path.join(BUNDLED_SKILLS_DIR, name, "SKILL.md")).mtimeMs;
+        return {
+          id: `bundled-${name}`,
+          name,
+          source: { type: "bundled" },
+          enabled: !off.includes(name),
+          installedAt: changedAt,
+          updatedAt: changedAt,
+        };
+      });
+  }
+
+  /** An installed skill of the same name takes its place. */
+  private forgetBundled(name: string): void {
+    this.skills = this.skills.filter((s) => s.name !== name || s.source.type !== "bundled");
+  }
+
   private writePerSkillMeta(skillDir: string, meta: PerSkillMeta): void {
     const metaPath = path.join(skillDir, ".meta.json");
     fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2), "utf-8");
+  }
+}
+
+const hasSkillMd = (dir: string): boolean => fs.existsSync(path.join(dir, "SKILL.md"));
+
+function readBundledOff(): string[] {
+  try {
+    const names: unknown = JSON.parse(fs.readFileSync(BUNDLED_OFF_PATH, "utf-8"));
+    return Array.isArray(names) ? names.filter((name) => typeof name === "string") : [];
+  } catch {
+    return []; // Nothing was ever switched off.
   }
 }
 

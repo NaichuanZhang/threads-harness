@@ -7,6 +7,9 @@ import path from "node:path";
 import { SKILLS_DIR } from "../shared/paths.js";
 import { getSkillService } from "./service.js";
 
+/** The service knows which one is used when a skill is both bundled and installed. */
+const skillDirOf = (name: string): string => getSkillService()?.getByName(name)?.dirPath ?? path.join(SKILLS_DIR, name);
+
 /**
  * A disabled skill is absent from the prompt listing, so a model only reaches
  * for one by name — but the tools read straight off disk and used to serve it
@@ -37,7 +40,7 @@ export function handleSkillTool(
         const file = (input.file as string) || "SKILL.md";
 
         // Validate skill directory exists
-        const skillDir = path.join(SKILLS_DIR, skillName);
+        const skillDir = skillDirOf(skillName);
         if (!fs.existsSync(skillDir)) {
           return JSON.stringify({ error: `Skill "${skillName}" not found` });
         }
@@ -79,7 +82,7 @@ export function handleSkillTool(
 
       case "list_skill_files": {
         const skillName = input.skill_name as string;
-        const skillDir = path.join(SKILLS_DIR, skillName);
+        const skillDir = skillDirOf(skillName);
 
         if (!fs.existsSync(skillDir)) {
           return JSON.stringify({ error: `Skill "${skillName}" not found` });

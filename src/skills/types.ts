@@ -15,7 +15,9 @@ export interface SkillFrontmatter {
 export type SkillSource =
   | { type: "upload" }
   | { type: "github"; url: string }
-  | { type: "local" };
+  | { type: "local" }
+  /** Comes with the bot, and is read from its checkout. */
+  | { type: "bundled" };
 
 /** Full runtime representation of an installed skill. */
 export interface Skill {

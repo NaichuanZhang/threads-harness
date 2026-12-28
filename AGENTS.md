@@ -42,7 +42,8 @@ differ for someone else running this project, it is config.
 | Secrets, API endpoints, runtime tuning | `.env` | No (template: `.env.example`) |
 | Scheduled tasks and where they post | `data/cron/jobs.json` | No |
 | Per-channel settings and prompts | SQLite `channel_configs` | No |
-| Personality, memory, skills | `data/` | No |
+| Personality, memory, installed skills | `data/` | No |
+| Skills for everybody | `skills/` | Yes |
 | Behaviour, limits, protocol constants | `src/` | Yes |
 
 - Read config only through `getAppConfig()` in `src/shared/config.ts`. To add a
@@ -71,6 +72,7 @@ installs. Use the new name in anything a user reads.
 - `src/`: the bot (TypeScript, ESM, `.js` import extensions). `src/index.ts` boots it.
 - `src/providers/`: the agents behind a conversation (Claude, Codex), all with one interface. Only code in here knows how an agent works.
 - `src/shared/`: config, access control, models and other helpers.
+- `skills/`: the skills that come with the bot. They have to work for a stranger: English, no services or people of your own.
 - `tests/integration/`: vitest. Schema changes go in `initDb()` in `src/db/index.ts`, and must be safe to run on every boot.
 - `site/`: the homepage and blog, https://threads-harness.dev. Plain files in `site/public/`, apart from the bot. A post is a folder in `site/public/blog/`, listed by hand in `blog/index.html`. The fonts hold only basic Latin and common punctuation. `.github/workflows/site.yml` publishes them to Cloudflare when they change on `main`.
 - `data/`: all runtime state. Gitignored; never commit anything from it.
