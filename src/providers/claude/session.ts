@@ -3,6 +3,7 @@
 import path from "node:path";
 import { query, type McpServerConfig, type Options, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { createLogger } from "../../logging/logger.js";
+import type { CompactAt } from "../compact-at.js";
 import { ConversationGoneError, type AgentEvent, type AgentSession, type StartOptions, type ToolServer } from "../types.js";
 import { claudeTuningDefault } from "./auth.js";
 import { cliLimits, percentSetting, type CliLimits } from "./compaction.js";
@@ -160,7 +161,7 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
   /** By the name the CLI has for it, and by the one it was asked for. */
   let model: string | undefined;
   let asked = options.model;
-  /** `/cache` and `/effort` as the CLI has them. */
+  /** `/cache`, `/effort` and `/autocompact` as the CLI has them. */
   let { tuning } = options;
   const size = new ConversationSize();
   /** A summary that no reply has followed yet, so nobody knows how much it left. */
@@ -206,10 +207,13 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
   const stream = run({ prompt: messages(), options: claudeOptions(options, limits) });
 
   /** Takes effect with the next request. The rest of `env` goes along, because this replaces all of it. */
-  const summariseAt = async (next: number) => {
-    if (next === percent) return;
-    await stream.applyFlagSettings({ env: { ...settingsEnv(options), ...percentSetting(next) } });
-    percent = next;
+  const withPercent = (next: number) => (next === percent ? {} : { env: { ...settingsEnv(options), ...percentSetting(next) } });
+
+  /** The percentage for a new `/autocompact`. Throws when only a CLI that starts can have it. */
+  const percentAt = (at: CompactAt): number => {
+    const next = limits.percentFor(asked, at);
+    if (next === undefined || next < limits.leastPercent) throw new Error("Claude's CLI takes this limit only when it starts");
+    return next;
   };
 
   /** Reports a summary once the next reply says what it left, or the turn ends without one. */
@@ -298,10 +302,13 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
       const promptCacheTtl = cacheTtl({ ...options, tuning: next });
       // Null goes back to the model's own default.
       const effortLevel = next.effort ?? (tuning.effort ? null : undefined);
+      const nextPercent = next.compactAt === tuning.compactAt ? percent : percentAt(next.compactAt ?? "usual");
       await stream.applyFlagSettings({
         ...(promptCacheTtl ? { promptCacheTtl } : {}),
         ...(effortLevel === undefined ? {} : { effortLevel }),
+        ...withPercent(nextPercent),
       });
+      percent = nextPercent;
       tuning = next;
     },
     /** The CLI asks the API about the model first, and uses it from the next request on, also within a turn. */
@@ -310,8 +317,11 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
       model = next;
       asked = next;
       switchedTo = next;
+      const nextPercent = limits.percentFor(next, tuning.compactAt ?? "usual") ?? percent;
+      if (nextPercent === percent) return;
       try {
-        await summariseAt(limits.percentFor(next, tuning.compactAt ?? "usual") ?? percent);
+        await stream.applyFlagSettings(withPercent(nextPercent));
+        percent = nextPercent;
       } catch (err) {
         // It has the model all the same, and is only summarised a little earlier or later.
         log.warn(`Could not change when a conversation with ${next} is summarised: ${err instanceof Error ? err.message : String(err)}`);

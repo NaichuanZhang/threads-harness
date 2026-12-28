@@ -585,16 +585,18 @@ if (process.env.LIVE_COMPACT) await scenario("a long conversation is compacted a
   const word = `WALRUS${Date.now() % 100000}`; // Not the one of an earlier run, whose transcript may still be there.
   const { id } = await newThread(channel, `The code word is ${word}, keep it in mind. Reply OK.`);
   const transcripts = () => { const out = []; const walk = (d) => { for (const e of existsSync(d) ? readdirSync(d, { withFileTypes: true }) : []) e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith(".jsonl") && out.push(readFileSync(join(d, e.name), "utf8")); }; walk(process.env.LIVE_COMPACT); return out.filter((t) => t.includes(word)); };
+  // The lowest limit there is: 90,000 tokens, or 10% of a large model.
+  const LOWEST = /summarised at \*\*\d+% of \S+ \((90|100)k tokens\)\*\* \(set here\)[\s\S]*Applied to 1 open session/;
+  has((await slash(id, "autocompact", { percent: "10" }, { waitMs: 30000 })).text, LOWEST, "/autocompact sets it, and changes the open thread");
   let steps = 0;
-  while (!transcripts().some((t) => t.includes("compact_boundary")) && steps++ < 8)
-    await turn(id, `Use Bash to run exactly: seq ${steps * 10000} ${steps * 10000 + 3500} | tr '\\n' ' '. Then reply only DONE.`, { seconds: 150 });
+  while (!transcripts().some((t) => t.includes("compact_boundary")) && steps++ < 9)
+    await turn(id, `Use Bash to run exactly: seq ${steps * 10000} ${steps * 10000 + 4800} | tr '\\n' ' '. Then reply only DONE.`, { seconds: 150 });
   check(transcripts().some((t) => t.includes("compact_boundary")), `it was compacted within ${steps} steps`);
   // The turn that made it necessary may be over: then the next one has the summary.
   has(await turn(id, "What is the code word? One word."), new RegExp(word, "i"), "the fact survived");
   has(await messages(id), /📊.*context \d+k of \S+ \(\d+%\) · summarises at \d+% · summarised \d+×/, "the footer says that it was summarised, and how full it is");
-  has((await slash(id, "model show")).text, /Summarised at[\s\S]*\(64k tokens\)[\s\S]*in use/, "/model show has the limit and how full it is");
-  has(log.join("\n"), /summarises a conversation at 64k tokens/, "the log at the start has the limit");
-  has(log.join("\n"), /leaves little room to work.*Raise `CLAUDE_CODE_AUTO_COMPACT_WINDOW`/, "and warns that it is low");
+  has((await slash(id, "model show")).text, /Summarised at[\s\S]*\((90|100)k tokens\)[\s\S]*set here[\s\S]*in use/, "/model show has the limit and how full it is");
+  has(log.join("\n"), /summarises a conversation at \d+k tokens/, "the log at the start has the usual limits");
   const size = /Conversation summarised: ([^{\n]*)/.exec(log.join("\n"))?.[1];
   check(size, "the log has the summary");
   // The prompt and the tools alone are thousands: less means that the cached ones were not counted.
@@ -610,6 +612,20 @@ await scenario("effort and cache time settings", async () => {
   const shown = (await slash(kept, "model show")).text;
   has(shown, /low/, "/model show has the effort");
   has(shown, /1 hour/, "/model show has the cache time");
+});
+
+await scenario("when a conversation is summarised can be set", async () => {
+  const usual = (await slash(kept, "autocompact")).text;
+  has(usual, /summarised at \*\*\d+% of \S+ \(\d+k tokens\)\*\*/, "/autocompact shows what applies");
+  const offered = (await complete(kept, "autocompact", "percent", "")).flatMap((p) => p.choices ?? []).map((c) => c.name);
+  has(offered.join("\n"), /^●? ?\d+% · \d+k tokens[\s\S]*default/, "it offers shares with their tokens");
+  const share = (await slash(kept, "autocompact", { percent: "60" }, { waitMs: 30000 })).text;
+  has(share, /\*\*60% of \S+ \(\d+k tokens\)\*\* \(set here\)[\s\S]*Applied to 1 open session/, "the open thread has the new share");
+  has(await turn(kept, "What is the code word? One word."), /heron/i, "it still knows the conversation");
+  has(await messages(kept), /summarises at 60%/, "the footer has it");
+  const back = (await slash(kept, "autocompact", { percent: "default" }, { waitMs: 30000 })).text;
+  check(back.split("\n")[0] === usual.split("\n")[0], "default goes back", back);
+  return `${usual.split("\n")[0]} → 60%`;
 });
 
 await scenario("a channel prompt reaches new threads", async () => {

@@ -62,7 +62,7 @@ it("a conversation with too little room says so before it fails, and then which 
   await vi.waitFor(async () => expect(await shown(id)).toContain("📊"), SOON);
 
   const all = await server.discord.thread(id).text({});
-  const setting = "Raise `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (now 100000) in .env and restart the bot.";
+  const setting = "Raise `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (now 100000) in .env and restart the bot, or set a share with `/autocompact`.";
   const lines = all.split("\n").filter((line) => line.includes(setting));
   expect(lines).toEqual([
     expect.stringMatching(/^-# ⚠️ Little room here: right after a summary this conversation still fills 66k of the 64k tokens/),

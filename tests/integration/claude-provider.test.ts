@@ -156,6 +156,49 @@ describe("/cache and /effort on Claude", () => {
   });
 });
 
+describe("/autocompact on Claude while it runs", () => {
+  function running(more: Partial<StartOptions> = {}) {
+    const applied: Record<string, any>[] = [];
+    const query = Object.assign((async function* () {})(), {
+      applyFlagSettings: async (s: Record<string, any>) => void applied.push(s),
+      setModel: async () => {},
+    });
+    const options = start({ modelWindows: { "claude-opus-5-5": 1_000_000, medium: 400_000 }, tuning: { compactAt: "usual" }, ...more });
+    return { conversation: startClaude(options, (() => query) as never), applied, percents: () => applied.map(({ env }) => env?.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE) };
+  }
+
+  it("changes the percentage, along with what else is in that block", async () => {
+    const { conversation, applied, percents } = running();
+    await conversation.retune({ compactAt: 25 });
+    await conversation.retune({ compactAt: 25, effort: "low" });
+    await conversation.retune({ compactAt: "usual", effort: "low" });
+    expect(percents()).toEqual(["65", undefined, "78"]);
+    expect(applied[0].env).toMatchObject({ CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", DISCORDCLAW_WORKSPACE: expect.any(String) });
+  });
+
+  it("refuses what its windows have no room for, and a percentage that would starve a subagent's model", async () => {
+    const { conversation, applied } = running();
+    for (const compactAt of [60, 40, 10]) await expect(conversation.retune({ compactAt, effort: "low" })).rejects.toThrow("only when it starts");
+    expect(applied).toEqual([]);
+    // It still counts with what it had.
+    await conversation.retune({ compactAt: "usual", effort: "low" });
+    expect(applied).toEqual([{ promptCacheTtl: "1h", effortLevel: "low" }]);
+  });
+
+  it("goes by the model it has now", async () => {
+    const { conversation, percents } = running({ tuning: { compactAt: 30 } });
+    await conversation.switchModel("medium"); // its window is given for 120,000 tokens
+    await conversation.retune({ compactAt: 25 });
+    expect(percents()).toEqual(["65"]);
+  });
+
+  it("can have any percentage on a server, which has one model", async () => {
+    const { conversation, percents } = running({ local: { ...local, contextTokens: 131_072, lean: true } });
+    for (const compactAt of [90, 20]) await conversation.retune({ compactAt });
+    expect(percents()).toEqual(["100", expect.stringMatching(/^2\d(\.\d+)?$/)]);
+  });
+});
+
 describe("interrupting Claude", () => {
   it("reports messages that still run, only when the CLI says it knows", async () => {
     for (const [capabilities, expected] of [[[], []], [["interrupt_receipt_v1"], ["b"]]] as const) {

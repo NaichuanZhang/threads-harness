@@ -3,7 +3,7 @@
 // that window only while it runs.
 
 import { compactAtPercent, DEFAULT_COMPACT_PCT } from "../../sdk/env.js";
-import { wantedTokens } from "../compact-at.js";
+import { canGoHigher, RAISE_IT, wantedTokens } from "../compact-at.js";
 import type { Compaction } from "../types.js";
 
 /**
@@ -29,11 +29,13 @@ export const codexCompaction: Compaction = {
   cloudRoom: (window) => ({ window }),
   serverRoom: ({ contextTokens }) => ({ window: Math.floor(contextTokens * OWN_SHARE) }),
   leftAfter: () => undefined,
-  advice({ server, compactAt }) {
+  advice({ server, window, compactAt }) {
     const percent = compactAtPercent();
     if (compactAt === "env" && percent !== undefined && percent < DEFAULT_COMPACT_PCT) {
-      return `Raise \`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE\` (now ${percent}) in .env and restart the bot. It counts for Codex too.`;
+      return `Raise \`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE\` (now ${percent}) in .env and restart the bot, or set a share with \`/autocompact\`. It counts for Codex too.`;
     }
+    const room = server ? codexCompaction.serverRoom(server) : { window };
+    if (canGoHigher(codexCompaction.limit(room, compactAt ?? "usual"), room.window)) return RAISE_IT;
     return server
       ? `Raise \`contextTokens\` of \`${server.name}\` in data/config.json if the server takes more. Shorter CLAUDE.md files help too.`
       : "Shorten the CLAUDE.md files, or use a model with a larger context window.";

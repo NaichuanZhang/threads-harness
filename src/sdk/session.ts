@@ -317,8 +317,8 @@ export class SdkSession {
   private agent: AgentSession | null = null;
   /** `/cache`, `/effort` and when to summarise, as the running agent has them. */
   private tuning: SessionTuning = {};
-  /** When its conversation is summarised. */
-  private get compactAt(): CompactAt {
+  /** When its conversation is summarised, as the running agent has it. */
+  get compactAt(): CompactAt {
     return this.tuning.compactAt ?? compactAtNow();
   }
 
@@ -446,21 +446,27 @@ export class SdkSession {
     return this.target.guildId ?? null;
   }
 
+  /** Closing it now would cut something off: a turn, or a subagent in the background. */
+  private get isWorking(): boolean {
+    return this.isBusy || liveTaskIds(this.tasks).length > 0;
+  }
+
   /**
-   * Switch to the current `/cache` and `/effort`. Null when nothing changes for
-   * this session.
+   * Switch to the current `/cache`, `/effort` and `/autocompact`. Null when nothing
+   * changes for this session.
    */
   async applyTuning(): Promise<"updated" | "reopen" | "later" | null> {
-    if (this.local || this.closed || !this.agent) return null;
+    if (this.closed || !this.agent) return null;
     const want = wantedTuning(this.seat());
-    if (want.cache === this.tuning.cache && want.effort === this.tuning.effort) return null;
+    const { tuning } = this;
+    if (want.cache === tuning.cache && want.effort === tuning.effort && want.compactAt === tuning.compactAt) return null;
     try {
       await this.agent.retune(want);
       this.tuning = want;
       return "updated";
     } catch (err) {
-      log.warn("Could not change session settings while running", { channelId: this.channelId, error: String(err) });
-      return this.isBusy ? "later" : "reopen";
+      log.info("New session settings wait for the agent's next start", { channelId: this.channelId, reason: String(err) });
+      return this.isWorking ? "later" : "reopen";
     }
   }
 
@@ -1654,6 +1660,8 @@ export interface SdkLiveSession {
   destination?: Destination;
   /** Started as a scheduled job, see `StartOptions.scheduled`. */
   scheduled: boolean;
+  /** When its conversation is summarised. A new setting can still wait for its next start. */
+  compactAt: CompactAt;
 }
 
 /** Live sessions with the model each is actually running. */
@@ -1668,6 +1676,7 @@ export function activeSdkSessions(): SdkLiveSession[] {
       server: session.server,
       destination: session.destination,
       scheduled: session.isScheduled,
+      compactAt: session.compactAt,
     });
   }
   return out;
@@ -1772,7 +1781,7 @@ export interface TuningResult {
   later: number;
 }
 
-/** Bring every live session in line with `/cache` and `/effort`. */
+/** Bring every live session in line with `/cache`, `/effort` and `/autocompact`. */
 export async function applySdkTuning(): Promise<TuningResult> {
   const result: TuningResult = { updated: 0, reopened: 0, later: 0 };
   await Promise.all(

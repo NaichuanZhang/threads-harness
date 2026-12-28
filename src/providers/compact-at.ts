@@ -28,3 +28,9 @@ export function wantedTokens(window: number, at: number | "usual"): number {
   if (at === "usual") return Math.min(Math.round((window * USUAL_PERCENT) / 100), USUAL_MOST);
   return Math.round((window * at) / 100);
 }
+
+/** Would another share leave clearly more room? */
+export const canGoHigher = (limit: number | undefined, most: number | undefined): boolean =>
+  limit !== undefined && most !== undefined && limit < most * 0.9;
+
+export const RAISE_IT = "Set a higher share with `/autocompact`.";

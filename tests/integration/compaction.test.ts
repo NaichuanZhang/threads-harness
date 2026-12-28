@@ -298,6 +298,30 @@ describe("the log at the start", () => {
   });
 });
 
+describe("what to change when there is too little room", () => {
+  const advice = (window: number, compactAt: CompactAt) => claude.compaction.advice({ window, compactAt });
+
+  it("is the command, unless the model has no more", () => {
+    expect(advice(1_000_000, "usual")).toMatch(/^Set a higher share with `\/autocompact`\. Shorter CLAUDE\.md/);
+    expect(advice(200_000, 40)).toContain("`/autocompact`");
+    for (const share of [80, 95]) expect(advice(200_000, share)).toBe("Shorten the CLAUDE.md files, or use a model with a larger context window.");
+    expect(advice(128_000, "usual")).not.toContain("/autocompact");
+  });
+
+  it("is also a way out of the operator's variables", () => {
+    setWindow("100000");
+    expect(advice(1_000_000, "env")).toMatch(/Raise `CLAUDE_CODE_AUTO_COMPACT_WINDOW` \(now 100000\) in \.env and restart the bot, or set a share with `\/autocompact`/);
+    setWindow("");
+    setPercent("40");
+    expect(codex.compaction.advice({ window: 258_400, compactAt: "env" })).toMatch(/`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` \(now 40\).*`\/autocompact`/);
+  });
+
+  it("is the command for Codex too, while a higher share leaves more", () => {
+    expect(codex.compaction.advice({ window: 258_400, compactAt: "usual" })).toBe("Set a higher share with `/autocompact`.");
+    expect(codex.compaction.advice({ window: 258_400, compactAt: 95 })).toContain("larger context window");
+  });
+});
+
 describe("room left after a summary", () => {
   it.each([
     [64_000, 54_700, true], // ended in the CLI's error
@@ -348,13 +372,15 @@ describe("/model show", () => {
     setChannelConfig("100000000000000041", {
       settings: { threadModel: HAIKU.id, provider: "claude", server: false, sdkSessionId: "a", contextTokens: 59_400 },
     });
-    expect(fieldsOf(buildConversationView("100000000000000041"))["Summarised at"]).toBe("**70% of 200k (140k tokens)**\n59k in use");
+    expect(fieldsOf(buildConversationView("100000000000000041"))["Summarised at"]).toBe("**70% of 200k (140k tokens)**\nnothing set\n59k in use");
   });
 
   it("says it for a new thread in a channel too", async () => {
     await offer(OPUS, HAIKU);
     setChannelConfig("100000000000000042", { settings: { threadModel: OPUS.id } });
     const view = buildDefaultsView("100000000000000042", await listModels());
-    expect(fieldsOf(view)["Summarised at"]).toBe("**30% of 1M (300k tokens)**");
+    expect(fieldsOf(view)["Summarised at"]).toBe("**30% of 1M (300k tokens)**\nnothing set");
+    setWindow("150000");
+    expect(fieldsOf(buildDefaultsView("100000000000000042", await listModels()))["Summarised at"]).toBe("**10% of 1M (104k tokens)**\nfrom `.env`");
   });
 });

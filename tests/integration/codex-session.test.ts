@@ -191,6 +191,24 @@ describe("a Codex thread", () => {
     await t.say("go on");
     await t.until(/answer to \[op\]: go on[\s\S]*📊/);
     expect(askedFor("thread/compact/start")).toHaveLength(0);
+    await session.stopSdkSession(t.id); // it was started by a variable that is gone now
+  });
+
+  it("goes by a new /autocompact before the next turn, in the same process", async () => {
+    const t = thread({ threadModel: "codex/gpt-test", compactAt: "95" });
+    await t.say("fill it");
+    await t.until(/fill it[\s\S]*📊/);
+    await t.say("go on");
+    await t.until(/answer to \[op\]: go on[\s\S]*summarises at 95%/);
+    expect(askedFor("thread/compact/start")).toHaveLength(0);
+    setTuning("compactAt", "60", { channelId: t.id });
+    expect(await session.applySdkTuning()).toEqual({ updated: 1, reopened: 0, later: 0 });
+    await t.say("fill more");
+    await t.until(/fill more[\s\S]*📊/);
+    await t.say("and on");
+    await t.until(/answer to \[op\]: and on[\s\S]*summarises at 60%/);
+    expect(askedFor("thread/compact/start")).toHaveLength(1);
+    expect(askedFor("process/start")).toHaveLength(1);
   });
 
   it("keeps text with unusual line separators in one piece", async () => {
@@ -284,7 +302,7 @@ describe("/model show for a Codex conversation", () => {
       Effort: "**the model's own default**\nnothing set",
       "Cache time": "not used by Codex",
       Cost: "**plan 5h 7%**\nused by the whole account",
-      "Summarised at": expect.stringMatching(/^\*\*70% of 1k \(700 tokens\)\*\*\n\d+ in use$/),
+      "Summarised at": expect.stringMatching(/^\*\*70% of 1k \(700 tokens\)\*\*\nnothing set\n\d+ in use$/),
     });
     login({ OPENAI_API_KEY: "fake" });
     expect(show(t.id).Cost).toBe("Codex does not report it");

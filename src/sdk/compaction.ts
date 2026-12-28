@@ -7,7 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import type { CompactAt } from "../providers/compact-at.js";
-import { hasLittleRoom, USUAL_MOST, USUAL_PERCENT } from "../providers/compact-at.js";
+import { hasLittleRoom, USUAL_MOST, USUAL_PERCENT, wantedTokens } from "../providers/compact-at.js";
 import { setUpProviders } from "../providers/registry.js";
 import type { AgentProvider } from "../providers/types.js";
 import { fmtSize } from "../shared/format.js";
@@ -72,6 +72,22 @@ export function limitInWords(to: Destination, at: CompactAt): string {
   const limit = summaryLimit(to, at);
   if (limit === undefined) return shareInWords(at) ?? `when ${to.provider.label} sees fit`;
   return window ? `${percentOf(limit, window)} of ${fmtSize(window)} (${fmtSize(limit)} tokens)` : `${fmtSize(limit)} tokens`;
+}
+
+/** Why the limit there is not the share that was asked for. Undefined when it is. */
+export function whyNotShare(to: Destination, at: CompactAt): string | undefined {
+  const window = windowThere(to);
+  const limit = summaryLimit(to, at);
+  if (typeof at !== "number" || !window || limit === undefined) return undefined;
+  const wanted = wantedTokens(window, at);
+  if (limit > wanted) return `${at}% would be ${fmtSize(wanted)} tokens, too few to work with after a summary`;
+  return limit < wanted ? `${at}% would leave too little room for a reply` : undefined;
+}
+
+/** A share there in tokens. Undefined while nobody knows how large the model is. */
+export function shareInTokens(to: Destination, at: CompactAt): string | undefined {
+  const limit = windowThere(to) ? summaryLimit(to, at) : undefined;
+  return limit === undefined ? undefined : `${fmtSize(limit)} tokens`;
 }
 
 /** What to change when that leaves too little room there. */

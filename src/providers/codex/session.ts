@@ -349,7 +349,7 @@ export function startCodex(options: StartOptions): AgentSession {
     },
     async retune(next) {
       // Before the conversation is open there is nothing to undo.
-      effort = next.effort ?? (server && threadId ? await defaultEffort(server, model) : undefined);
+      if (next.effort !== tuning.effort) effort = next.effort ?? (server && threadId ? await defaultEffort(server, model) : undefined);
       tuning = next;
     },
     /** A turn keeps the model it started with. One that Codex does not know is that turn's error. */

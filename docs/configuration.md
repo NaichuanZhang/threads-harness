@@ -580,9 +580,9 @@ Codex. Guest threads are not in there.
 ## Long conversations
 
 When a conversation gets long, the session replaces it with a summary. That keeps
-it inside the model's window and keeps messages cheap. It happens at 70% of what the
-model takes, and at 300,000 tokens at the latest, because every request sends the whole
-conversation:
+it inside the model's window and keeps messages cheap. Unless you set something else, it
+happens at 70% of what the model takes, and at 300,000 tokens at the latest, because every
+request sends the whole conversation:
 
 | Model takes | Summarised at | |
 |---|---|---|
@@ -590,6 +590,18 @@ conversation:
 | 200K | 70% | 140,000 |
 | 128K | 70% | 90,000 |
 | 258K, most Codex models | 70% | 181,000 |
+
+**`/autocompact percent:30`** changes that, to 5 to 95 percent of what the model takes. Lower
+is cheaper, higher remembers more word for word. Like [`/effort`](#cost-and-depth-cache-and-effort)
+it counts for the thread or channel you type it in, or for all with `where:everywhere`. The
+closest setting wins, `default` clears that level, and without a value the command shows
+what applies. It offers each share with what it comes to in tokens for the model there.
+
+It needs no restart. New threads begin with the new share, and Codex goes by it from the
+next message on. Claude takes a small change while it works: 20% to 37% for a 1M model that
+began with 30%. For a larger change, an idle thread starts its agent again with the next
+message and keeps the whole conversation. A busy one keeps its old limit until it is closed,
+after a while without messages or with `/stop`.
 
 **The bot says what applies.** The `📊` line after each answer has how full the
 conversation is and when it is summarised, both as a share of the model's window, and
@@ -604,11 +616,11 @@ the start has the limit for each size of model and each model server, and
 **There is a lowest limit.** Instructions, tools, the CLAUDE.md files, the summary and
 the last tool result are still there after a summary, some 60,000 tokens in all. When
 that is most of the limit, the conversation is full again after a few tool calls, and
-after three summaries in a row the agent gives up. So the bot goes no lower than 90,000
-tokens, or 9,000 for a lean session on a [model server](#other-model-servers-modelservers),
-and no higher than what leaves room for a reply: 33,000 tokens before the end of the
-window. When a summary really leaves little room, the bot says so in the thread, with
-what to change.
+after three summaries in a row the agent gives up. So whatever you set, the bot goes no
+lower than 90,000 tokens, or 9,000 for a lean session on a
+[model server](#other-model-servers-modelservers), and no higher than what leaves room for
+a reply: 33,000 tokens before the end of the window. When a summary really leaves little
+room, the bot says so in the thread, with what to change.
 
 **Model servers** go by their `contextTokens`, the local model by `LOCAL_LLM_CONTEXT`,
 with their own `maxOutputTokens` for the reply when that is less than 20,000. Codex goes by
@@ -630,7 +642,7 @@ started with until its agent starts again.
 ### In tokens, with the CLI's own variables
 
 Two variables of Claude Code in `.env` set the limit in another way. Once one of them
-is set, they count instead of the share above, for every conversation:
+is set, they count wherever nobody has used `/autocompact`:
 
     (window − 20,000) × percentage
 

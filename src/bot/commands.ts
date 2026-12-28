@@ -53,6 +53,7 @@ import { guestButtonThread, handleGuestButton } from "../guest/buttons.js";
 import { parseFormCustomId } from "../agent/forms.js";
 import { handleFormInteraction } from "./form-interactions.js";
 import { askCommand, handleAskForm, isAskCustomId, openAskForm } from "./message-ask.js";
+import { autocompactChoices, autocompactCommand, handleAutocompact } from "./autocompact.js";
 import { handleBtw } from "./btw.js";
 import { handleVoice } from "./voice.js";
 import { handleVoiceSetup, openVoiceSetup, VOICE_SETUP_ID } from "./voice-setup.js";
@@ -323,6 +324,7 @@ export const slashCommands: ApplicationCommandData[] = [
       },
     ],
   },
+  autocompactCommand,
   {
     name: "thread",
     description: "Start a new thread on a chosen model and effort",
@@ -805,6 +807,9 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
       case "effort":
         await handleTuning(interaction, "effort", interaction.options.getString("level"));
         break;
+      case "autocompact":
+        await handleAutocompact(interaction);
+        break;
       default:
         await interaction.reply({
           content: `Unknown command: \`/${commandName}\``,
@@ -846,8 +851,10 @@ function choicesFor(interaction: AutocompleteInteraction): Choice[] {
   const { commandName, channelId } = interaction;
   if (commandName === "thread" && name === "model") return choicesForThread(value);
   if (commandName === "cron" && name === "model") return choicesForJob(value);
+  const everywhere = interaction.options.getString("where") === "everywhere";
+  if (commandName === "autocompact") return autocompactChoices(value, { channelId, parentId: parentOf(interaction) }, everywhere);
   if (commandName !== "model" || name !== "name") return [];
-  return interaction.options.getString("where") === "everywhere"
+  return everywhere
     ? choicesEverywhere(value)
     : choicesHere(value, channelId, parentOf(interaction));
 }

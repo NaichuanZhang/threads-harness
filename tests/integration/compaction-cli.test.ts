@@ -180,6 +180,46 @@ it("goes by the new model after a change while it runs", async () => {
   expect(seen.find((event) => event.type === "turn-end")).toMatchObject({ usage: { window: 1_000_000 } });
 }, TIMEOUT_MS);
 
+it.concurrent.each<[change: string, setup: Setup, from: CompactAt, to: number, limit: number]>([
+  ["a lower share", opus, "usual", 20, 200_000],
+  ["a higher share", opus, 25, 30, 300_000],
+  ["a lower share of a 200K model", haiku, "usual", 50, 100_000],
+  ["a share instead of the operator's variables", haiku, "env", 60, 120_000],
+])("takes %s while it runs", async (change, setup, from, to, limit) => {
+  const name = `conversation-live-${change.replaceAll(" ", "-").replaceAll("'", "")}`;
+  vi.stubEnv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "");
+  vi.stubEnv("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "");
+  const old = claudeCompaction.limit(claudeCompaction.cloudRoom(setup.modelWindows?.[setup.model!], from), from)!;
+  // Up to where neither of the two makes one necessary.
+  scripts.set(name, working(1_000, 1_000, Math.min(old, limit) - NEAR));
+  const chat = converse(name, { ...setup, tuning: { compactAt: from } });
+  expect(story(await chat.answered())).toEqual(["tool", "tool", "tool", "done"]);
+
+  await chat.session.retune({ compactAt: to });
+  scripts.set(name, working(limit - NEAR, limit + NEAR));
+  chat.say("go on");
+  const seen = await chat.answered();
+  await chat.stop();
+  expect(story(seen)).toEqual(["tool", "tool", "done", "summary"]);
+}, TIMEOUT_MS);
+
+it("summarises a conversation that is over the new limit before the next reply", async () => {
+  vi.stubEnv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "");
+  const name = "conversation-over";
+  scripts.set(name, (() => {
+    const answers = [...[1_000, 1_000, 260_000].map((tokens) => ({ tool: "Bash", input: { command: "true", description: "x" }, tokens })), { text: "done", tokens: 260_000 }];
+    return () => answers.shift() ?? { text: "fine", tokens: 2_000 };
+  })());
+  const chat = converse(name, opus);
+  expect(story(await chat.answered())).toEqual(["tool", "tool", "tool", "done"]);
+  await chat.session.retune({ compactAt: 25 });
+  chat.say("go on");
+  const seen = await chat.answered();
+  await chat.stop();
+  // Reported once the reply says how much the summary left.
+  expect(story(seen)).toEqual(["fine", "summary"]);
+}, TIMEOUT_MS);
+
 it("says which setting to change when the CLI gives up", async () => {
   vi.stubEnv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "100000");
   scripts.set("conversation-full", working(...Array<number>(30).fill(66_000)));
