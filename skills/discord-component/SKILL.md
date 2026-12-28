@@ -52,7 +52,7 @@ You have something for them:
 1. Show the real thing: the message as it will arrive, the values before and after, the list of what goes away. A long one goes in a card or a file, because `context` holds 1024 characters.
 2. Say what it touches and how much: "Deletes 40 branches", "Goes to 300 people".
 3. When it touches many, offer to try it on one first.
-4. Ask with buttons that name the action: "Delete 40 branches" / "Keep them", not "Yes" / "No".
+4. Ask with buttons that name the action, the safe one first: "Keep them" / "Delete 40 branches", not "Yes" / "No".
 5. Afterwards, one line: what happened, and how to undo it or that it cannot be undone.
 
 ## Reports

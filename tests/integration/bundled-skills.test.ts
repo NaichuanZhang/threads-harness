@@ -103,7 +103,23 @@ describe("what the skills and the prompt say", () => {
   it("scheduled-tasks shows a job that the scheduler accepts", () => {
     const text = service.getByName("scheduled-tasks")!.body;
     const job = text.match(/<<'JSON'\n([\s\S]*?)\nJSON/)![1];
-    expect(parseCronJobCreate(JSON.parse(job)).payload.kind).toBe("agentTurn");
+    const { payload, delivery } = parseCronJobCreate(JSON.parse(job));
+    expect(payload.kind).toBe("agentTurn");
+    // Without it the job runs as the operator, whoever asked for it.
+    expect(delivery?.mentionUser).toBeTruthy();
+    expect(text).toMatch(/`delivery\.mentionUser` \| Always set it.*runs as them.*as the operator/);
+  });
+
+  it("scheduled-tasks says what a change replaces, so that a job keeps its model", () => {
+    const text = service.getByName("scheduled-tasks")!.body;
+    expect(text).toMatch(/`schedule`, `payload` and `delivery`\s+are\s+each\s+replaced\s+as\s+a\s+whole/);
+    expect(text).toContain("| `payload.model` |");
+  });
+
+  it("discord-component puts the safe button first before something hard to undo", () => {
+    const step = found().body.split("\n").find((line) => line.includes("Ask with buttons that name the action"))!;
+    expect(step.indexOf("Keep them")).toBeGreaterThan(0);
+    expect(step.indexOf("Keep them")).toBeLessThan(step.indexOf("Delete 40 branches"));
   });
 
   it("every full session is told when to ask, also with all skills off", async () => {

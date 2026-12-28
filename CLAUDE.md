@@ -87,7 +87,7 @@ Tool handlers live in the files below; their model-facing definitions are in `sd
 - `create_thread` in a forum makes a post: it needs a message, and tags are given by name. Only that tool reaches a forum.
 - `pin_message` pins and unpins. `create_event` makes a server event with a place or a voice channel, once, daily or weekly; its link shows the event in the chat. Both go through `needing()`.
 - `send_file` with `voice: true` sends a voice message. `audio/voice-message.ts` makes the Ogg/Opus file and the wave with `ffmpeg`, which transcription needs too; without it the tool says so.
-- `get_channel_history` reads messages with `historyText()`: cards, polls, file names and reactions included. An embed counts only when there is no text, because beside text it is mostly the preview of a link.
+- `get_channel_history` also returns `current_user_id`, who the session is talking to: an agent sees display names only, and a job made over the control socket needs the id for `mentionUser`. It reads messages with `historyText()`: cards, polls, file names and reactions included. An embed counts only when there is no text, because beside text it is mostly the preview of a link.
 
 ### Model Selection
 

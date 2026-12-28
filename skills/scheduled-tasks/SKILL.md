@@ -30,14 +30,23 @@ cat > job.json <<'JSON'
   "name": "Morning news",
   "schedule": { "type": "cron", "expression": "0 9 * * *", "tz": "Europe/Berlin" },
   "payload": { "kind": "agentTurn", "message": "Find the three most important AI news of the last 24 hours. Post each with one sentence and its link. When there is nothing new, say so in one line." },
-  "delivery": { "channelId": "100000000000000001" }
+  "delivery": { "channelId": "100000000000000001", "mentionUser": "111111111111111111" }
 }
 JSON
 curl -s --unix-socket "$SOCK" -X POST http://bot/cron -H "Content-Type: application/json" -d @job.json
 ```
 
 Change one with `PUT http://bot/cron/<id>` and only the fields that change, such
-as `{"enabled": false}`. Delete one with `DELETE http://bot/cron/<id>`.
+as `{"enabled": false}`. But `schedule`, `payload` and `delivery` are each
+replaced as a whole, and what you leave out is gone: the job's model, its time
+zone, whom it runs as. So take the object from the job and change it there:
+
+```bash
+curl -s --unix-socket "$SOCK" http://bot/cron | jq '.jobs[] | select(.id == "<id>") | {payload} | .payload.message = "The new task"' > change.json
+curl -s --unix-socket "$SOCK" -X PUT http://bot/cron/<id> -H "Content-Type: application/json" -d @change.json
+```
+
+Delete one with `DELETE http://bot/cron/<id>`.
 
 ## The fields
 
@@ -45,8 +54,9 @@ as `{"enabled": false}`. Delete one with `DELETE http://bot/cron/<id>`.
 |---|---|
 | `schedule` | `{"type":"cron","expression":"0 9 * * 1-5","tz":"Europe/Berlin"}`, `{"type":"every","intervalMs":3600000}` or `{"type":"at","timestamp":<milliseconds since 1970>}` |
 | `payload` | `{"kind":"agentTurn","message":"…"}` starts an agent with that task. `{"kind":"systemEvent","text":"…"}` posts the text as it is, which costs nothing and is enough for a reminder |
+| `payload.model` | Optional, for an `agentTurn`: a model id. Without it the job runs on the model set for its channel, or the bot's |
 | `delivery.channelId` | A channel: each `agentTurn` opens a new thread there. A thread: it goes on in that thread |
-| `delivery.mentionUser` | Optional, a user id. A `systemEvent` mentions them |
+| `delivery.mentionUser` | Always set it, to the user id of whoever asked for the job. An `agentTurn` runs as them, and without it as the operator, who may have more rights. A `systemEvent` mentions them. The id is `current_user_id` in the result of `mcp__discordclaw__get_channel_history` |
 | `deleteAfterRun` | `true` removes an `at` job when it has run |
 
 ## Do it well

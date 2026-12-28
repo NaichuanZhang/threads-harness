@@ -621,7 +621,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
 
       tool(
         "get_channel_history",
-        "Read recent Discord messages from a channel. Use for scrollback that is not already in this session's context: messages older than what you have seen, or a different channel or thread of this server. Defaults to the current channel. Another thread comes in short: what people wrote and how each turn of the agent ended.",
+        "Read recent Discord messages from a channel. Use for scrollback that is not already in this session's context: messages older than what you have seen, or a different channel or thread of this server. Defaults to the current channel. Another thread comes in short: what people wrote and how each turn of the agent ended. `current_user_id` in the result is the person you are talking to now.",
         {
           channel_id: z
             .string()
@@ -645,6 +645,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             limit: args.limit,
             full: args.full,
             scope: args.scope,
+            user_id: options.getUserId?.(),
           }, options),
       ),
 
