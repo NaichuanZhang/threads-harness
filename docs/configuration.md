@@ -476,6 +476,9 @@ Codex decides itself.
 | `BROWSER_VIEW_HOST` | No | Address the browser's live view listens on (default: `127.0.0.1`, this machine only) |
 | `BROWSER_VIEW_PORT` | No | Its port (default: `3000`) |
 | `BROWSER_VIEW_URL` | No | Address to put in live-view links, when they are opened from another machine |
+
+For Discord on iPhone and tasks that need a signed-in desktop app, see
+[Mobile browser and desktop handoff](mobile-handoff.md).
 | `SESSION_TTL_HOURS` | No | Session expiry (default: `24`) |
 | `DISCORD_WEBHOOK_URL` | No | Webhook for `start.sh` notifications (deploys, crashes) |
 | `MAC_SHARE_READONLY`, `MAC_SHARE_WRITABLE` | No | Folders the bot may use when it runs in the Mac sandbox. See [Hosting on a Mac](mac.md#settings) |
