@@ -40,8 +40,8 @@ const TEXT_CHARS = 1000;
 /** Discord's limits: 25 options with values of 100 characters, one per line here. */
 const PICKED_CHARS = 25 * 101;
 
-/** The last job per message that is still being handled. */
-const busy = new Map<string, Promise<void>>();
+/** The last job per message that is still being handled. It says whether the message is locked now. */
+const busy = new Map<string, Promise<boolean>>();
 
 type LockedRow = ActionRowBuilder<ButtonBuilder | StringSelectMenuBuilder>;
 
@@ -83,16 +83,18 @@ async function runCommand(
 ): Promise<void> {
   const before = busy.get(message.id);
   // A click while something runs is a double click, or came before the guest saw
-  // what their last pick changed. A new pick is neither: it waits its turn.
+  // what their last pick changed. A new pick is neither: it waits its turn,
+  // and is dropped when what it waited for was the final click.
   if (before && input.picked === undefined) {
     await interaction.deferUpdate();
     return;
   }
   // Discord wants an answer within 3 seconds; the command may take longer.
   const deferred = interaction.deferUpdate();
-  const job = Promise.allSettled([before, deferred]).then(async () => {
+  const job = Promise.allSettled([before, deferred]).then(async ([earlier]) => {
+    if (earlier.status === "fulfilled" && earlier.value) return true;
     await deferred;
-    await answer(interaction, thread, message, input, run);
+    return answer(interaction, thread, message, input, run);
   });
   busy.set(message.id, job);
   try {
@@ -102,13 +104,14 @@ async function runCommand(
   }
 }
 
+/** Run the command and show what came of it. Returns whether the message is locked now. */
 async function answer(
   interaction: Answer,
   thread: GuestThread,
   message: Message,
   input: Input,
   run: typeof runGuestTool,
-): Promise<void> {
+): Promise<boolean> {
   const result = await run(
     {
       name: "button",
@@ -126,14 +129,21 @@ async function answer(
   if (!result.ok) {
     log.error("Guest button command failed", result.text, { threadId: thread.threadId, userId: interaction.user.id });
     await interaction.followUp({ content: thread.notices.error, ephemeral: true });
-    return;
+    return false;
   }
   log.info("Guest button used", { threadId: thread.threadId, userId: interaction.user.id, value: input.value });
   // A click is final. Typed text and picks are not: more can follow, and so can a click.
-  if (input.text === undefined && input.picked === undefined) {
-    await interaction.editReply({ components: lockedRows(message, interaction.customId) });
+  const final = input.text === undefined && input.picked === undefined;
+  if (final) await interaction.editReply({ components: lockedRows(message, interaction.customId) });
+  if (result.text) {
+    try {
+      await interaction.followUp({ content: result.text, allowedMentions: { parse: [] } });
+    } catch (err) {
+      // The command has run, so a click stays final without its reply.
+      log.error("Could not post a guest button's reply", err, { threadId: thread.threadId, userId: interaction.user.id });
+    }
   }
-  if (result.text) await interaction.followUp({ content: result.text, allowedMentions: { parse: [] } });
+  return final;
 }
 
 function inputModal(interaction: ButtonInteraction, thread: GuestThread): ModalBuilder {
