@@ -57,25 +57,131 @@
   <main id="main" class="wrap posts">
     <h1>Blog</h1>
     <!-- Newest first. A post is a folder in here, with an index.html. -->
-    <ul>
+    <ul class="entries">
       <li>
         <time datetime="2026-12-26">December 26, 2026</time>
         <div>
           <h2><a href="/blog/introducing-threads-harness/">Introducing Threads Harness</a></h2>
           <p>An open source agent that lives in your Discord server and does its work on a machine you run.</p>
+          <ul class="outline">
+            <li><a href="/blog/introducing-threads-harness/#what-it-is">What it is</a></li>
+            <li><a href="/blog/introducing-threads-harness/#why-discord">Why Discord</a></li>
+            <li><a href="/blog/introducing-threads-harness/#one-thread">One request, one thread</a></li>
+            <li><a href="/blog/introducing-threads-harness/#step-in">You can step in at any time</a></li>
+            <li><a href="/blog/introducing-threads-harness/#your-machine">Your machine, your choice of model</a></li>
+            <li><a href="/blog/introducing-threads-harness/#before-you-install">Before you install it</a></li>
+            <li><a href="/blog/introducing-threads-harness/#try-it">Try it</a></li>
+          </ul>
         </div>
+        <img src="/film.webp" width="1920" height="1080" alt="">
       </li>
     </ul>
+
+    <h2 class="recent">Recent changes</h2>
+    <!-- Newest first. A few of the merged pull requests, those people who use the bot will notice. -->
+    <ul class="changes">
+      <li>
+        <time datetime="2026-12-28">December 28</time>
+        <div>
+          <h3>Skills that come with it</h3>
+          <p>For questions in Discord, scheduled tasks and new skills. It also knows better when to stop and ask.</p>
+        </div>
+        <a href="https://github.com/NaichuanZhang/threads-harness/pull/76" aria-label="Pull request 76: Skills that come with it">#76</a>
+      </li>
+      <li>
+        <time datetime="2026-12-28">December 28</time>
+        <div>
+          <h3>No mention needed</h3>
+          <p>It answers everything you write in its channels. <code>/config answer-all</code> limits one to mentions.</p>
+        </div>
+        <a href="https://github.com/NaichuanZhang/threads-harness/pull/75" aria-label="Pull request 75: No mention needed">#75</a>
+      </li>
+      <li>
+        <time datetime="2026-12-28">December 28</time>
+        <div>
+          <h3>Fork into another channel</h3>
+          <p><code>/fork to:</code> puts the copy in the channel you pick, so you can plan in one and build in another.</p>
+        </div>
+        <a href="https://github.com/NaichuanZhang/threads-harness/pull/74" aria-label="Pull request 74: Fork into another channel">#74</a>
+      </li>
+      <li>
+        <time datetime="2026-12-27">December 27</time>
+        <div>
+          <h3>Set how full a conversation gets</h3>
+          <p><code>/autocompact</code> sets the share of the model’s window at which it is summed up.</p>
+        </div>
+        <a href="https://github.com/NaichuanZhang/threads-harness/pull/73" aria-label="Pull request 73: Set how full a conversation gets">#73</a>
+      </li>
+      <li>
+        <time datetime="2026-12-27">December 27</time>
+        <div>
+          <h3>See how full a conversation is</h3>
+          <p>The 📊 line after each answer says how much of the model’s window is in use.</p>
+        </div>
+        <a href="https://github.com/NaichuanZhang/threads-harness/pull/69" aria-label="Pull request 69: See how full a conversation is">#69</a>
+      </li>
+      <li>
+        <time datetime="2026-12-27">December 27</time>
+        <div>
+          <h3>Voice calls</h3>
+          <p>Join a voice channel and ask what is going on in the threads, or have it start new ones.</p>
+        </div>
+        <a href="https://github.com/NaichuanZhang/threads-harness/pull/59" aria-label="Pull request 59: Voice calls">#59</a>
+      </li>
+      <li>
+        <time datetime="2026-12-26">December 26</time>
+        <div>
+          <h3>Guests in a whole server</h3>
+          <p>Members you list can chat with the bot. They get no shell and none of your files.</p>
+        </div>
+        <a href="https://github.com/NaichuanZhang/threads-harness/pull/57" aria-label="Pull request 57: Guests in a whole server">#57</a>
+      </li>
+      <li>
+        <time datetime="2026-12-26">December 26</time>
+        <div>
+          <h3>Side questions</h3>
+          <p>End a message with <code>. btw</code>, and a copy of the conversation answers while the work goes on.</p>
+        </div>
+        <a href="https://github.com/NaichuanZhang/threads-harness/pull/55" aria-label="Pull request 55: Side questions">#55</a>
+      </li>
+    </ul>
+    <p class="all"><a href="https://github.com/NaichuanZhang/threads-harness/pulls?q=is%3Apr+is%3Amerged">All merged pull requests</a></p>
   </main>
 
   <footer class="wrap">
-    <p>Threads Harness is open source under the <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/LICENSE">MIT license</a>. It is not affiliated with Discord or Anthropic.</p>
+    <div class="about">
+      <svg viewBox="0 0 200 200" aria-hidden="true"><use href="#mark"/></svg>
+      <p>Threads Harness is open source under the <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/LICENSE">MIT license</a>. It is not affiliated with Discord or Anthropic.</p>
+    </div>
     <nav aria-label="Footer">
-      <a href="https://github.com/NaichuanZhang/threads-harness">GitHub</a>
-      <a href="https://github.com/NaichuanZhang/threads-harness/tree/main/docs">Docs</a>
-      <a href="/blog/">Blog</a>
-      <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/SECURITY.md">Security</a>
-      <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/CONTRIBUTING.md">Contributing</a>
+      <div>
+        <p>This site</p>
+        <ul>
+          <li><a href="/#demos">Demos</a></li>
+          <li><a href="/#features">Features</a></li>
+          <li><a href="/#slash-commands">Commands</a></li>
+          <li><a href="/#quick-start">Quick start</a></li>
+          <li><a href="/blog/">Blog</a></li>
+        </ul>
+      </div>
+      <div>
+        <p>Docs</p>
+        <ul>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness/blob/main/docs/configuration.md">Configuration</a></li>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness/blob/main/docs/architecture.md">Architecture</a></li>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness/blob/main/docs/mac.md">Hosting on a Mac</a></li>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness/blob/main/docs/litellm.md">Using LiteLLM</a></li>
+        </ul>
+      </div>
+      <div>
+        <p>Project</p>
+        <ul>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness">GitHub</a></li>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness/issues">Issues</a></li>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness/blob/main/SECURITY.md">Security</a></li>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness/blob/main/CONTRIBUTING.md">Contributing</a></li>
+        </ul>
+      </div>
     </nav>
   </footer>
 </body>

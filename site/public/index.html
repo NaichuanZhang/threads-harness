@@ -32,6 +32,7 @@
     </symbol>
     <symbol id="hash" viewBox="0 0 24 24"><path d="M9.5 4 7 20M17 4l-2.5 16M4.5 9h16M3.5 15h16"/></symbol>
     <symbol id="thread" viewBox="0 0 24 24"><path d="M4 5h16v11H10l-4 4v-4H4zM8 9h8M8 12h5"/></symbol>
+    <symbol id="voice" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6l-5 4zM17 9a4.5 4.5 0 0 1 0 6"/></symbol>
     <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
     <symbol id="github" viewBox="0 0 16 16"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></symbol>
     <symbol id="star" viewBox="0 0 16 16"><path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.751.751 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Zm0 2.445L6.615 5.5a.75.75 0 0 1-.564.41l-3.097.45 2.24 2.184a.75.75 0 0 1 .216.664l-.528 3.084 2.769-1.456a.75.75 0 0 1 .698 0l2.77 1.456-.53-3.084a.75.75 0 0 1 .216-.664l2.24-2.183-3.096-.45a.75.75 0 0 1-.564-.41L8 2.694Z"/></symbol>
@@ -91,6 +92,15 @@
       <button type="button" class="pause" data-pause data-od-id="background-pause" aria-label="Pause the background" hidden><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 1.5h2v9h-2zM7.5 1.5h2v9h-2z"/><path d="M3 1v10l8-5z"/></svg></button>
     </section>
 
+    <dl class="facts wrap" data-od-id="facts">
+      <div><dt>Agent</dt><dd>Claude or Codex</dd></div>
+      <div><dt>Local models</dt><dd>With llama.cpp</dd></div>
+      <div><dt>Runs on</dt><dd>Linux and macOS</dd></div>
+      <div><dt>Needs</dt><dd>Node.js 20+ and git</dd></div>
+      <div><dt>Notes, settings</dt><dd>Files on your machine</dd></div>
+      <div><dt>License</dt><dd>MIT</dd></div>
+    </dl>
+
     <section class="film wrap" id="film" data-od-id="film">
       <div class="screen" data-film>
         <video src="film.mp4" poster="film.webp" width="1920" height="1080" preload="none" playsinline controls aria-label="Film: one Discord thread, followed on a laptop, then a phone, then the screen of a parked car"></video>
@@ -114,15 +124,33 @@
                 <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#hash"/></svg>mobile-app</li>
                 <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#hash"/></svg>home-server</li>
                 <li class="active"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#hash"/></svg>website</li>
+                <li class="sub-ch">Package updates</li>
                 <li class="sub-ch" data-at="1100"><span class="frames">
                     <span data-at="1100" data-until="8900" aria-hidden="true">the login test is flaky, find out why and fix it</span>
                     <span data-at="8900">Flaky login test</span>
                 </span></li>
               </ul>
+              <p class="dc-cat">Voice channels</p>
+              <ul>
+                <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#voice"/></svg>standup</li>
+                <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#voice"/></svg>pairing</li>
+              </ul>
             </div>
             <div class="dc-pane dc-chan">
               <p class="dc-head"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#hash"/></svg><b>website</b></p>
               <div class="dc-log">
+                <div class="msg">
+                  <span class="av av-you" aria-hidden="true">Y</span>
+                  <div class="msg-body">
+                    <p class="who"><b>you</b> <time>9:12 AM</time></p>
+                    <p>update the packages, one pull request for each</p>
+                    <span class="react">🔵 <span>1</span></span>
+                    <div class="chip">
+                      <p class="chip-top"><span class="name">Package updates</span> <span class="link">See Thread ›</span></p>
+                      <p class="dim">Threads Harness replied</p>
+                    </div>
+                  </div>
+                </div>
                 <div class="msg">
                   <span class="av av-teammate" aria-hidden="true">T</span>
                   <div class="msg-body">
@@ -134,7 +162,7 @@
                   <span class="av av-you" aria-hidden="true">Y</span>
                   <div class="msg-body">
                     <p class="who"><b>you</b> <time>9:41 AM</time></p>
-                    <p><span class="at">@Threads Harness</span> the login test is flaky, find out why and fix it</p>
+                    <p>the login test is flaky, find out why and fix it</p>
                     <span class="react" data-at="1200">🔵 <span>1</span></span>
                     <div class="chip" data-at="1100">
                       <div class="chip-top"><span class="frames">
@@ -210,9 +238,44 @@
         <div class="caption">
           <h2>Every request gets its own thread</h2>
           <div>
-            <p>Mention it in a channel and it opens a thread, shows what it is doing while it works, and replies with the result. Each thread keeps its own context, even after a restart.</p>
+            <p>Write in a channel, no mention needed. It opens a thread, shows what it is doing while it works, and replies with the result. Each thread keeps its own context, even after a restart.</p>
             <button type="button" class="replay" data-replay hidden>Replay</button>
           </div>
+        </div>
+        <div class="read" data-od-id="read-a-thread">
+          <h3>How to read a thread</h3>
+          <dl>
+            <div>
+              <dt><span>🔵</span> The model</dt>
+              <dd>Each family has its color. Opus is blue, Sonnet green and Codex orange.</dd>
+              <dd class="bit says">🔵 running on <code>opus-5-5</code> · Claude</dd>
+            </div>
+            <div>
+              <dt><span>⚙️</span> What it is doing</dt>
+              <dd>One line that changes in place, so a long job does not fill the thread.</dd>
+              <dd class="bit says">⚙️ Editing <code>session.ts</code>… · 2 files read, 1 edit</dd>
+            </div>
+            <div>
+              <dt><span>↩️</span> Your message got through</dt>
+              <dd>It read what you sent in the middle of the task, and says what that interrupted.</dd>
+              <dd class="bit says">↩️ <b>steered mid-run</b> · was <b>Edit</b></dd>
+            </div>
+            <div>
+              <dt><span>✅</span> What it did</dt>
+              <dd>The same line once the work is over. It turns into ⚠️ when a step failed.</dd>
+              <dd class="bit says">⚠️ 3 files read, 2 commands · 48.0s · 1 failed</dd>
+            </div>
+            <div>
+              <dt><span>📊</span> What it took</dt>
+              <dd>Tokens, money and time for this answer, and how full the conversation is.</dd>
+              <dd class="bit says">📊 opus-5-5 · 48.2k in (41.0k cached) / 1.3k out · $0.0912 · 1m 12s · context 48k of 1M (5%)</dd>
+            </div>
+            <div>
+              <dt><span>🔄</span> It was cut off</dt>
+              <dd>After a restart it tells you what was left unfinished, and does not start it twice.</dd>
+              <dd class="bit says">🔄 I restarted before finishing this. Part of it may be done, so I did not start it again.</dd>
+            </div>
+          </dl>
         </div>
       </section>
 
@@ -220,7 +283,12 @@
         <div class="row-text">
           <h2>Change your mind while it works</h2>
           <p>Send another message at any time. It reads it in the middle of the task and adjusts, without starting over.</p>
-          <button type="button" class="replay" data-replay hidden>Replay</button>
+          <dl class="how">
+            <div><dt><code>. btw</code></dt><dd>End a message with it to ask something on the side. A copy of the conversation answers, and the work goes on.</dd></div>
+            <div><dt><code>. fork</code></dt><dd>End a message with it to carry on in a new thread. This one stays as it is.</dd></div>
+            <div><dt><code>/interrupt</code></dt><dd>Stops what it is doing and keeps the conversation.</dd></div>
+            <div><dt><code>/clear</code></dt><dd>Forgets the conversation, for a fresh start in the same thread.</dd></div>
+          </dl>
         </div>
         <div class="row-demo" role="group" aria-label="Example: a new message changes the task while the bot is working">
           <div class="dc">
@@ -272,6 +340,7 @@
               </div>
             </div>
           </div>
+          <button type="button" class="replay" data-replay hidden>Replay</button>
         </div>
       </section>
 
@@ -279,7 +348,12 @@
         <div class="row-text">
           <h2>It asks when the choice is yours</h2>
           <p>You get a question with buttons. Pick one, or type a reply instead. This one works, so try it.</p>
-          <button type="button" class="replay" data-again hidden>Ask again</button>
+          <dl class="how">
+            <div><dt>Up to 5 answers</dt><dd>Buttons, as in this example.</dd></div>
+            <div><dt>Up to 25</dt><dd>A menu, where you pick one or several.</dd></div>
+            <div><dt>A few questions</dt><dd>One pop-up form with text, choices and file uploads.</dd></div>
+            <div><dt>No reply</dt><dd>After 5 minutes at most it takes the safe way and tells you what it assumed, or it waits until you write.</dd></div>
+          </dl>
         </div>
         <div class="row-demo" role="group" aria-label="Example: the bot asks a question with three buttons">
           <div class="dc">
@@ -334,6 +408,7 @@
               </div>
             </div>
           </div>
+          <button type="button" class="replay" data-again hidden>Ask again</button>
         </div>
       </section>
 
@@ -341,7 +416,13 @@
         <div class="row-text">
           <h2>Split a big job across subagents</h2>
           <p>They work at the same time and report on one board. Open any of them to see details, stop it or send it new instructions.</p>
-          <button type="button" class="replay" data-replay hidden>Replay</button>
+          <dl class="how">
+            <div><dt>🙋 Needs you</dt><dd>It has a question for you. These are at the top of the board.</dd></div>
+            <div><dt>⏳ Running</dt><dd>What it is doing now, and for how long.</dd></div>
+            <div><dt>✅ Done</dt><dd>The tokens, tools and time it took.</dd></div>
+            <div><dt>❌ Failed</dt><dd>What went wrong, if it could say.</dd></div>
+            <div><dt>Open one</dt><dd>Its instructions and its last tool, with a Stop and a Steer button.</dd></div>
+          </dl>
         </div>
         <div class="row-demo" role="group" aria-label="Example: three subagents look for the cause of a slow checkout">
           <div class="dc">
@@ -396,6 +477,7 @@
               </div>
             </div>
           </div>
+          <button type="button" class="replay" data-replay hidden>Replay</button>
         </div>
       </section>
 
@@ -403,7 +485,13 @@
         <div class="row-text">
           <h2>Have it check in on a schedule</h2>
           <p>Ask in plain words. It runs at the time you set and posts the result in a new thread.</p>
-          <button type="button" class="replay" data-replay hidden>Replay</button>
+          <dl class="how">
+            <div><dt>Once</dt><dd>“In 20 minutes”, or a date and time.</dd></div>
+            <div><dt>Again and again</dt><dd><code>every 30m</code>, or <code>0 9 * * 1-5</code> in a time zone you choose.</dd></div>
+            <div><dt>Its own model</dt><dd><code>/cron set-model</code> gives a small job a cheaper one.</dd></div>
+            <div><dt>No connection</dt><dd>It tries again after 30 seconds, then less often, for a day at most.</dd></div>
+            <div><dt><code>/cron</code></dt><dd>Lists the jobs, runs or pauses one, and shows how the last runs went.</dd></div>
+          </dl>
         </div>
         <div class="row-demo" role="group" aria-label="Example: a scheduled task posts a list of pull requests in the morning">
           <div class="dc">
@@ -446,6 +534,7 @@
               </div>
             </div>
           </div>
+          <button type="button" class="replay" data-replay hidden>Replay</button>
         </div>
       </section>
 
@@ -458,43 +547,119 @@
         <div>
           <dt>Memory</dt>
           <dd>It keeps notes as Markdown files on your machine and can search them later.</dd>
+          <dd class="bit"><code>data/MEMORY.md</code><code>data/memory/*.md</code><code>data/SOUL.md</code></dd>
         </div>
         <div>
           <dt>Skills</dt>
-          <dd>Teach it a task with a <code>SKILL.md</code> folder, or install one from GitHub.</dd>
+          <dd>A few for Discord come with it. Add your own as a <code>SKILL.md</code> folder, or install one from GitHub.</dd>
+          <dd class="bit"><code>---</code><code>name: release-notes</code><code>description: Write release notes</code><code>---</code></dd>
         </div>
         <div>
           <dt>Browser</dt>
-          <dd>Optional. It drives a headless Chromium that you can watch live and take over.</dd>
+          <dd>Optional. It drives a headless Chromium that you can watch live and take over, for a login for example.</dd>
+          <dd class="bit says">🧑 You have control. Open <b>Live view</b> to click and type; press <b>Hand back…</b> when you are finished.</dd>
         </div>
         <div>
-          <dt>Voice messages</dt>
-          <dd>Optional. They are transcribed on your machine with whisper.cpp.</dd>
+          <dt>Voice</dt>
+          <dd>Optional. Voice messages are transcribed on your machine with whisper.cpp. For calls about your threads, add a Boson AI key.</dd>
+          <dd class="bit"><code>./scripts/setup-whispercpp.sh</code><code>/voice setup</code><code>/voice join</code></dd>
         </div>
         <div>
           <dt>Choice of model</dt>
           <dd>One model for everything, one per thread, or picked automatically. Codex, local llama.cpp and other model servers work too.</dd>
+          <dd class="bit"><code>/model set name:opus-5-5</code><code>/model set name:auto where:everywhere</code><code>[opus high] fix the slow query</code></dd>
         </div>
         <div>
           <dt>A channel per project</dt>
           <dd>Point a channel at a folder, and each thread can work in its own git worktree of it.</dd>
+          <dd class="bit says">📁 working in a git worktree of <code>website</code>, on <code>thread/3f9c2ab1d0</code></dd>
         </div>
         <div>
           <dt>Forks</dt>
-          <dd><code>/fork</code> copies the conversation so far into a new thread, so you can try another direction.</dd>
+          <dd><code>/fork</code> copies the conversation so far into a new thread, here or in another channel, so you can try another direction.</dd>
+          <dd class="bit says">🍴 Forked from <span class="at">Flaky login test</span> with its conversation so far. The two are separate from here.</dd>
         </div>
         <div>
           <dt>MCP servers</dt>
-          <dd>Add your own tools by listing MCP servers in the config file.</dd>
+          <dd>Add your own tools by listing MCP servers in the config file. Keys stay in <code>.env</code>.</dd>
+          <dd class="bit"><code>"docs": {</code><code>  "type": "http",</code><code>  "url": "https://example.com/mcp"</code><code>}</code></dd>
+        </div>
+        <div>
+          <dt>Long conversations</dt>
+          <dd>It sums up a conversation before it gets too long for the model. You choose how full it may get.</dd>
+          <dd class="bit says">📊 … context 120k of 1M (12%) · summarises at 30%</dd>
+        </div>
+        <div>
+          <dt>Guests</dt>
+          <dd>Let others chat with it in one thread or one server. They get no shell, no files and none of your other conversations.</dd>
+          <dd class="bit"><code>"guestThreads": [],</code><code>"guestServers": []</code></dd>
         </div>
       </dl>
+    </section>
+
+    <section class="wrap commands" id="slash-commands" data-od-id="slash-commands">
+      <h2>Every command</h2>
+      <div class="groups">
+        <div>
+          <h3>In a conversation</h3>
+          <dl>
+            <div><dt>/thread</dt><dd>Start a thread on a model and effort you choose</dd></div>
+            <div><dt>/btw</dt><dd>Ask on the side while it works</dd></div>
+            <div><dt>/fork</dt><dd>Copy it to a new thread here or in another channel</dd></div>
+            <div><dt>/interrupt</dt><dd>Stop this turn, keep the context</dd></div>
+            <div><dt>/stop, /stopall</dt><dd>End the sessions here, or everywhere</dd></div>
+            <div><dt>/clear</dt><dd>Forget this conversation</dd></div>
+            <div><dt class="menu">Right-click, Apps</dt><dd>Ask about any message, whoever wrote it</dd></div>
+          </dl>
+        </div>
+        <div>
+          <h3>Model and cost</h3>
+          <dl>
+            <div><dt>/model set</dt><dd>For this conversation, a channel or everything</dd></div>
+            <div><dt>/model show</dt><dd>Model, effort, cost and cache time</dd></div>
+            <div><dt>name:auto</dt><dd>With /model set, it picks the model for you</dd></div>
+            <div><dt>[opus high]</dt><dd>At the start of a message, for that new thread only</dd></div>
+            <div><dt>/effort</dt><dd>How hard it thinks, from low to max</dd></div>
+            <div><dt>/cache</dt><dd>Keep a conversation cached for 5 minutes or 1 hour</dd></div>
+            <div><dt>/autocompact</dt><dd>How full a conversation gets before it is summed up</dd></div>
+          </dl>
+        </div>
+        <div>
+          <h3>The bot itself</h3>
+          <dl>
+            <div><dt>/config</dt><dd>Project, prompt and rules for a channel</dd></div>
+            <div><dt>/soul</dt><dd>Read or replace its personality</dd></div>
+            <div><dt>/skills</dt><dd>Add, turn off or remove skills</dd></div>
+            <div><dt>/cron</dt><dd>Manage scheduled tasks</dd></div>
+            <div><dt>/voice</dt><dd>Call it into your voice channel</dd></div>
+            <div><dt>/ping, /logs</dt><dd>Status and recent errors</dd></div>
+            <div><dt>/restart</dt><dd>Update and restart it</dd></div>
+          </dl>
+        </div>
+      </div>
     </section>
 
     <section class="wrap start" id="quick-start" data-od-id="quick-start">
       <div class="start-text">
         <h2>Run your own</h2>
-        <p>You need Node.js 20 or newer, git and an Anthropic API key, on Linux or macOS. <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/docs/configuration.md#using-codex">Codex</a> works too, on a ChatGPT plan or an OpenAI key.</p>
-        <p>The setup step walks you through creating the Discord bot and writes the config files. When it is running, mention it in a channel.</p>
+        <p>The setup step walks you through creating the Discord bot and writes the config files. When it is running, write in a channel it can see.</p>
+        <h3>What you need</h3>
+        <dl class="how">
+          <div><dt>A machine</dt><dd>Linux or macOS, best a spare one or a virtual machine.</dd></div>
+          <div><dt>Software</dt><dd>Node.js 20 or newer, and git.</dd></div>
+          <div><dt>A model</dt><dd>An Anthropic API key, <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/docs/configuration.md#what-claude-runs-on">a proxy or a cloud account</a>. Or <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/docs/configuration.md#using-codex">Codex</a>, on a ChatGPT plan or an OpenAI key.</dd></div>
+          <div><dt>Discord</dt><dd>A server you can add a bot to. A new, private one is best.</dd></div>
+        </dl>
+        <h3 class="kept">What stays on your machine</h3>
+        <dl class="how files kept">
+          <div><dt>.env</dt><dd>Your keys</dd></div>
+          <div><dt>data/config.json</dt><dd>Who may use it, and where</dd></div>
+          <div><dt>data/SOUL.md</dt><dd>Its personality</dd></div>
+          <div><dt>data/memory/</dt><dd>Its notes</dd></div>
+          <div><dt>data/skills/</dt><dd>What you taught it</dd></div>
+          <div><dt>data/cron/</dt><dd>Scheduled tasks and their runs</dd></div>
+          <div><dt>data/discordclaw.db</dt><dd>Conversations and settings</dd></div>
+        </dl>
       </div>
       <div class="start-code">
         <div class="code">
@@ -505,6 +670,16 @@ npm install
 npm run setup
 npm run dev</code></pre>
         </div>
+        <h3>What <code>npm run setup</code> does</h3>
+        <ol class="steps">
+          <li><b>Discord bot</b><span>It links to the right pages in Discord, then checks the token you paste.</span></li>
+          <li><b>You</b><span>It finds your Discord user id. The bot ignores everyone else until you add them.</span></li>
+          <li><b>Claude</b><span>It checks your key or proxy before it is saved. For Codex alone, type <code>skip</code>.</span></li>
+          <li><b>Your server</b><span>It gives you the link that adds the bot, and waits until it is there.</span></li>
+        </ol>
+        <p class="after">Each answer is saved once it is checked, so you can stop and go on later.</p>
+        <h3>Keep it running</h3>
+        <p class="after"><code>./start.sh</code> gets the latest version, and starts the bot again if it crashes or stops responding. On a Mac, <code>npm run start:mac</code> does the same and hides your home folder from the bot.</p>
         <div class="warn">
           <h3>Before you install it</h3>
           <p>Everyone you allow to use the bot gets full shell access to the machine it runs on, including every key in its <code>.env</code> file. There is no permission prompt and, by default, no sandbox. Read <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/SECURITY.md">SECURITY.md</a> first, and run it somewhere you can afford to lose.</p>
@@ -514,13 +689,39 @@ npm run dev</code></pre>
   </main>
 
   <footer class="wrap" data-od-id="footer">
-    <p>Threads Harness is open source under the <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/LICENSE">MIT license</a>. It is not affiliated with Discord or Anthropic.</p>
+    <div class="about">
+      <svg viewBox="0 0 200 200" aria-hidden="true"><use href="#mark"/></svg>
+      <p>Threads Harness is open source under the <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/LICENSE">MIT license</a>. It is not affiliated with Discord or Anthropic.</p>
+    </div>
     <nav aria-label="Footer">
-      <a href="https://github.com/NaichuanZhang/threads-harness">GitHub</a>
-      <a href="https://github.com/NaichuanZhang/threads-harness/tree/main/docs">Docs</a>
-      <a href="/blog/">Blog</a>
-      <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/SECURITY.md">Security</a>
-      <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/CONTRIBUTING.md">Contributing</a>
+      <div>
+        <p>This site</p>
+        <ul>
+          <li><a href="#demos">Demos</a></li>
+          <li><a href="#features">Features</a></li>
+          <li><a href="#slash-commands">Commands</a></li>
+          <li><a href="#quick-start">Quick start</a></li>
+          <li><a href="/blog/">Blog</a></li>
+        </ul>
+      </div>
+      <div>
+        <p>Docs</p>
+        <ul>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness/blob/main/docs/configuration.md">Configuration</a></li>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness/blob/main/docs/architecture.md">Architecture</a></li>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness/blob/main/docs/mac.md">Hosting on a Mac</a></li>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness/blob/main/docs/litellm.md">Using LiteLLM</a></li>
+        </ul>
+      </div>
+      <div>
+        <p>Project</p>
+        <ul>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness">GitHub</a></li>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness/issues">Issues</a></li>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness/blob/main/SECURITY.md">Security</a></li>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness/blob/main/CONTRIBUTING.md">Contributing</a></li>
+        </ul>
+      </div>
     </nav>
   </footer>
 </body>
