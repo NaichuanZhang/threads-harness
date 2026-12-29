@@ -6,6 +6,7 @@
 
 import { isAgentsChoice, plainModelId, providerOf } from "../providers/registry.js";
 import type { AgentProvider } from "../providers/types.js";
+import { serverTitle } from "./local-model.js";
 import { shortModelName } from "./model-router.js";
 
 const SEPARATOR = " · ";
@@ -25,7 +26,7 @@ export function modelLabel(id: string, name = isAgentsChoice(id) ? OWN_CHOICE : 
 
 /** The same for the model of a model server. */
 export function serverLabel({ name, model }: { name: string; model: string }): string {
-  return `${model}${SEPARATOR}${name}`;
+  return `${model}${SEPARATOR}${serverTitle(name)}`;
 }
 
 /**

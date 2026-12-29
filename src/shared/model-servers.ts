@@ -25,6 +25,14 @@ const serverModel = z.strictObject({
   description: z.string().max(200).optional(),
 });
 
+/** Where a server lists its models, and which of them to offer. */
+const modelList = z.strictObject({
+  /** Unset: `/v1/models` at the server's address. */
+  url: z.url({ protocol: /^https?$/ }).optional(),
+  /** Only those with this `owned_by`: some lists have models that need another key. */
+  ownedBy: z.string().min(1).optional(),
+});
+
 const modelServer = z.strictObject({
   /** With or without a trailing /v1. */
   baseUrl: z.url({ protocol: /^https?$/ }),
@@ -35,6 +43,10 @@ const modelServer = z.strictObject({
   models: z
     .record(z.string().regex(/^[a-z0-9][a-z0-9.-]{0,31}$/, "must be 1-32 lowercase letters, digits, dots or -"), serverModel)
     .default({}),
+  /** Also those the server lists itself, each chosen as `<server>/<id>`. See server-lists.ts. */
+  modelList: z
+    .union([z.boolean().transform((isOn): z.infer<typeof modelList> | undefined => (isOn ? {} : undefined)), modelList])
+    .optional(),
   /** `${NAME}` is read from `.env`. Leave it out for a server without a key. */
   apiKey: z.string().min(1).optional(),
   contextTokens: z.number().int().positive().default(32768),

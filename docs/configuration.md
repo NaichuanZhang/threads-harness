@@ -264,13 +264,46 @@ which hosts open models, with its key in `.env` as `TELNYX_API_KEY`:
 `telnyx` is then the first model, and the others are `telnyx/glm-5.3` and `telnyx/kimi-k2.6`,
 everywhere a server's name goes: `/model set name:telnyx/glm-5.3`, `[telnyx/kimi-k2.6] …`. A
 thread that changes from one to another starts a new conversation with the text of the
-thread, as between servers. Telnyx lists its models and what each can hold at
-`https://api.telnyx.com/v2/ai/models`, which needs the key too.
+thread, as between servers.
+
+**The server's own list** saves you from writing them down. With `modelList` the bot asks the
+server which models it has and offers those too, as `<server>/<id>`:
+
+```json
+"modelServers": {
+  "telnyx": {
+    "baseUrl": "https://api.telnyx.com/v2/ai/anthropic",
+    "apiKey": "${TELNYX_API_KEY}",
+    "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    "contextTokens": 1000000,
+    "maxOutputTokens": 64000,
+    "description": "hosted open models",
+    "modelList": { "url": "https://api.telnyx.com/v2/ai/models", "ownedBy": "Telnyx" }
+  }
+}
+```
+
+- `"modelList": true` is enough when the list is at the usual place, `/v1/models` at `baseUrl`.
+  Telnyx has it elsewhere.
+- `ownedBy` offers only the models with that `owned_by` in the list. Telnyx also lists models of
+  OpenAI, Anthropic, Google and others, which it only runs with a key of yours for each.
+- **Names:** the whole id, such as `/model set name:telnyx/zai-org/GLM-5.3`, or its last part when
+  only one model has it: `[telnyx/glm-5.3] …`. Capitals do not matter.
+- **Left out:** models that the list describes as something other than text, such as voice
+  or images. One that it does not describe is offered.
+- **Limits** come from the list. What it does not say is as for the server, and a reply gets at
+  most a quarter of what the model can hold. To set them yourself, put the model under `models`.
+- **When it asks:** at the start, then when you open the list of models and the last answer is
+  more than five minutes old, and before it refuses a name it does not know. If the server
+  cannot be asked, the last list stays, also after a restart, and `/logs all:true` says why.
+- **A model that the server no longer lists** stops: its threads say so, and go on once you
+  choose another one.
 
 | Field | Description |
 |---|---|
 | `baseUrl`, `model` | Required. A `/v1` at the end of the address may be there or not |
 | `models` | More models of the same server, by a short name: up to 32 lowercase letters, digits, dots or `-`. Each has a `model`, and can have its own `contextTokens`, `maxOutputTokens`, `lean` and `description`. The rest is as for the server |
+| `modelList` | Also offer the models the server lists itself, see above. `true`, or an object with `url`, `ownedBy` or both. Default: off |
 | `protocol` | See above |
 | `apiKey` | Keep the key in `.env` and refer to it as `${NAME}`. Leave the field out if the server needs no key |
 | `contextTokens`, `maxOutputTokens` | How much the model can hold and write, in tokens. Default: 32768 and 8192. Codex has no setting for the second |
@@ -279,7 +312,7 @@ thread, as between servers. Telnyx lists its models and what each can hold at
 
 - **A message that starts with a name in this list never goes to your main model.** In a
   thread or DM that is not on that server, the bot does not pass it on, and tells you how to
-  get there. If the server has `models`, that includes one it does not have, such as
+  get there. If the server has `models` or a `modelList`, that includes one it does not have, such as
   `[telnyx/typo]`. But a name that is not in the list is plain text, and that message goes
   wherever the others go. Only the start of a message counts, not the `prompt:` of a command.
 - **A server that cannot be used is never replaced by your main model.** While its key is
@@ -305,10 +338,10 @@ thread, as between servers. Telnyx lists its models and what each can hold at
 - **Everybody on the allowlist can use a server**, also while Codex itself is on your ChatGPT
   plan. But a bot that has no API key, proxy or cloud account of its own answers only the
   operator, on a server too.
-- **A server with `models` takes every name that starts with its own and a `/`.** If your proxy
+- **A server with `models` or a `modelList` takes every name that starts with its own and a `/`.** If your proxy
   lists models such as `openai/gpt-x`, call the server something else than `openai`.
 - A version of the bot from before this setting refuses a config that has it, and then
-  answers nobody. Remove `modelServers` before you go back to one. The same goes for `models`.
+  answers nobody. Remove `modelServers` before you go back to one. The same goes for `models` and `modelList`.
 
 `localLlm` is one such server. It is always called `local`.
 
