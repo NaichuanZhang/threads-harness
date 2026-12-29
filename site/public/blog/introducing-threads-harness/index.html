@@ -63,13 +63,38 @@
         <p class="lede">An open source agent that lives in your Discord server and does its work on a machine you run.</p>
       </header>
 
+      <nav class="toc" aria-label="In this post">
+        <p>In this post</p>
+        <ul>
+          <li><a href="#what-it-is">What it is</a></li>
+          <li><a href="#why-discord">Why Discord</a></li>
+          <li><a href="#one-thread">One request, one thread</a></li>
+          <li><a href="#step-in">You can step in at any time</a></li>
+          <li><a href="#your-machine">Your machine, your choice of model</a></li>
+          <li><a href="#before-you-install">Before you install it</a></li>
+          <li><a href="#try-it">Try it</a></li>
+        </ul>
+      </nav>
+
       <p>This is not just another generic harness. I have used it for most of the past year, and most of my interaction with AI goes through it. I first <a href="https://www.linkedin.com/pulse/self-evolving-discord-claw-bot-naichuan-zhang-o9lkc/">wrote about it on LinkedIn</a> in April, as a Discord bot that rewrites its own source code.</p>
+      <aside aria-label="At a glance">
+        <dl class="glance">
+          <div><dt>Version</dt><dd>0.1</dd></div>
+          <div><dt>License</dt><dd>MIT</dd></div>
+          <div><dt>Agent</dt><dd>Claude or Codex</dd></div>
+          <div><dt>Runs on</dt><dd>Linux and macOS</dd></div>
+          <div><dt>Code</dt><dd><a href="https://github.com/NaichuanZhang/threads-harness">GitHub</a></dd></div>
+        </dl>
+      </aside>
       <p>There is a story that Disneyland waited to see where visitors walked before it laid the paths. True or not, that is how this project grows. I mostly add a feature when I need it, so what you find here comes from my own projects.</p>
       <p>Despite the name, it is not an agent harness. The agent inside is the <a href="https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk">Claude Agent SDK</a>, which is Claude Code as a library, because I did not want to write another one. My work went into using it from Discord: seeing what subagents and tools are doing, folding long stretches of work into a line or two so a thread stays readable, tracking what each turn costs, and running skills and scheduled jobs.</p>
       <p>The goal is to use what Discord already offers, and give people an easy way to work with AI in a place that answers only those you let in.</p>
 
-      <h2>What it is</h2>
+      <h2 id="what-it-is">What it is</h2>
       <p>Threads Harness is a coding agent you talk to in Discord. Mention it in a channel and say what you need. It opens a thread, does the work on your machine and answers there. It can run commands, edit files, browse the web and keep notes for later.</p>
+      <aside aria-label="Example: a request">
+        <p class="bit says"><b>you</b><br><span class="at">@Threads Harness</span> the login test is flaky, find out why and fix it</p>
+      </aside>
       <p>You host it yourself, and the code is open source under the MIT license.</p>
 
       <figure>
@@ -80,16 +105,33 @@
         <figcaption>One thread, on a laptop, a phone and the screen of a parked car. 19 seconds, with music.</figcaption>
       </figure>
 
-      <h2>Why Discord</h2>
+      <h2 id="why-discord">Why Discord</h2>
       <p>Most coding agents live in a terminal or an editor. That works well while you sit in front of it. Once you walk away, you cannot tell whether the agent has finished or is waiting for an answer, and running several at once means several windows to watch.</p>
+      <aside aria-label="Example: three threads in a channel">
+        <ul class="bit says tree">
+          <li># website</li>
+          <li>Flaky login test</li>
+          <li>Dark mode for settings</li>
+          <li>Slow checkout this week</li>
+        </ul>
+      </aside>
       <p>Discord already has what is missing there. Threads keep conversations apart. Your phone tells you when there is an answer. You can search all of it later, and the people you work with can read along in the same channel.</p>
 
-      <h2>One request, one thread</h2>
+      <h2 id="one-thread">One request, one thread</h2>
       <p>Every request in a channel gets its own thread, and every thread has its own context. One can look into a slow page while another updates a dependency, and they do not mix. The context survives a restart, so you can come back the next day and carry on.</p>
+      <aside aria-label="Example: the lines the bot posts">
+        <p class="bit says">⚙️ Editing <code>session.ts</code>… · 2 files read, 1 edit</p>
+        <p class="bit says">✅ 2 files read, 1 search, 1 edit, 1 command · 1m 12s</p>
+        <p class="bit says">📊 opus-5-5 · 48.2k in (41.0k cached) / 1.3k out · $0.0912 · 1m 12s</p>
+      </aside>
       <p>While it works, a line in the thread says what it is doing, such as reading a file or running the tests. When it is done, you see how many tokens that took and, with an API key, what it cost.</p>
 
-      <h2>You can step in at any time</h2>
+      <h2 id="step-in">You can step in at any time</h2>
       <p>Long tasks rarely go exactly as planned, so there are several ways to change course:</p>
+      <aside aria-label="Example: a change of course and a question">
+        <p class="bit says">↩️ <b>steered mid-run</b> · was <b>Edit</b></p>
+        <p class="bit says"><b>❓ Question</b><br>Two posts still link to the old page. What should I do about them?<br><small>Pick an option or just reply · waiting up to 120s</small></p>
+      </aside>
       <ul>
         <li><strong>Send another message.</strong> It reads it in the middle of the task and adjusts, without starting over.</li>
         <li><strong>Answer its questions.</strong> When the choice is yours, it asks with buttons. You can also type a reply.</li>
@@ -98,15 +140,22 @@
       </ul>
       <p>It can split a big job across subagents, which work at the same time and report on one board. It can also work on a schedule. Ask for “every weekday at 9, tell me which pull requests are waiting for me”, and the list arrives in a new thread each morning.</p>
 
-      <h2>Your machine, your choice of model</h2>
+      <h2 id="your-machine">Your machine, your choice of model</h2>
       <p>The bot runs on Linux or macOS. Its database, notes and settings are files in the folder you install it in. Your messages still pass through Discord, and the conversation goes to the model you pick.</p>
+      <aside aria-label="The files it keeps, and the commands for the model">
+        <p class="bit"><code>.env</code><code>data/config.json</code><code>data/SOUL.md</code><code>data/memory/</code><code>data/skills/</code><code>data/discordclaw.db</code></p>
+        <p class="bit"><code>/model set name:opus-5-5</code><code>/model show</code></p>
+      </aside>
       <p>That can be Claude, <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/docs/configuration.md#using-codex">Codex</a>, or a model on your own server, for example with llama.cpp. Choose one for everything, for a channel or for a single thread, and change it in the middle of a conversation if you like.</p>
 
-      <h2>Before you install it</h2>
+      <h2 id="before-you-install">Before you install it</h2>
       <p>This is an agent with a shell. Everyone you allow to use it can run any command on the machine and read every key in its <code>.env</code> file. There is no permission prompt and, by default, no sandbox.</p>
       <p>Run it somewhere you can afford to lose, such as a spare computer or a virtual machine. If it has to share a Mac with you, there is <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/docs/mac.md">a sandboxed mode</a> that hides your home folder from it. <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/SECURITY.md">SECURITY.md</a> lists the risks in full.</p>
+      <aside aria-label="The command for the sandboxed mode">
+        <p class="bit"><code>npm run start:mac</code></p>
+      </aside>
 
-      <h2>Try it</h2>
+      <h2 id="try-it">Try it</h2>
       <p>You need Node.js 20 or newer, git, and an Anthropic API key or Codex.</p>
       <div class="code">
         <button type="button" data-copy-from="commands" hidden>Copy</button>
@@ -122,13 +171,39 @@ npm run dev</code></pre>
   </main>
 
   <footer class="wrap">
-    <p>Threads Harness is open source under the <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/LICENSE">MIT license</a>. It is not affiliated with Discord or Anthropic.</p>
+    <div class="about">
+      <svg viewBox="0 0 200 200" aria-hidden="true"><use href="#mark"/></svg>
+      <p>Threads Harness is open source under the <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/LICENSE">MIT license</a>. It is not affiliated with Discord or Anthropic.</p>
+    </div>
     <nav aria-label="Footer">
-      <a href="https://github.com/NaichuanZhang/threads-harness">GitHub</a>
-      <a href="https://github.com/NaichuanZhang/threads-harness/tree/main/docs">Docs</a>
-      <a href="/blog/">Blog</a>
-      <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/SECURITY.md">Security</a>
-      <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/CONTRIBUTING.md">Contributing</a>
+      <div>
+        <p>This site</p>
+        <ul>
+          <li><a href="/#demos">Demos</a></li>
+          <li><a href="/#features">Features</a></li>
+          <li><a href="/#slash-commands">Commands</a></li>
+          <li><a href="/#quick-start">Quick start</a></li>
+          <li><a href="/blog/">Blog</a></li>
+        </ul>
+      </div>
+      <div>
+        <p>Docs</p>
+        <ul>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness/blob/main/docs/configuration.md">Configuration</a></li>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness/blob/main/docs/architecture.md">Architecture</a></li>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness/blob/main/docs/mac.md">Hosting on a Mac</a></li>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness/blob/main/docs/litellm.md">Using LiteLLM</a></li>
+        </ul>
+      </div>
+      <div>
+        <p>Project</p>
+        <ul>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness">GitHub</a></li>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness/issues">Issues</a></li>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness/blob/main/SECURITY.md">Security</a></li>
+          <li><a href="https://github.com/NaichuanZhang/threads-harness/blob/main/CONTRIBUTING.md">Contributing</a></li>
+        </ul>
+      </div>
     </nav>
   </footer>
 </body>

@@ -77,6 +77,37 @@ installs. Use the new name in anything a user reads.
 - `site/`: the homepage and blog, https://threads-harness.dev. Plain files in `site/public/`, apart from the bot. A post is a folder in `site/public/blog/`, listed by hand in `blog/index.html`. The fonts hold only basic Latin and common punctuation. `.github/workflows/site.yml` publishes them to Cloudflare when they change on `main`.
 - `data/`: all runtime state. Gitignored; never commit anything from it.
 
+## Keep the site up to date
+
+There are no version numbers to wait for: `main` is the release, and a merge publishes the
+site as well. So a PR that changes what people see or do updates the site **in the
+same PR**. Internal work needs nothing there. If a visible change needs nothing either, say
+so in the PR.
+
+| What changed | What to update in `site/public/` |
+|---|---|
+| A slash command, one of its options, or an ending such as `. btw` | "Every command" (`#slash-commands`) in `index.html`, and the notes beside the demo that uses it |
+| A feature | "Also included" (`#features`), with a real command, file or line from the bot. Extend the item it belongs to before adding one |
+| What the bot posts: status lines, emoji, questions, the subagent board, the footer | "How to read a thread", the demos, and the examples beside the blog post |
+| Models, agents, or what they run on | The model names in the demos, the facts below the hero, "What you need" |
+| Setup, requirements, start scripts, files in `data/` | The facts below the hero and "Run your own" (`#quick-start`) |
+| Access or risks | "Before you install it", and the Guests item |
+| Anything a user would notice | An entry at the top of "Recent changes" in `blog/index.html`, with the PR's number, so add it once the PR is open. Keep the newest eight |
+
+- **Write only what `main` does after the merge.** Copy commands and bot lines from `src/`,
+  not from memory. No plans, no invented numbers. Take out what no longer exists.
+- **Search all pages for the feature** (`grep -rn "/fork" site/public --include="*.html"`):
+  most are mentioned in several places.
+- **Leave the text of a published post as it is.** It has a date. Only the facts and
+  examples beside it follow the bot.
+- **Check it:** run `site-links.test.ts`, and look at the page at phone and desktop width.
+
+To see what the site may have missed, list what was merged since it last changed:
+
+```bash
+git log --merges --format="%h %b" "$(git log -1 --format=%h -- site/public)"..HEAD
+```
+
 ## Commands
 
 ```bash
