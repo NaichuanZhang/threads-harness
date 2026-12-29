@@ -108,6 +108,7 @@ or access to other conversations. Slash commands and other channels stay closed.
 |---|---|
 | `threadId` | The one thread or channel this applies to |
 | `userIds` | Who may use it there, besides people already on the allowlist |
+| `server` | A model server from `modelServers` (or `local`) that answers here instead of the bot's own connection. It must speak the Anthropic API, and it reads what the guests write. When it can't be used, guests get the error notice; nothing is sent anywhere else. Not together with `model`: another model of a server is `<server>/<model>` |
 | `promptFile` | Your instructions, a path relative to `data/`. Read for every message; without it the bot does not answer |
 | `model` | Default: the bot's normal model |
 | `dailyLimit` | Messages answered per day in that thread (default: `30`) |

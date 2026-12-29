@@ -12,3 +12,8 @@ export const anthropicClient = new Anthropic({
   baseURL: process.env.ANTHROPIC_BASE_URL || undefined,
   apiKey: process.env.ANTHROPIC_AUTH_TOKEN || process.env.ANTHROPIC_API_KEY,
 });
+
+/** A client for a model server that speaks the Messages API. It gets that server's key and never the bot's. */
+export function serverClient({ baseUrl, apiKey }: { baseUrl: string; apiKey: string }): Anthropic {
+  return new Anthropic({ baseURL: baseUrl, apiKey, authToken: apiKey });
+}

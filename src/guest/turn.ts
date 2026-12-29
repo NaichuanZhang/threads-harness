@@ -92,6 +92,7 @@ export interface GuestTurnInput {
   messages: readonly GuestThreadMessage[];
   context: GuestToolContext;
   client?: Pick<Anthropic, "messages">;
+  maxTokens?: number;
   runTool?: typeof runGuestTool;
 }
 
@@ -117,7 +118,7 @@ export async function runGuestTurn(input: GuestTurnInput): Promise<GuestTurnResu
     const res = await client.messages.create(
       {
         model: input.model,
-        max_tokens: MAX_TOKENS,
+        max_tokens: input.maxTokens ?? MAX_TOKENS,
         system: buildGuestSystemPrompt(input.operatorPrompt, input.marked),
         messages,
         ...(tools.length ? { tools: tools.map(toolDefinition) } : {}),

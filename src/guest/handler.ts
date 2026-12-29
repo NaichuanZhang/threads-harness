@@ -10,8 +10,10 @@ import { getChannelConfig, setChannelConfig } from "../db/index.js";
 import { createLogger } from "../logging/logger.js";
 import { isRestarting } from "../restart.js";
 import { isDirectMention, isGuestAllowed } from "../shared/access.js";
+import { serverClient } from "../providers/claude/client.js";
 import { claude } from "../providers/claude/index.js";
 import type { GuestThread } from "../shared/config.js";
+import { getModelServer } from "../shared/local-model.js";
 import { resolveModelFor } from "../shared/models.js";
 import { dayOf, HISTORY_MESSAGES, limitState, type LimitState, readOperatorPrompt, reply, roleOf, withBotNamed } from "./reply.js";
 import { runGuestTurn, type GuestThreadMessage } from "./turn.js";
@@ -37,6 +39,26 @@ export function countGuestTurn(thread: GuestThread, now: Date = new Date()): Lim
     settings: { ...settings, [USAGE_SETTING]: { day, count: count + 1 } },
   });
   return state;
+}
+
+/** Room for an answer on a model server, whose model may reason before it answers. */
+const SERVER_MAX_TOKENS = 4000;
+
+/**
+ * Who answers: the bot's own connection, or the model server the entry names.
+ * Throws when that server can't, and never falls back: it would change who reads the thread.
+ */
+function answeredBy(thread: GuestThread): Pick<Parameters<Turn>[0], "model" | "client" | "maxTokens"> {
+  if (!thread.server) return { model: thread.model || resolveModelFor(claude) };
+  const server = getModelServer(thread.server);
+  if (server.protocol !== "anthropic") {
+    throw new Error(`The model server "${server.name}" doesn't speak the Anthropic API, so it can't answer a guest thread`);
+  }
+  return {
+    model: server.model,
+    client: serverClient(server),
+    maxTokens: Math.min(SERVER_MAX_TOKENS, server.maxOutputTokens ?? SERVER_MAX_TOKENS),
+  };
 }
 
 function describe(message: Message, thread: GuestThread, botId: string): GuestThreadMessage {
@@ -75,7 +97,7 @@ async function answer(message: Message, thread: GuestThread, botId: string, turn
     .map((m) => describe(m, thread, botId));
   const result = await turn({
     thread,
-    model: thread.model || resolveModelFor(claude),
+    ...answeredBy(thread),
     operatorPrompt,
     messages,
     context: { threadId: thread.threadId, userId: message.author.id, messageId: message.id },

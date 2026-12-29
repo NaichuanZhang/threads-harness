@@ -308,7 +308,7 @@ async function main(): Promise<void> {
   const warnings = [
     ...providers.warnings,
     ...accessWarnings(config),
-    ...(config.discord.guestThreads.length + config.discord.guestServers.length && !hasDirectApi()
+    ...(config.discord.guestThreads.filter((t) => !t.server).length + config.discord.guestServers.length && !hasDirectApi()
       ? ["Guest threads and guest servers need a Claude API key. They answer with their error notice."]
       : []),
   ];
