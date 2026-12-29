@@ -31,6 +31,7 @@ import { threadEvents } from "../shared/thread-events.js";
 import { getChannelConfig, getThreadIds, addMessage, type TokenUsage } from "../db/index.js";
 import { forgetWaiting, markNotStarted, markStarted } from "../db/waiting.js";
 import { goingDown, isRestarting } from "../restart.js";
+import { providerLabel } from "../shared/model-label.js";
 import { modelFamilyEmoji, shortModelName, smallModelFor } from "../shared/model-router.js";
 import { createTitler, maybeTitleThread } from "../shared/thread-title.js";
 import { decideTurnModel } from "./turn-model.js";
@@ -647,7 +648,7 @@ export class SdkSession {
         local
           ? `-# ${local.emoji} running ${local.name === LOCAL_SERVER ? "locally on" : `on ${local.name},`} ${label} ` +
               `(${serverHost(local)}) — ${local.lean ? "lean mode, no skills" : "full tools"}`
-          : `-# ${modelFamilyEmoji(this.activeModel)} running on ${label} · ${this.provider.label}`,
+          : `-# ${modelFamilyEmoji(this.activeModel)} running on ${label} · ${providerLabel(this.provider)}`,
       );
       console.log(`[sdk] ${this.channelId} running on ${this.activeModel ?? "unknown"}`);
     }

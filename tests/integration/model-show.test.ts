@@ -101,7 +101,7 @@ describe("/model show in a thread", () => {
     const { title, fields } = await show();
     expect(title).toContain("This conversation");
     expect(Object.keys(fields)).toEqual(["Model", "Effort", "Cache time", "Cost", "Summarised at"]);
-    expect(fields.Model).toContain("`opus-5-5 · Claude`\nrunning now");
+    expect(fields.Model).toContain("`opus-5-5 · Claude (proxy)`\nrunning now");
     expect(fields.Effort).toBe("**low**\nset here");
     expect(fields["Cache time"]).toBe("**1 hour**\nset everywhere");
     expect(fields.Cost).toContain("$1.23");
@@ -135,14 +135,14 @@ describe("/model show in a thread", () => {
     await talk(threadId, channelId);
     setSelectedModel("claude-sonnet-5-5");
     const { fields } = await show();
-    expect(fields.Model).toContain("`opus-5-5 · Claude`\nrunning now");
-    expect(fields.Model).toContain("next start: `sonnet-5-5 · Claude` (set everywhere with `/model set`)");
+    expect(fields.Model).toContain("`opus-5-5 · Claude (proxy)`\nrunning now");
+    expect(fields.Model).toContain("next start: `sonnet-5-5 · Claude (proxy)` (set everywhere with `/model set`)");
   });
 
   it("says when nothing is running, and what a start would use", async () => {
     setChannelConfig(threadId, { settings: { threadModel: "claude-haiku-5-5" } });
     const { fields } = await show();
-    expect(fields.Model).toBe("`haiku-5-5 · Claude`\nnot running · set here");
+    expect(fields.Model).toBe("`haiku-5-5 · Claude (proxy)`\nnot running · set here");
     expect(fields.Cost).toContain("nothing yet");
   });
 

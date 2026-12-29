@@ -24,6 +24,7 @@ import {
 import { destinationOf, planFrom, routerDecides, type PlannedAgent } from "../sdk/destination.js";
 import { mayUse, refusalNote } from "../shared/access.js";
 import { resolveServerName } from "../shared/local-model.js";
+import { providerLabel } from "../shared/model-label.js";
 import { applyThreadModelChoice, restoreThreadModelChoice, type ThreadModelChoice } from "../shared/thread-model.js";
 import { readChoice } from "./model-choices.js";
 import { resolveStartModel, routerTierSummary, startLabel } from "./model-show.js";
@@ -127,7 +128,7 @@ function describe({ outcome, isBusy, knows, from, to, label }: Switched): string
   const who = routerDecides(to) ? `The router picks the model here (${routerTierSummary()})` : `**${label}** answers here`;
   const lines = [`🔀 ${who}${when(outcome, isBusy)}.${KNOWS[knows]}`];
   if (knows !== "nothing yet" && !isSameReader(from, to)) {
-    lines.push(`-# So this conversation now goes to ${to.server ? `the server \`${to.server}\`` : to.provider.label}.`);
+    lines.push(`-# So this conversation now goes to ${to.server ? `the server \`${to.server}\`` : providerLabel(to.provider)}.`);
   } else if (knows === "same" && !isSameModel(from, to)) {
     lines.push("-# It reads the conversation once without the cache.");
   }

@@ -35,7 +35,7 @@ it("a mention opens a thread, where the agent asks, gets a click and answers", a
     "--- from: user (someone)
     <@100000000000000009> paint the shed
     --- from: assistant (bot)
-    -# 🔵 running on \`opus-5-5\` · Claude
+    -# 🔵 running on \`opus-5-5\` · Claude (proxy)
     <@100000000000000001>
     [embed: "❓ Question"]
     [user clicks button]

@@ -27,6 +27,8 @@ export interface AgentProvider {
   readonly id: ProviderId;
   /** For people: "Claude". */
   readonly label: string;
+  /** What its conversations go through on their way, for people: "proxy". Undefined: nothing of the operator's. */
+  via?(): string | undefined;
   /** Put on messages it answers. Without one, the model's family decides. */
   readonly mark?: string;
   /**

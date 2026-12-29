@@ -1,9 +1,10 @@
 // Claude's model ids, and the list its API or proxy offers.
 
 import type Anthropic from "@anthropic-ai/sdk";
+import { pickSdkEnv } from "../../sdk/env.js";
 import { bareName, parseModelFamily } from "../../shared/model-id.js";
 import type { ProviderModel } from "../types.js";
-import { hasDirectApi } from "./auth.js";
+import { claudeAuth, hasDirectApi } from "./auth.js";
 import { anthropicClient } from "./client.js";
 
 const REQUEST_TIMEOUT_MS = 5000; // 5s — matches mem9; never awaited on the autocomplete path
@@ -15,14 +16,20 @@ const BUILTIN_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-
 const PROXY_MODEL_PREFIX = "anthropic.";
 
 /** True when requests go to Anthropic's own API rather than a proxy. */
-export function isAnthropicApi(): boolean {
-  const baseUrl = process.env.ANTHROPIC_BASE_URL;
+export function isAnthropicApi(env: NodeJS.ProcessEnv = process.env): boolean {
+  const baseUrl = env.ANTHROPIC_BASE_URL;
   if (!baseUrl) return true;
   try {
     return new URL(baseUrl).hostname === "api.anthropic.com";
   } catch {
     return false;
   }
+}
+
+/** The same for conversations, which can have an address of their own. A cloud account beats both. */
+export function isBehindProxy(env: NodeJS.ProcessEnv = process.env): boolean {
+  const baseUrl = pickSdkEnv(env, "ANTHROPIC_BASE_URL") ?? env.ANTHROPIC_BASE_URL;
+  return claudeAuth(env) !== "cloud" && !isAnthropicApi({ ANTHROPIC_BASE_URL: baseUrl });
 }
 
 /**
