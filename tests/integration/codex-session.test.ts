@@ -168,6 +168,19 @@ describe("a Codex thread", () => {
     expect(askedFor("thread/start")).toHaveLength(1);
   });
 
+  it("is not taken for busy after an interrupt that came before Codex was up", async () => {
+    const t = thread();
+    await t.say("never mind");
+    await vi.waitFor(() => expect(askedFor("process/start")).toHaveLength(1), { timeout: 8000, interval: 1 });
+    // Codex says it is ready before it looks for a message, and by then there is none.
+    expect(await session.interruptSdkSession(t.id)).toMatchObject({ dropped: 1 });
+    await t.until(/running on `gpt-test`/);
+    expect(session.isSdkSessionBusy(t.id)).toBe(false);
+    expect(askedFor("turn/start")).toHaveLength(0);
+    await t.say("next");
+    await t.until(/answer to \[op\]: next/);
+  });
+
   it("shrinks a full conversation before the next turn, out of sight", async () => {
     const t = thread();
     await t.say("fill it");

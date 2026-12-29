@@ -70,6 +70,18 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async (original) => ({
           type: "result", subtype: "success", is_error: false, ...base, result: "ok", total_cost_usd: total,
           usage: { input_tokens: 10, output_tokens: 1 }, user_message_uuids: [uuid],
         };
+        // A command it had left running has ended. The turn about that has no message.
+        if (message.content.endsWith("build")) {
+          yield { type: "system", subtype: "init", ...base, model, tools: [], capabilities: [] };
+          yield say("reading the log");
+          await new Promise<void>((resolve) => {
+            claudeState.finish = resolve;
+            options.abortController.signal.addEventListener("abort", () => resolve());
+          });
+          if (options.abortController.signal.aborted) break;
+          yield say("the build is green");
+          yield { type: "result", subtype: "success", is_error: false, ...base, result: "ok", total_cost_usd: total, usage: { input_tokens: 10, output_tokens: 1 } };
+        }
       }
       await claudeState.slow.end;
     })();
@@ -381,6 +393,16 @@ describe("a model of another agent", () => {
     expect(children[0].prompts).toEqual(["[op]: wait"]);
     expect(toldCodex()).toHaveLength(1);
     expect(toldCodex()[0]).toMatch(/\[op\]: for the new one$/);
+  });
+
+  it("waits as well for a turn that the agent began by itself", async () => {
+    const t = place();
+    await t.say("build");
+    await t.until(/reading the log/);
+    expect(await t.set("codex/gpt-test")).toContain("once the running reply is done");
+    claudeState.finish();
+    await t.until(/the build is green/);
+    expect(await t.ask("and now?")).toMatch(/Codex takes over[\s\S]*answer to/);
   });
 
   it("takes over at once with /interrupt", async () => {

@@ -246,7 +246,11 @@ export class ConversationGoneError extends Error {}
 // ---------------------------------------------------------------------------
 
 export type AgentEvent =
-  /** The agent is up. Nothing else comes before this. May repeat, with another model after `switchModel()`. */
+  /**
+   * The agent is up. Nothing else comes before this. May repeat, with another model after
+   * `switchModel()`. From the second one on it means that a turn is running, so a
+   * `turn-end` has to follow.
+   */
   | {
       type: "ready";
       sessionId?: string;
