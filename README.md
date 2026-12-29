@@ -11,6 +11,8 @@ A self-hosted Discord agent powered by Claude. Talk to it in a channel or DM, an
 it works on your machine: runs commands, edits files, browses the web, remembers
 things and runs scheduled tasks.
 
+**Homepage:** https://threads-harness.dev
+
 > [!WARNING]
 > **Everyone you allow to use this bot gets full shell access to the machine it
 > runs on**, including every key in `.env`. There is no permission prompt, and by
