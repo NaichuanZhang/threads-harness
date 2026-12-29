@@ -28,9 +28,11 @@ import { setUpProviders } from "../providers/registry.js";
 import type { AgentProvider } from "../providers/types.js";
 import { describeProject, handleClearProject, handleSetProject, projectOptions } from "./project-config.js";
 import {
+  isUnlisted,
   listModelServers,
   serverProblem,
 } from "../shared/local-model.js";
+import { askAboutUnlisted } from "../shared/server-list-refresh.js";
 import { clearSession, resolveSession } from "../agent/sessions.js";
 import {
   buildConversationView,
@@ -2158,25 +2160,33 @@ async function handleThread(
     return;
   }
 
+  const refuse = (content: string) =>
+    interaction.deferred ? interaction.editReply(content) : interaction.reply({ content, ephemeral: true });
+
   warmModelCache();
-  const choice = choiceNamed(typed);
+  let choice = choiceNamed(typed);
+  if (choice?.kind === "server" && isUnlisted(choice.name)) {
+    // Asking the server can take longer than Discord waits for a first answer.
+    await interaction.deferReply({ ephemeral: true });
+    await askAboutUnlisted(choice.name);
+    choice = choiceNamed(typed);
+  }
   if (!choice) {
     const servers = listModelServers().map(({ name }) => `\`${name}\``).join(", ");
-    await interaction.reply({
-      content: setUpNote(readLabel(typed).who ?? typed) ?? `Unknown model \`${typed}\`. Try ${servers}, \`auto\`, a family (\`opus\`, \`sonnet\`) or pick from the list.`,
-      ephemeral: true,
-    });
+    await refuse(
+      setUpNote(readLabel(typed).who ?? typed) ?? `Unknown model \`${typed}\`. Try ${servers}, \`auto\`, a family (\`opus\`, \`sonnet\`) or pick from the list.`,
+    );
     return;
   }
   const usual = resolveStartModel(channel.id);
   const server = choice.kind === "server" ? choice.name : choice.kind === "default" ? usual.server : undefined;
   const problem = server && serverProblem(server);
   if (problem) {
-    await interaction.reply({ content: `⚠️ ${problem}`, ephemeral: true });
+    await refuse(`⚠️ ${problem}`);
     return;
   }
 
-  await interaction.deferReply({ ephemeral: true });
+  if (!interaction.deferred) await interaction.deferReply({ ephemeral: true });
   const user = interaction.user;
   const displayName = interaction.member && "displayName" in interaction.member
     ? (interaction.member.displayName as string)

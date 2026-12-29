@@ -32,6 +32,7 @@ import { getChannelConfig, getThreadIds, addMessage, type TokenUsage } from "../
 import { forgetWaiting, markNotStarted, markStarted } from "../db/waiting.js";
 import { goingDown, isRestarting } from "../restart.js";
 import { providerLabel } from "../shared/model-label.js";
+import { askAboutUnlisted } from "../shared/server-list-refresh.js";
 import { modelFamilyEmoji, shortModelName, smallModelFor } from "../shared/model-router.js";
 import { createTitler, maybeTitleThread } from "../shared/thread-title.js";
 import { decideTurnModel } from "./turn-model.js";
@@ -95,6 +96,7 @@ import {
   getModelServer,
   hideAddress,
   serverCost,
+  serverTitle,
   serverHost,
   type ModelServer,
 } from "../shared/local-model.js";
@@ -650,7 +652,7 @@ export class SdkSession {
     if (!before || before !== this.activeModel) {
       this.say(
         local
-          ? `-# ${local.emoji} running ${local.name === LOCAL_SERVER ? "locally on" : `on ${local.name},`} ${label} ` +
+          ? `-# ${local.emoji} running ${local.name === LOCAL_SERVER ? "locally on" : `on ${serverTitle(local.name)},`} ${label} ` +
               `(${serverHost(local)}) — ${local.lean ? "lean mode, no skills" : "full tools"}`
           : `-# ${modelFamilyEmoji(this.activeModel)} running on ${label} · ${providerLabel(this.provider)}`,
       );
@@ -947,9 +949,14 @@ export class SdkSession {
     try {
       const { signal } = this.stopped;
       const stopped = new Promise<undefined>((resolve) => signal.addEventListener("abort", () => resolve(undefined), { once: true }));
+      // A model that its server did not list the last time may be there by now.
+      const asked = askAboutUnlisted(plannedAgent(this.channelId, this.parentId, this.modelOverride).server ?? "");
       // Whoever stops the session does not have to wait for git, which goes on by itself.
       const opened = await Promise.race([
-        openWorkDir({ channelId: this.channelId, parentId: this.parentId }, () => !this.closed),
+        openWorkDir({ channelId: this.channelId, parentId: this.parentId }, () => !this.closed).then(async (dir) => {
+          await asked;
+          return dir;
+        }),
         stopped,
       ]);
       if (!opened || this.closed) return false;

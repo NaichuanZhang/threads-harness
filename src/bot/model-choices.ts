@@ -13,7 +13,17 @@
 import { getRouterModels, isAutoMode, isModelRouterEnabled, shortModelName } from "../shared/model-router.js";
 import { PROVIDERS, plainModelId, providerOf } from "../providers/registry.js";
 import type { AgentProvider } from "../providers/types.js";
-import { listModelServers, namesServer, serverNotModelNote, serverProblem } from "../shared/local-model.js";
+import {
+  isUnlisted,
+  listListedServers,
+  listModelServers,
+  namesServer,
+  serverNamed,
+  serverNotModelNote,
+  serverOf,
+  serverOnLine,
+  serverProblem,
+} from "../shared/local-model.js";
 import { modelLabel, OWN_CHOICE, readLabel, serverLabel } from "../shared/model-label.js";
 import {
   AUTOCOMPLETE_LIMIT,
@@ -26,6 +36,7 @@ import {
   selectableModelIds,
   warmModelCache,
 } from "../shared/models.js";
+import { askAboutUnlisted, warmServerLists } from "../shared/server-list-refresh.js";
 import { resolveThreadModelChoice, setUpNote, type ThreadModelChoice } from "../shared/thread-model.js";
 import { resolveStartModel, startLabel } from "./model-show.js";
 
@@ -73,16 +84,32 @@ function share<T>(groups: readonly T[][], limit: number): T[] {
   });
 }
 
-function modelChoices(query: string, limit: number, active?: string): Choice[] {
-  const ids = knownModelIds().filter((id) => id.length <= MAX_LENGTH);
+/** A model with who has it: an agent, or a model server. */
+type Offered = Choice & { owner: string };
+
+function agentModels(query: string): Offered[] {
+  const ids = knownModelIds();
   warmModelCache();
   const labels = labelled(ids);
-  const found = ids.filter((id) => matches(`${id} ${labels.get(id)}`, query));
-  const first = found.filter((id) => id === active);
-  const groups = PROVIDERS.map((provider) => found.filter((id) => id !== active && providerOf(id) === provider)).filter(
-    (group) => group.length > 0,
-  );
-  return [...first, ...share(groups, limit - first.length)].map((id) => entry(labels.get(id) ?? id, id, id === active));
+  return ids
+    .map((id) => ({ name: labels.get(id) ?? id, value: id, owner: providerOf(id).id }))
+    .filter(({ name, value }) => matches(`${value} ${name}`, query));
+}
+
+/** What the servers list themselves. The config's own are `serverChoices`. */
+function listedModels(query: string): Offered[] {
+  warmServerLists();
+  return listListedServers()
+    .filter(({ name, description }) => matches(`${name} ${description}`, query))
+    .map((server) => ({ name: serverLabel(server), value: server.name, owner: `${serverOf(server.name)}/` }));
+}
+
+function modelChoices(offered: readonly Offered[], limit: number, active?: string): Choice[] {
+  const found = offered.filter(({ value }) => value.length <= MAX_LENGTH);
+  const first = found.filter(({ value }) => value === active);
+  const rest = found.filter(({ value }) => value !== active);
+  const groups = [...new Set(rest.map(({ owner }) => owner))].map((owner) => rest.filter((each) => each.owner === owner));
+  return [...first, ...share(groups, limit - first.length)].map(({ name, value }) => entry(name, value, value === active));
 }
 
 /** The servers that can be used now. */
@@ -110,7 +137,8 @@ export function choicesHere(query: string, channelId: string, parentId?: string 
   ].filter(({ name }) => matches(name, query));
   const servers = serverChoices(query, now.server);
   const lead = [...special, ...servers].slice(0, AUTOCOMPLETE_LIMIT);
-  return [...lead, ...modelChoices(query, AUTOCOMPLETE_LIMIT - lead.length, now.server ? undefined : now.model)];
+  const offered = [...agentModels(query), ...listedModels(query)];
+  return [...lead, ...modelChoices(offered, AUTOCOMPLETE_LIMIT - lead.length, now.server ?? now.model)];
 }
 
 /** For everything without a model of its own. The mark is on what is set, not on what that comes down to. */
@@ -121,18 +149,18 @@ export function choicesEverywhere(query: string): Choice[] {
     entry(`auto — ${routerWords()}, per thread`, "auto", isAuto),
     entry("default — nothing pinned, router off", "default", !isAuto && !pinned),
   ].filter(({ name }) => matches(name, query));
-  return [...lead, ...modelChoices(query, AUTOCOMPLETE_LIMIT - lead.length, pinned)];
+  return [...lead, ...modelChoices(agentModels(query), AUTOCOMPLETE_LIMIT - lead.length, pinned)];
 }
 
 export function choicesForThread(query: string): Choice[] {
   const auto = entry(`auto — ${isModelRouterEnabled() ? "the router picks one" : "the bot's current model"}`, "auto");
   const lead = [...[auto].filter(({ name }) => matches(name, query)), ...serverChoices(query)].slice(0, AUTOCOMPLETE_LIMIT);
-  return [...lead, ...modelChoices(query, AUTOCOMPLETE_LIMIT - lead.length)];
+  return [...lead, ...modelChoices([...agentModels(query), ...listedModels(query)], AUTOCOMPLETE_LIMIT - lead.length)];
 }
 
 /** A scheduled job without a model follows the bot, and is never routed. So there is no `auto`. */
 export function choicesForJob(query: string): Choice[] {
-  return modelChoices(query, AUTOCOMPLETE_LIMIT, getSelectedModel());
+  return modelChoices(agentModels(query), AUTOCOMPLETE_LIMIT, getSelectedModel());
 }
 
 // ---------------------------------------------------------------------------
@@ -151,7 +179,7 @@ type Typed = { name: string; provider?: AgentProvider } | { nobody: string };
 function readTyped(typed: string): Typed {
   const { name, who } = readLabel(cleanModelName(typed));
   if (who === undefined) return { name };
-  if (namesServer(who)) return { name: who };
+  if (namesServer(who)) return { name: serverOnLine(who, name) };
   const provider = PROVIDERS.find(({ label }) => label.toLowerCase() === who);
   if (!provider) return { nobody: who };
   const isOwnChoice = provider.modelPrefix !== "" && name.toLowerCase() === OWN_CHOICE;
@@ -201,7 +229,7 @@ export async function validateModelOption(typed: string): Promise<ModelOption> {
 
   // Not a reason to block a model that may well be there, but worth saying.
   if (list.source === "fallback" && (!provider || providerOf(id) === provider)) {
-    return { ok: true, model: id, warning: "the model list could not be read, so this is not verified" };
+    return { ok: true, model: id, warning: NOT_VERIFIED };
   }
   const suggestions = rankModelIds(ids, name).slice(0, 8);
   const hint = suggestions.length
@@ -212,13 +240,20 @@ export async function validateModelOption(typed: string): Promise<ModelOption> {
 
 export type ReadChoice = { choice: ThreadModelChoice; warning?: string } | { error: string };
 
+const NOT_VERIFIED = "the model list could not be read, so this is not verified";
+
+async function readServer(typed: string): Promise<ReadChoice> {
+  await askAboutUnlisted(typed);
+  const name = serverNamed(typed) ?? typed;
+  const problem = serverProblem(name);
+  if (problem) return { error: `⚠️ ${problem}` };
+  return { choice: { kind: "server", name }, ...(isUnlisted(name) ? { warning: NOT_VERIFIED } : {}) };
+}
+
 /** The same as `choiceNamed`, but it asks the agents for a name that is not known yet, and says what is wrong with it. */
 export async function readChoice(typed: string): Promise<ReadChoice> {
   const known = choiceNamed(typed);
-  if (known?.kind === "server") {
-    const problem = serverProblem(known.name);
-    return problem ? { error: `⚠️ ${problem}` } : { choice: known };
-  }
+  if (known?.kind === "server") return readServer(known.name);
   if (known && known.kind !== "model") return { choice: known };
   const checked = await validateModelOption(known?.id ?? typed);
   if (!checked.ok) return { error: checked.error };

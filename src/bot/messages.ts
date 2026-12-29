@@ -44,6 +44,7 @@ import {
 } from "../shared/thread-model.js";
 import { markThreadForTitle } from "../shared/thread-title.js";
 import { knownModelIds, warmModelCache } from "../shared/models.js";
+import { askAboutUnlisted } from "../shared/server-list-refresh.js";
 import type Anthropic from "@anthropic-ai/sdk";
 import {
   forwardChannelLabel,
@@ -649,6 +650,7 @@ async function passOn(message: DiscordMessage): Promise<boolean> {
         await message.reply(problem);
         return false;
       }
+      await askAboutUnlisted(prefix.token);
       const ids = knownModelIds();
       warmModelCache();
       const choice = resolveThreadModelChoice(prefix.token, ids);

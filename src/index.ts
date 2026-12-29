@@ -36,6 +36,7 @@ import { pruneMessageIndex } from "./db/threads.js";
 import { ensureThread } from "./shared/discord-utils.js";
 import { createLogger } from "./logging/logger.js";
 import { listModels, warmModelCache } from "./shared/models.js";
+import { warmServerLists } from "./shared/server-list-refresh.js";
 import { compactionReport } from "./sdk/compaction.js";
 import { hasDirectApi } from "./providers/claude/auth.js";
 import { startupReport } from "./providers/registry.js";
@@ -182,6 +183,7 @@ async function main(): Promise<void> {
   // has real data. Never awaited — must not delay or fail boot.
   console.log("[discordclaw] Warming model catalog...");
   warmModelCache();
+  warmServerLists();
 
   // 2. Load soul + start file watcher
   console.log("[discordclaw] Loading soul...");

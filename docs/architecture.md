@@ -331,6 +331,8 @@ threads-harness/
 │   │   ├── model-label.ts     # How a model is shown: `opus-5-5 · Claude`, or `Claude (proxy)`
 │   │   ├── thread-model.ts    # The model of one thread or channel, and the `[model]` prefix
 │   │   ├── local-model.ts     # Which model server a conversation runs on
+│   │   ├── server-lists.ts    # The models a server lists itself: read and kept
+│   │   ├── server-list-refresh.ts # Asks the servers for those lists
 │   │   ├── current-env.ts     # .env as it is now, for the keys of model servers
 │   │   ├── format.ts          # Token/duration formatting for the -# usage footer
 │   │   ├── prompt-fragments.ts # Memory-recall prompt text
