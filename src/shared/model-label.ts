@@ -8,10 +8,12 @@ import { isAgentsChoice, plainModelId, providerOf } from "../providers/registry.
 import { shortModelName } from "./model-router.js";
 
 const SEPARATOR = " · ";
+/** Stands for `codex/default`: the agent picks the model itself. */
+export const OWN_CHOICE = "own choice";
 
 export function modelLabel(id: string): string {
   const { label } = providerOf(id);
-  return `${isAgentsChoice(id) ? "own choice" : shortModelName(id)}${SEPARATOR}${label}`;
+  return `${isAgentsChoice(id) ? OWN_CHOICE : shortModelName(id)}${SEPARATOR}${label}`;
 }
 
 /** The same for the model of a model server. */
@@ -19,7 +21,15 @@ export function serverLabel({ name, model }: { name: string; model: string }): s
   return `${model}${SEPARATOR}${name}`;
 }
 
-/** What somebody typed, without the agent's name if they typed the whole label. */
-export function withoutLabel(typed: string): string {
-  return typed.replace(/^●\s*/, "").split(SEPARATOR)[0].trim();
+/**
+ * What somebody typed: a name, and who answers if it was a whole line of the list. Of
+ * the lines for `default` and `auto` only that word counts, the rest explains it.
+ */
+export function readLabel(typed: string): { name: string; who?: string } {
+  const line = typed.replace(/^●\s*/, "");
+  const word = /^(?:default|auto)(?= — )/i.exec(line)?.[0];
+  if (word) return { name: word };
+  const [name, who] = line.split(SEPARATOR);
+  // A server's line can end with its description, in brackets.
+  return { name: name.trim(), ...(who === undefined ? {} : { who: who.replace(/\s*\(.*$/, "").trim().toLowerCase() }) };
 }

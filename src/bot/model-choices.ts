@@ -12,8 +12,9 @@
 
 import { getRouterModels, isAutoMode, isModelRouterEnabled, shortModelName } from "../shared/model-router.js";
 import { PROVIDERS, plainModelId, providerOf } from "../providers/registry.js";
-import { listModelServers, serverNotModelNote, serverProblem } from "../shared/local-model.js";
-import { modelLabel, serverLabel, withoutLabel } from "../shared/model-label.js";
+import type { AgentProvider } from "../providers/types.js";
+import { listModelServers, modelServerNames, serverNotModelNote, serverProblem } from "../shared/local-model.js";
+import { modelLabel, OWN_CHOICE, readLabel, serverLabel } from "../shared/model-label.js";
 import {
   AUTOCOMPLETE_LIMIT,
   cleanModelName,
@@ -141,12 +142,34 @@ export function choicesForJob(query: string): Choice[] {
 /** Words for "no model of its own". */
 const DEFAULT_WORDS = new Set(["default", "inherit", "global", "none", "clear", "reset"]);
 
-const nameIn = (typed: string) => withoutLabel(cleanModelName(typed));
+type Typed = { name: string; provider?: AgentProvider } | { nobody: string };
+
+/**
+ * A whole label also says who answers, and that counts: two of them can have the same
+ * model, and the other one must not get the conversation. A server goes by its own name.
+ */
+function readTyped(typed: string): Typed {
+  const { name, who } = readLabel(cleanModelName(typed));
+  if (who === undefined) return { name };
+  if (modelServerNames().includes(who)) return { name: who };
+  const provider = PROVIDERS.find(({ label }) => label.toLowerCase() === who);
+  if (!provider) return { nobody: who };
+  const isOwnChoice = provider.modelPrefix !== "" && name.toLowerCase() === OWN_CHOICE;
+  return { name: isOwnChoice ? `${provider.modelPrefix}default` : name, provider };
+}
+
+const idsOf = (ids: readonly string[], provider?: AgentProvider) =>
+  provider ? ids.filter((id) => providerOf(id) === provider) : ids;
 
 /** For a thread. Undefined when it names nothing we know. Sync. */
 export function choiceNamed(typed: string): ThreadModelChoice | undefined {
-  const name = nameIn(typed);
-  return DEFAULT_WORDS.has(name.toLowerCase()) ? { kind: "default" } : resolveThreadModelChoice(name, knownModelIds());
+  const read = readTyped(typed);
+  if ("nobody" in read) return undefined;
+  const { name, provider } = read;
+  if (DEFAULT_WORDS.has(name.toLowerCase())) return { kind: "default" };
+  const choice = resolveThreadModelChoice(name, idsOf(knownModelIds(), provider));
+  // The name can be another agent's: `codex · Claude`.
+  return provider && choice?.kind === "model" && providerOf(choice.id) !== provider ? undefined : choice;
 }
 
 export type ModelOption = { ok: true; model?: string; warning?: string } | { ok: false; error: string };
@@ -156,29 +179,33 @@ export type ModelOption = { ok: true; model?: string; warning?: string } | { ok:
  * for "none of its own". Waits for the lists, so the interaction has to be deferred.
  */
 export async function validateModelOption(typed: string): Promise<ModelOption> {
-  const name = nameIn(typed);
+  const read = readTyped(typed);
+  if ("nobody" in read) return { ok: false, error: `❌ \`${read.nobody}\` is no agent or model server of this bot.` };
+  const { name, provider } = read;
   if (!name || name.toLowerCase() === "auto" || DEFAULT_WORDS.has(name.toLowerCase())) return { ok: true };
-  const note = serverNotModelNote(name) ?? setUpNote(name);
+  const id = provider && providerOf(name) !== provider ? provider.modelPrefix + name : name;
+  const note = serverNotModelNote(name) ?? setUpNote(id);
   if (note) return { ok: false, error: `❌ ${note}` };
 
-  const offered = (list: { models: { id: string }[] }) => isModelOffered(name, list.models.map(({ id }) => id));
+  const offered = (list: { models: { id: string }[] }) =>
+    isModelOffered(id, idsOf(list.models.map((model) => model.id), provider));
   let list = await listModels();
   // A model added since the last fetch is not in the cached list yet.
   if (!offered(list) && list.source === "cache") list = await listModels({ force: true });
-  if (offered(list)) return { ok: true, model: name };
+  if (offered(list)) return { ok: true, model: id };
 
-  const ids = selectableModelIds(list);
+  const ids = idsOf(selectableModelIds(list), provider);
   // A short name, as the labels have it.
-  const short = ids.filter((id) => shortModelName(id).toLowerCase() === name.toLowerCase());
+  const short = ids.filter((each) => shortModelName(each).toLowerCase() === name.toLowerCase());
   if (short.length > 0) return { ok: true, model: short[0] };
 
   // Not a reason to block a model that may well be there, but worth saying.
-  if (list.source === "fallback") {
-    return { ok: true, model: name, warning: "the model list could not be read, so this is not verified" };
+  if (list.source === "fallback" && (!provider || providerOf(id) === provider)) {
+    return { ok: true, model: id, warning: "the model list could not be read, so this is not verified" };
   }
   const suggestions = rankModelIds(ids, name).slice(0, 8);
   const hint = suggestions.length
-    ? `\n\nClosest matches:\n${suggestions.map((id) => `• \`${id}\``).join("\n")}`
+    ? `\n\nClosest matches:\n${suggestions.map((each) => `• \`${each}\``).join("\n")}`
     : "\n\nStart typing in the option to see what is available.";
   return { ok: false, error: `❌ \`${name}\` is not a model this bot can use.${hint}` };
 }
