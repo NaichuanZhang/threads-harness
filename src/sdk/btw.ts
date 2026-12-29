@@ -314,6 +314,10 @@ export class SideRun {
       case "plan-usage":
         rememberPlanUsage(this.provider.id, event.usage);
         return;
+      case "key-refused":
+        this.fail(event.problem);
+        this.close(); // it would go on trying for minutes, and a reply starts it again
+        return;
       case "taken":
         this.take(event.messages);
         return;

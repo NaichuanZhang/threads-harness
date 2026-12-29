@@ -1,5 +1,6 @@
 import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { signInProblem } from "../../src/providers/claude/auth.js";
 import { claudeEvents } from "../../src/providers/claude/events.js";
 import { ConversationSize } from "../../src/providers/claude/size.js";
 import { claudeOptions, startClaude } from "../../src/providers/claude/session.js";
@@ -375,6 +376,16 @@ describe("Claude's messages as events", () => {
     expect(end).not.toMatchObject({ error: expect.stringContaining("COMPACT_WINDOW") });
   });
 
+  it("says that the key was refused at the first try, because the CLI goes on trying for minutes", () => {
+    const retry = { type: "system", subtype: "api_retry", attempt: 1, max_retries: 10, error_status: 401, error: "authentication_failed" };
+    const server = { ...local, name: "gateway" };
+    expect(claudeEvents(retry as unknown as SDKMessage, { server })).toEqual([
+      { type: "key-refused", problem: "Model server `gateway` refused the key. Check its `apiKey` in data/config.json and .env." },
+    ]);
+    expect(events(retry)).toEqual([{ type: "key-refused", problem: signInProblem() }]);
+    for (const other of [{ attempt: 2 }, { error_status: 529, error: "overloaded" }]) expect(events({ ...retry, ...other })).toEqual([{ type: "activity" }]);
+  });
+
   it("turns anything else into a sign of life, so a quiet session is not taken for idle", () => {
     expect(events({ type: "tool_progress" })).toEqual([{ type: "activity" }]);
   });
@@ -458,6 +469,13 @@ describe("the session's side", () => {
       const said = getRecentLogs({ sinceMs: 60_000, limit: 5, all: true }).map(({ level, message }) => `${level}: ${message}`);
       expect(said).toContain("info: Conversation summarised: at 65k tokens, limit 64k, 20k left");
     });
+  });
+
+  it("names the way to a new key when Claude's own was refused", async () => {
+    const sent: string[] = [];
+    const session = new SdkSession({ id: "100000000000000036", send: async (text) => void sent.push(text) });
+    await relayTo(session)({ type: "system", subtype: "api_retry", attempt: 1, error_status: 401, error: "authentication_failed" });
+    await vi.waitFor(() => expect(sent).toEqual([`-# ⚠️ ${signInProblem()} Then \`/restart\`, because the bot reads it at the start.`]), 5_000);
   });
 
   /** The footer of one turn that started on `started` and was answered by `answered`. */

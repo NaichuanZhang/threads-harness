@@ -262,6 +262,8 @@ export type AgentEvent =
   | { type: "tool-failed"; id?: string; detail: string }
   | { type: "subagent"; event: TaskEvent }
   | { type: "plan-usage"; usage: PlanUsage }
+  /** The agent's key was refused, and it goes on trying by itself. `problem` is for the channel, in words. */
+  | { type: "key-refused"; problem: string }
   /**
    * The agent summarised the conversation to make room, at `before` tokens. `after`:
    * what it still fills, everything the model is sent included.

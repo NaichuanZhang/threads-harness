@@ -256,6 +256,10 @@ async function switchWhileRunning(agent: AgentSession, { model = "" }: Destinati
 // Session
 // ---------------------------------------------------------------------------
 
+/** How a new key gets to a conversation. The bot reads a server's when an agent starts, and its own when it starts itself. */
+const NEW_SERVER_KEY = "Then `/stop` and write again, because a session keeps the key it started with.";
+const NEW_KEY = "Then `/restart`, because the bot reads it at the start.";
+
 export class SdkSession {
   readonly channelId: string;
   /** Parent channel when this session is keyed to a thread. */
@@ -1228,6 +1232,9 @@ export class SdkSession {
         return;
       case "plan-usage":
         rememberPlanUsage(this.provider.id, event.usage);
+        return;
+      case "key-refused":
+        this.sayProgress(`-# ⚠️ ${event.problem} ${this.local ? NEW_SERVER_KEY : NEW_KEY}`);
         return;
       case "compacted":
         this.noteSummary(event);

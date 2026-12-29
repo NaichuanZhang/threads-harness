@@ -238,7 +238,8 @@ The name is yours: 2 to 32 lowercase letters, digits or `-`. To use the server:
 - **Open thread or DM, or all new threads of a channel:** [`/model set name:free`](#choosing-the-model-model-set) there.
 
 None of this needs a restart, also not for a server or key you have just added. A session
-that is running keeps the key it started with.
+that is running keeps the key it started with. When a server refuses its key, the thread
+says so: correct the key, then `/stop` and write again.
 
 **Several models on one server** go under `models`. This is [Telnyx](https://developers.telnyx.com/docs/inference/anthropic),
 which hosts open models, with its key in `.env` as `TELNYX_API_KEY`:
@@ -248,13 +249,13 @@ which hosts open models, with its key in `.env` as `TELNYX_API_KEY`:
   "telnyx": {
     "baseUrl": "https://api.telnyx.com/v2/ai/anthropic",
     "apiKey": "${TELNYX_API_KEY}",
-    "model": "zai-org/GLM-5.3-Flash",
+    "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
     "contextTokens": 1000000,
-    "maxOutputTokens": 32000,
+    "maxOutputTokens": 64000,
     "description": "hosted open models",
     "models": {
-      "glm-5.3": { "model": "zai-org/GLM-5.3" },
-      "kimi-k2.6": { "model": "moonshotai/Kimi-K2.6", "contextTokens": 256000 }
+      "glm-5.3": { "model": "zai-org/GLM-5.3", "maxOutputTokens": 32000 },
+      "kimi-k2.6": { "model": "moonshotai/Kimi-K2.6", "contextTokens": 256000, "maxOutputTokens": 32000 }
     }
   }
 }
@@ -263,7 +264,8 @@ which hosts open models, with its key in `.env` as `TELNYX_API_KEY`:
 `telnyx` is then the first model, and the others are `telnyx/glm-5.3` and `telnyx/kimi-k2.6`,
 everywhere a server's name goes: `/model set name:telnyx/glm-5.3`, `[telnyx/kimi-k2.6] …`. A
 thread that changes from one to another starts a new conversation with the text of the
-thread, as between servers.
+thread, as between servers. Telnyx lists its models and what each can hold at
+`https://api.telnyx.com/v2/ai/models`, which needs the key too.
 
 | Field | Description |
 |---|---|
@@ -277,8 +279,9 @@ thread, as between servers.
 
 - **A message that starts with a name in this list never goes to your main model.** In a
   thread or DM that is not on that server, the bot does not pass it on, and tells you how to
-  get there. If the server has `models`, that includes one it does not have, such as `[telnyx/typo]`. But a name that is not in the list is plain text, and that message goes wherever
-  the others go. Only the start of a message counts, not the `prompt:` of a command.
+  get there. If the server has `models`, that includes one it does not have, such as
+  `[telnyx/typo]`. But a name that is not in the list is plain text, and that message goes
+  wherever the others go. Only the start of a message counts, not the `prompt:` of a command.
 - **A server that cannot be used is never replaced by your main model.** While its key is
   missing, `/thread` and `/model set` refuse and name the variable, and a thread started with
   `[free]` says what is missing instead of answering. The same goes for a thread whose
