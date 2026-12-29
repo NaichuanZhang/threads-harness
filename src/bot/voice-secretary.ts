@@ -4,7 +4,8 @@
 // It acts for one person and sees what they see. Its words are heard by everybody in
 // the channel, so private threads stay out, and so does what guests wrote: that could
 // otherwise tell it what to do. Threads on a model server stay out as well, because
-// everything it sees goes to the voice model's cloud.
+// everything it sees goes to the voice model's cloud, unless the operator has said that
+// threads are shared across models.
 
 import path from "node:path";
 import { ChannelType, SnowflakeUtil, type AnyThreadChannel, type GuildMember, type TextChannel, type ThreadChannel, type VoiceBasedChannel } from "discord.js";
@@ -14,11 +15,12 @@ import { getChannelConfig } from "../db/index.js";
 import { findThreads, providersIn } from "../db/threads.js";
 import { handleMemoryTool } from "../memory/tools.js";
 import { providerOf } from "../providers/registry.js";
-import { handleThreadTool, isOnSameServer } from "../sdk/find-threads.js";
+import { areThreadsShared, handleThreadTool, isOnSameServer } from "../sdk/find-threads.js";
 import { activeSdkSessions, interruptSdkSession, isSdkSessionBusy, plannedAgent, refusedProvider, type SdkChannelTarget } from "../sdk/index.js";
 import { readProject } from "../sdk/project.js";
 import { guestThreadFor, mayUse, refusalNote } from "../shared/access.js";
-import { modelLabel } from "../shared/model-label.js";
+import { serverProblem } from "../shared/local-model.js";
+import { askAboutUnlisted } from "../shared/server-list-refresh.js";
 import { describeThreadModelChoice } from "../shared/thread-model.js";
 import { threadEvents } from "../shared/thread-events.js";
 import type { RealtimeSetup } from "../voice/realtime.js";
@@ -70,7 +72,7 @@ export class Secretary {
         one.type === ChannelType.GuildText && !whyNoThreads(one, { person: member, me }, { bot: ["SendMessages", "CreatePublicThreads"] }))
       .sort((a, b) => a.rawPosition - b.rawPosition);
     const recent = findThreads({ scope: { guildId: channel.guild.id }, self: channel.id }, LISTED_THREADS).map((t) => t.parentId);
-    const open = this.channels.filter((one) => !plannedAgent(one.id).server);
+    const open = this.channels.filter((one) => mayBeHeard(one.id));
     this.usual = [usualChannelId, ...recent].map((id) => open.find((one) => one.id === id)).find(Boolean) ?? open[0];
   }
 
@@ -90,7 +92,7 @@ export class Secretary {
         channels: channels.map((one) => ({ name: one.name, project: projectOf(one) })),
         threads: recent.map((one) => this.describe(one)),
       }),
-      tools: toolsFor(channels.map((one) => one.name), this.usual),
+      tools: toolsFor(channels, this.usual),
     };
   }
 
@@ -192,7 +194,7 @@ export class Secretary {
     const named = channelName.replace(/^#/, "").toLowerCase();
     const channel = named ? this.channels.find((one) => one.name.toLowerCase() === named) : this.usual;
     if (!channel) return { error: named ? `There is no channel ${named} to start a thread in` : "There is no channel to start a thread in" };
-    if (plannedAgent(channel.id).server) {
+    if (!mayBeHeard(channel.id)) {
       return { error: `Threads in ${channel.name} run on a model server of their own, and a voice call would take them to the cloud. They can only be used in writing` };
     }
     const { member } = this.options;
@@ -201,6 +203,8 @@ export class Secretary {
     const chosen = choice?.kind === "model" ? providerOf(choice.id) : undefined;
     const refused = chosen ? (mayUse(member.id, chosen) ? undefined : chosen) : refusedProvider(member.id, channel.id);
     if (refused) return { error: refusalNote(refused) };
+    const problem = choice ? undefined : await serverProblemIn(channel.id);
+    if (problem) return { error: problem };
     const note = choice ? `🎙️ voice, ${describeThreadModelChoice(choice)}` : "🎙️ voice";
     const thread = await openThread({ channel, prompt: task, userId: member.id, userName: member.displayName, note, choice });
     this.watched.add(thread.id);
@@ -212,6 +216,8 @@ export class Secretary {
     const { member } = this.options;
     const refused = refusedProvider(member.id, thread.id, thread.parentId);
     if (refused) return { error: refusalNote(refused) };
+    const problem = await serverProblemIn(thread.id, thread.parentId);
+    if (problem) return { error: problem };
     this.watched.add(thread.id);
     const echo = await thread.send({ content: `**${member.displayName}** (🎙️ voice): ${shorten(message, 1_800)}`, allowedMentions: { parse: [] } });
     const question = findLiveQuestionForMessage(thread.id, member.id);
@@ -290,7 +296,7 @@ export class Secretary {
     return thread.type !== ChannelType.PrivateThread
       && !guestThreadFor(thread.id)
       && Boolean(thread.permissionsFor(this.options.member)?.has("ViewChannel"))
-      && isOnSameServer(thread, answeredBy, undefined);
+      && (areThreadsShared() || isOnSameServer(thread, answeredBy, undefined));
   }
 
   /**
@@ -330,10 +336,22 @@ function projectOf(channel: TextChannel): string | undefined {
   return project && path.basename(project.dir);
 }
 
+/** May a voice call take what is said in this channel to the voice model? */
+const mayBeHeard = (channelId: string): boolean => areThreadsShared() || !plannedAgent(channelId).server;
+
 /** What the agent of a thread runs on, or would run on next. */
 function modelIn(thread: { id: string; parentId: string | null }): string {
-  const running = activeSdkSessions().find(({ channelId }) => channelId === thread.id)?.model;
-  return running ? modelLabel(running) : startLabel(resolveStartModel(thread.id, thread.parentId));
+  const running = activeSdkSessions().find(({ channelId }) => channelId === thread.id);
+  return startLabel(running?.model ? { model: running.model, server: running.server, source: "" } : resolveStartModel(thread.id, thread.parentId));
+}
+
+/** Why no agent can start there, when it is on a model server that cannot be used. The call would wait for news in vain. */
+async function serverProblemIn(channelId: string, parentId?: string | null): Promise<string | undefined> {
+  const { server } = plannedAgent(channelId, parentId);
+  // An agent that is up keeps the key it has.
+  if (!server || activeSdkSessions().some((one) => one.channelId === channelId)) return undefined;
+  await askAboutUnlisted(server);
+  return serverProblem(server);
 }
 
 const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");

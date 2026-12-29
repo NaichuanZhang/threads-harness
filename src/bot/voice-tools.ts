@@ -25,16 +25,26 @@ export function modelNames(): string[] {
   ];
 }
 
-/** Which model a task gets. Where somebody has decided that, or the router does, the voice model does not. */
-function modelRule(channelId: string | undefined, names: string[]): string {
-  const usual = channelId ? `Without it, the thread runs on ${startLabel(resolveStartModel(channelId))}.` : "";
-  const isDecided = isAutoMode() || getSelectedModel() || getEffectiveSdkModelPin() || (channelId && plannedAgent(channelId).pinned);
-  const uses = Object.entries(FAMILIES).flatMap(([family, use]) => (use && names.includes(family) ? [use] : []));
-  if (isDecided || uses.length < 2) return `The model the agent runs on. Only when the person names one. ${usual}`.trim();
-  return `The model the agent runs on: the one the person names. Otherwise choose by the task: ${uses.join(", ")}. ${usual}`.trim();
+interface Channel { id: string; name: string }
+
+/** Has somebody given this channel a model, or a model server? */
+function hasOwnModel({ id }: Channel): boolean {
+  const { pinned, server } = plannedAgent(id);
+  return Boolean(pinned || server);
 }
 
-export function toolsFor(channels: string[], usual: { id: string; name: string } | undefined): VoiceTool[] {
+/** Which model a task gets. Where somebody has decided that, or the router does, the voice model does not. */
+function modelRule(usualChannel: Channel | undefined, channels: Channel[], names: string[]): string {
+  const usual = usualChannel ? `Without it, the thread runs on ${startLabel(resolveStartModel(usualChannel.id))}.` : "";
+  const isDecided = isAutoMode() || getSelectedModel() || getEffectiveSdkModelPin() || (usualChannel && hasOwnModel(usualChannel));
+  const uses = Object.entries(FAMILIES).flatMap(([family, use]) => (use && names.includes(family) ? [use] : []));
+  if (isDecided || uses.length < 2) return `The model the agent runs on. Only when the person names one. ${usual}`.trim();
+  const decided = channels.filter(hasOwnModel).map(({ name }) => name);
+  const except = decided.length > 0 ? `Leave it out for ${decided.join(", ")}: a model is set there. ` : "";
+  return `The model the agent runs on: the one the person names. Otherwise choose by the task: ${uses.join(", ")}. ${except}${usual}`.trim();
+}
+
+export function toolsFor(channels: Channel[], usual: Channel | undefined): VoiceTool[] {
   const tool = (name: string, description: string, properties: object = {}, required: string[] = []): VoiceTool =>
     ({ type: "function", name, description, parameters: { type: "object", properties, required } });
   const thread = { type: "integer", description: "The thread's number, from list_threads or start_thread" };
@@ -47,8 +57,8 @@ export function toolsFor(channels: string[], usual: { id: string; name: string }
     tool("read_thread", "The last messages of a thread.", { thread }, ["thread"]),
     tool("start_thread", "Start a new thread, in which an agent works on a task. You are told when it is done.", {
       task: { type: "string", description: "The whole task, in the person's language. The agent did not hear the call, so put in everything it needs to know" },
-      channel: { type: "string", enum: channels, description: `Only when a channel was named or clearly fits. Otherwise it is ${usual?.name ?? "the usual one"}` },
-      ...(models.length > 0 ? { model: { type: "string", enum: models, description: modelRule(usual?.id, models) } } : {}),
+      channel: { type: "string", enum: channels.map(({ name }) => name), description: `Only when a channel was named or clearly fits. Otherwise it is ${usual?.name ?? "the usual one"}` },
+      ...(models.length > 0 ? { model: { type: "string", enum: models, description: modelRule(usual, channels, models) } } : {}),
     }, ["task"]),
     tool("send_to_thread", "Say something to the agent of a thread: more work, a correction, or the answer to its question.", {
       thread, message: { type: "string" },

@@ -20,6 +20,12 @@ describe("parseAppConfig", () => {
     expect(parseAppConfig(JSON.parse(example)).discord.operatorUserId).toBe(A);
   });
 
+  it("keeps threads on different model servers apart unless told otherwise", () => {
+    expect(parseAppConfig({}).shareThreadsAcrossModels).toBe(false);
+    expect(parseAppConfig({ shareThreadsAcrossModels: true }).shareThreadsAcrossModels).toBe(true);
+    expect(() => parseAppConfig({ shareThreadsAcrossModels: "yes" })).toThrow();
+  });
+
   it("rejects ids written as numbers, and typos in keys", () => {
     expect(() => parseAppConfig({ discord: { operatorUserId: 12345 } })).toThrow();
     expect(() => parseAppConfig({ discord: { operatorId: A } })).toThrow();

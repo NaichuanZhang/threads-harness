@@ -10,19 +10,22 @@ const dispatch = vi.fn(async (_input: any) => {});
 const openThread = vi.fn();
 const startCall = vi.fn();
 const callIn = vi.fn();
+const settings = vi.hoisted(() => ({ shareThreadsAcrossModels: false, modelServers: {} as Record<string, unknown> }));
+const running = vi.hoisted(() => ({ sessions: [] as object[] }));
 vi.mock("../../src/bot/messages.js", () => ({ dispatchToSdkSession: dispatch }));
 vi.mock("../../src/bot/open-thread.js", () => ({ openThread }));
 vi.mock("../../src/voice/call.js", () => ({ startCall, callIn, isJoining: () => false }));
 vi.mock("../../src/shared/config.js", async (original) => {
   const real = await original<typeof import("../../src/shared/config.js")>();
   const config = real.parseAppConfig({ discord: { operatorUserId: OPERATOR } });
-  return { ...real, getAppConfig: () => config };
+  return { ...real, getAppConfig: () => ({ ...config, ...settings }) };
 });
 vi.mock("../../src/sdk/index.js", async (original) => ({
   ...(await original<object>()), isSdkSessionBusy: () => false, interruptSdkSession: vi.fn(), refusedProvider: () => undefined,
+  activeSdkSessions: () => running.sessions,
 }));
 
-const { initDb } = await import("../../src/db/index.js");
+const { initDb, setChannelConfig } = await import("../../src/db/index.js");
 const { AT_WORK, Secretary } = await import("../../src/bot/voice-secretary.js");
 const { attendAll, followVoiceState } = await import("../../src/bot/voice.js");
 const { threadEvents } = await import("../../src/shared/thread-events.js");
@@ -104,6 +107,94 @@ describe("the secretary", () => {
     expect(await secretary.run("send_to_thread", { thread: 1, message: "and more" })).toEqual({ sent: true, next: AT_WORK });
     expect(dispatch.mock.calls[0][0]).toMatchObject({ text: "and more", userId: OPERATOR, sessionThreadId: "50" });
     stop();
+  });
+
+  it("keeps threads on a model server out of the call, unless they are shared across models", async () => {
+    const { secretary, stop } = await withThread();
+    await secretary.run("start_thread", { task: "Fix it", channel: "code" });
+    setChannelConfig("50", { settings: { localModel: true } });
+    setChannelConfig("2", { settings: { localModel: true } });
+    openThread.mockClear();
+    try {
+      expect(await secretary.run("send_to_thread", { thread: 1, message: "hello" })).toHaveProperty("error");
+      expect(await secretary.run("start_thread", { task: "at home", channel: "code" })).toMatchObject({ error: expect.stringContaining("model server") });
+      expect(openThread).not.toHaveBeenCalled();
+
+      settings.shareThreadsAcrossModels = true;
+      expect(await secretary.run("send_to_thread", { thread: 1, message: "hello" })).toMatchObject({ sent: true });
+      expect(await secretary.run("start_thread", { task: "at home", channel: "code" })).toMatchObject({ started: true, channel: "code" });
+    } finally {
+      settings.shareThreadsAcrossModels = false;
+      for (const id of ["50", "2"]) setChannelConfig(id, { settings: {} });
+      stop();
+    }
+  });
+
+  it("starts in a channel on a model server by itself only when threads are shared across models", async () => {
+    const w = world();
+    openThread.mockResolvedValue(w.thread("50"));
+    setChannelConfig("1", { settings: { localModel: true } });
+    try {
+      const start = async () => {
+        await new Secretary({ channel: w.channel, member: w.member }).run("start_thread", { task: "look" });
+        return openThread.mock.lastCall![0].channel.name;
+      };
+      expect(await start()).toBe("code");
+      settings.shareThreadsAcrossModels = true;
+      expect(await start()).toBe("general");
+    } finally {
+      settings.shareThreadsAcrossModels = false;
+      setChannelConfig("1", { settings: {} });
+    }
+  });
+
+  describe("with threads shared across models", () => {
+    const server = (over = {}) => ({ baseUrl: "http://box:3001", protocol: "anthropic", model: "vendor/big", contextTokens: 200_000, maxOutputTokens: 8192, emoji: "🔌", description: "", ...over });
+    beforeEach(() => {
+      settings.shareThreadsAcrossModels = true;
+      settings.modelServers = { box: server(), broken: server({ apiKey: "${NOT_SET_ANYWHERE}" }) };
+    });
+    afterEach(() => {
+      settings.shareThreadsAcrossModels = false;
+      settings.modelServers = {};
+      running.sessions = [];
+      for (const id of ["1", "2", "50"]) setChannelConfig(id, { settings: {} });
+    });
+    const modelRule = async (w = world()) => {
+      const { tools } = await new Secretary({ channel: w.channel, member: w.member }).prepare();
+      return (tools.find(({ name }) => name === "start_thread") as any).parameters.properties.model.description as string;
+    };
+
+    it("does not let the voice model pick another one for a channel that has its own", async () => {
+      expect(await modelRule()).toContain("choose by the task");
+      expect(await modelRule()).not.toContain("Leave it out");
+      setChannelConfig("2", { settings: { localModel: "box" } });
+      expect(await modelRule()).toMatch(/choose by the task.*Leave it out for code/);
+      setChannelConfig("1", { settings: { localModel: "box" } });
+      expect(await modelRule()).toMatch(/Only when the person names one.*vendor\/big · box/);
+    });
+
+    it("says why a server cannot be used, instead of promising news", async () => {
+      const { secretary, stop } = await withThread();
+      await secretary.run("start_thread", { task: "Fix it" });
+      openThread.mockClear();
+      for (const id of ["2", "50"]) setChannelConfig(id, { settings: { localModel: "broken" } });
+      const problem = { error: expect.stringContaining("NOT_SET_ANYWHERE") };
+      expect(await secretary.run("start_thread", { task: "look", channel: "code" })).toMatchObject(problem);
+      expect(openThread).not.toHaveBeenCalled();
+      expect(await secretary.run("send_to_thread", { thread: 1, message: "hello" })).toMatchObject(problem);
+      expect(dispatch).not.toHaveBeenCalled();
+      stop();
+    });
+
+    it("names the server a thread runs on, also while its agent is up", async () => {
+      const { secretary, stop } = await withThread();
+      setChannelConfig("50", { settings: { localModel: "box" } });
+      expect(await secretary.run("start_thread", { task: "Fix it" })).toMatchObject({ model: "vendor/big · box" });
+      running.sessions = [{ channelId: "50", model: "vendor/big", server: "box" }];
+      expect(await secretary.run("start_thread", { task: "Fix it" })).toMatchObject({ model: "vendor/big · box" });
+      stop();
+    });
   });
 
   it.each([
