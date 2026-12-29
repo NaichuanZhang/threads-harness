@@ -756,6 +756,15 @@ export class SdkSession {
   }
 
   /**
+   * The agent is in a turn. `submit()` does not know of every one: a message can come too
+   * late for the turn before, and Claude begins one by itself when a command or a
+   * subagent it had left running ends.
+   */
+  private noteTurn(): void {
+    if (!this.turnActive && !this.closed && !this.moving) this.beginTurn();
+  }
+
+  /**
    * Arm (or re-arm) the turn watchdog. Idempotent: a second message inside the
    * same turn extends the deadline, which is what a user steering a long task
    * expects.
@@ -1196,6 +1205,8 @@ export class SdkSession {
   private handle(event: AgentEvent): void {
     switch (event.type) {
       case "ready":
+        // Not the first one: an agent can say it is up before it has anything to do.
+        if (this.activeModel !== null) this.noteTurn();
         this.reportModel(event.model);
         // Once stopped, never: /clear has just dropped the id.
         if (event.sessionId && !this.closed) {
@@ -1252,8 +1263,7 @@ export class SdkSession {
       case "taken":
         this.saysWhatItSaw = true;
         for (const id of event.messages) this.seen.add(id);
-        // It came too late for the turn before, and that one's end was not the end.
-        if (!this.turnActive && !this.closed && !this.moving) this.beginTurn();
+        this.noteTurn();
         return;
       case "answered": {
         this.pendingReplay = this.pendingReplay.filter(({ id }) => !event.messages.includes(id));
