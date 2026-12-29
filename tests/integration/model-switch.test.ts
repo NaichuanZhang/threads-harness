@@ -782,6 +782,31 @@ describe("the list", () => {
     });
   });
 
+  it("says when Claude is behind a proxy, wherever it names it", async () => {
+    vi.stubEnv("ANTHROPIC_BASE_URL", "http://127.0.0.1:4000");
+    const t = place();
+    const mine = { id: t.id, parentId: CHANNEL };
+    try {
+      expect(names(await offered(mine, "opus"))).toEqual([
+        "default — as new threads in this channel: opus-5-5 · Claude (proxy)",
+        "● opus-5-5 · Claude (proxy)",
+      ]);
+      expect(names(await offered(mine, "gpt-test"))).toEqual(["gpt-test · Codex"]);
+      expect(names(await offered(mine, "sonnet proxy"))).toEqual(["sonnet-5-5 · Claude (proxy)"]);
+
+      for (const typed of ["sonnet-5-5 · Claude (proxy)", "sonnet-5-5 · Claude"]) {
+        await t.set("default");
+        expect(await t.set(typed)).toContain("**sonnet-5-5 · Claude (proxy)**");
+        expect(t.settings()).toMatchObject({ threadModel: "claude-sonnet-5-5" });
+      }
+      expect(await t.ask("hello")).toContain("running on `sonnet-5-5` · Claude (proxy)");
+      await t.set("codex/gpt-test");
+      expect(await t.set("opus-5-5")).toContain("this conversation now goes to Claude (proxy).");
+    } finally {
+      vi.stubEnv("ANTHROPIC_BASE_URL", "");
+    }
+  });
+
   it("has auto and no servers for the whole bot", async () => {
     const values = (await offered(here, "", "everywhere")).map(({ value }) => value);
     expect(values.slice(0, 2)).toEqual(["auto", "default"]);

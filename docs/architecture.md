@@ -328,7 +328,7 @@ threads-harness/
 │   │   ├── access.ts          # Who may use the bot
 │   │   ├── mcp-servers.ts     # Extra MCP servers from data/config.json
 │   │   ├── model-servers.ts   # Other model servers from data/config.json
-│   │   ├── model-label.ts     # How a model is shown: `opus-5-5 · Claude`
+│   │   ├── model-label.ts     # How a model is shown: `opus-5-5 · Claude`, or `Claude (proxy)`
 │   │   ├── thread-model.ts    # The model of one thread or channel, and the `[model]` prefix
 │   │   ├── local-model.ts     # Which model server a conversation runs on
 │   │   ├── format.ts          # Token/duration formatting for the -# usage footer

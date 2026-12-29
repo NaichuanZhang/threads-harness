@@ -313,7 +313,8 @@ model server, do not get these tools.
 ## Choosing the model: `/model set`
 
 All models are in one list, whoever runs them. The label says who that is: `opus-5-5 · Claude`,
-`gpt-6.1-sol · Codex`, `my-model · big-box`. Type part of a model or of a name to search it.
+`gpt-6.1-sol · Codex`, `my-model · big-box`. Claude behind [a proxy](#what-claude-runs-on) is
+`opus-5-5 · Claude (proxy)`. Type part of a model or of a name to search it.
 
 | Where you type `/model set name:…` | What it changes |
 |---|---|
@@ -356,7 +357,8 @@ Set one of these in `.env`. If only [Codex](#using-codex) should answer, you nee
 
 - **An API key:** `ANTHROPIC_API_KEY`.
 - **A proxy:** `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`. If the proxy asks for
-  no token, set any text: Claude does not start without one.
+  no token, set any text: Claude does not start without one. Discord then shows its models as
+  `Claude (proxy)`.
 - **A cloud account**, such as Amazon Bedrock, Google Cloud or Microsoft Foundry: the
   [settings that Claude Code has for it](https://code.claude.com/docs/en/third-party-integrations),
   for example `CLAUDE_CODE_USE_BEDROCK=1` and `AWS_REGION`. It is used even if a key

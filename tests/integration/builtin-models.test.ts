@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { builtinModelIds, fetchAnthropicModels, isAnthropicApi, parseModelsResponse, withKnownWindows } from "../../src/providers/claude/models.js";
+import { builtinModelIds, fetchAnthropicModels, isAnthropicApi, isBehindProxy, parseModelsResponse, withKnownWindows } from "../../src/providers/claude/models.js";
 import { defaultModel, isModelOffered } from "../../src/shared/models.js";
 
 const saved = process.env.ANTHROPIC_BASE_URL;
@@ -34,6 +34,28 @@ describe("built-in model ids", () => {
     expect(isAnthropicApi()).toBe(false);
     process.env.ANTHROPIC_BASE_URL = "not a url";
     expect(isAnthropicApi()).toBe(false);
+  });
+});
+
+describe("whether conversations go through a proxy", () => {
+  const proxy = "http://localhost:4321";
+
+  it("is what the CLI does with the addresses it gets", () => {
+    expect(isBehindProxy({})).toBe(false);
+    expect(isBehindProxy({ ANTHROPIC_BASE_URL: "https://api.anthropic.com" })).toBe(false);
+    expect(isBehindProxy({ ANTHROPIC_BASE_URL: proxy })).toBe(true);
+    // Conversations can have an address of their own.
+    expect(isBehindProxy({ SDK_ANTHROPIC_BASE_URL: proxy })).toBe(true);
+    expect(isBehindProxy({ ANTHROPIC_BASE_URL: proxy, SDK_ANTHROPIC_BASE_URL: "https://api.anthropic.com" })).toBe(false);
+  });
+
+  it("is not so with a cloud account, which beats the address", () => {
+    expect(isBehindProxy({ ANTHROPIC_BASE_URL: proxy, CLAUDE_CODE_USE_BEDROCK: "1" })).toBe(false);
+  });
+
+  it("does not take the bot's own address for that of another environment", () => {
+    process.env.ANTHROPIC_BASE_URL = proxy;
+    expect(isBehindProxy({})).toBe(false);
   });
 });
 

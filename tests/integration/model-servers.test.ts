@@ -457,7 +457,7 @@ it("offers the servers that can be used in /thread", async () => {
   } as never);
   expect(choices.slice(0, 3).map((c) => c.value)).toEqual(["auto", "local", "big-box"]);
   expect(choices[2]!.name).toBe("big · big-box");
-  expect(choices.map((c) => c.name)).toContain("opus-5-5 · Claude");
+  expect(choices.map((c) => c.name)).toContain("opus-5-5 · Claude (proxy)");
 });
 
 describe("what Discord gets to see", () => {

@@ -53,11 +53,11 @@ const entry = (name: string, value: string, isActive = false): Choice => ({
 
 /** Every id with its label. Two that would look the same show their whole id. */
 function labelled(ids: readonly string[]): Map<string, string> {
-  const labels = ids.map(modelLabel);
+  const labels = ids.map((id) => modelLabel(id));
   return new Map(
     ids.map((id, index) => {
       const isUnique = labels.indexOf(labels[index]) === labels.lastIndexOf(labels[index]);
-      return [id, isUnique ? labels[index] : `${plainModelId(id)} · ${providerOf(id).label}`];
+      return [id, isUnique ? labels[index] : modelLabel(id, plainModelId(id))];
     }),
   );
 }
