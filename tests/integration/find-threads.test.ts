@@ -177,7 +177,7 @@ describe("list_threads", () => {
     thread("moved", { guildId: "server", parentId: "moving", said: ["Notes for my own server", "Noted."], hour: 40 });
     const asking = { channelId: "x", guildId: "server", parentId: "moving" };
     const answeredBy = (provider: string | null) => getDb().prepare("UPDATE messages SET provider = ? WHERE session_id = 'find:moved' AND role = 'assistant'").run(provider);
-    for (const [provider, seen] of [[null, ["moved"]], ["claude", ["moved"]], ["codex", ["moved"]], ["local:box", []]] as const) {
+    for (const [provider, seen] of [[null, ["moved"]], ["claude", ["moved"]], ["codex", ["moved"]], ["local:box", []], ["local:box/small", []]] as const) {
       answeredBy(provider);
       expect(ids(await ask(asking, "list_threads")), String(provider)).toEqual(seen);
       expect(ids(await ask(asking, "search_threads", { query: "notes" })), String(provider)).toEqual(seen);

@@ -16,12 +16,26 @@ const RESERVED_NAMES = [
 const SERVER_PROTOCOLS = ["anthropic", "openai-responses"] as const;
 export type ServerProtocol = (typeof SERVER_PROTOCOLS)[number];
 
+/** Another model of a server. What it leaves out is as for the server. */
+const serverModel = z.strictObject({
+  model: z.string().min(1),
+  contextTokens: z.number().int().positive().optional(),
+  maxOutputTokens: z.number().int().positive().optional(),
+  lean: z.boolean().optional(),
+  description: z.string().max(200).optional(),
+});
+
 const modelServer = z.strictObject({
   /** With or without a trailing /v1. */
   baseUrl: z.url({ protocol: /^https?$/ }),
   protocol: z.enum(SERVER_PROTOCOLS).default("anthropic"),
+  /** The one that the server's name alone stands for. */
   model: z.string().min(1),
-  /** `${NAME}` is read from the environment. Leave it out for a server without a key. */
+  /** More of them, each chosen as `<server>/<name>`. */
+  models: z
+    .record(z.string().regex(/^[a-z0-9][a-z0-9.-]{0,31}$/, "must be 1-32 lowercase letters, digits, dots or -"), serverModel)
+    .default({}),
+  /** `${NAME}` is read from `.env`. Leave it out for a server without a key. */
   apiKey: z.string().min(1).optional(),
   contextTokens: z.number().int().positive().default(32768),
   maxOutputTokens: z.number().int().positive().default(8192),
