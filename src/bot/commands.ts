@@ -13,7 +13,7 @@ import {
   describeThreadModelChoice,
   setUpNote,
 } from "../shared/thread-model.js";
-import { modelLabel, withoutLabel } from "../shared/model-label.js";
+import { modelLabel, readLabel } from "../shared/model-label.js";
 import {
   choiceNamed,
   choicesEverywhere,
@@ -943,7 +943,7 @@ async function setModel(name: string): Promise<string> {
     );
   }
 
-  if (withoutLabel(cleanModelName(name)).toLowerCase() === AUTO_MODEL_VALUE) {
+  if (readLabel(cleanModelName(name)).name.toLowerCase() === AUTO_MODEL_VALUE) {
     enableAutoMode();
     const envPin = getSdkModelPin();
     return (
@@ -2163,7 +2163,7 @@ async function handleThread(
   if (!choice) {
     const servers = listModelServers().map(({ name }) => `\`${name}\``).join(", ");
     await interaction.reply({
-      content: setUpNote(typed) ?? `Unknown model \`${typed}\`. Try ${servers}, \`auto\`, a family (\`opus\`, \`sonnet\`) or pick from the list.`,
+      content: setUpNote(readLabel(typed).who ?? typed) ?? `Unknown model \`${typed}\`. Try ${servers}, \`auto\`, a family (\`opus\`, \`sonnet\`) or pick from the list.`,
       ephemeral: true,
     });
     return;
