@@ -7,7 +7,7 @@
 // onto the settings of that place:
 //
 //   local      → settings.localModel = true        (see shared/local-model.ts)
-//   <server>   → settings.localModel = "<server>"  (a name from `modelServers`)
+//   <server>   → settings.localModel = "<server>"  (a name from `modelServers`, or <server>/<model>)
 //   <model id> → settings.threadModel = <id>, localModel = false
 //   auto       → neither pinned; localModel = false (router decides)
 //   default    → neither: the channel's choice counts, then the bot-wide one
@@ -27,7 +27,7 @@ import { pickByFamily, resolveModelFor } from "./models.js";
 import {
   LOCAL_MODEL_SETTING,
   getModelServer,
-  modelServerNames,
+  namesServer,
   resolveLocalModelFlag,
   serverProblem,
   serverSetting,
@@ -62,7 +62,7 @@ export function resolveThreadModelChoice(
   if (!t) return undefined;
   // Also a server that cannot be used right now. Taken for plain text, its name would
   // send the message to the cloud.
-  if (modelServerNames().includes(t)) return { kind: "server", name: t };
+  if (namesServer(t)) return { kind: "server", name: t };
   if (t === "auto" || t === "router") return { kind: "auto" };
 
   // "claude", "codex": that agent, on the model it would pick itself.
@@ -132,7 +132,7 @@ export function parseModelPrefix(text: string): { token: string; effort?: Effort
 export function parseServerPrefix(text: string): { server: string; rest: string } | undefined {
   const prefix = parseModelPrefix(text);
   const server = prefix?.token.toLowerCase() ?? "";
-  return prefix && modelServerNames().includes(server) ? { server, rest: prefix.rest.trim() } : undefined;
+  return prefix && namesServer(server) ? { server, rest: prefix.rest.trim() } : undefined;
 }
 
 /** Settings with the choice applied. Never mutates the input. */

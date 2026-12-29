@@ -13,7 +13,7 @@
 import { getRouterModels, isAutoMode, isModelRouterEnabled, shortModelName } from "../shared/model-router.js";
 import { PROVIDERS, plainModelId, providerOf } from "../providers/registry.js";
 import type { AgentProvider } from "../providers/types.js";
-import { listModelServers, modelServerNames, serverNotModelNote, serverProblem } from "../shared/local-model.js";
+import { listModelServers, namesServer, serverNotModelNote, serverProblem } from "../shared/local-model.js";
 import { modelLabel, OWN_CHOICE, readLabel, serverLabel } from "../shared/model-label.js";
 import {
   AUTOCOMPLETE_LIMIT,
@@ -151,7 +151,7 @@ type Typed = { name: string; provider?: AgentProvider } | { nobody: string };
 function readTyped(typed: string): Typed {
   const { name, who } = readLabel(cleanModelName(typed));
   if (who === undefined) return { name };
-  if (modelServerNames().includes(who)) return { name: who };
+  if (namesServer(who)) return { name: who };
   const provider = PROVIDERS.find(({ label }) => label.toLowerCase() === who);
   if (!provider) return { nobody: who };
   const isOwnChoice = provider.modelPrefix !== "" && name.toLowerCase() === OWN_CHOICE;

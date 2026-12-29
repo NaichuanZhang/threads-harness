@@ -24,6 +24,7 @@ export default defineConfig({
     // Never read the real data/config.json: tests must not depend on one deployment
     env: {
       DISCORDCLAW_CONFIG: "/nonexistent/discordclaw-config.json",
+      DOTENV_CONFIG_PATH: "/nonexistent/.env",
       HARNESS_TESTS_DIR: dataDir,
     },
     // Increase timeout for integration tests

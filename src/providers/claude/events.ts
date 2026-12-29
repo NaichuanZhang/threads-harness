@@ -232,6 +232,19 @@ export function summaryFailure(message: SDKMessage): string | undefined {
   return str(compact_error) ?? "no reason given";
 }
 
+/**
+ * The CLI tries a refused key ten more times, for about three minutes, and only then
+ * reports an error. Undefined for the later tries, and for problems that can pass.
+ */
+function refusedKey(message: SDKMessage, { server }: RunsOn): AgentEvent | undefined {
+  const { subtype, attempt, error } = message as Fields;
+  if (subtype !== "api_retry" || attempt !== 1 || error !== "authentication_failed") return undefined;
+  const problem = server
+    ? `Model server \`${server.name}\` refused the key. Check its \`apiKey\` in data/config.json and .env.`
+    : signInProblem();
+  return { type: "key-refused", problem };
+}
+
 function translate(message: SDKMessage, on: RunsOn): AgentEvent[] {
   switch (message.type) {
     case "system": {
@@ -239,6 +252,8 @@ function translate(message: SDKMessage, on: RunsOn): AgentEvent[] {
         const { session_id, model } = message as Fields;
         return [{ type: "ready", sessionId: str(session_id), model: str(model) ?? null }];
       }
+      const refused = refusedKey(message, on);
+      if (refused) return [refused];
       const event = taskEventFromSdk(message);
       return event ? [{ type: "subagent", event }] : [];
     }

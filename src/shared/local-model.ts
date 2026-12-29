@@ -11,16 +11,18 @@
 // local channel (`false` on the thread wins).
 //
 // The same setting can name any other server from `modelServers` in
-// data/config.json: `settings.localModel === "<name>"`. Each has its own address,
-// key and limits. One that cannot be used is an error, never a quiet return to the
-// cloud: that would change who gets to read the conversation, and what it costs.
+// data/config.json: `settings.localModel === "<name>"`, or "<name>/<model>" for one of
+// its `models`. Each has its own address, key and limits. One that cannot be used is an
+// error, never a quiet return to the cloud: that would change who gets to read the
+// conversation, and what it costs.
 //
-// Pure apart from reading process.env and data/config.json — no db import, so it is testable and
-// importable from the session without widening its module graph.
+// Pure apart from reading process.env, .env and data/config.json — no db import, so it
+// is testable and importable from the session without widening its module graph.
 // ---------------------------------------------------------------------------
 
 import { getAppConfig, type AppConfig } from "./config.js";
 import { fillVariables, mapStrings, missingVariable } from "./config-variables.js";
+import { currentEnv } from "./current-env.js";
 import type { ServerProtocol } from "./model-servers.js";
 import { serverProvider } from "../providers/registry.js";
 import type { AgentProvider } from "../providers/types.js";
@@ -85,24 +87,64 @@ export function getLocalModelConfig(
   };
 }
 
-/** Every server that can be named, usable or not, the local one first. */
-export function modelServerNames(): string[] {
-  return [LOCAL_SERVER, ...Object.keys(getAppConfig().modelServers)];
+const MODEL_SEPARATOR = "/";
+
+const serverOf = (name: string): string => name.split(MODEL_SEPARATOR)[0];
+
+/** Do the same people read what both get? All models of a server have one address and one key. Undefined is the cloud. */
+export function isSameServer(one: string | undefined, other: string | undefined): boolean {
+  return (one && serverOf(one)) === (other && serverOf(other));
+}
+
+/** What the config says about a server, or about one of its models. */
+function serverEntry(name: string) {
+  const { modelServers } = getAppConfig();
+  const owner = serverOf(name);
+  if (!Object.hasOwn(modelServers, owner)) return undefined;
+  const { models, ...server } = modelServers[owner];
+  if (name === owner) return server;
+  const model = name.slice(owner.length + MODEL_SEPARATOR.length);
+  return Object.hasOwn(models, model) ? { ...server, ...models[model] } : undefined;
+}
+
+/** Every server that can be named, usable or not, the local one first. Each is followed by its other models. */
+function modelServerNames(): string[] {
+  const names = Object.entries(getAppConfig().modelServers).flatMap(([server, { models }]) => [
+    server,
+    ...Object.keys(models).map((model) => `${server}${MODEL_SEPARATOR}${model}`),
+  ]);
+  return [LOCAL_SERVER, ...names];
+}
+
+/**
+ * Does this mean a server, also with a model it does not have? Then it must not be taken
+ * for anything else. Only where the server has `models`: a proxy can list `openai/gpt-x`
+ * next to a server called `openai`.
+ */
+export function namesServer(name: string): boolean {
+  if (name === LOCAL_SERVER) return true;
+  const { modelServers } = getAppConfig();
+  const owner = serverOf(name);
+  return Object.hasOwn(modelServers, owner) && (name === owner || Object.keys(modelServers[owner].models).length > 0);
 }
 
 /** Who answers on a server. For one that is not in the config that does not matter: nothing starts on it. */
 export function serverAgent(name: string): AgentProvider {
-  return serverProvider(getAppConfig().modelServers[name]?.protocol ?? "anthropic");
+  return serverProvider(serverEntry(name)?.protocol ?? "anthropic");
 }
 
 /** Why a server cannot be used, in words for the channel. Undefined when it can. */
 export function serverProblem(name: string): string | undefined {
   if (name === LOCAL_SERVER) return undefined;
-  if (!modelServerNames().includes(name)) {
-    return `Model server \`${name}\` is not in \`modelServers\` in data/config.json.`;
+  const entry = serverEntry(name);
+  if (!entry) {
+    const owner = serverOf(name);
+    return namesServer(name)
+      ? `Model server \`${owner}\` has no \`${name.slice(owner.length + MODEL_SEPARATOR.length)}\` under \`models\` in data/config.json.`
+      : `Model server \`${name}\` is not in \`modelServers\` in data/config.json.`;
   }
-  const variable = missingVariable(getAppConfig().modelServers[name], process.env);
-  if (variable) return `Model server \`${name}\` needs \`${variable}\` in .env. Add it there, then restart the bot.`;
+  const variable = missingVariable(entry, currentEnv());
+  if (variable) return `Model server \`${name}\` needs \`${variable}\` in .env.`;
   const problem = serverAgent(name).serverProblem?.();
   return problem && `Model server \`${name}\` ${problem}`;
 }
@@ -110,7 +152,7 @@ export function serverProblem(name: string): string | undefined {
 /** What to say when a server is given where a model of the main connection belongs. Undefined for any other name. */
 export function serverNotModelNote(model: string): string | undefined {
   const name = model.trim().toLowerCase();
-  if (!modelServerNames().includes(name)) return undefined;
+  if (!namesServer(name)) return undefined;
   return (
     `\`${name}\` is a model server, and only a thread, a DM or a channel can be on one: ` +
     `\`/model set name:${name}\` there, or \`/thread model:${name}\` for a new thread.`
@@ -129,10 +171,11 @@ export function getModelServer(name: string): ModelServer {
       description: "your own hardware, private and free",
     };
   }
+  const entry = serverEntry(name);
   const problem = serverProblem(name);
-  if (problem) throw new Error(problem);
+  if (!entry || problem) throw new Error(problem);
 
-  const { lean, apiKey, baseUrl, ...rest } = fillVariables(getAppConfig().modelServers[name], process.env);
+  const { lean, apiKey, baseUrl, ...rest } = fillVariables(entry, currentEnv());
   return {
     ...rest,
     name,

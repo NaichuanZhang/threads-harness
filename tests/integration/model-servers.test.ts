@@ -10,6 +10,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 const OPERATOR = "100000000000000001";
 const dir = mkdtempSync(join(tmpdir(), "model-servers-"));
 vi.stubEnv("DISCORDCLAW_CONFIG", join(dir, "config.json"));
+const envFile = join(dir, "bot.env");
+vi.stubEnv("DOTENV_CONFIG_PATH", envFile);
+writeFileSync(envFile, "OLD_KEY=at-start\n");
+vi.stubEnv("OLD_KEY", "at-start");
 vi.stubEnv("OPERATOR_USER_ID", OPERATOR);
 vi.stubEnv("ANTHROPIC_BASE_URL", "http://127.0.0.1:9");
 vi.stubEnv("ANTHROPIC_AUTH_TOKEN", "cloud-secret");
@@ -47,10 +51,11 @@ const { getChannelConfig, initDb, setChannelConfig } = await import("../../src/d
 const { cancelQuestionsFor, createQuestion, findLiveQuestionForMessage, waitForAnswer } = await import("../../src/agent/questions.js");
 const { handleInteraction } = await import("../../src/bot/commands.js");
 const { handleMessage, setMessageClient } = await import("../../src/bot/messages.js");
+const { switchConversation } = await import("../../src/bot/model-switch.js");
 const { buildConversationView } = await import("../../src/bot/model-show.js");
 const { PROVIDERS } = await import("../../src/providers/registry.js");
 const { parseAppConfig, resetAppConfigCache } = await import("../../src/shared/config.js");
-const { getModelServer, hideAddress, listModelServers, resolveServerName, serverAgent, serverCost, serverHost, serverProblem } = await import(
+const { getModelServer, hideAddress, isSameServer, listModelServers, resolveServerName, serverAgent, serverCost, serverHost, serverProblem } = await import(
   "../../src/shared/local-model.js"
 );
 const { parseCronJobCreate, parseCronJobPatch } = await import("../../src/cron/validate.js");
@@ -62,6 +67,11 @@ const gateway = {
   baseUrl: "http://gateway:3001/v1", model: "some-model", apiKey: "${MY_KEY}", emoji: "🛰️", description: "not private",
 };
 const bigBox = { baseUrl: "http://big-box:8080", model: "big", contextTokens: 131072 };
+/** A provider with several models behind one address and one key. */
+const host = {
+  baseUrl: "https://api.example.com/v2/ai/anthropic", model: "org/Flash-5.3", apiKey: "${MY_KEY}", contextTokens: 1_000_000, description: "hosted",
+  models: { "pro-5.3": { model: "org/Pro-5.3", description: "for hard work" }, small: { model: "org/Small", contextTokens: 64_000, maxOutputTokens: 4096 } },
+};
 
 function useServers(modelServers: Record<string, unknown>): void {
   writeFileSync(join(dir, "config.json"), JSON.stringify({ modelServers }));
@@ -93,8 +103,16 @@ describe("modelServers in the config", () => {
   it("needs only an address and a model", () => {
     expect(parseAppConfig({}).modelServers).toEqual({});
     expect(parse("mine", { baseUrl: "http://x", model: "m" })().modelServers.mine).toEqual({
-      baseUrl: "http://x", protocol: "anthropic", model: "m", contextTokens: 32768, maxOutputTokens: 8192, emoji: "🔌", description: "",
+      baseUrl: "http://x", protocol: "anthropic", model: "m", contextTokens: 32768, maxOutputTokens: 8192, emoji: "🔌", description: "", models: {},
     });
+  });
+
+  it("takes more models of the same server, under names that can be typed", () => {
+    expect(parse("mine", host)).not.toThrow();
+    for (const name of ["Pro", "org/pro", "a b", ""]) expect(parse("mine", { ...host, models: { [name]: { model: "m" } } }), name).toThrow();
+    // The address and the key are the server's.
+    expect(parse("mine", { ...host, models: { pro: { model: "m", baseUrl: "http://elsewhere" } } })).toThrow();
+    expect(parse("mine", { ...host, models: { pro: {} } })).toThrow();
   });
 
   it("rejects names that cannot be typed, bad addresses and typos", () => {
@@ -110,6 +128,114 @@ describe("modelServers in the config", () => {
   });
 });
 
+describe("a server with several models", () => {
+  beforeEach(() => useServers({ host, gateway }));
+
+  it("has each of them in the list, the usual one under the server's own name", () => {
+    expect(listModelServers().map(({ name, model }) => [name, model])).toEqual([
+      ["local", "local-model"], ["host", "org/Flash-5.3"], ["host/pro-5.3", "org/Pro-5.3"], ["host/small", "org/Small"], ["gateway", "some-model"],
+    ]);
+    expect(resolveThreadModelChoice("Host/Pro-5.3", [])).toEqual({ kind: "server", name: "host/pro-5.3" });
+  });
+
+  it("gives a model what it does not say itself", () => {
+    const shared = { baseUrl: "https://api.example.com/v2/ai/anthropic", apiKey: "gateway-key", emoji: "🔌" };
+    expect(getModelServer("host/pro-5.3")).toMatchObject({ ...shared, contextTokens: 1_000_000, maxOutputTokens: 8192, lean: false, description: "for hard work" });
+    expect(getModelServer("host/small")).toMatchObject({ ...shared, contextTokens: 64_000, maxOutputTokens: 4096, lean: true, description: "hosted" });
+    expect(getModelServer("host/small")).not.toHaveProperty("models");
+  });
+
+  it("never takes a model it does not have for plain text, which would go to the cloud", () => {
+    expect(resolveThreadModelChoice("host/gone", ["claude-opus-5-5"])).toEqual({ kind: "server", name: "host/gone" });
+    expect(serverProblem("host/gone")).toBe("Model server `host` has no `gone` under `models` in data/config.json.");
+    expect(serverProblem("host/toString")).toContain("has no `toString`");
+    expect(serverProblem("host/")).toContain("has no ``");
+    expect(serverProblem("nobody/pro")).toContain("not in `modelServers`");
+    expect(resolveThreadModelChoice("nobody/pro", [])).toBeUndefined();
+  });
+
+  it("leaves a proxy its own ids that begin with the name of a server without `models`", () => {
+    expect(resolveThreadModelChoice("gateway/gpt-x", ["gateway/gpt-x"])).toEqual({ kind: "model", id: "gateway/gpt-x" });
+    const payload = { kind: "agentTurn", message: "hi", model: "gateway/gpt-x" };
+    expect(parseCronJobPatch({ payload })).toEqual({ payload });
+    expect(() => parseCronJobPatch({ payload: { ...payload, model: "host/gone" } })).toThrow("is a model server");
+  });
+
+  it("is read by the same people with each of its models, and by nobody else", () => {
+    for (const other of ["host", "host/small"]) expect(isSameServer("host/pro-5.3", other), other).toBe(true);
+    for (const other of ["gateway", "local", "hos", undefined]) expect(isSameServer("host/pro-5.3", other), other).toBe(false);
+    expect(isSameServer(undefined, undefined)).toBe(true);
+  });
+
+  it("moves a thread to another of its models without a word about new readers", async () => {
+    const { id, say } = place({ localModel: "host" });
+    await say();
+    const said = await switchConversation({ channelId: id, parentId: null }, OPERATOR, "host/pro-5.3");
+    expect(said).toContain("org/Pro-5.3 · host/pro-5.3");
+    expect(said).not.toContain("now goes to");
+    expect(await switchConversation({ channelId: id, parentId: null }, OPERATOR, "gateway")).toContain("now goes to the server `gateway`");
+  });
+
+  it("takes a typed line of the list for the model it names, and says when there is none", async () => {
+    const { id, setting } = place();
+    const type = (line: string) => switchConversation({ channelId: id, parentId: null }, OPERATOR, line);
+    expect(await type("org/Pro-5.3 · host/gone")).toContain("`host` has no `gone`");
+    expect(setting()).toBeUndefined();
+    await type("org/Pro-5.3 · host/pro-5.3 (for hard work)");
+    expect(setting()).toBe("host/pro-5.3");
+  });
+
+  it("runs a session on the model that was chosen", async () => {
+    const said = await place({ localModel: "host/pro-5.3" }).say();
+    expect(said).toContain("running on host/pro-5.3, `org/Pro-5.3` (api.example.com)");
+    expect(started[0]!.env).toMatchObject({
+      ANTHROPIC_BASE_URL: "https://api.example.com/v2/ai/anthropic", ANTHROPIC_AUTH_TOKEN: "gateway-key", ANTHROPIC_MODEL: "org/Pro-5.3",
+    });
+  });
+});
+
+describe("a key in .env", () => {
+  const keyed = (name: string) => ({ gateway: { ...gateway, apiKey: `\${${name}}` } });
+  afterEach(() => writeFileSync(envFile, "OLD_KEY=at-start\n"));
+
+  it("counts without a restart: added, changed and taken out", () => {
+    useServers(keyed("NEW_KEY"));
+    expect(serverProblem("gateway")).toBe("Model server `gateway` needs `NEW_KEY` in .env.");
+    writeFileSync(envFile, "OLD_KEY=changed\nNEW_KEY=added\n");
+    expect(getModelServer("gateway").apiKey).toBe("added");
+    useServers(keyed("OLD_KEY"));
+    expect(getModelServer("gateway").apiKey).toBe("changed");
+    writeFileSync(envFile, "");
+    expect(serverProblem("gateway")).toContain("needs `OLD_KEY`");
+  });
+
+  it("does not replace one that was set elsewhere", () => {
+    writeFileSync(envFile, "MY_KEY=from-file\n");
+    useServers({ gateway });
+    expect(getModelServer("gateway").apiKey).toBe("gateway-key");
+  });
+
+  it("lets a thread go to the server and back while the bot runs", async () => {
+    useServers(keyed("NEW_KEY"));
+    const { id, say, setting } = place();
+    const here = { channelId: id, parentId: null };
+    await say("first");
+    expect(started.at(-1)!.env.ANTHROPIC_AUTH_TOKEN).toBe("cloud-secret");
+    expect(await switchConversation(here, OPERATOR, "gateway")).toContain("needs `NEW_KEY` in .env");
+    expect(setting()).toBeUndefined();
+
+    writeFileSync(envFile, "NEW_KEY=added\n");
+    expect(await switchConversation(here, OPERATOR, "gateway")).toContain("some-model · gateway");
+    await say("second");
+    expect(started.at(-1)!.env).toMatchObject({ ANTHROPIC_MODEL: "some-model", ANTHROPIC_AUTH_TOKEN: "added" });
+
+    await switchConversation(here, OPERATOR, "claude-opus-5-5");
+    await say("third");
+    expect(started.at(-1)!.env.ANTHROPIC_AUTH_TOKEN).toBe("cloud-secret");
+    expect(started).toHaveLength(3);
+  });
+});
+
 describe("choosing a server", () => {
   it("lists every server that can be used, the local one first", () => {
     expect(listModelServers().map((s) => s.name)).toEqual(["local", "gateway", "big-box"]);
@@ -120,7 +246,7 @@ describe("choosing a server", () => {
     vi.stubEnv("MY_KEY", "");
     expect(listModelServers().map((s) => s.name)).toEqual(["local", "big-box"]);
     expect(resolveThreadModelChoice("gateway", ["gateway", "claude-opus-5-5"])).toEqual({ kind: "server", name: "gateway" });
-    expect(serverProblem("gateway")).toMatch(/`gateway` needs `MY_KEY` in \.env.*restart/);
+    expect(serverProblem("gateway")).toMatch(/`gateway` needs `MY_KEY` in \.env/);
     expect(() => getModelServer("gateway")).toThrow("`MY_KEY`");
     expect(serverProblem("toString")).toContain("not in `modelServers`");
     expect(serverProblem("local")).toBeUndefined();
@@ -337,8 +463,10 @@ describe("a [server] prefix where no thread is opened", () => {
     ["a DM on the main model", dm, {}, "[Gateway] secret", "gateway"],
     ["a thread called by role", thread, {}, "<@&42> [local] secret", "local"],
     ["a thread on another server", thread, { localModel: "big-box" }, "[gateway] secret", "gateway"],
+    ["a thread on the server, for a model it does not have", thread, { localModel: "host" }, "[host/gone] secret", "host/gone"],
     ["a thread taken off its channel's server", thread, { localModel: false }, "[gateway]", "gateway"],
   ])("keeps the message back in %s", async (_, kind, settings, content, name) => {
+    useServers({ gateway, "big-box": bigBox, host });
     const channel = place({ localModel: "gateway" });
     const here = place(settings);
     const replies = await write(kind(here, "localModel" in settings ? channel.id : null), content);

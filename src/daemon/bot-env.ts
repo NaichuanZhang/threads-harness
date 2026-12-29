@@ -12,6 +12,8 @@
 //
 // If .env cannot be read later on, the last values that were read stay in use. An
 // error would end the daemon, and nothing would be left to start the bot.
+//
+// The bot uses it as well, for the keys of model servers (shared/current-env.ts).
 // ---------------------------------------------------------------------------
 
 import { existsSync, readFileSync } from "node:fs";
@@ -21,17 +23,17 @@ type Env = NodeJS.ProcessEnv;
 
 const readEnvFile = (path: string): Env => (existsSync(path) ? parse(readFileSync(path)) : {});
 
-/** Call it once, at the start. What it returns gives the environment for a bot started now. */
+/** Call it once, at the start. What it returns gives the environment as it is now. */
 export function botEnvReader(path: string, env: Env = process.env): () => Env {
   const atStart = readEnvFile(path);
-  const setElsewhere = Object.fromEntries(Object.entries(env).filter(([name, value]) => value !== atStart[name]));
   let lastRead = atStart;
   return () => {
     try {
       lastRead = readEnvFile(path);
     } catch (err) {
-      console.error(`[daemon] Could not read ${path}, starting the bot with the values read before: ${err}`);
+      console.error(`[env] Could not read ${path}, using the values read before: ${err}`);
     }
+    const setElsewhere = Object.fromEntries(Object.entries(env).filter(([name, value]) => value !== atStart[name]));
     return { ...lastRead, ...setElsewhere };
   };
 }

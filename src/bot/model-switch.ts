@@ -23,7 +23,7 @@ import {
 } from "../sdk/conversations.js";
 import { destinationOf, planFrom, routerDecides, type PlannedAgent } from "../sdk/destination.js";
 import { mayUse, refusalNote } from "../shared/access.js";
-import { resolveServerName } from "../shared/local-model.js";
+import { isSameServer, resolveServerName } from "../shared/local-model.js";
 import { providerLabel } from "../shared/model-label.js";
 import { applyThreadModelChoice, restoreThreadModelChoice, type ThreadModelChoice } from "../shared/thread-model.js";
 import { readChoice } from "./model-choices.js";
@@ -97,7 +97,7 @@ function continuity(settings: Record<string, unknown>, planned: PlannedAgent, fr
 }
 
 const isSameReader = (one: PlannedAgent, other: PlannedAgent) =>
-  one.provider === other.provider && one.server === other.server;
+  one.provider === other.provider && isSameServer(one.server, other.server);
 
 const KNOWS: Record<Continuity, string> = {
   "nothing yet": "",

@@ -15,6 +15,7 @@ import { findFileEditors } from "../db/file-edits.js";
 import { findThreads, providersIn, searchThreads, type FoundMessage } from "../db/threads.js";
 import { excerpt } from "../memory/query.js";
 import { channelRefusal, resolveScope, type ConversationPlace } from "../shared/conversation-history.js";
+import { isSameServer } from "../shared/local-model.js";
 import { plannedAgent } from "./destination.js";
 import { canonicalPath } from "./file-edits.js";
 import { git } from "./git.js";
@@ -82,13 +83,13 @@ async function readLimits(input: Record<string, unknown>, session: AskingSession
 const SERVER_PROVIDER = "local:";
 
 /**
- * Only on the asking session's model server, or like it on none: the one it would
- * go to next, and each that answered in it before. Another one would get to read
- * what it was never sent.
+ * Only on the asking session's model server, with whichever of its models, or like it
+ * on none: the one it would go to next, and each that answered in it before. Another
+ * one would get to read what it was never sent.
  */
 export function isOnSameServer(thread: Candidate, answeredBy: string[], server: string | undefined): boolean {
   const before = answeredBy.map((provider) => (provider.startsWith(SERVER_PROVIDER) ? provider.slice(SERVER_PROVIDER.length) : undefined));
-  return [plannedAgent(thread.id, thread.parentId).server, ...before].every((other) => other === server);
+  return [plannedAgent(thread.id, thread.parentId).server, ...before].every((other) => isSameServer(other, server));
 }
 
 /** Why a thread is not shown, or undefined when it is. */

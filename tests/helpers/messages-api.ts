@@ -62,14 +62,20 @@ function answerProbe(res: http.ServerResponse, isKnown: boolean, model: string):
 
 /**
  * `answer` gets each request as sent, and says what the model does with it. `knows`
- * says which models there are, for the CLI's question before it changes to one.
+ * says which models there are, for the CLI's question before it changes to one. `at`:
+ * the path it is under, and the only bearer token it takes.
  */
-export function messagesApi(answer: (body: string) => Answer | Promise<Answer>, knows: (model: string) => boolean = () => true) {
+export function messagesApi(
+  answer: (body: string) => Answer | Promise<Answer>,
+  knows: (model: string) => boolean = () => true,
+  at: { path?: string; token?: string } = {},
+) {
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => (body += chunk));
     req.on("end", async () => {
-      if (req.method !== "POST" || !req.url?.startsWith("/v1/messages?")) return void res.writeHead(404).end("{}");
+      if (at.token && req.headers.authorization !== `Bearer ${at.token}`) return void res.writeHead(401).end("{}");
+      if (req.method !== "POST" || !req.url?.startsWith(`${at.path ?? ""}/v1/messages?`)) return void res.writeHead(404).end("{}");
       const { model, stream: isStreamed } = JSON.parse(body) as MessagesRequest;
       if (!isStreamed) return answerProbe(res, knows(model), model);
       stream(res, await answer(body));
