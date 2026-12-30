@@ -8,7 +8,7 @@
 
 import { z } from "zod";
 import { guestThreadFor } from "../shared/access.js";
-import type { OpenList, SentList } from "./open-list.js";
+import { GATHER_MS, type OpenList, type SentList } from "./open-list.js";
 import { findPlace, whyNotThere, type Target } from "./places.js";
 import { checked, idOf, placeOf, placeSchema, Refusal, requireApp, time, type AppReply, type AppRequest } from "./request.js";
 import { allLists, areAppsStopped, getList } from "./store.js";
@@ -17,16 +17,18 @@ import type { WakeService } from "./wake-service.js";
 const LISTS_PER_APP = 50;
 
 const UNIT_MS = { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
-const LEAST_WAIT_MS = UNIT_MS.m;
-const LONGEST_WAIT_MS = 7 * UNIT_MS.d;
+type Span = readonly [least: number, longest: number];
+const AGAIN: Span = [UNIT_MS.m, 7 * UNIT_MS.d];
+const GATHER: Span = [0, UNIT_MS.h];
 
-function waitMs(text: string): number | undefined {
+function waitMs(text: string, [least, longest]: Span): number | undefined {
   const [, count, unit] = /^(\d{1,6})([smhd])$/.exec(text) ?? [];
   const ms = Number(count) * UNIT_MS[unit as keyof typeof UNIT_MS];
-  return ms >= LEAST_WAIT_MS && ms <= LONGEST_WAIT_MS ? ms : undefined;
+  return ms >= least && ms <= longest ? ms : undefined;
 }
 
 function waitText(ms: number): string {
+  if (ms === 0) return "0s";
   const unit = (["d", "h", "m"] as const).find((one) => ms % UNIT_MS[one] === 0) ?? "s";
   return `${ms / UNIT_MS[unit]}${unit}`;
 }
@@ -45,19 +47,24 @@ const sentList = z.strictObject({
   againAfter: z
     .string()
     .default("10m")
-    .refine((text) => waitMs(text) !== undefined, 'must be a time such as "10m", "2h" or "1d", from 1m to 7d'),
+    .refine((text) => waitMs(text, AGAIN) !== undefined, 'must be a time such as "10m", "2h" or "1d", from 1m to 7d'),
+  gather: z
+    .string()
+    .default(waitText(GATHER_MS))
+    .refine((text) => waitMs(text, GATHER) !== undefined, 'must be a time such as "5s" or "1m", from 0s to 1h'),
   tries: z.number().int().min(1).max(20).default(3),
 });
 
 const listName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, "the name of a list has letters, digits, dots, - and _, at most 64");
 
 function shown(list: OpenList): object {
-  const { name, placeId, text, againAfterMs, maxTries, items, paused } = list;
+  const { name, placeId, text, againAfterMs, gatherMs = GATHER_MS, maxTries, items, paused } = list;
   return {
     name,
     place: placeOf(placeId),
     text,
     againAfter: waitText(againAfterMs),
+    gather: waitText(gatherMs),
     tries: maxTries,
     /** Somebody paused it, or stopped all apps. Nothing wakes until they go on. */
     paused: paused || areAppsStopped(),
@@ -102,8 +109,8 @@ export class WakeRoutes {
 
   private async receive(key: { app: string; name: string }, body: unknown): Promise<OpenList> {
     const turn = ++this.count;
-    const { place, text, items, againAfter, tries } = checked(sentList, body);
-    const sent: SentList = { placeId: idOf(place), text, items, againAfterMs: waitMs(againAfter)!, maxTries: tries };
+    const { place, text, items, againAfter, gather, tries } = checked(sentList, body);
+    const sent: SentList = { placeId: idOf(place), text, items, againAfterMs: waitMs(againAfter, AGAIN)!, gatherMs: waitMs(gather, GATHER)!, maxTries: tries };
     // Closing what is there needs no approval, and no place that still exists.
     const isClosing = items.length === 0 && getList(key) !== undefined;
     const target = isClosing ? undefined : await this.allowed(key, sent);
