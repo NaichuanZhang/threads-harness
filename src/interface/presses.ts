@@ -24,6 +24,8 @@ const log = createLogger("apps");
 /** How long the app has. The person sees nothing happen meanwhile. */
 const ANSWER_MS = 30_000;
 const TEXT_FIELD = "text";
+/** For a button nobody knows anything about. */
+const GONE = "This does not work any more.";
 
 export type Press = ButtonInteraction | StringSelectMenuInteraction | ModalSubmitInteraction;
 
@@ -58,15 +60,16 @@ export class Presses {
   /** Discord wants to hear something within three seconds, so nothing here waits for the app before that. */
   async handle(press: Press): Promise<void> {
     const found = this.find(press);
-    if (!found) return void (await press.reply(whisper("This does not work any more.")));
+    if ("closed" in found) return void (await press.reply(whisper(found.closed)));
     const { message, where, control } = found;
     const role = roleOf(press.user.id, press.client.user?.id);
-    if (!isFor(message.spec.for, press.user.id, role)) return void (await press.reply(whisper("This is not for you.")));
+    const { notices } = message.spec;
+    if (!isFor(message.spec.for, press.user.id, role)) return void (await press.reply(whisper(notices.notYours)));
 
     const ask = message.spec.buttons.find(({ id }) => id === control)?.ask;
     if (ask && press.isButton()) return void (await press.showModal(textBox(press, ask)));
     if ([...this.waiting.values()].some((one) => one.message.n === message.n)) {
-      return void (await press.reply(whisper("One moment, the last click is still being worked on. Then try again.")));
+      return void (await press.reply(whisper(notices.busy)));
     }
 
     this.wait(message, press);
@@ -107,25 +110,26 @@ export class Presses {
     for (const id of [...this.waiting.keys()]) this.take(id);
   }
 
-  /** The message and the app, while both still are what they were. */
-  private find(press: Press): { message: AppMessage; where: Whereabouts; control: string } | undefined {
+  /** The message and the app, while both still are what they were. Otherwise what to say. */
+  private find(press: Press): { message: AppMessage; where: Whereabouts; control: string } | { closed: string } {
     const { n, control } = readCustomId(press.customId) ?? {};
     const message = n === undefined ? undefined : getMessageByNumber(n);
     // Another database can have given the number to another message.
-    if (!message || !control || message.used !== null || message.messageId !== press.message?.id) return undefined;
-    const { buttons, menus } = message.spec;
-    if (![...buttons, ...menus].some(({ id }) => id === control)) return undefined;
+    if (!message || !control || message.messageId !== press.message?.id) return { closed: GONE };
+    const { buttons, menus, notices } = message.spec;
+    const { closed } = notices;
+    if (message.used !== null || ![...buttons, ...menus].some(({ id }) => id === control)) return { closed };
     const app = appWith(message.app, "chat");
     const { channel, channelId, guildId } = press;
     const where = { id: channelId ?? "", parentId: channel?.isThread() ? channel.parentId : null, guildId };
-    return app && coversPlace(app, where) ? { message, where, control } : undefined;
+    return app && coversPlace(app, where) ? { message, where, control } : { closed };
   }
 
   private wait(message: AppMessage, press: Press): void {
     const timer = setTimeout(() => {
       this.take(press.id);
       log.warn("An app did not answer a click", { app: message.app, message: message.id });
-      press.followUp(whisper(`\`${message.app}\` did not answer. Look whether something happened before you try again.`)).catch(() => {});
+      press.followUp(whisper(message.spec.notices.noAnswer)).catch(() => {});
     }, this.answerMs);
     timer.unref?.();
     this.waiting.set(press.id, { app: message.app, message, press, timer });

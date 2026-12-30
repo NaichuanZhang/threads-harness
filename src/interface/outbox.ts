@@ -9,12 +9,11 @@
 
 import { existsSync } from "node:fs";
 import { ChannelType, MessageFlags } from "discord.js";
-import { isMissingPermission } from "../agent/discord-errors.js";
 import { registerBotThread } from "../bot/messages.js";
 import { createLogger } from "../logging/logger.js";
 import { contentOf, hasControls, hasSameControls, isSame, rowsOf, whatIsFixed, type MessageSpec } from "./message-spec.js";
 import { addAppMessage, getMessage, saveMessage, type AppMessage } from "./message-store.js";
-import { isRefusal } from "./places.js";
+import { isRefusal, reasonOf } from "./places.js";
 import { Refusal } from "./request.js";
 
 const log = createLogger("apps");
@@ -26,11 +25,6 @@ const HAS_A_THREAD = 160004;
 
 const codeOf = (err: unknown): unknown => (err as { code?: unknown } | null)?.code;
 const isForum = ({ type }: { type: ChannelType }): boolean => type === ChannelType.GuildForum || type === ChannelType.GuildMedia;
-
-function reasonOf(err: unknown): string {
-  if (isMissingPermission(err)) return "the bot does not have the permission for this there";
-  return `Discord refused it: ${err instanceof Error ? err.message : String(err)}`;
-}
 
 export class Outbox {
   /** What is on its way, by app and id. The next one waits: two at once would both be the first. */

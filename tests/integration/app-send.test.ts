@@ -217,6 +217,35 @@ describe("a message", () => {
   });
 });
 
+describe("a sign", () => {
+  const reactions = (message: string, emoji: string) => `places/discord:${thread.id}/messages/${message}/reactions/${emoji}`;
+
+  it("is a reaction of the bot, added or removed", async () => {
+    const { id } = thread.write(STRANGER, "Hello");
+    expect(await request("PUT", reactions(id, "👀"))).toEqual({ status: 200, body: {} });
+    expect((await request("DELETE", reactions(id, "party:100000000000000077"))).status).toBe(200);
+    expect(discord.restCalls).toEqual([
+      `PUT /channels/${thread.id}/messages/${id}/reactions/%F0%9F%91%80/@me`, `DELETE /channels/${thread.id}/messages/${id}/reactions/party%3A100000000000000077/@me`,
+    ]);
+    vi.spyOn(discord.client!.rest as { put: () => Promise<void> }, "put").mockRejectedValueOnce(refused(403, 50013)).mockRejectedValueOnce(new Error("fetch failed"));
+    expect((await request("PUT", reactions(id, "👀"))).status).toBe(502);
+    expect((await request("PUT", reactions(id, "👀"))).status).toBe(503);
+  });
+
+  it.each([["..", "100000000000000050"], ["👀", "pins"]])("%j on %s is refused", async (emoji, message) => {
+    expect((await request("PUT", reactions(message, emoji))).status).toBe(400);
+    expect(discord.restCalls).toEqual([]);
+  });
+
+  it("is that somebody types", async () => {
+    thread.sendTyping = vi.fn(async () => {});
+    expect((await request("POST", `places/discord:${thread.id}/typing`)).status).toBe(200);
+    expect(thread.sendTyping).toHaveBeenCalled();
+    const elsewhere = discord.channel(ChannelType.GuildText);
+    expect((await request("POST", `places/discord:${elsewhere.id}/typing`)).status).toBe(403);
+  });
+});
+
 describe("a click", () => {
   const buttons = [{ id: "yes", label: "Send it", color: "green" }, { id: "no", label: "Not now" }, { id: "change", label: "Change it", ask: "What should be different?" }];
   const menus = [{ id: "size", label: "Size", options: [{ id: "s", label: "Small" }, { id: "l", label: "Large", hint: "Costs more" }], many: true }];
@@ -322,7 +351,7 @@ describe("a click", () => {
     await vi.advanceTimersByTimeAsync(29_000);
     expect(it.said).toEqual([]);
     await vi.advanceTimersByTimeAsync(2_000);
-    expect(it.said).toEqual([{ content: "`desk` did not answer. Look whether something happened before you try again.", ephemeral: true }]);
+    expect(it.said).toEqual([{ content: "There was no answer. Look whether something happened before you try again.", ephemeral: true }]);
     expect((await answer(it.id)).status).toBe(410);
     expect((await press("yes")).said).toEqual([]);
   });
@@ -337,6 +366,21 @@ describe("a click", () => {
     await expect(handleAppPress(failing as never)).rejects.toThrow();
     expect(await events()).toEqual([]);
     expect((await press("yes")).said).toEqual([]); // nobody waits for the late one
+  });
+
+  it("is answered in the app's own words, for everything the bot says by itself", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const notices = { notYours: "Not yours", busy: "Wait", noAnswer: "Nobody there", closed: "Over" };
+    await put("own", { text: "Send it?", buttons, notices });
+    const message = thread.messageList[1];
+    const words = async (user = OPERATOR) => (await press("yes", { user, message })).said[0]?.content;
+    expect(await words(STRANGER)).toBe("Not yours");
+    const first = await press("yes", { message });
+    expect(await words()).toBe("Wait");
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(first.said[0].content).toBe("Nobody there");
+    await answer((await press("yes", { message })).id, { close: true });
+    expect(await words()).toBe("Over");
   });
 
   it.each([

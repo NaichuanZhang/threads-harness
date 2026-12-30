@@ -33,6 +33,15 @@ const menu = z.strictObject({
 
 const WHO = ["operator", "allowed", "anyone"] as const;
 
+const notice = z.string().trim().min(1).max(300);
+/** What the bot says by itself to whoever uses a button or menu. */
+const notices = z.strictObject({
+  notYours: notice.default("This is not for you."),
+  busy: notice.default("One moment, the last click is still being worked on. Then try again."),
+  noAnswer: notice.default("There was no answer. Look whether something happened before you try again."),
+  closed: notice.default("This does not work any more."),
+});
+
 const unique = (ids: readonly string[]): boolean => new Set(ids).size === ids.length;
 
 export const messageSchema = z
@@ -51,6 +60,7 @@ export const messageSchema = z
     menus: z.array(menu).max(MAX_ROWS).default([]),
     /** Who may use the buttons and menus. */
     for: z.array(z.union([z.enum(WHO), userId])).min(1).max(50).default(["allowed"]),
+    notices: notices.prefault({}),
   })
   .refine(({ text, files }) => text.trim() !== "" || files.length > 0, { path: ["text"], error: "there is nothing to send: it needs a text or a file" })
   .refine(({ buttons, menus }) => Math.ceil(buttons.length / PER_ROW) + menus.length <= MAX_ROWS, { path: ["buttons"], error: `Discord shows ${MAX_ROWS} rows: a menu takes one, and so do ${PER_ROW} buttons` })

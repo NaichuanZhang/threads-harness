@@ -4,6 +4,8 @@
 //   GET  /v0/events?after=<cursor>&wait=30     what happened since
 //   GET  /v0/places/<place>                    what it is, and its agent
 //   GET  /v0/places/<place>/messages?after=    what was said, oldest first
+//   POST /v0/places/<place>/typing             show for some seconds that something is coming
+//   PUT, DELETE /v0/places/<place>/messages/<id>/reactions/<emoji>
 //   PUT  /v0/messages/<id>                     post a message, or change it
 //   GET  /v0/messages/<id>                     what became of it
 //   POST /v0/presses/<id>                      answer a click on one of its buttons
@@ -21,7 +23,7 @@ import { messageSchema } from "./message-spec.js";
 import { getMessage, type AppMessage } from "./message-store.js";
 import { isWritten, viewOf, type RawMessage } from "./message-view.js";
 import type { Outbox } from "./outbox.js";
-import { isRefusal } from "./places.js";
+import { isRefusal, reasonOf } from "./places.js";
 import type { Presses } from "./presses.js";
 import { checked, idOf, placeInPath, placeOf, Refusal, requireApp, type AppReply, type AppRequest } from "./request.js";
 
@@ -29,8 +31,11 @@ const LONGEST_WAIT_S = 30;
 const MOST = 100;
 
 const count = (least: number, most: number, usual: number) => z.coerce.number().int().min(least).max(most).default(usual);
+const messageId = z.string().regex(/^\d{15,22}$/, "must be the id of a message");
+/** One of Unicode's, or `name:id` for one of a server's own. It goes into an address, so no dots. */
+const emojiSchema = z.string().max(60).regex(/^[^\s.]+$/, "must be an emoji, or the name:id of one of the server's own");
 const eventQuery = z.strictObject({ after: z.string().optional(), wait: count(0, LONGEST_WAIT_S, 0), limit: count(1, MOST, MOST) });
-const messageQuery = z.strictObject({ after: z.string().regex(/^\d{15,22}$/, "must be the id of a message").optional(), limit: count(1, MOST, 50) });
+const messageQuery = z.strictObject({ after: messageId.optional(), limit: count(1, MOST, 50) });
 
 const queryOf = ({ query }: AppRequest): Record<string, string> => Object.fromEntries(query ?? []);
 
@@ -50,7 +55,11 @@ export class ChatRoutes {
   async handle(request: AppRequest, app: string): Promise<AppReply | undefined> {
     const { method, path } = request;
     const [resource, place, what, ...more] = path;
+    if (resource === "places" && what === "messages" && more.length === 3 && more[1] === "reactions") {
+      return this.react(request.method, app, placeInPath(place), checked(messageId, more[0]), checked(emojiSchema, more[2]));
+    }
     if (more.length > 0) return undefined;
+    if (method === "POST" && resource === "places" && what === "typing") return this.showTyping(app, placeInPath(place));
     if (resource === "messages" && place !== undefined && what === undefined) return this.message(request, app, checked(ownId, place));
     if (method === "POST" && resource === "presses" && place !== undefined && what === undefined) {
       requireApp(app, "chat");
@@ -102,6 +111,28 @@ export class ChatRoutes {
     const where = { id, parentId: channel.isThread() ? channel.parentId : null, guildId: channel.guildId };
     if (!coversPlace(app, where)) throw new Refusal(403, `"${name}" cannot use that place: it is not in its places`);
     return channel;
+  }
+
+  /** The bot's own reaction. Adding one that is there, and removing one that is not, changes nothing. */
+  private async react(method: string, name: string, id: string, message: string, emoji: string): Promise<AppReply | undefined> {
+    if (method !== "PUT" && method !== "DELETE") return undefined;
+    await this.channel(name, id);
+    const route = Routes.channelMessageOwnReaction(id, message, encodeURIComponent(emoji));
+    try {
+      await (method === "PUT" ? this.client.rest.put(route) : this.client.rest.delete(route));
+    } catch (err) {
+      throw isRefusal(err) ? new Refusal(502, reasonOf(err)) : new Refusal(503, "Discord does not answer");
+    }
+    return { status: 200, body: {} };
+  }
+
+  private async showTyping(name: string, id: string): Promise<AppReply> {
+    const channel = await this.channel(name, id);
+    if (!channel.isTextBased()) throw new Refusal(400, "nobody can write there");
+    await channel.sendTyping().catch((err: unknown) => {
+      throw isRefusal(err) ? new Refusal(502, reasonOf(err)) : new Refusal(503, "Discord does not answer");
+    });
+    return { status: 200, body: {} };
   }
 
   private async describe(name: string, id: string): Promise<AppReply> {

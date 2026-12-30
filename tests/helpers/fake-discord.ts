@@ -54,6 +54,8 @@ export class FakeDiscord {
   servers: { id: string; name: string; available: boolean }[] = [];
   /** Awaited after a thread was created, before the bot hears of it. */
   afterThread: () => Promise<void> = async () => {};
+  /** What was asked of Discord's API without a method for it, besides lists of messages. */
+  restCalls: string[] = [];
   private clock = Date.now() - HOUR;
 
   /** A new id. They grow with time, as Discord's do. */
@@ -98,6 +100,8 @@ export class FakeDiscord {
         },
       },
       rest: {
+        put: async (route: string) => void this.restCalls.push(`PUT ${route}`),
+        delete: async (route: string) => void this.restCalls.push(`DELETE ${route}`),
         /** The list of messages, in the form Discord sends them. */
         get: async (route: string, { query }: { query: URLSearchParams }) => {
           const channel = this.channels.get(/channels\/(\d+)\/messages/.exec(route)![1])!;

@@ -290,6 +290,12 @@ The answer has Discord's id in `message`, the new `thread`, and a `state`. `GET
 
 An id is remembered for 90 days after its last change.
 
+### Give a sign
+
+- `PUT /v0/places/discord:<id>/messages/<message id>/reactions/👀` adds a reaction of the bot to any message
+  there, and `DELETE` removes it. Encode the emoji. One of the server's own is `name:id`.
+- `POST /v0/places/discord:<id>/typing` shows for about ten seconds that the bot is typing.
+
 ### Ask with buttons
 
 ```json
@@ -311,6 +317,8 @@ An id is remembered for 90 days after its last change.
 - **`ask`** opens a text box with that question first, at most 45 characters.
 - **`many`** on a menu lets people pick several. An option can have a `hint`.
 - **`for`** says who may use them: `operator`, `allowed` (the default), `anyone`, or the ids of people.
+- **`notices`** are what the bot says by itself, in English unless you give it other words: `notYours` to
+  somebody else, `busy` during another click, `noAnswer` when you do not answer, and `closed` afterwards.
 
 A click reaches you as an event, and **you have 30 seconds to answer**. The person sees nothing until then.
 
@@ -380,5 +388,5 @@ for (;;) {
 
 ## Changes
 
-- 2026-12-30: `chat`: events, places, messages and buttons.
+- 2026-12-30: `chat`: events, places, messages, reactions and buttons.
 - 2026-12-29: first version, with `wake`.
