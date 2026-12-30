@@ -485,7 +485,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
           user_id: z
             .string()
             .optional()
-            .describe("User ID to mention (defaults to the current user)"),
+            .describe("Only to ask somebody else than the current user. They have to be allowed to write to you here: nobody else can answer, a customer or guest neither"),
         },
         async (args) =>
           runTool("ask_user", {
@@ -497,6 +497,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             channel_id: args.channel_id ?? channelId,
             ...asking(args.channel_id ?? channelId),
             user_id: args.user_id ?? options.getUserId?.(),
+            is_named: args.user_id !== undefined,
           }),
       ),
 
