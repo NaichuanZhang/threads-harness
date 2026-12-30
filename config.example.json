@@ -11,5 +11,6 @@
     "model": "local-model"
   },
   "modelServers": {},
+  "shareThreadsAcrossModels": false,
   "modelWindows": {}
 }
