@@ -65,6 +65,10 @@ export interface AgentProvider {
   readonly reportsCost: boolean;
   readonly compaction: Compaction;
 
+  /** Whether it can hold an agent to `StartOptions.walls`. One that cannot must never be given any. */
+  readonly keepsWalls: boolean;
+  /** Why it cannot build a walled shell on this machine, as far as that shows before one is used. */
+  shellProblem?(): string | undefined;
   /** Start or resume a conversation. */
   start(options: StartOptions): AgentSession;
   /**
@@ -161,6 +165,15 @@ export interface AgentMessage {
   text: string;
 }
 
+/** What an agent with a profile can do. Everything it does not say is not there. */
+export interface Walls {
+  /** `none`: it runs nothing, and reads only the files in its folder. `walled`: its programs see that folder too, and `hosts`. */
+  shell: "none" | "walled";
+  hosts: readonly string[];
+  /** Folders it can read besides its own. */
+  readable: readonly string[];
+}
+
 export interface StartOptions {
   /**
    * What the user says. Stays open for the whole session: a message that comes
@@ -209,6 +222,8 @@ export interface StartOptions {
   tools: Record<string, ToolServer>;
   /** `/cache`, `/effort` and when to summarise. What is not set is up to the provider. */
   tuning: SessionTuning;
+  /** Only these tools and this folder, and `instructions` instead of the provider's own. For a provider that `keepsWalls`. */
+  walls?: Walls;
   /** Run on this model server instead of the provider's own. `lean`: only the basics, for a small context window. */
   local?: ModelServer;
 }
@@ -260,7 +275,12 @@ export type AgentEvent =
     }
   /** The main agent's next words and tool calls are from this model. */
   | { type: "model"; model: string }
-  | { type: "text"; text: string }
+  | {
+      type: "text";
+      text: string;
+      /** Not said by the model: the agent writes its own errors this way as well. */
+      isError?: boolean;
+    }
   /** Tools go by Claude's names (`Bash`, `Read`, `Edit`, `mcp__server__tool`). */
   | { type: "tool"; id?: string; name: string; input?: Record<string, unknown> }
   | { type: "tool-failed"; id?: string; detail: string }

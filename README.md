@@ -87,6 +87,7 @@ account, and answers only the operator until you
 - **Skills:** add folders to `data/skills/`, or use `/skills add-github`. Those in `skills/` come with the bot: `/skills disable` switches one off, and your own skill of the same name replaces it.
 - **More tools:** add MCP servers under `mcpServers` in `data/config.json`.
 - **Apps:** a program on the same machine can [wake an agent](docs/interface.md) and ask again until the work is done. It can also follow a thread, post there, and ask with buttons. List it under `apps` in `data/config.json`.
+- **An agent for others:** a [profile](docs/profiles.md) gives the agent in one channel only what it needs, without a shell or in a walled one. Then people who may not use the bot can talk to it.
 - **More models:** add [model servers](docs/configuration.md#other-model-servers-modelservers) under `modelServers` in `data/config.json`, with Anthropic's or OpenAI's API. Whoever runs one sees the whole conversation and decides which commands run on the bot's machine.
 - **Browser:** install Chromium and set `BROWSER_ENABLED=1` in `.env`. It is a plain headless browser and does not hide that from websites.
 - **Voice messages:** run `./scripts/setup-whispercpp.sh` once.
@@ -162,6 +163,7 @@ git fetch upstream && git merge upstream/main
 
 - [Configuration](docs/configuration.md): every setting
 - [The interface for apps](docs/interface.md): let your own programs wake an agent, post, and ask with buttons
+- [Profiles](docs/profiles.md): agents that can do only what you list
 - [Hosting on a Mac](docs/mac.md): in a sandbox that hides your home folder
 - [LiteLLM](docs/litellm.md): Claude through your own cloud account, such as Amazon Bedrock
 - [Architecture](docs/architecture.md): how it works, with diagrams

@@ -14,7 +14,8 @@ import { isSdkSessionBusy } from "../sdk/index.js";
 import { sendPayloadTo } from "../sdk/channel-target.js";
 import { submitUnasked } from "../sdk/unasked-turn.js";
 import type { App } from "../shared/apps.js";
-import { getAppConfig } from "../shared/config.js";
+import { getAppConfig, profileAt } from "../shared/config.js";
+import { isQuiet } from "../shared/profiles.js";
 import { threadEvents, type HowItEnded } from "../shared/thread-events.js";
 import {
   SLOW_MS, afterRestart, cutOffTooOften, decide, givenUp, held, inState, isOld, isOutage, isOutageOver, received, released, turnEnded, woken, type OpenList, type SentList,
@@ -257,6 +258,8 @@ export class WakeService {
     saveList(woken(list, now, isSlow));
     this.wakes.set(`${list.app}/${list.placeId}`, [...lately, now]);
     log.info("Woke an agent", { app: list.app, list: list.name, channelId: list.placeId, items: list.items.length });
+    const profile = profileAt(target.id, target.parentId);
+    if (profile && isQuiet(profile)) return; // strangers read along
     target.send(wakeLine(list)).catch((err) => log.warn("Could not say who woke the agent", { channelId: list.placeId, error: String(err) }));
   }
 

@@ -232,6 +232,7 @@ export function initDb(): void {
       server TEXT,
       model TEXT,
       instructions_hash TEXT,
+      profile TEXT,
       cost_usd REAL NOT NULL DEFAULT 0,
       used_at INTEGER NOT NULL
     );

@@ -328,6 +328,9 @@ threads-harness/
 │   │   ├── paths.ts           # Project root resolution
 │   │   ├── config.ts          # Loads data/config.json: the only source of ids, hosts and repo URL
 │   │   ├── access.ts          # Who may use the bot
+│   │   ├── profiles.ts        # What an agent is and may do in a place, from data/config.json
+│   │   ├── command-tool.ts    # Tools that are a program of the operator, for agents without a shell
+│   │   ├── daily-limit.ts     # How often somebody was answered today
 │   │   ├── apps.ts            # Programs that may use the socket, from data/config.json
 │   │   ├── thread-events.ts   # Tells the rest of the bot when a turn ended or an agent asks
 │   │   ├── mcp-servers.ts     # Extra MCP servers from data/config.json

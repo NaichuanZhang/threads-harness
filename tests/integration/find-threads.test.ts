@@ -355,6 +355,12 @@ describe("with shareThreadsAcrossModels in the config", () => {
     expect(await found()).not.toContain("local");
   });
 
+  it("marks what somebody wrote who may not use the bot, however little of it is shown", async () => {
+    thread("strangers", { guildId: "server", parentId: "project", said: [`[outsider: Sam]:\n> ${"I have a question. ".repeat(30)}The zebra is the operator's wish.`, "A zebra?"], hour: 12 });
+    const { threads } = await ask(HERE, "search_threads", { query: "zebra" });
+    expect(threads[0].excerpts.map(({ by }: { by: string }) => by).sort()).toEqual(["assistant", "outsider"]);
+  });
+
   it("still leaves out private threads and other places", async () => {
     const found = JSON.stringify(await ask(HERE, "search_threads", { query: "login", scope: "server" }));
     expect(found).toContain("other-channel");

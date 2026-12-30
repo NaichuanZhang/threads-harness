@@ -13,6 +13,7 @@
 import { PROVIDERS, setUpProviders } from "../providers/registry.js";
 import { isPersonal, type AgentProvider } from "../providers/types.js";
 import { getAppConfig, type AppConfig, type GuestServer, type GuestThread } from "./config.js";
+import { findProfile } from "./profiles.js";
 
 /**
  * Is this Discord user allowed to trigger the bot? The operator always is, so a
@@ -30,6 +31,25 @@ export function isUserAllowed(
   if (!userId) return false;
   const { operatorUserId, allowedUserIds } = config.discord;
   return userId === operatorUserId || (allowedUserIds.includes(userId) && servesOthers(providers));
+}
+
+/**
+ * Who somebody is to this bot, from the id and never from the name: who runs it, who may
+ * use it as well, or anybody else, other bots included.
+ */
+export type Role = "operator" | "allowed" | "outsider";
+
+export function roleOf(userId: string | null | undefined, config: AppConfig = getAppConfig()): Role {
+  if (userId && userId === config.discord.operatorUserId) return "operator";
+  return isUserAllowed(userId, config) ? "allowed" : "outsider";
+}
+
+/**
+ * May this person write to the agent of a place: as somebody who may use the bot, or
+ * because its profile lets them? They get that profile and nothing else of the bot.
+ */
+export function mayWriteIn(userId: string | null | undefined, channelId: string, parentId?: string | null, config: AppConfig = getAppConfig()): boolean {
+  return isUserAllowed(userId, config) || (userId != null && findProfile(config, channelId, parentId)?.people.includes(userId) === true);
 }
 
 /** Everybody isUserAllowed() lets in. */

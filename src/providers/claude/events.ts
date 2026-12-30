@@ -164,7 +164,7 @@ function fromAssistant(message: SDKMessage, on: RunsOn): AgentEvent[] {
   const said = contentOf(message).flatMap((block): AgentEvent[] => {
     if (block.type === "text") {
       if (typeof block.text !== "string") return [];
-      return [{ type: "text", text: failed ? errorText(block.text, on) : block.text }];
+      return [failed ? { type: "text", text: errorText(block.text, on), isError: true } : { type: "text", text: block.text }];
     }
     if (block.type !== "tool_use") return [];
     const id = str(block.id);

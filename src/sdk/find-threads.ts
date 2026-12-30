@@ -178,7 +178,7 @@ async function answer(name: ToolName, input: Record<string, unknown>, session: A
       const query = String(input.query ?? "");
       const found = byThread(await searchThreads(filter, query, EXCERPTS_PER_THREAD, MAX_LOOKED_UP + 1));
       const excerpts = (messages: FoundMessage[]) =>
-        messages.map(({ role, createdAt, content }) => ({ by: role, at: time(createdAt), text: excerpt(content, query) }));
+        messages.map(({ role, createdAt, content }) => ({ by: isByOutsider(content) ? "outsider" : role, at: time(createdAt), text: excerpt(content, query) }));
       return { ...(await show(found, limit, limits, session, (t) => ({ excerpts: excerpts(t.messages) }))), note: NOTE };
     }
     case "who_edited": {
@@ -189,6 +189,9 @@ async function answer(name: ToolName, input: Record<string, unknown>, session: A
     }
   }
 }
+
+/** Somebody who may not use the bot, but whom a profile lets write to its agent. An excerpt can leave out where it says so. */
+const isByOutsider = (content: string): boolean => content.startsWith("[outsider: ");
 
 export async function handleThreadTool(name: ToolName, input: Record<string, unknown>, session: AskingSession): Promise<string> {
   try {

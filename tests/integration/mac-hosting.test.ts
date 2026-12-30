@@ -294,6 +294,12 @@ describe.runIf(onMac)("the macOS sandbox", () => {
     expect(git(repo, "status", "--porcelain"), "nothing is half done").toBe("");
   }, 60_000);
 
+  it("has no other sandbox inside it, which is why a walled shell is refused there", () => {
+    const probe = 'sandbox-exec -p "(version 1)(allow default)" /usr/bin/true';
+    expect(spawnSync("/bin/bash", ["-c", probe]).status).toBe(0);
+    expect(checkout().inside(probe)[0].status).not.toBe(0);
+  });
+
   it("cannot reach other programs", async () => {
     const { repo, run, inside } = checkout();
     const socket = `/tmp/mac-hosting-${process.pid}.sock`;

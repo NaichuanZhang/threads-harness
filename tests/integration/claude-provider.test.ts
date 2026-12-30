@@ -363,7 +363,7 @@ describe("Claude's messages as events", () => {
     const [end] = claudeEvents(result as unknown as SDKMessage, on);
     expect(end).toMatchObject({ type: "turn-end", error: expect.stringContaining("Raise `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (now 100000) in .env") });
     // The same words, so the session shows them once.
-    expect(said).toEqual({ type: "text", text: (end as { error: string }).error });
+    expect(said).toEqual({ type: "text", isError: true, text: (end as { error: string }).error });
     expect((end as { error: string }).error.length).toBeLessThan(500);
     expect((end as { error: string }).error).not.toContain("/clear to start fresh");
   });

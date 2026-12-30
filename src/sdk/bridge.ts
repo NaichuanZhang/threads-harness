@@ -12,6 +12,7 @@
 
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { keepWithin, type Within } from "./within.js";
 import { formFieldSchema, MAX_FORM_FIELDS } from "../agent/forms.js";
 import { handleDiscordTool } from "../agent/tools.js";
 import { isMem9Enabled } from "../memory/mem9.js";
@@ -59,6 +60,8 @@ export interface SdkBridgeOptions {
    * a small context window cannot hold every schema).
    */
   onlyTools?: readonly string[];
+  /** For an agent with a profile: this place, its folder and its skills only. */
+  within?: Within;
 }
 
 export interface SideSeat {
@@ -392,7 +395,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
       "is the main observation, and browser_request_human hands control to the user " +
       "for logins, CAPTCHAs or anything you must not do yourself.",
     alwaysLoad: true,
-    tools: filterBridgeTools([
+    tools: forSession([
       tool(
         "send_message",
         "Send a message to a Discord channel. Defaults to the current channel.",
@@ -713,8 +716,13 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
       ...threadBridgeTools(options),
 
       ...browserBridgeTools(options),
-    ], options.onlyTools),
+    ], options),
   });
+}
+
+function forSession<T extends { name: string; handler: (...args: any[]) => Promise<any> }>(tools: T[], { onlyTools, within, channelId }: SdkBridgeOptions): T[] {
+  const those = filterBridgeTools(tools, onlyTools);
+  return within ? keepWithin(those, channelId, within) : those;
 }
 
 function filterBridgeTools<T extends { name: string }>(

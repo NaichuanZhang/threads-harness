@@ -40,6 +40,7 @@ import { createLogger } from "./logging/logger.js";
 import { listModels, warmModelCache } from "./shared/models.js";
 import { warmServerLists } from "./shared/server-list-refresh.js";
 import { compactionReport } from "./sdk/compaction.js";
+import { profileReport } from "./sdk/profile-setup.js";
 import { hasDirectApi } from "./providers/claude/auth.js";
 import { startupReport } from "./providers/registry.js";
 import { accessWarnings } from "./shared/access.js";
@@ -300,6 +301,7 @@ async function main(): Promise<void> {
       : []),
   ];
   for (const warning of warnings) console.warn(`[discordclaw] ${warning}`);
+  for (const problem of profileReport()) createLogger("sdk").error("Nobody gets an answer in the places of a profile", problem);
   console.log("[discordclaw] ========================================");
   console.log(`[discordclaw] Bot online as ${client.user?.tag}`);
   for (const summary of providers.summaries) console.log(`[discordclaw] ${summary}`);

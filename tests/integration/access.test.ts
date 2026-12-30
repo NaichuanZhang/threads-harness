@@ -73,7 +73,7 @@ describe("access wiring", () => {
 
   it("checks the allowlist before handling messages, DMs and interactions", () => {
     const client = read("src/bot/client.ts");
-    expect(client.match(/isUserAllowed\(/g)?.length).toBeGreaterThanOrEqual(2);
+    expect(client.match(/(isUserAllowed|mayWriteIn)\(/g)?.length).toBeGreaterThanOrEqual(2);
     const commands = read("src/bot/commands.ts");
     const handler = commands.slice(commands.indexOf("export async function handleInteraction"));
     expect(handler.indexOf("isUserAllowed(")).toBeGreaterThan(-1);

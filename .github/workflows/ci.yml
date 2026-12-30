@@ -24,6 +24,12 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      # What Claude's CLI walls a shell in with, for walls-cli.test.ts. See docs/profiles.md: Ubuntu keeps
+      # programs from making the namespaces that this needs, bubblewrap's children in particular.
+      - run: |
+          sudo apt-get install -y --no-install-recommends bubblewrap socat
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          if [ -e /etc/apparmor.d/bwrap-userns-restrict ]; then sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict; fi
       - run: npm ci
       - run: npm run typecheck
       - run: npm test

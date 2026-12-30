@@ -7,6 +7,7 @@ import { claudeCompaction } from "./compaction.js";
 import { builtinModelIds, isBehindProxy, listClaudeModels } from "./models.js";
 import { startClaude } from "./session.js";
 import { forkTranscript } from "./transcripts.js";
+import { shellProblem } from "./walls.js";
 
 export const claude: AgentProvider = {
   id: "claude",
@@ -22,6 +23,8 @@ export const claude: AgentProvider = {
   listModels: listClaudeModels,
   tuningDefault: (kind, scheduled) => claudeTuningDefault(kind, process.env, scheduled),
   reportsCost: true,
+  keepsWalls: true,
+  shellProblem,
   compaction: claudeCompaction,
   start: startClaude,
   fork: forkTranscript,

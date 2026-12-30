@@ -15,9 +15,11 @@ import { claude } from "../providers/claude/index.js";
 import { providerOf } from "../providers/registry.js";
 import { USUAL_PERCENT } from "../providers/compact-at.js";
 import type { AgentProvider } from "../providers/types.js";
-import { getModelServer, hasOwnServer, resolveServerName, serverAgent, serverProblem } from "../shared/local-model.js";
+import { profileAt } from "../shared/config.js";
+import { getModelServer, hasOwnServer, resolveServerName, serverAgent, serverNamed, serverProblem } from "../shared/local-model.js";
 import { modelWindow, resolveSessionModel, resolveSessionModelFor } from "../shared/models.js";
 import { isAutoMode } from "../shared/model-router.js";
+import type { Profile } from "../shared/profiles.js";
 import { resolveThreadModel } from "../shared/thread-model.js";
 import { agentOf, nextAgent, type Destination } from "./conversations.js";
 
@@ -27,6 +29,8 @@ export interface PlannedAgent {
   server?: string;
   /** The model somebody chose for this thread or its channel. */
   pinned?: string;
+  /** The profile of the place, which decides all of it. */
+  profile?: string;
 }
 
 type Settings = Record<string, unknown> | undefined;
@@ -36,11 +40,20 @@ type Settings = Record<string, unknown> | undefined;
  * conversation yet: one job must not move a thread to another agent.
  */
 export function plannedAgent(channelId: string, parentId?: string | null, override?: string): PlannedAgent {
+  const profile = profileAt(channelId, parentId);
+  if (profile) return { ...planFor(profile), profile: profile.name };
   return planFrom(
     getChannelConfig(channelId)?.settings,
     parentId ? getChannelConfig(parentId)?.settings : undefined,
     override,
   );
+}
+
+/** A profile says who answers. Nothing that was chosen in the place counts, nor for a job. */
+export function planFor({ model }: Profile): PlannedAgent {
+  const server = model && serverNamed(model);
+  if (server) return { provider: serverAgent(server), server };
+  return model ? { provider: providerOf(model), pinned: model } : { provider: claude, pinned: resolveSessionModelFor(claude, []) };
 }
 
 /** The same for settings that are not saved (yet): the thread's own, and those of its channel. */
@@ -85,15 +98,16 @@ export function routerDecides({ provider, server, pinned }: PlannedAgent): boole
 
 /** The same with the model and its window. `chosen` comes before the thread's own model: a job's, or the router's pick. */
 export function destinationOf(planned: PlannedAgent, chosen?: string): Destination {
-  const { provider, server, pinned } = planned;
+  const { provider, server, pinned, profile } = planned;
+  const of = profile === undefined ? {} : { profile };
   if (server) {
     // One that cannot be used is reported when the session starts on it.
-    if (serverProblem(server)) return { provider, server };
+    if (serverProblem(server)) return { provider, server, ...of };
     const { model, contextTokens } = getModelServer(server);
-    return { provider, server, model, window: contextTokens };
+    return { provider, server, model, window: contextTokens, ...of };
   }
-  const model = resolveSessionModelFor(provider, [chosen, pinned]);
+  const model = resolveSessionModelFor(provider, [profile === undefined ? chosen : undefined, pinned]);
   // Not what an agent said while it ran, or it would depend on that who keeps a conversation.
   const window = modelWindow(model);
-  return { provider, model, window, takesUpTo: provider.compaction.limit({ window }, USUAL_PERCENT) };
+  return { provider, model, window, ...of, takesUpTo: provider.compaction.limit({ window }, USUAL_PERCENT) };
 }

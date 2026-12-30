@@ -1,12 +1,11 @@
 // A Discord message as apps get it: the same from the gateway, where it just happened,
 // and from Discord's API, where it is read later. Both send it in one form.
 
-import { isUserAllowed } from "../shared/access.js";
-import { findPosted } from "./message-store.js";
-import { getAppConfig } from "../shared/config.js";
 import { MessageFlags, MessageType } from "discord.js";
 import { renderEmbed } from "../bot/forwarded.js";
+import { roleOf as rankOf, type Role as Rank } from "../shared/access.js";
 import { cardText } from "../shared/message-text.js";
+import { findPosted } from "./message-store.js";
 
 /** What a message says. A forwarded one has nothing else. */
 interface RawText {
@@ -33,21 +32,10 @@ export interface RawMessage extends RawText {
   nonce?: string | number | null;
 }
 
-/**
- * Who somebody is to this bot, from the id and never from the name.
- *
- * self      the bot
- * operator  who runs it
- * allowed   may use it like the operator
- * outsider  anybody else, other bots included
- */
-export type Role = "self" | "operator" | "allowed" | "outsider";
+/** `self`: the bot. */
+export type Role = Rank | "self";
 
-export function roleOf(userId: string, botId: string | undefined): Role {
-  if (userId === botId) return "self";
-  if (userId === getAppConfig().discord.operatorUserId) return "operator";
-  return isUserAllowed(userId) ? "allowed" : "outsider";
-}
+export const roleOf = (userId: string, botId: string | undefined): Role => (userId === botId ? "self" : rankOf(userId));
 
 /** Messages, replies, and what an app says to a command. The rest are notices of Discord, such as "started a thread". */
 const WRITTEN: readonly number[] = [MessageType.Default, MessageType.Reply, MessageType.ChatInputCommand, MessageType.ContextMenuCommand];

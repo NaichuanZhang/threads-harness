@@ -1,9 +1,11 @@
 import { Client, GatewayIntentBits, Partials, type Message } from "discord.js";
 import { attendAll, followVoiceState } from "./voice.js";
 import { setDiscordClient } from "../agent/tools.js";
-import { handleMessage, setMessageClient } from "./messages.js";
+import { handleMessage, isForBot, setMessageClient } from "./messages.js";
 import { handleInteraction, slashCommands } from "./commands.js";
-import { guestServerFor, guestThreadFor, isUserAllowed, whyRefused } from "../shared/access.js";
+import { guestServerFor, guestThreadFor, isUserAllowed, mayWriteIn, whyRefused } from "../shared/access.js";
+import { profileAt } from "../shared/config.js";
+import { countToday } from "../shared/daily-limit.js";
 import { handleGuestMessage } from "../guest/handler.js";
 import { handleGuestServerMessage } from "../guest/server.js";
 import { noteSeen } from "../db/waiting.js";
@@ -49,9 +51,9 @@ export function holdMessages(): () => void {
 
 /**
  * Every message comes through here, whether it just arrived or was found after a
- * restart (recovery.ts, which passes `tries`).
+ * restart (recovery.ts, which passes `tries`). Only a new one counts for somebody's day.
  */
-export async function receiveMessage(message: Message, tries = 0): Promise<void> {
+export async function receiveMessage(message: Message, tries = 0, isNew = tries === 0): Promise<void> {
   // Not taken and not noted as seen, so the next start finds it.
   if (isRestarting()) return;
   if (!take(message.id)) {
@@ -73,7 +75,14 @@ export async function receiveMessage(message: Message, tries = 0): Promise<void>
   // member) learns nothing and the bot never posts where it was not asked.
   // Members of a guest server may chat, but never get to an agent.
   const isOutsider = !message.author.bot && !isUserAllowed(message.author.id);
-  const guestServer = isOutsider ? guestServerFor(message.guildId, message.author.id) : undefined;
+  const profile = isOutsider ? profileAt(message.channelId, parentIdOf(message)) : undefined;
+  // Somebody a profile lets write to its agent, there and nowhere else.
+  if (isOutsider && mayWriteIn(message.author.id, message.channelId, parentIdOf(message))) {
+    if (isForBot(message) && (!isNew || (await isWithinLimit(message)))) await handleMessage(message, tries).catch((err) => console.error("[bot] Unhandled error in messageCreate:", err));
+    return;
+  }
+  // Where a profile says who answers, the guests' assistant does not.
+  const guestServer = isOutsider && !profile ? guestServerFor(message.guildId, message.author.id) : undefined;
   if (isOutsider && !guestServer) {
     const { id } = message.author;
     const reason = whyRefused(id);
@@ -88,6 +97,17 @@ export async function receiveMessage(message: Message, tries = 0): Promise<void>
   } catch (err) {
     console.error("[bot] Unhandled error in messageCreate:", err);
   }
+}
+
+const parentIdOf = ({ channel }: Message): string | null => (channel.isThread() ? channel.parentId : null);
+
+/** Each of a profile's people has so many messages a day. The first one too many is told so. */
+async function isWithinLimit(message: Message): Promise<boolean> {
+  const { name, dailyLimit, notices } = profileAt(message.channelId, parentIdOf(message))!;
+  const state = countToday(`profile_usage:${name}`, message.author.id, dailyLimit);
+  if (state === "reached") await message.reply({ content: notices.limit, allowedMentions: { parse: [], repliedUser: true } }).catch(() => {});
+  if (state !== "ok") console.log(`[bot] User ${message.author.id} is over the daily limit of the profile ${name}`);
+  return state === "ok";
 }
 
 // ---------------------------------------------------------------------------
@@ -164,7 +184,7 @@ export async function startBot(client: Client): Promise<void> {
     if (packet.t !== "MESSAGE_CREATE") return;
     if (packet.d.guild_id) return; // Only DMs (no guild)
     if (packet.d.author?.bot) return;
-    if (!isUserAllowed(packet.d.author?.id)) return; // see messageCreate
+    if (!mayWriteIn(packet.d.author?.id, packet.d.channel_id)) return; // see messageCreate
     if (wasTaken(packet.d.id)) return;
 
     try {

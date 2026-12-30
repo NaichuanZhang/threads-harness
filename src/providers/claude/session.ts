@@ -14,6 +14,7 @@ import { unwantedNotes } from "./notes.js";
 import { dropUnwantedNotes } from "./old-notes.js";
 import { ConversationSize } from "./size.js";
 import { claudeProjectDir, migrateTranscript } from "./transcripts.js";
+import { withinWalls } from "./walls.js";
 import { workspaceMark } from "../../sdk/session-dirs.js";
 
 const log = createLogger("claude");
@@ -58,6 +59,11 @@ const settingsEnv = ({ workspace }: StartOptions): Record<string, string> => ({
 
 /** Everything the CLI is started with. Exported for tests. */
 export function claudeOptions(options: StartOptions, limits: CliLimits = cliLimits(options)): Options {
+  const full = fullOptions(options, limits);
+  return options.walls ? withinWalls(full, { ...options, walls: options.walls }) : full;
+}
+
+function fullOptions(options: StartOptions, limits: CliLimits): Options {
   const { local, model, instructions } = options;
   const lean = local?.lean === true;
   const promptCacheTtl = cacheTtl(options);

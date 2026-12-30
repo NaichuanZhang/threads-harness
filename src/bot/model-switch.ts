@@ -22,6 +22,7 @@ import {
   withServer,
 } from "../sdk/conversations.js";
 import { destinationOf, planFrom, routerDecides, type PlannedAgent } from "../sdk/destination.js";
+import { profileAt } from "../shared/config.js";
 import { mayUse, refusalNote } from "../shared/access.js";
 import { isSameServer, resolveServerName } from "../shared/local-model.js";
 import { providerLabel } from "../shared/model-label.js";
@@ -135,8 +136,16 @@ function describe({ outcome, isBusy, knows, from, to, label }: Switched): string
   return lines.join("\n");
 }
 
+/** Where a profile says who answers, nobody else does. */
+export function profileNote({ channelId, parentId }: Pick<Here, "channelId" | "parentId">): string | undefined {
+  const profile = profileAt(channelId, parentId);
+  return profile && `This place has the profile \`${profile.name}\`, which also says which model answers. Change it under \`profiles\` in data/config.json.`;
+}
+
 /** For the thread or DM it is typed in. */
-export function switchConversation(here: Here, userId: string, typed: string): Promise<string> {
+export async function switchConversation(here: Here, userId: string, typed: string): Promise<string> {
+  const note = profileNote(here);
+  if (note) return note;
   return inOrder(here.channelId, () => changeConversation(here, userId, typed));
 }
 
@@ -172,7 +181,9 @@ async function changeConversation(here: Here, userId: string, typed: string): Pr
 }
 
 /** For a channel: its new threads, and the open ones of the same agent when that next starts. */
-export function setForChannel(here: Here, userId: string, typed: string): Promise<string> {
+export async function setForChannel(here: Here, userId: string, typed: string): Promise<string> {
+  const note = profileNote(here);
+  if (note) return note;
   return inOrder(here.channelId, () => changeChannel(here, userId, typed));
 }
 

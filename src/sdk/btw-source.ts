@@ -13,7 +13,7 @@ import { agentOf, currentConversation, fits } from "./conversations.js";
 import { destinationOf, plannedAgent } from "./destination.js";
 
 /** A conversation to copy, and who goes on with the copy. */
-export type SideSource = Pick<SideSession, "provider" | "server" | "model" | "instructionsHash"> & { sdkSessionId: string };
+export type SideSource = Pick<SideSession, "provider" | "server" | "model" | "instructionsHash" | "profile"> & { sdkSessionId: string };
 
 /**
  * The conversation of a channel, thread or DM. Undefined when there is none, or when it
@@ -24,7 +24,7 @@ export function sourceHere({ channelId, parentId }: Place): SideSource | undefin
   const current = currentConversation(getChannelConfig(channelId)?.settings);
   const planned = plannedAgent(channelId, parentId);
   const server = planned.server ?? false;
-  if (!current || agentOf(current) !== planned.provider || (current.server ?? server) !== server) return undefined;
+  if (!current || current.profile !== planned.profile || agentOf(current) !== planned.provider || (current.server ?? server) !== server) return undefined;
 
   const to = destinationOf(planned);
   const isChosen = planned.server !== undefined || (planned.pinned !== undefined && fits(current, to));
@@ -35,12 +35,13 @@ export function sourceHere({ channelId, parentId }: Place): SideSource | undefin
     // The one it runs on has it in the cache.
     model: (isChosen ? undefined : current.model) ?? to.model ?? null,
     instructionsHash: current.instructionsHash ?? null,
+    profile: planned.profile ?? null,
   };
 }
 
 /** A side question whose own conversation another one can start from. */
-export const sourceOf = ({ sdkSessionId, provider, server, model, instructionsHash }: SideSession): SideSource | undefined =>
-  sdkSessionId === null ? undefined : { sdkSessionId, provider, server, model, instructionsHash };
+export const sourceOf = ({ sdkSessionId, provider, server, model, instructionsHash, profile }: SideSession): SideSource | undefined =>
+  sdkSessionId === null ? undefined : { sdkSessionId, provider, server, model, instructionsHash, profile };
 
 /** The first message of a side question. `midTurn`: the original was at work when it was copied. */
 export function frameSideQuestion(question: string, midTurn: boolean): string {

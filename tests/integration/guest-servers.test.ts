@@ -139,6 +139,17 @@ describe("where a member gets an answer", () => {
     expect((await write(peoples, MEMBER, "hi")).replies).toEqual(["hello"]);
   });
 
+  it("is not a place with a profile, which says who gets an answer there", async () => {
+    const file = join(DATA_DIR, "guest-servers-test/config.json");
+    const profiles = { helper: { instructions: "h.md", shell: "none", places: [`discord:${thread.id}`], people: [STRANGER] } };
+    writeFileSync(file, JSON.stringify({ profiles }));
+    getAppConfig.mockReturnValue({ ...config, profiles: parseAppConfig({ profiles }).profiles });
+    vi.stubEnv("DISCORDCLAW_CONFIG", file);
+    expect((await write(thread, MEMBER, "hi")).replies).toEqual([]);
+    expect([runGuestTurn, runAgent].map((run) => run.mock.calls.length)).toEqual([0, 0]);
+    vi.unstubAllEnvs();
+  });
+
   it("is not a channel that is switched off", async () => {
     setChannelConfig(channel.id, { enabled: false });
     await write(channel, MEMBER, `<@${BOT}> hi`);

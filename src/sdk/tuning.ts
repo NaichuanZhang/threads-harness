@@ -9,6 +9,7 @@
 
 import type { CompactAt } from "../providers/compact-at.js";
 import { deleteConfig, getChannelConfig, getConfig, setChannelConfig, setConfig } from "../db/index.js";
+import { profileAt } from "../shared/config.js";
 import { setsCompaction } from "./env.js";
 
 export const TUNING = {
@@ -28,7 +29,7 @@ export type TuningKind = keyof typeof TUNING;
 type SettingKind = keyof typeof SETTINGS;
 export type CacheTtl = (typeof TUNING.cache.values)[number];
 export type Effort = (typeof TUNING.effort.values)[number];
-export type TuningSource = "here" | "channel" | "everywhere" | "default";
+export type TuningSource = "profile" | "here" | "channel" | "everywhere" | "default";
 
 export interface TuningValue {
   /** Undefined = nothing set at any level. */
@@ -57,6 +58,8 @@ function valid(kind: SettingKind, raw: unknown): string | undefined {
 
 export function resolveTuning(kind: SettingKind, channelId: string, parentId?: string | null): TuningValue {
   const { setting, config } = SETTINGS[kind];
+  const ofProfile = kind === "effort" ? profileAt(channelId, parentId)?.effort : undefined;
+  if (ofProfile) return { value: ofProfile, source: "profile" };
   const own = valid(kind, getChannelConfig(channelId)?.settings?.[setting]);
   if (own) return { value: own, source: "here" };
   const channel = parentId ? valid(kind, getChannelConfig(parentId)?.settings?.[setting]) : undefined;

@@ -42,13 +42,3 @@ export function readOperatorPrompt(promptFile: string): string {
   if (!prompt.trim()) throw new Error(`${promptFile} is empty`);
   return prompt;
 }
-
-export type LimitState = "ok" | "reached" | "over";
-
-export const dayOf = (now: Date): string => now.toLocaleDateString("en-CA");
-
-/** One more after `count` today. "reached" comes once a day, for the notice, and "over" is not counted. */
-export function limitState(count: number, limit: number): LimitState {
-  if (count > limit) return "over";
-  return count === limit ? "reached" : "ok";
-}

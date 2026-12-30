@@ -12,7 +12,8 @@ import { isRestarting } from "../restart.js";
 import { isDirectMention, isGuestAllowed } from "../shared/access.js";
 import type { GuestThread } from "../shared/config.js";
 import { answeredBy } from "./answered-by.js";
-import { dayOf, HISTORY_MESSAGES, limitState, type LimitState, readOperatorPrompt, reply, roleOf, withBotNamed } from "./reply.js";
+import { dayOf, limitState, type LimitState } from "../shared/daily-limit.js";
+import { HISTORY_MESSAGES, readOperatorPrompt, reply, roleOf, withBotNamed } from "./reply.js";
 import { runGuestTurn, type GuestThreadMessage } from "./turn.js";
 
 const log = createLogger("bot");

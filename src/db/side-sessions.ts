@@ -24,20 +24,22 @@ export interface SideSession {
   model: string | null;
   /** Fingerprint of the instructions it was given. */
   instructionsHash: string | null;
+  /** The profile of its agent. Null: it can do everything. */
+  profile: string | null;
   /** The running total its agent reported last. */
   costUsd: number;
 }
 
 const COLUMNS = `
   s.id, s.channel_id AS channelId, s.parent_id AS parentId, s.sdk_session_id AS sdkSessionId, s.provider, s.server,
-  s.model, s.instructions_hash AS instructionsHash, s.cost_usd AS costUsd`;
+  s.model, s.instructions_hash AS instructionsHash, s.profile, s.cost_usd AS costUsd`;
 
 /** Add one, or keep what has changed about it. */
 export function saveSideSession(one: SideSession): void {
   getDb()
     .prepare(
-      `INSERT INTO side_sessions (id, channel_id, parent_id, sdk_session_id, provider, server, model, instructions_hash, cost_usd, used_at)
-       VALUES (@id, @channelId, @parentId, @sdkSessionId, @provider, @server, @model, @instructionsHash, @costUsd, @now)
+      `INSERT INTO side_sessions (id, channel_id, parent_id, sdk_session_id, provider, server, model, instructions_hash, profile, cost_usd, used_at)
+       VALUES (@id, @channelId, @parentId, @sdkSessionId, @provider, @server, @model, @instructionsHash, @profile, @costUsd, @now)
        ON CONFLICT(id) DO UPDATE SET sdk_session_id = excluded.sdk_session_id, model = excluded.model,
          instructions_hash = excluded.instructions_hash, cost_usd = excluded.cost_usd, used_at = excluded.used_at`,
     )

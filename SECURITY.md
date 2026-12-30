@@ -15,6 +15,10 @@ Threads Harness is an agent with a shell, not a sandboxed chatbot.
   can chat all over one server, with no tools at all. An agent that works in the same
   thread can read what they write, marked as untrusted, but that does not rule out
   that it is steered by it.
+- **A [profile](docs/profiles.md) takes things away from an agent:** it has no shell
+  or a walled one, no notes and no keys, and only the tools you list. People you name
+  there can talk to it without being in `allowedUserIds`. Claude's CLI enforces this,
+  so it is as good as the CLI's own walls, and what a tool does is up to that tool.
 - **So can whoever runs a model server you add.** On `/local` or a server from
   `modelServers`, they see the whole conversation, and their model decides which
   commands run on the bot's machine.

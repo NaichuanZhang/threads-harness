@@ -1,6 +1,7 @@
 import {
   type Interaction,
   type ButtonInteraction,
+  type ModalSubmitInteraction,
   type StringSelectMenuInteraction,
   type ApplicationCommandData,
   type AutocompleteInteraction,
@@ -23,7 +24,7 @@ import {
   validateModelOption,
   type Choice,
 } from "./model-choices.js";
-import { setForChannel, switchConversation } from "./model-switch.js";
+import { profileNote, setForChannel, switchConversation } from "./model-switch.js";
 import { setUpProviders } from "../providers/registry.js";
 import type { AgentProvider } from "../providers/types.js";
 import { describeProject, handleClearProject, handleSetProject, projectOptions } from "./project-config.js";
@@ -50,7 +51,8 @@ import { getSoul, setSoul } from "../soul/soul.js";
 import { getRecentLogs } from "../logging/queries.js";
 import { formatLogs } from "./logs-list.js";
 import { triggerRestart } from "../restart.js";
-import { answersEveryMessage, isMentionOnlyGuild, isUserAllowed, mayScheduleJobs, refusalNote, whyRefused } from "../shared/access.js";
+import { profileAt } from "../shared/config.js";
+import { answersEveryMessage, isMentionOnlyGuild, isUserAllowed, mayScheduleJobs, mayWriteIn, refusalNote, whyRefused } from "../shared/access.js";
 import { guestButtonThread, handleGuestButton } from "../guest/buttons.js";
 import { parseFormCustomId } from "../agent/forms.js";
 import { handleFormInteraction } from "./form-interactions.js";
@@ -81,6 +83,7 @@ import {
   parseQuestionCustomId,
   resolveQuestionByIndex,
   getLiveQuestionOptions,
+  wasAsked,
 } from "../agent/questions.js";
 import {
   cleanModelName,
@@ -686,6 +689,22 @@ async function denyInteraction(interaction: Interaction): Promise<void> {
   }
 }
 
+type Click = ButtonInteraction | StringSelectMenuInteraction | ModalSubmitInteraction;
+
+/**
+ * An answer to what an agent with a profile asks, by button, menu or form. Whoever may write
+ * to it may answer, also somebody who may not use the bot. But only who was asked: the agent
+ * takes it for theirs. Undefined for everything else.
+ */
+function answerInProfile(interaction: Interaction): { click: Click; isTheirs: boolean } | undefined {
+  if (!interaction.isButton() && !interaction.isStringSelectMenu() && !interaction.isModalSubmit()) return undefined;
+  const id = (parseQuestionCustomId(interaction.customId) ?? parseFormCustomId(interaction.customId))?.questionId;
+  const { channel, channelId, user } = interaction;
+  const parentId = channel?.isThread() ? channel.parentId : null;
+  if (id === undefined || channelId === null || !profileAt(channelId, parentId) || !mayWriteIn(user.id, channelId, parentId)) return undefined;
+  return { click: interaction, isTheirs: wasAsked(id, user.id) };
+}
+
 export async function handleInteraction(interaction: Interaction): Promise<void> {
   // A guest's button or menu in a guest thread; everything else goes on to the allowlist.
   // Checked without an await: /clear must take effect before the next message.
@@ -703,7 +722,12 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
   }
 
   // Access control: every command, button, select, modal and autocomplete.
-  if (!isUserAllowed(interaction.user?.id)) {
+  const answer = answerInProfile(interaction);
+  if (answer && !answer.isTheirs) {
+    await answer.click.reply({ content: "This question is for somebody else.", ephemeral: true });
+    return;
+  }
+  if (!answer && !isUserAllowed(interaction.user?.id)) {
     await denyInteraction(interaction);
     return;
   }
@@ -2201,6 +2225,11 @@ async function handleThread(
     );
     return;
   }
+  const profile = choice.kind === "default" ? undefined : profileNote({ channelId: channel.id });
+  if (profile) {
+    await refuse(profile);
+    return;
+  }
   const usual = resolveStartModel(channel.id);
   const server = choice.kind === "server" ? choice.name : choice.kind === "default" ? usual.server : undefined;
   const problem = server && serverProblem(server);
@@ -2315,6 +2344,10 @@ async function handleTuning(
     return;
   }
   const everywhere = interaction.options.getString("where") === "everywhere";
+  if (!everywhere && resolveTuning(kind, channelId, parentId).source === "profile") {
+    await interaction.reply({ content: `${tuningReply(kind, resolveTuning(kind, channelId, parentId), provider, channelId)} Change it under \`profiles\` in data/config.json.`, ephemeral: true });
+    return;
+  }
   await interaction.deferReply({ ephemeral: true });
   setTuning(kind, picked === "default" ? undefined : picked, everywhere ? "everywhere" : { channelId, guildId: interaction.guildId });
   const { updated, reopened, later } = await applySdkTuning();

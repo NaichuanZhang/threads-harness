@@ -348,6 +348,12 @@ export function findLiveQuestionForMessage(
   return null;
 }
 
+/** Was this person asked? True as well when nobody in particular was, or nobody is asking any more. */
+export function wasAsked(questionId: string, userId: string): boolean {
+  const asked = waiters.get(questionId)?.userId;
+  return !asked || asked === userId;
+}
+
 /**
  * Drop every question this channel's session is still waiting on. Called when
  * its turn is interrupted, stopped or crashes: otherwise the next message the

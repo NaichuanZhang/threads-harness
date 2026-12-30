@@ -43,8 +43,10 @@ function install(client, MessageManager) {
     const mark = message.content.match(/^`t[0-9a-f]{6}` ?/)?.[0];
     const speaker = mark && speakers.get(mark.trim());
     if (speaker) {
-      message.author = client.users.cache.get(speaker) ?? client.users._add({ id: speaker, username: "someone", discriminator: "0", avatar: null });
-      message.content = message.content.slice(mark.length);
+      const author = client.users.cache.get(speaker) ?? client.users._add({ id: speaker, username: "someone", discriminator: "0", avatar: null });
+      const content = message.content.slice(mark.length);
+      // Fixed: Discord sends the message again when it gets a thread, and with it the real author.
+      Object.defineProperties(message, Object.fromEntries(Object.entries({ author, content }).map(([name, value]) => [name, { get: () => value, set: () => {}, enumerable: true, configurable: true }])));
     }
     return message;
   };
