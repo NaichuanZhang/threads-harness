@@ -6,6 +6,7 @@ import { pruneEvents } from "./event-store.js";
 import { EventLog } from "./events.js";
 import { pruneAppMessages } from "./message-store.js";
 import { Outbox } from "./outbox.js";
+import { posterFor, type Poster } from "./post.js";
 import { Presses, setPresses } from "./presses.js";
 import { AppRoutes } from "./routes.js";
 import { pruneOpenLists } from "./store.js";
@@ -17,10 +18,10 @@ export class AppInterface {
   private readonly events: EventLog;
   private readonly presses: Presses;
 
-  constructor(client: any) {
+  constructor(client: any, poster: Poster = posterFor(client)) {
     this.wakes = new WakeService(client);
     this.events = new EventLog(client);
-    const outbox = new Outbox();
+    const outbox = new Outbox(poster);
     this.presses = new Presses(this.events, outbox);
     this.routes = new AppRoutes(client, { wakes: this.wakes, events: this.events, outbox, presses: this.presses });
     setWakeService(this.wakes);

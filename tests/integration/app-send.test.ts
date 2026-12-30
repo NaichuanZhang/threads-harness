@@ -32,7 +32,7 @@ function configure(apps: object): void {
   resetAppConfigCache();
 }
 const allow = (...places: string[]) => configure({ desk: { needs: ["chat"], places: places.map((id) => `discord:${id}`) }, other: { needs: ["chat"], places: places.map((id) => `discord:${id}`) } });
-const connect = () => void (bot = new AppInterface(discord.connect()));
+const connect = () => void (bot = new AppInterface(discord.connect(), discord.poster()));
 
 beforeEach(() => {
   initDb();
@@ -53,6 +53,8 @@ async function request(method: string, address: string, body: object = {}, app =
   return bot.routes.handle({ method, path: path.split("/"), query: new URLSearchParams(query), app, body: async () => body }) as never;
 }
 const put = (id: string, message: object, app?: string) => request("PUT", `messages/${id}`, { place: `discord:${thread.id}`, ...message }, app);
+/** The next messages arrive, but Discord's answer does not, or it is a no. */
+const lose = (...errors: Error[]) => void (thread.lostReceipts = errors);
 const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 describe("a message", () => {
@@ -88,9 +90,11 @@ describe("a message", () => {
     const file = join(DATA_DIR, "plan.txt");
     writeFileSync(file, "a plan");
     await put("a", { files: [file] });
-    expect(thread.messageList[0].sent).toMatchObject({ content: "", files: [file] });
-    expect(await put("b", { files: ["/nowhere/plan.txt"] })).toMatchObject({ status: 400, body: { error: "there is no such file: /nowhere/plan.txt" } });
-    expect((await request("GET", "messages/b")).status).toBe(404);
+    expect(thread.messageList[0].sent).toMatchObject({ content: "", files: [{ name: "plan.txt", attachment: Buffer.from("a plan") }] });
+    for (const bad of ["/nowhere/plan.txt", DATA_DIR, "/dev/null"]) {
+      expect(await put("b", { files: [bad] })).toMatchObject({ status: 400, body: { error: expect.stringContaining(`cannot send ${bad}`) } });
+      expect((await request("GET", "messages/b")).status).toBe(404);
+    }
   });
 
   it("can open a thread, once, also when the thread fails at first", async () => {
@@ -121,16 +125,62 @@ describe("a message", () => {
 
   it("whose receipt is lost can be sent again within two minutes, and later nobody guesses", async () => {
     vi.useFakeTimers({ now: Date.UTC(2030, 0, 1), toFake: ["Date"] });
-    thread.lostReceipts = [new Error("The operation was aborted"), Object.assign(new Error("bad gateway"), { status: 502 })];
+    const lost = () => Array.from({ length: 3 }, () => Object.assign(new Error("bad gateway"), { status: 502 }));
+    lose(...lost());
     expect(await put("a", { text: "Pay" })).toMatchObject({ status: 503, body: { state: "unsure", error: expect.stringContaining("within two minutes") } });
     expect((await request("GET", "messages/a")).body.state).toBe("unsure");
     expect(await put("a", { text: "Pay" })).toMatchObject({ status: 200, body: { state: "sent", message: thread.messageList[0].id } });
 
+    lose(...lost());
     expect((await put("b", { text: "Pay" })).body.state).toBe("unsure");
     expect((await put("b", { text: "Do not pay" })).body.state).toBe("unsure");
     vi.setSystemTime(Date.UTC(2030, 0, 1, 0, 3));
     expect(await put("b", { text: "Pay" })).toMatchObject({ status: 503, body: { state: "unsure", error: expect.stringContaining("another id") } });
     expect(thread.said).toEqual(["Pay", "Pay"]);
+  });
+
+  it("whose receipt is lost once is there, and the app hears nothing of it", async () => {
+    lose(new Error("The operation was aborted"));
+    expect((await put("a", { text: "Pay" })).body.state).toBe("sent");
+    expect(thread.said).toEqual(["Pay"]);
+  });
+
+  it("whose receipt is lost is not taken for refused when Discord refuses the next try", async () => {
+    vi.useFakeTimers({ now: Date.UTC(2030, 0, 1), toFake: ["Date"] });
+    lose(new Error("aborted"), refused(403, 50013));
+    expect((await put("a", { text: "Pay" })).body.state).toBe("unsure");
+    lose(refused(403, 50013)); // and when the app repeats it
+    expect((await put("a", { text: "Pay" })).body.state).toBe("unsure");
+    vi.setSystemTime(Date.UTC(2030, 0, 1, 0, 5));
+    expect((await put("a", { text: "Pay" })).status).toBe(503);
+    expect(thread.said).toEqual(["Pay"]);
+  });
+
+  it("whose receipt is lost for good is known all the same once Discord reports it", async () => {
+    lose(...Array.from({ length: 3 }, () => new Error("aborted")));
+    await put("a", { text: "Pay" });
+    const [{ id, sent }] = thread.messageList;
+    discord.client!.emit("raw", { t: "MESSAGE_CREATE", d: { id, channel_id: thread.id, guild_id: GUILD, type: 0, content: "Pay", nonce: sent!.nonce, author: { id: BOT } } });
+    expect((await request("GET", "messages/a")).body).toMatchObject({ state: "sent", message: id });
+  });
+
+  it("in a forum is never sent twice, and is known once Discord reports the post", async () => {
+    const forum = discord.channel(ChannelType.GuildForum);
+    allow(forum.id);
+    const create = vi.spyOn(forum.threads, "create");
+    const order = { place: `discord:${forum.id}`, text: "A new order.", thread: "Order 5" };
+    create.mockRejectedValueOnce(Object.assign(new Error("bad gateway"), { status: 502 }));
+    expect(await put("a", order)).toMatchObject({ status: 503, body: { state: "unsure", error: expect.stringContaining("another id") } });
+    expect((await put("a", order)).body.state).toBe("unsure");
+    expect(create).toHaveBeenCalledTimes(1);
+
+    const post = discord.channel(ChannelType.PublicThread, { parentId: forum.id });
+    (discord.client!.channels as { cache: Map<string, unknown> }).cache.set(post.id, post);
+    const { cursor } = (await request("GET", "events")).body;
+    discord.client!.emit("raw", { t: "MESSAGE_CREATE", d: { id: post.id, channel_id: post.id, guild_id: GUILD, type: 0, content: "A new order.", author: { id: BOT } } });
+    await settled();
+    expect((await request("GET", "messages/a")).body).toMatchObject({ state: "sent", message: post.id, thread: `discord:${post.id}` });
+    expect((await request("GET", `events?after=${cursor}`)).body.events[0].message.sentBy).toEqual({ app: "desk", id: "a" });
   });
 
   it("that was on its way when the bot died is not sent twice either", async () => {
@@ -159,6 +209,50 @@ describe("a message", () => {
     expect(thread.said).toEqual(["Hello there"]);
   });
 
+  it("that Discord may or may not have changed is changed again, whatever it is to say", async () => {
+    await put("a", { text: "Pay 100" });
+    const edit = vi.spyOn(thread.messages, "edit").mockRejectedValueOnce(new Error("aborted"));
+    expect(await put("a", { text: "Pay 200" })).toMatchObject({ status: 503, body: { state: "sent" } });
+    await put("a", { text: "Pay 100" });
+    expect(edit).toHaveBeenCalledTimes(2);
+    edit.mockRejectedValueOnce(refused(403, 50013));
+    expect(await put("a", { text: "Pay 300" })).toMatchObject({ status: 502, body: { state: "sent", error: expect.stringContaining("was not changed") } });
+    expect((await put("a", { text: "Pay 100" })).status).toBe(200);
+    expect(edit).toHaveBeenCalledTimes(3);
+  });
+
+  it("can be changed in a thread that nobody has used for days", async () => {
+    await put("a", { text: "Open" });
+    thread.archived = true;
+    expect((await put("a", { text: "Paid" })).status).toBe(200);
+    expect([thread.said, thread.archived]).toEqual([["Paid"], false]);
+  });
+
+  it("that somebody is seen to delete is gone, and so is all in a post, but not the message a thread was opened on", async () => {
+    const forum = discord.channel(ChannelType.GuildForum);
+    allow(forum.id, channel.id);
+    await put("a", { text: "Hello" });
+    const post = (await put("b", { place: `discord:${forum.id}`, text: "Order", thread: "Order" })).body.message;
+    const opener = (await put("c", { place: `discord:${channel.id}`, text: "Order", thread: "Order" })).body.message;
+    discord.client!.emit("raw", { t: "MESSAGE_DELETE", d: { id: thread.messageList[0].id, channel_id: thread.id } });
+    for (const id of [post, opener]) discord.client!.emit("raw", { t: "THREAD_DELETE", d: { id } });
+    await settled();
+    const states = await Promise.all(["a", "b", "c"].map(async (id) => (await request("GET", `messages/${id}`)).body.state));
+    expect(states).toEqual(["deleted", "deleted", "sent"]);
+    expect(await put("a", { text: "Hello" })).toMatchObject({ status: 410, body: { state: "deleted" } });
+  });
+
+  it("is remembered for ninety days after its last change", async () => {
+    vi.useFakeTimers({ now: Date.UTC(2030, 0, 1), toFake: ["Date"] });
+    await put("a", { text: "Hello" });
+    const after = async (days: number) => {
+      vi.setSystemTime(Date.UTC(2030, 0, 1 + days));
+      bot.prune();
+      return (await request("GET", "messages/a")).status;
+    };
+    expect([await after(89), await after(91)]).toEqual([200, 404]);
+  });
+
   it("that somebody deleted does not come back", async () => {
     await put("a", { text: "Hello" });
     thread.messageList.length = 0;
@@ -168,6 +262,8 @@ describe("a message", () => {
   });
 
   it.each([
+    ["files", 409, { files: ["/dev/null"] }],
+    ["thread", 409, { thread: "Order" }],
     ["place", 409, { place: "CHANNEL" }],
     ["replyTo", 409, { replyTo: "100000000000000099" }],
   ])("keeps its %s", async (field, status, change) => {
@@ -180,6 +276,7 @@ describe("a message", () => {
   it.each([
     ["nothing in it", { text: " " }, /nothing to send/],
     ["too long a text", { text: "x".repeat(2001) }, /over 2000/],
+    ["a text that is too long with its mention", { text: "x".repeat(1990), mention: [OPERATOR] }, /together with the people/],
     ["a field nobody knows", { text: "a", txet: "b" }, /txet/],
     ["six rows", { text: "a", buttons: Array.from({ length: 21 }, (_, i) => ({ ...yes, id: `b${i}` })), menus: [{ id: "m", options: [yes] }] }, /5 rows/],
     ["two buttons with one id", { text: "a", buttons: [yes, yes] }, /same id/],
@@ -259,7 +356,7 @@ describe("a click", () => {
 
   let presses = 0;
   /** Somebody uses a button or menu, or sends the text box off. */
-  async function press(control: string, { user = OPERATOR, picked, typed, message = thread.messageList[0] }: { user?: string; picked?: string[]; typed?: string; message?: { id: string; sent?: any } } = {}) {
+  async function press(control: string, { user = OPERATOR, picked, typed, message = thread.messageList[0], acknowledge = async () => {} }: { user?: string; picked?: string[]; typed?: string; message?: { id: string; sent?: any }; acknowledge?: () => Promise<void> } = {}) {
     const customId = message.sent.components.flatMap((row: any) => row.components).find((one: any) => one.custom_id.endsWith(`:${control}`)).custom_id as string;
     const said: { content: string; ephemeral: boolean }[] = [];
     const say = async (reply: { content: string; ephemeral: boolean }) => void said.push({ content: reply.content, ephemeral: reply.ephemeral });
@@ -268,7 +365,7 @@ describe("a click", () => {
       channelId: thread.id, guildId: GUILD, channel: thread, values: picked, component: { label: "Change it" },
       isButton: () => !picked && typed === undefined, isStringSelectMenu: () => picked !== undefined, isModalSubmit: () => typed !== undefined,
       fields: { getTextInputValue: () => typed },
-      reply: vi.fn(say), followUp: vi.fn(say), deferUpdate: vi.fn(async () => {}), showModal: vi.fn(async (_: any) => {}),
+      reply: vi.fn(say), followUp: vi.fn(say), deferUpdate: vi.fn(acknowledge), showModal: vi.fn(async (_: any) => {}),
       editReply: vi.fn(async ({ components }: { components: any[] }) => void (message.sent.components = components)),
     };
     await handleAppPress(appPress(it as never)!);
@@ -281,7 +378,7 @@ describe("a click", () => {
     const it = await press("yes");
     expect(it.deferUpdate).toHaveBeenCalled();
     expect(await events()).toEqual([{
-      type: "pressed", at: expect.any(String), place: `discord:${thread.id}`, parent: `discord:${channel.id}`, press: it.id,
+      type: "pressed", at: expect.any(String), place: `discord:${thread.id}`, parent: `discord:${channel.id}`, press: it.id, until: expect.any(String),
       message: { id: thread.messageList[0].id, sentBy: { app: "desk", id: "quote-17" } }, control: "yes", by: { id: OPERATOR, name: "Someone", role: "operator" },
     }]);
     expect(await events("other")).toEqual([]);
@@ -295,7 +392,9 @@ describe("a click", () => {
   it("can be the last one: then nothing on the message works, also after a restart, until it has other buttons", async () => {
     const it = await press("yes");
     await answer(it.id, { text: "Sent.", everyone: true, close: true });
-    expect(it.said).toEqual([{ content: "Sent.", ephemeral: false }]);
+    expect(it.said).toEqual([]);
+    expect(thread.said).toEqual(["Send it?", "Sent."]);
+    expect((await request("GET", `places/discord:${thread.id}/messages`)).body.messages[1].sentBy).toEqual({ app: "desk", id: `press-${it.id}` });
     expect(works()).toBe(0);
     const styles = thread.messageList[0].sent!.components![1].components.map((one: any) => one.style);
     expect(styles).toEqual([3, 2, 2]); // the one that was used keeps its color
@@ -354,6 +453,53 @@ describe("a click", () => {
     expect(it.said).toEqual([{ content: "There was no answer. Look whether something happened before you try again.", ephemeral: true }]);
     expect((await answer(it.id)).status).toBe(410);
     expect((await press("yes")).said).toEqual([]);
+  });
+
+  it("after an answer is not told that there was none", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const it = await press("yes");
+    await answer(it.id, { text: "Sent." });
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(it.said).toHaveLength(1);
+  });
+
+  it("counts when Discord says that it was acknowledged before, and only the answer to that was lost", async () => {
+    const it = await press("yes", { acknowledge: async () => { throw refused(400, 40060); } });
+    expect(await events()).toHaveLength(1);
+    expect((it as { deferred?: boolean }).deferred).toBe(true);
+    expect((await answer(it.id)).status).toBe(200);
+  });
+
+  it("before Discord has answered whoever posted the message counts, and settles that it is there", async () => {
+    lose(...Array.from({ length: 3 }, () => new Error("aborted")));
+    await put("slow", { text: "Send it?", buttons });
+    await press("yes", { message: thread.messageList[1] });
+    expect(await events()).toHaveLength(1);
+    expect((await request("GET", "messages/slow")).body).toMatchObject({ state: "sent", message: thread.messageList[1].id });
+  });
+
+  it("shows the text also when the buttons cannot be switched off, and the next change makes up for that", async () => {
+    const it = await press("yes");
+    it.editReply.mockRejectedValueOnce(new Error("aborted"));
+    expect(await answer(it.id, { text: "Paid.", close: true })).toMatchObject({ status: 502, body: { error: expect.stringContaining("your answer counts") } });
+    expect(it.said).toEqual([{ content: "Paid.", ephemeral: true }]);
+    expect((await press("yes")).said[0].content).toBe("This does not work any more.");
+    expect(works()).toBe(4);
+    await put("quote-17", { text: "Send it?", buttons, menus });
+    expect(works()).toBe(0);
+  });
+
+  it("while the last one is being shown does not count", async () => {
+    const it = await press("yes");
+    let shown = () => {};
+    it.editReply.mockImplementationOnce(() => new Promise<void>((resolve) => (shown = resolve)));
+    const answered = answer(it.id, { close: true });
+    await settled();
+    expect((await press("no")).said[0].content).toMatch(/One moment|does not work/);
+    expect((await answer(it.id)).status).toBe(410);
+    shown();
+    expect((await answered).status).toBe(200);
+    expect(await events()).toHaveLength(1);
   });
 
   it("that Discord no longer takes an answer for does not reach the app", async () => {

@@ -63,6 +63,7 @@ export const messageSchema = z
     notices: notices.prefault({}),
   })
   .refine(({ text, files }) => text.trim() !== "" || files.length > 0, { path: ["text"], error: "there is nothing to send: it needs a text or a file" })
+  .refine((spec) => contentOf(spec).length <= MAX_TEXT, { path: ["text"], error: `is over ${MAX_TEXT} characters together with the people in "mention"` })
   .refine(({ buttons, menus }) => Math.ceil(buttons.length / PER_ROW) + menus.length <= MAX_ROWS, { path: ["buttons"], error: `Discord shows ${MAX_ROWS} rows: a menu takes one, and so do ${PER_ROW} buttons` })
   .refine(({ buttons, menus }) => unique([...buttons, ...menus].map(({ id }) => id)), { path: ["buttons"], error: "two of the buttons and menus have the same id" })
   .refine(({ menus }) => menus.every(({ options }) => unique(options.map(({ id }) => id))), { path: ["menus"], error: "two options of a menu have the same id" })
@@ -83,7 +84,7 @@ export function whatIsFixed(before: MessageSpec, after: MessageSpec): string | u
 }
 
 /** With everybody who is to be notified in it. */
-export function contentOf({ text, mention }: MessageSpec): string {
+export function contentOf({ text, mention }: { text: string; mention: readonly string[] }): string {
   const missing = mention.filter((id) => !text.includes(`<@${id}>`)).map((id) => `<@${id}>`);
   return [missing.join(" "), text].filter(Boolean).join(" ");
 }

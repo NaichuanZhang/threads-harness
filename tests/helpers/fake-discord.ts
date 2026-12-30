@@ -2,6 +2,7 @@
 // connects again finds them. Only what the message path uses.
 import { EventEmitter } from "node:events";
 import { ChannelType, Collection, MessageFlags, SnowflakeUtil } from "discord.js";
+import type { Poster } from "../../src/interface/post.js";
 import { compareIds } from "../../src/shared/discord-utils.js";
 
 export const BOT = "100000000000000009";
@@ -69,6 +70,23 @@ export class FakeDiscord {
     return channel;
   }
 
+  /** What the bot uses to post and change the messages of apps, over the channels here. */
+  poster(): Poster {
+    return {
+      post: async (channel, payload, title) => {
+        if (channel.type !== ChannelType.GuildForum) return { id: (await channel.send(payload)).id, channelId: channel.id };
+        const { id } = await channel.threads.create({ name: title, message: payload });
+        return { id, channelId: id };
+      },
+      edit: async (_channel, { id, channelId }, payload) => {
+        const where = this.channels.get(channelId);
+        if (!where) throw refused(404, 10003);
+        await where.messages.edit(id, payload as Payload);
+      },
+      openAgain: async (channelId) => void (this.channels.get(channelId)!.archived = false),
+    };
+  }
+
   dm(recipientId: string): FakeChannel {
     return this.channel(ChannelType.DM, { guildId: null, recipientId });
   }
@@ -125,6 +143,7 @@ export class FakeChannel {
   readonly ownerId: string | undefined;
   /** Thrown by everything that reads this channel. */
   problem: Error | undefined;
+  archived = false;
   /** Thrown once each, before it works again. */
   passingProblems: Error[] = [];
   /** How the bot hears of a DM: discord.js can miss one in a channel it does not know. */
@@ -198,7 +217,11 @@ export class FakeChannel {
     if (this.problem) throw this.problem;
     const isText = typeof payload === "string";
     const twin = !isText && payload.enforceNonce ? this.messageList.find((m) => m.sent?.nonce === payload.nonce) : undefined;
-    if (twin) return twin;
+    if (twin) {
+      const lost = this.lostReceipts.shift();
+      if (lost) throw lost;
+      return twin;
+    }
     const message = this.add(BOT, isText ? payload : (payload.content ?? ""), undefined, isText ? undefined : payload.reply?.messageReference);
     const lost = this.lostReceipts.shift();
     Object.assign(message, { edit: async (next: { content?: string }) => void (message.content = next.content ?? "") }, isText ? {} : { sent: payload });
@@ -222,6 +245,7 @@ export class FakeChannel {
   messages = {
     edit: async (id: string, payload: Payload) => {
       if (this.problem) throw this.problem;
+      if (this.archived) throw refused(400, 50083);
       const message = this.messageList.find((m) => m.id === id);
       if (!message) throw refused(404, 10008);
       Object.assign(message, { content: payload.content, sent: { ...message.sent, ...payload } });

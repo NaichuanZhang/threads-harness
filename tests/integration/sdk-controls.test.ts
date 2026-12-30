@@ -40,7 +40,7 @@ describe("turn watchdog", () => {
     const endTurn = sessionSrc.slice(sessionSrc.indexOf("private endTurn("));
     expect(endTurn.slice(0, 900)).toContain("clearTurnWatchdog()");
     const stop = sessionSrc.slice(sessionSrc.indexOf("async stop("));
-    expect(stop.slice(0, 400)).toContain("clearTurnWatchdog()");
+    expect(stop.slice(0, 800)).toContain("clearTurnWatchdog()");
   });
 
   it("interrupts rather than kills, so the session survives a timeout", () => {

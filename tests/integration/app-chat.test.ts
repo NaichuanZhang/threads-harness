@@ -39,7 +39,7 @@ function configure(apps: object): void {
 const allow = (...places: string[]) => configure({ desk: { needs: ["chat"], places: places.map((id) => `discord:${id}`) } });
 
 function start(): void {
-  bot = new AppInterface(discord.connect());
+  bot = new AppInterface(discord.connect(), discord.poster());
 }
 
 beforeEach(() => {
@@ -107,12 +107,16 @@ describe("the events", () => {
     const author = { id: STRANGER, username: "someone" };
     packet("MESSAGE_UPDATE", { ...where, content: "Hello!", edited_timestamp: "2030-01-01T00:00:00.000000+00:00", author });
     packet("MESSAGE_UPDATE", { ...where, embeds: [{ url: "https://example.com" }], author });
+    // The preview of the link in it is there now, or somebody pinned it.
+    packet("MESSAGE_UPDATE", { ...where, content: "Hello!", edited_timestamp: "2030-01-01T00:00:00.000000+00:00", author });
     packet("MESSAGE_UPDATE", { ...where, content: "-# ✅ 3 files read", edited_timestamp: "2030-01-01T00:00:00.000000+00:00", author: { id: BOT } });
     packet("MESSAGE_CREATE", { ...where, type: 18, content: "a new thread", author });
     const reaction = { user_id: OPERATOR, channel_id: thread.id, message_id: "1", emoji: { id: null, name: "👍" } };
     packet("MESSAGE_REACTION_ADD", reaction);
     packet("MESSAGE_REACTION_ADD", { ...reaction, user_id: BOT });
     packet("MESSAGE_REACTION_REMOVE", reaction);
+    packet("MESSAGE_REACTION_REMOVE_EMOJI", { ...reaction, user_id: undefined });
+    packet("MESSAGE_REACTION_REMOVE_ALL", { ...reaction, user_id: undefined, emoji: undefined });
     packet("MESSAGE_DELETE", where);
     packet("MESSAGE_DELETE_BULK", { ids: ["2", "3"], channel_id: thread.id, guild_id: GUILD });
     packet("TYPING_START", where);
@@ -121,6 +125,8 @@ describe("the events", () => {
       { type: "message.edited", message: { id: "1", editedAt: "2030-01-01T00:00:00.000Z", text: "Hello!", author: { id: STRANGER, name: "someone", role: "outsider", bot: false } } },
       { type: "reaction.added", message: { id: "1" }, emoji: "👍", by: { id: OPERATOR, role: "operator" } },
       { type: "reaction.removed", message: { id: "1" }, emoji: "👍", by: { id: OPERATOR, role: "operator" } },
+      { type: "reaction.removed", message: { id: "1" }, emoji: "👍" },
+      { type: "reaction.removed", message: { id: "1" } },
       { type: "message.deleted", message: { id: "1" } },
       { type: "message.deleted", message: { id: "2" } },
       { type: "message.deleted", message: { id: "3" } },
@@ -147,19 +153,23 @@ describe("the events", () => {
   it("tell what an agent does", async () => {
     const start = await now();
     const channelId = thread.id;
+    // As the session says it. Its thread may be gone by now.
+    const at = { channelId, parentId: channel.id, guildId: GUILD };
     const figures = { model: "claude-opus-5-5", inputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4, costUsd: 0.5, durationMs: 6 };
-    threadEvents.emit("started", { channelId, by: { kind: "person", id: OPERATOR } });
-    threadEvents.emit("asking", { channelId, question: "Which one?", options: ["a", "b"] });
-    threadEvents.emit("used", { channelId, figures });
-    threadEvents.emit("ended", { channelId, how: "done", by: { kind: "person", id: OPERATOR } });
-    threadEvents.emit("ended", { channelId, how: "error" });
+    threadEvents.emit("started", { ...at, by: { kind: "person", id: OPERATOR } });
+    threadEvents.emit("asking", { channelId: "btw:7", askedIn: channelId, question: "Which one?", options: ["a", "b"] });
+    await settled();
+    discord.channels.delete(channelId);
+    (discord.client!.channels as { cache: Map<string, unknown> }).cache.delete(channelId);
+    threadEvents.emit("used", { ...at, figures });
+    threadEvents.emit("ended", { ...at, how: "done", by: { kind: "person", id: OPERATOR } });
+    threadEvents.emit("ended", { ...at, how: "error" }); // refused: nothing had begun
     await settled();
     expect((await since(start)).events.map(({ at, place, parent, ...event }) => event)).toEqual([
       { type: "turn.started", by: { kind: "person", id: OPERATOR } },
       { type: "question.asked", question: "Which one?", options: ["a", "b"] },
       { type: "used", ...figures },
       { type: "turn.ended", how: "done", by: { kind: "person", id: OPERATOR } },
-      { type: "turn.ended", how: "error" },
     ]);
   });
 
@@ -169,11 +179,13 @@ describe("the events", () => {
     const dm = discord.dm(STRANGER);
     configure({
       desk: { needs: ["chat"], places: [`discord:${thread.id}`, `discord:${dm.id}`] },
-      other: { needs: ["chat"], places: [`discord:${"100000000000000021"}`] },
+      other: { needs: ["chat"], places: ["discord:100000000000000021"] },
       waker: { needs: ["wake"], places: [`discord:${channel.id}`] },
     });
-    start(); // the bot of before knows none of these
+    bot.stop();
+    start(); // the one before knows none of these
     const begin = await now();
+    const before = (getDb().prepare("SELECT count(*) AS n FROM app_events").get() as { n: number }).n;
     channel.write(STRANGER, "in the channel");
     thread.write(STRANGER, "in the thread");
     apart.write(STRANGER, "on the other server");
@@ -183,13 +195,38 @@ describe("the events", () => {
     expect(await texts("desk")).toEqual(["in the thread", "in private"]);
     expect(await texts("other")).toEqual(["on the other server"]);
     expect((await get(`events?after=${begin}`, "waker"))).toMatchObject({ status: 403, body: { error: 'the app "waker" does not have the need "chat"' } });
-    expect(getDb().prepare("SELECT count(*) AS n FROM app_events").get()).toEqual({ n: 3 });
+    expect(getDb().prepare("SELECT count(*) AS n FROM app_events").get()).toEqual({ n: before + 3 });
 
     configure({});
     thread.write(STRANGER, "after that");
-    packet("READY", {});
     await settled();
-    expect(getDb().prepare("SELECT count(*) AS n FROM app_events").get()).toEqual({ n: 3 });
+    expect(getDb().prepare("SELECT count(*) AS n FROM app_events").get()).toEqual({ n: before + 3 });
+  });
+
+  it("of agents reach an app that has the whole server", async () => {
+    allow(GUILD);
+    const begin = await now();
+    threadEvents.emit("started", { channelId: thread.id, parentId: channel.id, guildId: GUILD, by: { kind: "agent" } });
+    await settled();
+    expect((await since(begin)).events).toMatchObject([{ type: "turn.started", parent: `discord:${channel.id}`, by: { kind: "agent" } }]);
+  });
+
+  it("of a thread that discord.js knows without its channel are not lost", async () => {
+    const begin = await now();
+    const old = discord.channel(ChannelType.PublicThread, { parentId: channel.id });
+    (discord.client!.channels as { cache: Map<string, unknown> }).cache.set(old.id, { isThread: () => true, parentId: null });
+    old.write(STRANGER, "Hello");
+    await settled();
+    expect((await since(begin)).events.map(({ parent }) => parent)).toEqual([`discord:${channel.id}`]);
+  });
+
+  it("leave out what only one person gets to see, and have what a bot answers to a command", async () => {
+    const begin = await now();
+    const said = { channel_id: thread.id, guild_id: GUILD, author: { id: STRANGER, username: "ci", bot: true } };
+    packet("MESSAGE_CREATE", { ...said, id: "1", type: 20, content: "Deployed." });
+    packet("MESSAGE_CREATE", { ...said, id: "2", type: 0, content: "Your balance is 5.", flags: 64 });
+    await settled();
+    expect((await since(begin)).events.map(({ message }) => message.text)).toEqual(["Deployed."]);
   });
 
   it("of an old thread come in order, although its channel has to be asked for first", async () => {
@@ -261,6 +298,17 @@ describe("a cursor", () => {
     const reply = await get(`events?after=${begin}`);
     expect(reply).toMatchObject({ status: 410, body: { error: expect.stringContaining("read the messages of your places again"), cursor: await now() } });
     expect((await since(between)).events.map(({ message }) => message.text)).toEqual(["later"]);
+  });
+
+  it("of an app that was out of the config for a while leads to a gap, because nothing was kept for it", async () => {
+    const begin = await now();
+    configure({});
+    thread.write(STRANGER, "nobody records this");
+    await settled();
+    allow(channel.id);
+    thread.write(STRANGER, "but this");
+    await settled();
+    expect((await since(begin)).events.map(({ type }) => type)).toEqual(["gap", "message.new"]);
   });
 
   it.each(["", "abc", "abcd1234-0", "abcd1234-1e3"])("%j of somewhere else is refused", async (cursor) => {

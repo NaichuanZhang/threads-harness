@@ -76,6 +76,7 @@ export class ChatRoutes {
 
   private async readEvents(name: string, { after, wait, limit }: z.infer<typeof eventQuery>): Promise<AppReply> {
     const app = requireApp(name, "chat");
+    this.events.noteApps();
     // Without a cursor: from now on.
     if (after === undefined) return { status: 200, body: { events: [], cursor: cursorAt(lastEvent()) } };
     const n = readCursor(after);

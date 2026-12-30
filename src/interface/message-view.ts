@@ -4,6 +4,7 @@
 import { isUserAllowed } from "../shared/access.js";
 import { findPosted } from "./message-store.js";
 import { getAppConfig } from "../shared/config.js";
+import { MessageFlags, MessageType } from "discord.js";
 import { renderEmbed } from "../bot/forwarded.js";
 import { cardText } from "../shared/message-text.js";
 
@@ -21,6 +22,7 @@ export interface RawMessage extends RawText {
   channel_id: string;
   guild_id?: string;
   type?: number;
+  flags?: number;
   timestamp?: string;
   edited_timestamp?: string | null;
   author?: { id: string; username?: string; global_name?: string | null; bot?: boolean };
@@ -47,8 +49,14 @@ export function roleOf(userId: string, botId: string | undefined): Role {
   return isUserAllowed(userId) ? "allowed" : "outsider";
 }
 
-/** Somebody wrote it: a message or a reply. The rest are notices of Discord, such as "started a thread". */
-export const isWritten = ({ type = 0 }: RawMessage): boolean => type === 0 || type === 19;
+/** Messages, replies, and what an app says to a command. The rest are notices of Discord, such as "started a thread". */
+const WRITTEN: readonly number[] = [MessageType.Default, MessageType.Reply, MessageType.ChatInputCommand, MessageType.ContextMenuCommand];
+
+/** What only one person gets to see is nobody else's. And a bot can answer a command with "is thinking" first. */
+const NOT_SAID = MessageFlags.Ephemeral | MessageFlags.Loading;
+
+/** Is it something that somebody said to everybody there? */
+export const isWritten = ({ type = MessageType.Default, flags = 0 }: RawMessage): boolean => WRITTEN.includes(type) && (flags & NOT_SAID) === 0;
 
 const REPLY = 0;
 
@@ -63,8 +71,8 @@ const filesOf = ({ attachments = [] }: RawText): object =>
     : { files: attachments.map(({ filename, url, size, content_type: type }) => ({ name: filename, url, bytes: size, ...(type ? { type } : {}) })) };
 
 /** The bot has one account for all that it posts: what an agent says, and what apps do. */
-function sentBy({ id, author, nonce }: RawMessage, botId: string | undefined): object {
-  const posted = author !== undefined && author.id === botId ? findPosted(id, nonce == null ? undefined : String(nonce)) : undefined;
+function sentBy({ id, author }: RawMessage, botId: string | undefined): object {
+  const posted = author !== undefined && author.id === botId ? findPosted(id) : undefined;
   return posted ? { sentBy: { app: posted.app, id: posted.id } } : {};
 }
 

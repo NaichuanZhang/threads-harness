@@ -30,17 +30,24 @@ export interface TurnFigures {
   durationMs: number | null;
 }
 
+/** Where the agent is. */
+export interface ThreadPlace {
+  channelId: string;
+  parentId?: string | null;
+  guildId?: string | null;
+}
+
 interface ThreadEvents {
   /** An agent began to work. `ended` follows, unless the bot goes down. */
-  started: [event: { channelId: string; by: StartedBy }];
+  started: [event: ThreadPlace & { by: StartedBy }];
   /** What an agent used, a side question's too. It comes with the answer, so after a turn that somebody stopped it can be late, and after a crash it is missing. */
-  used: [event: { channelId: string; figures: TurnFigures }];
+  used: [event: ThreadPlace & { figures: TurnFigures }];
   /** An agent's turn is over. `stopped`: somebody stopped it, or it ran too long. */
   answered: [event: { channelId: string; reply: string; error?: string; stopped?: true }];
-  /** An agent stopped working. Unlike `answered`, this comes however it ended, once each time. Not when the bot goes down. */
-  ended: [event: { channelId: string; how: HowItEnded; by?: StartedBy }];
-  /** An agent asks something, and waits. */
-  asking: [event: { channelId: string; question: string; options: string[] }];
+  /** An agent stopped working, or refused to begin, and then there is no `by`. Unlike `answered`, this comes however it ended, once each time. Not when the bot goes down. */
+  ended: [event: ThreadPlace & { how: HowItEnded; by?: StartedBy }];
+  /** An agent asks something, and waits. `askedIn`: the channel, also when a side question asks, which goes by a key of its own. */
+  asking: [event: { channelId: string; askedIn: string; question: string; options: string[] }];
 }
 
 export const threadEvents = new EventEmitter<ThreadEvents>();

@@ -212,26 +212,26 @@ TH-App: deploys
 Ask without `after` first: that gives you the `cursor` of now. Then ask again and again with the last
 cursor you got. `wait` is how many seconds the bot may wait for something to happen, at most 30. One
 answer has up to 100 events, or `limit`. Events are kept for seven days, so keep the cursor in a
-file and nothing is lost while your app is off. That is also how long the text of a deleted message
-stays in the bot's database.
+file and nothing is lost while your app is off. They keep the text of a deleted message for that
+long too.
 
 | `type` | What happened | With it |
 |---|---|---|
 | `message.new`, `message.edited` | Somebody wrote or changed a message. Changes by the bot itself are left out | `message` |
 | `message.deleted` | A message is gone | `message.id` |
-| `reaction.added`, `reaction.removed` | Not those of the bot itself, and none in DMs | `message.id`, `emoji`, `by` |
+| `reaction.added`, `reaction.removed` | Not those of the bot itself, and none in DMs. Without `by` everybody's are gone, and without `emoji` all of them | `message.id`, `emoji`, `by` |
 | `turn.started` | An agent began to work | `by.kind`: `person`, `app`, `schedule`, or `agent` when it began by itself |
 | `question.asked` | It asks something, and waits | `question`, `options` |
 | `used` | What an answer took, a side question's too. After a crash it is missing | `model`, `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens`, `durationMs`, and `costUsd`, which is null on a plan or a model server |
-| `turn.ended` | It stopped working. No event when the bot goes down | `how`: `done`, `error`, `person` (somebody stopped it) or `limit` (it took too long) |
+| `turn.ended` | It stopped working. No event when the bot goes down | `by` as above, and `how`: `done`, `error`, `person` (somebody stopped it) or `limit` (it took too long) |
 | `pressed` | Somebody used one of your [buttons](#ask-with-buttons) | See there |
-| `gap` | Something may be missing, in any place: the bot was off, or lost its connection. Read your places again | `reason` |
+| `gap` | Something may be missing, in any place: the bot was off, lost its connection, or did not have your app in its config. Read your places again | `reason` |
 
 - **`role`** says who somebody is to the bot: `operator`, `allowed` (may use the bot), `outsider`
   (everybody else, and other bots) or `self`, the bot. Go by it and by the id, never by the name.
 - **The last message of an agent can come after `turn.ended`:** a long answer takes a while to post.
 - **Messages of the bot** are those of its agents and of all apps. One that an app posted has
-  `sentBy`, with the app and its id for the message.
+  `sentBy`, with the app and its id for the message. What only one person gets to see is left out.
 - **410** means that the events after your cursor are gone. The answer has a new `cursor`. Read your
   places again and go on with that one.
 
@@ -251,8 +251,10 @@ Files are in `message.files`, with a link that Discord ends after a day. What so
 | `working` | |
 | `waiting` | It has asked a person something |
 
-`GET /v0/places/discord:<id>/messages` has the newest 50 messages, oldest first. With
-`?after=<id of a message>` it has those that came next, and `more` says whether there are others.
+`GET /v0/places/discord:<id>/messages` has the newest 50 messages, oldest first, or up to 100 with
+`limit`. With `?after=<id of a message>` it has those that came next, and `more` says whether there are
+others. Go on with `last` from the answer, not with the last message in it: Discord's own notices are
+left out.
 
 ### Post a message
 
@@ -269,7 +271,7 @@ nothing happens. Send another text and **the message changes**. So when you are 
 | Field | Meaning |
 |---|---|
 | `place` | A thread, DM or channel |
-| `text` | Up to 2,000 characters |
+| `text` | Up to 2,000 characters, together with the people in `mention` |
 | `files` | Up to 10, as full paths on the bot's machine |
 | `mention` | Ids of who is notified. A name in the text alone notifies nobody |
 | `silent` | `true`: no notification |
@@ -277,16 +279,20 @@ nothing happens. Send another text and **the message changes**. So when you are 
 | `thread` | Opens a thread with this name on the message. In a forum it is the name of the post, and has to be there |
 | `buttons`, `menus`, `for` | See below |
 
-The answer has Discord's id in `message`, the new `thread`, and a `state`. `GET
-/v0/messages/deploy-1.4` returns the same.
+The answer has Discord's id in `message`, the new `thread`, and a `state`.
 
 | Status | `state` | Meaning |
 |---|---|---|
 | 200 | `sent` | It is there |
 | 502 | `failed` | Discord refused it. Sending it again tries again |
-| 503 | `unsure` | Discord did not say whether it arrived. `error` says whether sending it again is safe. It is never posted twice |
+| 502, 503 | `sent` | It is there, but your change of it, or its thread, is not. Send it again |
+| 503 | `unsure` | Discord did not say whether it arrived. `error` says whether you can send it again. It is never posted twice |
+| 503 | | Discord could not be asked. Nothing was sent |
 | 409 | | You changed something that cannot change: `place`, `files`, `replyTo` or `thread` |
-| 410 | | Somebody deleted the message. It does not come back |
+| 410 | `deleted` | Somebody deleted the message. It does not come back. While the bot is off it does not see that, and notices at your next change |
+
+`GET /v0/messages/deploy-1.4` answers 200 with the `state` whenever it knows the id. An `unsure` message
+turns into `sent` when Discord reports it after all.
 
 An id is remembered for 90 days after its last change.
 
@@ -323,7 +329,7 @@ An id is remembered for 90 days after its last change.
 A click reaches you as an event, and **you have 30 seconds to answer**. The person sees nothing until then.
 
 ```json
-{ "type": "pressed", "press": "100000000000000005", "control": "later", "text": "Tomorrow at ten", "message": { "id": "100000000000000003", "sentBy": { "app": "deploys", "id": "deploy-1.4" } }, "by": { "id": "100000000000000004", "name": "Someone", "role": "operator" } }
+{ "type": "pressed", "press": "100000000000000005", "until": "2030-01-01T10:00:30.000Z", "control": "later", "text": "Tomorrow at ten", "message": { "id": "100000000000000003", "sentBy": { "app": "deploys", "id": "deploy-1.4" } }, "by": { "id": "100000000000000004", "name": "Someone", "role": "operator" } }
 ```
 
 ```http
@@ -335,14 +341,20 @@ TH-App: deploys
 
 | Field | Meaning |
 |---|---|
-| `text` | Shown to the person who clicked. With `"everyone": true` it is a message for all |
-| `close` | `true`: that was the last click. Nothing on the message works any more, until you send it with other buttons |
+| `text` | Shown to the person who clicked. With `"everyone": true` it is a message for all, and yours: `press-<id>` |
+| `close` | `true`: that was the last click. Nothing on the message works any more, until you send it with other buttons. The message has `used` then, with the button |
+
+A 502 means that not all of it could be shown. It counts all the same, and cannot be sent again.
 
 - **What was picked** in a menu is in `picked`, what was typed in `text`.
 - **A second click has to wait** for your answer to the first. After 30 seconds the person is told that
   you did not answer, the buttons work again, and your answer gets a 410.
-- **So the same click can come twice.** Look up whether it is done already before you do anything that
+- **After `until` a click is over.** Your app gets it all the same when it was off, but the person was told
+  that there was no answer, and may have done something else. Do not act on it.
+- **So the same wish can come twice.** Look up whether it is done already before you do anything that
   cannot be undone, and do not trust that your answer was seen.
+- **When the question changes, such as a price, give the buttons new ids.** Clicks on the old ones are
+  then refused, also from somebody who still has the old text on the screen.
 
 ### An example
 
@@ -370,11 +382,13 @@ function bot(method, path, body) {
 
 const id = `deploy-${process.argv[2]}`;
 let { cursor } = await bot("GET", "events"); // before it asks, so that no click is missed
-await bot("PUT", `messages/${id}`, {
+const { used } = await bot("PUT", `messages/${id}`, {
   place: PLACE,
   text: `Version ${process.argv[2]} is ready. Deploy it?`,
   buttons: [{ id: "yes", label: "Deploy", color: "green" }, { id: "no", label: "Not now" }],
 });
+if (used) process.exit(used === "yes" ? 0 : 1); // it was answered before
+
 for (;;) {
   const next = await bot("GET", `events?after=${cursor}&wait=30`);
   cursor = next.cursor;

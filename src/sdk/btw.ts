@@ -505,7 +505,7 @@ export class SideRun {
       if (this.logSessionId) {
         addMessage({ sessionId: this.logSessionId, role: "assistant", content, sideSession: this.id, ...(metrics ? { usage: metrics } : {}) });
       }
-      if (metrics) threadEvents.emit("used", { channelId: side.channelId, figures: figuresOf(metrics) });
+      if (metrics) threadEvents.emit("used", { channelId: side.channelId, parentId: this.target.parentId, guildId: this.target.guildId, figures: figuresOf(metrics) });
       if (this.closed) return;
       if (usage?.totalCostUsd) this.keep({ costUsd: usage.totalCostUsd });
       if (metrics?.costUsd && isBilled({ provider, local })) keepSideCost(side, metrics.costUsd);
