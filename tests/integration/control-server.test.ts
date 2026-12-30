@@ -31,8 +31,8 @@ const services = {
     remove: vi.fn((id: string) => id === "s1"),
   },
   apps: {
-    handle: vi.fn(async ({ body, ...request }: { method: string; body: () => Promise<unknown> }) =>
-      ({ status: 200, body: { ...request, body: request.method === "PUT" ? await body() : undefined } })),
+    handle: vi.fn(async ({ body, query, ...request }: { method: string; query: URLSearchParams; body: () => Promise<unknown> }) =>
+      ({ status: 200, body: { ...request, query: query.toString() || undefined, body: request.method === "PUT" ? await body() : undefined } })),
   },
 };
 
@@ -93,6 +93,7 @@ describe("control socket", () => {
       method: "PUT", path: ["open", "red builds"], app: "ci", body: { items: [] },
     });
     expect((await call("GET", "/v0/open")).body).toEqual({ method: "GET", path: ["open"] });
+    expect((await call("GET", "/v0/events?after=a%201&wait=30")).body).toEqual({ method: "GET", path: ["events"], query: "after=a+1&wait=30" });
     expect((await call("PUT", "/v0/open/red", "no json")).status).toBe(400);
     expect((await call("GET", "/v0/open/%E0%A4%A")).status).toBe(400);
   });

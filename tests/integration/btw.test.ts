@@ -231,11 +231,15 @@ describe("a message that ends with btw", () => {
 
   it("shows no tool lines and no footer, and is logged with its cost but not as the thread's own", async () => {
     const bot = await working();
+    const { threadEvents } = await import("../../src/shared/thread-events.js");
+    const used: object[] = [];
+    threadEvents.on("used", ({ channelId, guildId, figures }) => used.push({ channelId, guildId, costUsd: figures.costUsd }));
     const before = thread.said.length;
     write("why? btw");
     await until(() => thread.said.length > before);
     await quiet();
     expect(thread.said.slice(before)).toEqual(["side answer 1"]);
+    expect(used).toEqual([{ channelId: thread.id, guildId: GUILD, costUsd: 0.25 }]);
     const logged = bot.db.getRecentMessages({ scope: "all" }).filter((m) => m.sideSession);
     expect(logged.map((m) => [m.role, m.content]).sort()).toEqual([["assistant", "side answer 1"], ["user", "why?"]]);
     expect(bot.db.getDb().prepare("SELECT cost_usd FROM messages WHERE side_session IS NOT NULL AND role = 'assistant'").all()).toEqual([{ cost_usd: 0.25 }]);

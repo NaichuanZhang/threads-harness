@@ -534,6 +534,67 @@ if (offers("wakes")) await scenario("an app wakes an agent until its work is don
     rmSync(doneFile, { force: true });
   }
 });
+await scenario("an app follows a thread, posts without doubles, and is asked back with a button", async () => {
+  const configFile = join(DATA_DIR, "config.json"), before = readFileSync(configFile, "utf8");
+  const app = (path, body, method) => control(`/v0/${path}`, body, method, { "TH-App": "live-test" });
+  writeFileSync(configFile, JSON.stringify({ ...JSON.parse(before), apps: { "live-test": { needs: ["chat"], places: [`discord:${channel}`] } } }));
+  try {
+    let { cursor } = await app("events");
+    /** Everything up to the first event that fits. */
+    const next = async (what, fits) => {
+      const seen = [];
+      for (let i = 0; i < 8; i++) {
+        const { events, cursor: after } = await app(`events?after=${cursor}&wait=20`);
+        cursor = after;
+        seen.push(...events);
+        if (seen.some(fits)) return seen;
+      }
+      check(false, what, JSON.stringify(seen.map(({ type }) => type)));
+    };
+    const name = `live-${Date.now()}`;
+    const ask = { place: `discord:${channel}`, text: "Version 1.4 is ready. Deploy it?", thread: "Version 1.4", buttons: [{ id: "yes", label: "Deploy", color: "green" }, { id: "no", label: "Not now" }] };
+    const first = await app(`messages/${name}`, ask, "PUT");
+    const again = await app(`messages/${name}`, ask, "PUT");
+    check(first.state === "sent" && again.message === first.message, "the same again is the same message", JSON.stringify([first, again]));
+    const id = first.thread.replace("discord:", "");
+    const posted = (await next("the message it posted", ({ message }) => message?.id === first.message)).find(({ message }) => message?.id === first.message);
+    check(posted.message.sentBy?.id === name && posted.message.author.role === "self", "the event says whose it is", JSON.stringify(posted));
+
+    // As if Discord's answer had been lost: the nonce has to bring the same message back.
+    const db = new Database(join(DATA_DIR, "discordclaw.db"));
+    db.prepare("UPDATE app_messages SET state = 'sending', message_id = NULL WHERE id = ?").run(name);
+    db.close();
+    const repeated = await app(`messages/${name}`, ask, "PUT");
+    check(repeated.message === first.message, "a repeat after a lost answer is no second message", JSON.stringify(repeated));
+
+    const [{ components: [yes] }] = (await discord(`/channels/${channel}/messages/${first.message}`)).components;
+    const click = press(channel, first.message, yes.custom_id);
+    const pressed = (await next("the click", ({ type }) => type === "pressed")).find(({ type }) => type === "pressed");
+    check(pressed.control === "yes" && pressed.by.role === "operator" && pressed.message.sentBy.id === name, "the click says what and who", JSON.stringify(pressed));
+    await app(`presses/${pressed.press}`, { text: "Deploying.", everyone: true, close: true }, "POST");
+    has(JSON.stringify((await click).payloads), /"disabled":true/, "the buttons are switched off");
+    check((await discord(`/channels/${channel}/messages?limit=5`)).some(({ content }) => content === "Deploying."), "everybody sees the answer");
+
+    await say(id, "Reply with exactly: ON-IT");
+    const during = await next("the end of the turn", ({ type }) => type === "turn.ended");
+    check(during.some(({ type, by }) => type === "turn.started" && by.kind === "person"), "it hears that the agent began", JSON.stringify(during));
+    const used = during.find(({ type }) => type === "used");
+    check(used?.outputTokens > 0 && (used.costUsd === null || used.costUsd > 0), "and what it used", JSON.stringify(used));
+    check((await app(`places/discord:${id}`)).agent.state === "idle", "the agent waits again");
+
+    const note = `${name}-note`;
+    const { message } = await app(`messages/${note}`, { place: `discord:${id}`, text: "Open" }, "PUT");
+    await app(`places/discord:${id}/messages/${message}/reactions/${encodeURIComponent("👀")}`, {}, "PUT");
+    await app(`places/discord:${id}/typing`, {}, "POST");
+    await discord(`/channels/${id}`, { method: "PATCH", body: JSON.stringify({ archived: true }) });
+    await app(`messages/${note}`, { place: `discord:${id}`, text: "Paid" }, "PUT");
+    const changed = await discord(`/channels/${id}/messages/${message}`);
+    check(changed.content === "Paid" && changed.reactions?.[0]?.me, "a change works in an archived thread, and so did the reaction", JSON.stringify(changed).slice(0, 400));
+    return `${used.model}, ${used.costUsd === null ? "no price" : `$${used.costUsd.toFixed(4)}`}`;
+  } finally {
+    writeFileSync(configFile, before);
+  }
+});
 if (offers("logs")) await scenario("/logs answers", async () => has((await slash(channel, "logs", { all: true })).text, /\S/, "it says something"));
 
 const config = JSON.parse(readFileSync(join(DATA_DIR, "config.json"), "utf8"));

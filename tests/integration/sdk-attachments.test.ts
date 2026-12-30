@@ -265,12 +265,12 @@ describe("message dispatch", () => {
   });
 
   it("logs the assistant side once per turn, from the session", () => {
-    expect(sessionSrc).toContain("private logTurn(usage?: TurnUsage): void");
+    expect(sessionSrc).toContain("private logTurn(usage?: TokenUsage): void");
     expect(sessionSrc).toContain('role: "assistant"');
     // logTurn() lives in endTurn() so interrupted and errored turns log too.
     const endTurn = sessionSrc.slice(sessionSrc.indexOf("private endTurn("));
-    const body = endTurn.slice(0, 500);
-    expect(body).toContain("this.logTurn(usage);");
-    expect(body.indexOf("this.logTurn(usage);")).toBeLessThan(body.indexOf("this.turnActive = false"));
+    const body = endTurn.slice(0, 800);
+    expect(body).toContain("this.logTurn(metrics);");
+    expect(body.indexOf("this.logTurn(metrics);")).toBeLessThan(body.indexOf("this.turnActive = false"));
   });
 });

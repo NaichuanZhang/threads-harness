@@ -243,7 +243,7 @@ function startTime(waiter: Waiter, waitSeconds: number): void {
   waiter.timer = setTimeout(() => giveUp(waiter, "timeout"), clamped * 1000);
   // Don't hold the event loop open purely for a pending question.
   waiter.timer.unref?.();
-  threadEvents.emit("asking", { channelId: waiter.askedFrom, question: waiter.question, options: waiter.options });
+  threadEvents.emit("asking", { channelId: waiter.askedFrom, askedIn: /^\d+$/.test(waiter.askedFrom) ? waiter.askedFrom : waiter.channelId, question: waiter.question, options: waiter.options });
 }
 
 /** Stop waiting, without an answer. */

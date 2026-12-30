@@ -19,6 +19,7 @@ import { threadEvents, type HowItEnded } from "../shared/thread-events.js";
 import {
   SLOW_MS, afterRestart, cutOffTooOften, decide, givenUp, held, inState, isOld, isOutage, isOutageOver, received, released, turnEnded, woken, type OpenList, type SentList,
 } from "./open-list.js";
+import { appWith } from "./request.js";
 import { findPlace, isRefusal, whyNotThere, type Target } from "./places.js";
 import { allLists, areAppsStopped, getList, saveList, setAppsStopped } from "./store.js";
 import { itemsOf, noticeText, wakeLine, wakeText, type Notice } from "./wake-text.js";
@@ -167,7 +168,7 @@ export class WakeService {
   /** What to do about it now, when to look again, or nothing. */
   private nextStep(list: OpenList, now: number): Step | number | undefined {
     const key = keyOf(list);
-    const app = appFor(list.app);
+    const app = appWith(list.app, "wake");
     const isOpen = inState(list, "waiting", "woken").length > 0;
     if (!app) {
       // Work from weeks ago is not to begin when the app is back.
@@ -234,7 +235,7 @@ export class WakeService {
       return true;
     }
     const { target } = found;
-    const app = appFor(key.app);
+    const app = appWith(key.app, "wake");
     if (!app || whyNotThere(app, target)) return false;
     if (step === "wake") this.wake(this.placed(list, target), target, app, now);
     else await this.tell(this.placed(list, target), target, step, now);
@@ -281,11 +282,4 @@ export class WakeService {
   private placed(list: OpenList, target: Target | undefined): OpenList {
     return target ? { ...list, parentId: target.parentId ?? null, guildId: target.guildId ?? null } : list;
   }
-}
-
-/** The app's entry, while it may wake anybody at all. */
-export function appFor(name: string): App | undefined {
-  const { apps } = getAppConfig();
-  const app = Object.hasOwn(apps, name) ? apps[name] : undefined;
-  return app?.needs.includes("wake") ? app : undefined;
 }

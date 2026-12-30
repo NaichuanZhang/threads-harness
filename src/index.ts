@@ -21,10 +21,7 @@ import { setCommandsSkillService, setCommandsCronService } from "./bot/commands.
 import { noticeRemovedDashboard } from "./bot/dashboard-notice.js";
 import { guestServerWarnings } from "./guest/answered-by.js";
 import { startControlServer } from "./control/server.js";
-import { AppRoutes } from "./interface/routes.js";
-import { pruneOpenLists } from "./interface/store.js";
-import { WakeService } from "./interface/wake-service.js";
-import { setWakeService } from "./bot/wakes.js";
+import { AppInterface } from "./interface/index.js";
 import { browserFeatureEnabled, browserRequested } from "./browser/launch.js";
 import { stopSharedMcpServers } from "./sdk/shared-mcp.js";
 import { stopAllBrowsers, sweepOrphanBrowserProcesses } from "./browser/manager.js";
@@ -208,10 +205,9 @@ async function main(): Promise<void> {
   console.log("[discordclaw] Connecting to Discord...");
   const client = createClient();
   discordClient = client;
-  // What apps on this machine say is open. Commands come in as soon as it connects, and a
-  // /stop has to hold that. Nobody is woken before start() below.
-  const wakes = new WakeService(client);
-  setWakeService(wakes);
+  // For the programs on this machine that use the bot. Commands come in as soon as it connects,
+  // and a /stop has to hold what they say is open. Nobody is woken before startWaking() below.
+  const apps = new AppInterface(client);
   // Before it connects: from then on, new messages are in there too.
   const leftBehind = readLeftBehind();
   await startBot(client);
@@ -259,8 +255,8 @@ async function main(): Promise<void> {
 
   // Local socket for the daemon's health probe and the skills. Rejects (and so
   // stops this boot) when another bot already answers on it.
-  const control = await startControlServer({ cronService, skillService, apps: new AppRoutes(client, wakes) });
-  wakes.start();
+  const control = await startControlServer({ cronService, skillService, apps: apps.routes });
+  apps.startWaking();
 
   // Mark services as ready for health check
   setServicesReady(true);
@@ -278,7 +274,7 @@ async function main(): Promise<void> {
       pruneFileEdits();
       pruneSideSessions();
       pruneMessageIndex();
-      pruneOpenLists();
+      apps.prune();
     } catch (err) {
       console.error("[discordclaw] Log cleanup error:", err);
     }
@@ -341,7 +337,7 @@ async function main(): Promise<void> {
 
     // Stop cron and the apps first (prevents new work from starting)
     cronService.stop();
-    wakes.stop();
+    apps.stop();
 
     // Stop file watchers
     stopSoulWatcher();
@@ -378,7 +374,7 @@ async function main(): Promise<void> {
     (async () => {
       clearInterval(cleanupInterval);
       cronService.stop();
-      wakes.stop();
+      apps.stop();
       stopSoulWatcher();
       stopMemoryWatcher();
       skillService.stop();

@@ -1,7 +1,7 @@
-// The event that says a session stopped working, and how: once each time, however it
-// ends. Of Claude only the Agent SDK's query() is a stand-in.
+// The events that say a session began to work, for whom, and that it stopped, and how:
+// once each time, however it ends. Of Claude only the Agent SDK's query() is a stand-in.
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import type { HowItEnded } from "../../src/shared/thread-events.js";
+import type { HowItEnded, StartedBy } from "../../src/shared/thread-events.js";
 
 const { claude } = vi.hoisted(() => ({ claude: { finish: () => {} } }));
 
@@ -29,7 +29,8 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async (original) => ({
         }
         if (message.content.endsWith("crash")) throw new Error("Claude crashed");
         const isRefused = message.content.endsWith("overload");
-        yield result({ is_error: isRefused, result: isRefused ? "API Error: 529 Overloaded" : "ok", user_message_uuids: [uuid] });
+        const usage = { input_tokens: 1, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+        yield result({ ...(message.content.endsWith("cost") ? { usage, total_cost_usd: 0.25, duration_ms: 5 } : {}), is_error: isRefused, result: isRefused ? "API Error: 529 Overloaded" : "ok", user_message_uuids: [uuid] });
       }
     })();
     return Object.assign(gen, { interrupt: async () => void claude.finish(), close: () => {}, applyFlagSettings: async () => {} });
@@ -51,23 +52,38 @@ const restart = await import("../../src/restart.js");
 let id = 0;
 let channelId = "";
 let ended: HowItEnded[] = [];
+let events: string[] = [];
 let said: string[] = [];
-const listen = (event: { channelId: string; how: HowItEnded }) => void (event.channelId === channelId && ended.push(event.how));
+const by = (from: StartedBy | undefined) => (from?.id ? `${from.kind} ${from.id}` : from?.kind);
+const listen = (event: { channelId: string; how: HowItEnded; by?: StartedBy }) => {
+  if (event.channelId !== channelId) return;
+  ended.push(event.how);
+  events.push(`ended for ${by(event.by)}: ${event.how}`);
+};
+const listenToStarts = (event: { channelId: string; by: StartedBy }) => void (event.channelId === channelId && events.push(`started for ${by(event.by)}`));
+const listenToUse = (event: { channelId: string; figures: { costUsd: number | null } }) => void (event.channelId === channelId && events.push(`used $${event.figures.costUsd}`));
 
 beforeAll(() => {
   initDb();
+  threadEvents.on("started", listenToStarts);
+  threadEvents.on("used", listenToUse);
   threadEvents.on("ended", listen);
 });
 beforeEach(() => {
   channelId = `thread-${++id}`;
   ended = [];
+  events = [];
   said = [];
 });
 afterEach(async () => {
   vi.restoreAllMocks();
   await sdk.stopAllSdkSessions();
 });
-afterAll(() => threadEvents.off("ended", listen));
+afterAll(() => {
+  threadEvents.off("started", listenToStarts);
+  threadEvents.off("used", listenToUse);
+  threadEvents.off("ended", listen);
+});
 
 const ask = (text: string, over: object = {}) =>
   sdk.submitToSdkSession(
@@ -126,6 +142,7 @@ it("not for a conversation that is gone, because the work goes on in a new one",
   ask("hello");
   await vi.waitFor(() => expect(said.join("\n")).toContain("couldn't resume"));
   await vi.waitFor(() => expect(ended).toEqual(["done"]));
+  expect(events).toEqual([`started for person ${OPERATOR}`, `ended for person ${OPERATOR}: done`]);
   expect(getChannelConfig(channelId)?.settings.sdkSessionId).toBe("new");
 });
 
@@ -152,4 +169,29 @@ it("an app does not change who the agent talks to, and a person does", async () 
   expect(session.currentUserId()).toBe(friend);
   ask("hello");
   expect(session.currentUserId()).toBe(OPERATOR);
+});
+
+it("for whom: a person, an app or a schedule, and the first of them when more join in", async () => {
+  const OTHER = "100000000000000002";
+  vi.stubEnv("ALLOWED_USER_IDS", OTHER);
+  ask("wait", { userName: "app builds", isFromApp: true });
+  await working();
+  ask("hello", { userId: OTHER });
+  claude.finish();
+  const ends = () => events.filter((event) => event.startsWith("ended"));
+  await vi.waitFor(() => expect(ends()).toHaveLength(2));
+  ask("hello", { scheduled: true });
+  await vi.waitFor(() => expect(ends()).toHaveLength(3));
+  expect(events).toEqual([
+    "started for app builds", "ended for app builds: done",
+    // The stand-in takes the second one only after the first turn.
+    `started for person ${OTHER}`, `ended for person ${OTHER}: done`,
+    "started for schedule", "ended for schedule: done",
+  ]);
+});
+
+it("and what it used, before it ends", async () => {
+  ask("cost");
+  await vi.waitFor(() => expect(ended).toEqual(["done"]));
+  expect(events).toEqual([`started for person ${OPERATOR}`, "used $0.25", `ended for person ${OPERATOR}: done`]);
 });

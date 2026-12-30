@@ -2,6 +2,7 @@
 // connects again finds them. Only what the message path uses.
 import { EventEmitter } from "node:events";
 import { ChannelType, Collection, MessageFlags, SnowflakeUtil } from "discord.js";
+import type { Poster } from "../../src/interface/post.js";
 import { compareIds } from "../../src/shared/discord-utils.js";
 
 export const BOT = "100000000000000009";
@@ -13,12 +14,30 @@ export interface FakeMessage {
   author: { id: string; bot: boolean; tag: string; username: string; displayName: string };
   replies: string[];
   reference: { messageId: string; type: number } | null;
+  /** As the bot sent and changed it, when that was more than a text. */
+  sent?: Payload;
+  [key: string]: unknown;
+}
+
+export interface Payload {
+  content?: string;
+  reply?: { messageReference: string };
+  nonce?: string;
+  enforceNonce?: boolean;
+  components?: any[];
   [key: string]: unknown;
 }
 
 const HOUR = 60 * 60 * 1000;
 /** What discord.js throws when Discord says no. */
 export const refused = (status: number, code: number) => Object.assign(new Error(`refused with ${code}`), { status, code });
+
+/** A message as Discord sends it, over the gateway and from its API. */
+const rawOf = ({ id, content, author, channelId, reference }: FakeMessage) => ({
+  id, content, channel_id: channelId as string, type: reference ? 19 : 0, timestamp: new Date(SnowflakeUtil.timestampFrom(id)).toISOString(),
+  author: { id: author.id, username: author.username, bot: author.bot }, attachments: [],
+  ...(reference ? { message_reference: { message_id: reference.messageId, type: reference.type } } : {}),
+});
 
 export class FakeDiscord {
   readonly channels = new Map<string, FakeChannel>();
@@ -36,6 +55,8 @@ export class FakeDiscord {
   servers: { id: string; name: string; available: boolean }[] = [];
   /** Awaited after a thread was created, before the bot hears of it. */
   afterThread: () => Promise<void> = async () => {};
+  /** What was asked of Discord's API without a method for it, besides lists of messages. */
+  restCalls: string[] = [];
   private clock = Date.now() - HOUR;
 
   /** A new id. They grow with time, as Discord's do. */
@@ -47,6 +68,23 @@ export class FakeDiscord {
     const channel = new FakeChannel(this, options.id ?? this.nextId(), type, options);
     this.channels.set(channel.id, channel);
     return channel;
+  }
+
+  /** What the bot uses to post and change the messages of apps, over the channels here. */
+  poster(): Poster {
+    return {
+      post: async (channel, payload, title) => {
+        if (channel.type !== ChannelType.GuildForum) return { id: (await channel.send(payload)).id, channelId: channel.id };
+        const { id } = await channel.threads.create({ name: title, message: payload });
+        return { id, channelId: id };
+      },
+      edit: async (_channel, { id, channelId }, payload) => {
+        const where = this.channels.get(channelId);
+        if (!where) throw refused(404, 10003);
+        await where.messages.edit(id, payload as Payload);
+      },
+      openAgain: async (channelId) => void (this.channels.get(channelId)!.archived = false),
+    };
   }
 
   dm(recipientId: string): FakeChannel {
@@ -79,6 +117,15 @@ export class FakeDiscord {
           return dm;
         },
       },
+      rest: {
+        put: async (route: string) => void this.restCalls.push(`PUT ${route}`),
+        delete: async (route: string) => void this.restCalls.push(`DELETE ${route}`),
+        /** The list of messages, in the form Discord sends them. */
+        get: async (route: string, { query }: { query: URLSearchParams }) => {
+          const channel = this.channels.get(/channels\/(\d+)\/messages/.exec(route)![1])!;
+          return channel.list({ after: query.get("after") ?? undefined, limit: Number(query.get("limit")) }).map(rawOf);
+        },
+      },
       login: async () => void setTimeout(() => client.emit("ready")),
       destroy: () => {},
     });
@@ -96,6 +143,7 @@ export class FakeChannel {
   readonly ownerId: string | undefined;
   /** Thrown by everything that reads this channel. */
   problem: Error | undefined;
+  archived = false;
   /** Thrown once each, before it works again. */
   passingProblems: Error[] = [];
   /** How the bot hears of a DM: discord.js can miss one in a channel it does not know. */
@@ -137,7 +185,21 @@ export class FakeChannel {
   get parent(): FakeChannel | null {
     return (this.parentId && this.discord.channels.get(this.parentId)) || null;
   }
-  threads = { create: async () => this.discord.channel(ChannelType.PublicThread, { parentId: this.id }) };
+  threads = {
+    /** Alone, on a message (which gives it its id), or as a post in a forum. */
+    create: async ({ startMessage: on, message: post }: { name?: string; startMessage?: string; message?: Payload } = {}) => {
+      if (this.problem) throw this.problem;
+      if (on && this.discord.channels.has(on)) throw refused(400, 160004);
+      const thread = this.discord.channel(ChannelType.PublicThread, { parentId: this.id, ...(on ? { id: on } : {}) });
+      if (!post) return thread;
+      const first = await thread.send(post);
+      this.discord.channels.delete(thread.id);
+      const forumPost = this.discord.channel(ChannelType.PublicThread, { parentId: this.id, id: first.id });
+      forumPost.messageList.push(first);
+      return forumPost;
+    },
+    fetch: async (id: string) => this.discord.channels.get(id),
+  };
   members = { add: async () => {} };
   /** Members who may not see what was written before they came. */
   readonly withoutHistory = new Set<string>();
@@ -149,11 +211,22 @@ export class FakeChannel {
   repliesTo = (messageId: string): string[] =>
     this.messageList.filter((m) => m.author.bot && m.reference?.messageId === messageId).map((m) => m.content);
 
-  send = async (payload: string | { content?: string; reply?: { messageReference: string } }) => {
+  /** Thrown by the next sends, once each, after the message is there: Discord did not get to say so. */
+  lostReceipts: Error[] = [];
+  send = async (payload: string | Payload) => {
     if (this.problem) throw this.problem;
     const isText = typeof payload === "string";
+    const twin = !isText && payload.enforceNonce ? this.messageList.find((m) => m.sent?.nonce === payload.nonce) : undefined;
+    if (twin) {
+      const lost = this.lostReceipts.shift();
+      if (lost) throw lost;
+      return twin;
+    }
     const message = this.add(BOT, isText ? payload : (payload.content ?? ""), undefined, isText ? undefined : payload.reply?.messageReference);
-    return Object.assign(message, { edit: async (next: { content?: string }) => void (message.content = next.content ?? "") });
+    const lost = this.lostReceipts.shift();
+    Object.assign(message, { edit: async (next: { content?: string }) => void (message.content = next.content ?? "") }, isText ? {} : { sent: payload });
+    if (lost) throw lost;
+    return message;
   };
 
   /** Somebody writes here. The bot hears of it when it is connected. */
@@ -163,13 +236,21 @@ export class FakeChannel {
     // The raw packet always comes first. A server's has a guild_id.
     client?.emit("raw", {
       t: "MESSAGE_CREATE",
-      d: { id: message.id, channel_id: this.id, guild_id: this.guildId ?? undefined, author: { id: authorId, username: "someone", bot: authorId === BOT } },
+      d: { ...rawOf(message), guild_id: this.guildId ?? undefined },
     });
     if (!this.isDMBased() || this.hears !== "raw") client?.emit("messageCreate", message);
     return message;
   }
 
   messages = {
+    edit: async (id: string, payload: Payload) => {
+      if (this.problem) throw this.problem;
+      if (this.archived) throw refused(400, 50083);
+      const message = this.messageList.find((m) => m.id === id);
+      if (!message) throw refused(404, 10008);
+      Object.assign(message, { content: payload.content, sent: { ...message.sent, ...payload } });
+      return message;
+    },
     fetch: async (what: string | { after?: string; limit: number }): Promise<unknown> => {
       this.fail();
       if (typeof what === "string") {
@@ -178,13 +259,17 @@ export class FakeChannel {
         return found;
       }
       this.discord.historyReads.push(this.id);
-      const { after, limit } = what;
-      // After a message Discord returns the oldest ones, and otherwise the newest.
-      const newer = after === undefined ? this.messageList.slice(-limit) : this.messageList.filter((m) => compareIds(m.id, after) > 0).slice(0, limit);
+      const found = this.list(what);
       await this.discord.beforeHistory();
-      return new Collection(newer.reverse().map((m) => [m.id, m]));
+      return new Collection(found.map((m) => [m.id, m]));
     },
   };
+
+  /** Newest first. After a message Discord returns the oldest ones, and otherwise the newest. */
+  list({ after, limit }: { after?: string; limit: number }): FakeMessage[] {
+    const newer = after === undefined ? this.messageList.slice(-limit) : this.messageList.filter((m) => compareIds(m.id, after) > 0).slice(0, limit);
+    return newer.reverse();
+  }
 
   private add(authorId: string, content: string, at?: number, replyTo?: string): FakeMessage {
     const { discord } = this;

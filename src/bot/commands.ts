@@ -109,6 +109,7 @@ import type { CronService } from "../cron/service.js";
 import type { CronJob, CronSchedule, CronPayload, CronDelivery } from "../cron/types.js";
 import { handleSubagentInteraction, isSubagentCustomId } from "./subagent-interactions.js";
 import { handleBrowserInteraction, isBrowserCustomId } from "./browser-interactions.js";
+import { appPress, handleAppPress } from "../interface/presses.js";
 import { handleWakes, handleWakesClick, holdWakes, isWakesCustomId, stopWakes, wakesCommand } from "./wakes.js";
 
 // ---------------------------------------------------------------------------
@@ -691,6 +692,13 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
   const guestThread = guestButtonThread(interaction);
   if (guestThread) {
     await handleGuestButton(interaction as Parameters<typeof handleGuestButton>[0], guestThread);
+    return;
+  }
+
+  // An app's button says itself who may use it.
+  const press = appPress(interaction);
+  if (press) {
+    await handleAppPress(press);
     return;
   }
 

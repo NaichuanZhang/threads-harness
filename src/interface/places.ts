@@ -1,6 +1,7 @@
-// Where an app may wake the agent. An app is let in by its entry in data/config.json;
+// The places of apps, and where one may wake the agent. An app is let in by its entry in data/config.json;
 // what is refused here is refused although the entry covers it, or because Discord says so.
 
+import { isMissingPermission } from "../agent/discord-errors.js";
 import { getChannelConfig } from "../db/index.js";
 import { guestThreadFor, isMentionOnlyGuild } from "../shared/access.js";
 import { coversPlace, namesPlace, type App, type Whereabouts } from "../shared/apps.js";
@@ -18,6 +19,12 @@ export type Found =
 
 /** Discord said no. Anything else, a lost connection for example, says nothing about the place. */
 export const isRefusal = (err: unknown): boolean => [400, 403, 404].includes((err as { status?: number } | null)?.status ?? 0);
+
+/** What Discord's no means, for whoever wrote the app. */
+export function reasonOf(err: unknown): string {
+  if (isMissingPermission(err)) return "the bot does not have the permission for this there";
+  return `Discord refused it: ${err instanceof Error ? err.message : String(err)}`;
+}
 
 /** Ask Discord, also when it is cached: it may be gone. */
 export async function findPlace(client: any, id: string): Promise<Found> {

@@ -27,7 +27,7 @@ import {
   type TurnUsage,
 } from "../providers/types.js";
 import { DATA_DIR } from "../shared/paths.js";
-import { threadEvents, type HowItEnded } from "../shared/thread-events.js";
+import { threadEvents, type HowItEnded, type StartedBy, type ThreadPlace } from "../shared/thread-events.js";
 import { getChannelConfig, getThreadIds, addMessage, type TokenUsage } from "../db/index.js";
 import { forgetWaiting, markNotStarted, markStarted } from "../db/waiting.js";
 import { goingDown, isRestarting } from "../restart.js";
@@ -88,7 +88,7 @@ import { cancelQuestionsFor } from "../agent/questions.js";
 import { createLogger } from "../logging/logger.js";
 import { formatPlanUsage, latestPlanUsage, rememberPlanUsage } from "./plan-usage.js";
 import { computeTurnCost } from "./turn-cost.js";
-import { turnMetrics } from "./turn-metrics.js";
+import { figuresOf, turnMetrics } from "./turn-metrics.js";
 import { compactAtNow, type SessionTuning } from "./tuning.js";
 import { describeWorkDir, forgetWorkDir, openWorkDir, withoutPaths, type WorkDir } from "./work-dir.js";
 import {
@@ -188,7 +188,12 @@ export interface SdkIncomingMessage {
 }
 
 /** One message on its way to the agent. */
-type Queued = AgentMessage & { userId: string; waitingId?: string; at: number; isFromApp?: boolean };
+type Queued = AgentMessage & { userId: string; waitingId?: string; at: number; isFromApp?: boolean; from: StartedBy };
+
+function senderOf({ isFromApp, scheduled, userId, userName }: SdkIncomingMessage): StartedBy {
+  if (isFromApp) return { kind: "app", id: userName.replace(/^app /, "") };
+  return scheduled ? { kind: "schedule" } : { kind: "person", id: userId };
+}
 
 /** Outcome of interrupting an SDK session's current turn. */
 export interface SdkInterruptResult {
@@ -303,6 +308,8 @@ export class SdkSession {
   private local: ModelServer | undefined;
 
   private turnActive = false;
+  /** Who the running work is for. It stays when another agent goes on with it. */
+  private worksFor: StartedBy | undefined;
   /** interrupt() ended the turn: who, or what. */
   private interruptedBy: "person" | "limit" | undefined;
   /** An app's messages that the agent still had when a person interrupted. It cannot give them back, so it is stopped again when it begins with them. */
@@ -421,6 +428,10 @@ export class SdkSession {
    * current speaker instead of freezing on whoever opened the session.
    */
   private currentUserId = (): string | undefined => this.lastUserId;
+
+  private whereabouts(): ThreadPlace {
+    return { ...this.place(), guildId: this.target.guildId };
+  }
 
   private place(): Place {
     return { channelId: this.channelId, parentId: this.parentId };
@@ -581,7 +592,7 @@ export class SdkSession {
       this.say(`-# ${refusalNote(refused)}`);
       if (message.waitingId) forgetWaiting([message.waitingId]);
       if (!this.started) removeSession(this.channelId, this);
-      if (!this.turnActive) threadEvents.emit("ended", { channelId: this.channelId, how: "error" });
+      if (!this.turnActive) threadEvents.emit("ended", { ...this.whereabouts(), how: "error" });
       return;
     }
     this.hasUnwanted = false; // the next turn is for this one too
@@ -604,6 +615,7 @@ export class SdkSession {
     const steered = this.turnActive && this.sawTurnOutput && !this.moving && !message.isFromApp;
 
     const id = randomUUID();
+    const from = senderOf(message);
     this.queue.push({
       id,
       userId: message.userId,
@@ -611,10 +623,11 @@ export class SdkSession {
       waitingId: message.waitingId,
       at: message.loggedAt ?? Date.now(),
       isFromApp: message.isFromApp,
+      from,
     });
     if (message.waitingId) this.waiting.set(id, message.waitingId);
 
-    if (!joinsTurn) this.beginTurn();
+    if (!joinsTurn) this.beginTurn(from);
     this.markModel(message.react);
     this.wakeAgent();
 
@@ -777,9 +790,14 @@ export class SdkSession {
 
   /** Turn is over: flush output, stop typing, reset per-turn markers. */
   /** Mark a turn as running: typing indicator on, watchdog armed. */
-  private beginTurn(): void {
+  private beginTurn(by: StartedBy): void {
+    // One that joins a turn somebody has just interrupted does not undo that.
+    if (!this.turnActive) this.interruptedBy = undefined;
     this.turnActive = true;
-    this.interruptedBy = undefined;
+    if (!this.worksFor) {
+      this.worksFor = by;
+      threadEvents.emit("started", { ...this.whereabouts(), by });
+    }
     this.startTyping();
     this.armTurnWatchdog();
   }
@@ -790,7 +808,8 @@ export class SdkSession {
    * subagent it had left running ends.
    */
   private noteTurn(): void {
-    if (!this.turnActive && !this.closed && !this.moving) this.beginTurn();
+    if (this.turnActive || this.closed || this.moving) return;
+    this.beginTurn(this.pendingReplay[0]?.from ?? { kind: "agent" });
   }
 
   /**
@@ -826,11 +845,13 @@ export class SdkSession {
 
   /** `how`: absent when the work goes on, with another agent or another conversation. */
   private endTurn({ how, usage }: { how?: HowItEnded; usage?: TurnUsage } = {}): void {
-    const wasActive = this.turnActive;
     // Before the flags reset: an interrupted or errored turn still said things,
     // and logTurn() clears its own buffer, so this is safe to call on every path.
     const reply = this.turnText.join("\n\n");
-    this.logTurn(usage);
+    // Before `keepTotals()` moves the cost baseline on, so the cost is this turn's alone.
+    const metrics = usage && this.metricsOf(usage);
+    this.logTurn(metrics);
+    if (metrics) threadEvents.emit("used", { ...this.whereabouts(), figures: figuresOf(metrics) });
     this.clearTurnWatchdog();
     this.turnActive = false;
     this.turnModels = [];
@@ -847,8 +868,14 @@ export class SdkSession {
     // Names a new thread after its first reply; a no-op on every later turn. Never on a
     // model server: the title comes from the provider's own connection.
     if (!this.local) void maybeTitleThread(this.target, reply, createTitler(this.provider, () => smallModelFor(this.provider)));
-    // It runs twice for one turn that somebody ends. While the bot goes down nobody can say how it ended.
-    if (how && wasActive && !isRestarting()) threadEvents.emit("ended", { channelId: this.channelId, how });
+    if (how) this.reportEnd(how);
+  }
+
+  /** Once for all the work since `started`. While the bot goes down nobody can say how it ended. */
+  private reportEnd(how: HowItEnded): void {
+    const by = this.worksFor;
+    this.worksFor = undefined;
+    if (by && !isRestarting()) threadEvents.emit("ended", { ...this.whereabouts(), how, by });
   }
 
   /**
@@ -860,6 +887,8 @@ export class SdkSession {
     if (this.closed) return;
     this.closed = true;
     this.closedBy = by;
+    // Now: by the time the agent is gone, another session may be at work here.
+    this.reportEnd(by);
     this.leaveWaiting();
     cancelQuestionsFor(this.channelId); // now: by the time the child is gone, a new session may be asking
     this.stopTyping();
@@ -1136,7 +1165,7 @@ export class SdkSession {
     this.sdkSessionId = undefined;
     this.saysWhatItSaw = false;
     // The end of the agent before has just marked the session idle.
-    if (this.queue.length > 0) this.beginTurn();
+    if (this.queue.length > 0) this.beginTurn(this.queue[0].from);
 
     let opened: Opened | undefined;
     let ended: "over" | "moved" | "lost" = "over";
@@ -1200,7 +1229,7 @@ export class SdkSession {
     this.moving = false;
     this.scheduled = false;
     // It ended by itself, in the middle of these. Another agent would do again what is done already.
-    if (!ended.aborted) this.dropBegun();
+    if (!ended.aborted && this.dropBegun()) this.endTurn({ how: "error" });
     for (const taskId of liveTaskIds(this.tasks)) {
       this.onTaskEvent({ kind: "notification", taskId, status: "stopped", summary: "ended with its agent" });
     }
@@ -1209,10 +1238,11 @@ export class SdkSession {
   }
 
   /** Forget the messages the agent has begun to work on. */
-  private dropBegun(): void {
+  private dropBegun(): boolean {
     const begun = this.pendingReplay.filter(({ id }) => !this.isUntouched(id));
     this.pendingReplay = this.pendingReplay.filter((message) => !begun.includes(message));
     this.forget(begun.map(({ id }) => id));
+    return begun.length > 0;
   }
 
   private logFailure(err: unknown, opened: Opened | undefined): void {
@@ -1513,7 +1543,7 @@ export class SdkSession {
    * gets a row with empty content, so its tokens are counted; the history tools
    * leave such rows out.
    */
-  private logTurn(usage?: TurnUsage): void {
+  private logTurn(usage?: TokenUsage): void {
     const text = this.turnText.join("\n\n").trim();
     this.turnText = [];
     if (!this.logSessionId || (!text && !usage)) return;
@@ -1523,8 +1553,7 @@ export class SdkSession {
         sessionId: this.logSessionId,
         role: "assistant",
         content: text,
-        // Before `keepTotals()` moves the cost baseline on, so the cost is this turn's alone.
-        ...(usage ? { usage: this.metricsOf(usage) } : {}),
+        ...(usage ? { usage } : {}),
       });
     } catch (err) {
       console.error(

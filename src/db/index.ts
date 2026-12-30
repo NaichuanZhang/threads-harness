@@ -248,6 +248,37 @@ export function initDb(): void {
       list TEXT NOT NULL,
       PRIMARY KEY (app, name)
     );
+
+    -- What happened in the places of apps, see interface/events.ts. A number is never used twice.
+    CREATE TABLE IF NOT EXISTS app_events (
+      n INTEGER PRIMARY KEY AUTOINCREMENT,
+      place_id TEXT NOT NULL,
+      parent_id TEXT,
+      guild_id TEXT,
+      app TEXT,
+      at INTEGER NOT NULL,
+      event TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_app_events_at ON app_events(at);
+
+    -- What apps have posted, see interface/outbox.ts. The buttons of a message carry its number.
+    -- in_doubt: Discord may show something else than what the row says.
+    CREATE TABLE IF NOT EXISTS app_messages (
+      n INTEGER PRIMARY KEY AUTOINCREMENT,
+      app TEXT NOT NULL,
+      id TEXT NOT NULL,
+      spec TEXT NOT NULL,
+      state TEXT NOT NULL,
+      nonce TEXT NOT NULL UNIQUE,
+      message_id TEXT UNIQUE,
+      channel_id TEXT,
+      thread_id TEXT,
+      used TEXT,
+      in_doubt INTEGER NOT NULL DEFAULT 0,
+      error TEXT,
+      at INTEGER NOT NULL,
+      UNIQUE (app, id)
+    );
   `);
 
   // ---------------------------------------------------------------------------

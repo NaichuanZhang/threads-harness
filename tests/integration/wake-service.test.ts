@@ -48,7 +48,7 @@ const allow = (...places: string[]) => configure({ ci: { needs: ["wake"], places
 
 function start(): void {
   service = new WakeService(discord.connect());
-  routes = new AppRoutes(discord.client, service);
+  routes = new AppRoutes(discord.client, { wakes: service } as ConstructorParameters<typeof AppRoutes>[1]);
   wakes.setWakeService(service);
   service.start();
 }
