@@ -38,6 +38,8 @@ export interface OpenList {
   guildId?: string | null;
   text: string;
   againAfterMs: number;
+  /** More that is new within this time after a wake shares the next one. Missing in rows from before it could be set. */
+  gatherMs?: number;
   maxTries: number;
   items: OpenItem[];
   /** Wakes since the last new item. */
@@ -64,13 +66,14 @@ export interface SentList {
   placeId: string;
   text: string;
   againAfterMs: number;
+  gatherMs?: number;
   maxTries: number;
   items: ReadonlyArray<{ id: string; text: string }>;
 }
 
 const MINUTE = 60_000;
-/** More that is new within this time shares one wake. */
-export const BURST_MS = MINUTE;
+/** How long to gather what is new, unless the app says. */
+export const GATHER_MS = MINUTE;
 /** After a failed turn: a minute, two, four … */
 const LONGEST_PAUSE_MS = 30 * MINUTE;
 /** So many failed turns in a row are a day, with these pauses. Not counted by the clock: the bot can be off, or everything stopped. */
@@ -101,7 +104,7 @@ export function received(before: OpenList | undefined, key: { app: string; name:
     ...key, placeId: sent.placeId, text: "", againAfterMs: 0, maxTries: 0, items: [], tries: 0, errors: 0,
     paused: before?.paused ?? false, asleep: false, wasCutOff: false, lastWakeAt: null, nextAt: null, toldOutage: false, toldRate: false, sentAt: now,
   };
-  const list = { ...base, text: sent.text, againAfterMs: sent.againAfterMs, maxTries: sent.maxTries, items, asleep: false, sentAt: now };
+  const list = { ...base, text: sent.text, againAfterMs: sent.againAfterMs, gatherMs: sent.gatherMs, maxTries: sent.maxTries, items, asleep: false, sentAt: now };
   if (isOut(list)) return list;
   if (items.length === 0) return { ...list, ...WORKS_AGAIN, tries: 0, nextAt: null, wasCutOff: false };
   // While every turn fails, another item instead of the old one waits for the next try too.
@@ -138,7 +141,7 @@ export function decide(list: OpenList, { now, isWorking, isStopped, slowUntil = 
   // A last wake in the future: the clock was wrong then.
   const hadWake = list.lastWakeAt !== null && list.lastWakeAt <= now;
   const due = isNew
-    ? Math.max(hadWake ? list.lastWakeAt! + BURST_MS : 0, isFailing ? list.nextAt! : 0)
+    ? Math.max(hadWake ? list.lastWakeAt! + (list.gatherMs ?? GATHER_MS) : 0, isFailing ? list.nextAt! : 0)
     // Without a word about how the turn ended, the wait counts from the wake.
     : list.nextAt ?? (list.lastWakeAt ?? 0) + list.againAfterMs;
   // What is new joins the running turn. The rest never interrupts anybody.

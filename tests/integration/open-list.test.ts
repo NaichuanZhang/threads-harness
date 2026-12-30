@@ -1,7 +1,7 @@
 // The rules of a wake, without a clock, a session or Discord (src/interface/open-list.ts).
 import { describe, expect, it } from "vitest";
 import {
-  afterRestart, BURST_MS, cutOffTooOften, decide, givenUp, held, isOutage, received, released, toAskFor, turnEnded, woken, type OpenList, type SentList,
+  afterRestart, GATHER_MS, cutOffTooOften, decide, givenUp, held, isOutage, received, released, toAskFor, turnEnded, woken, type OpenList, type SentList,
 } from "../../src/interface/open-list.js";
 
 const MIN = 60_000, HOUR = 60 * MIN;
@@ -45,10 +45,22 @@ describe("what an app sends", () => {
 
   it("shares one wake for what comes within a minute, also while the agent works", () => {
     const more = received(woken(received(undefined, KEY, sent(["a"]), 0), 0), KEY, sent(["a", "b"]), 20_000);
-    expect(decide(more, { ...idle, isWorking: true, now: 20_000 })).toBe(BURST_MS);
+    expect(decide(more, { ...idle, isWorking: true, now: 20_000 })).toBe(GATHER_MS);
     const all = received(more, KEY, sent(["a", "b", "c"]), 40_000);
-    expect(decide(all, { ...idle, isWorking: true, now: BURST_MS })).toBe("wake");
+    expect(decide(all, { ...idle, isWorking: true, now: GATHER_MS })).toBe("wake");
     expect(toAskFor(all).map(({ id }) => id)).toEqual(["a", "b", "c"]);
+  });
+
+  it("gathers for as long as the app says, not at all with 0, and a minute for a list from before it could say so", () => {
+    const next = (gatherMs?: number) => received(woken(received(undefined, KEY, sent(["a"], { gatherMs }), 0), 0), KEY, sent(["a", "b"], { gatherMs }), 2_000);
+    expect(decide(next(5_000), { ...idle, isWorking: true, now: 2_000 })).toBe(5_000);
+    expect(decide(next(0), { ...idle, isWorking: true, now: 2_000 })).toBe("wake");
+    expect(decide(next(undefined), { ...idle, isWorking: true, now: 2_000 })).toBe(GATHER_MS);
+  });
+
+  it("does not make a failing model be asked sooner", () => {
+    const failed = turnEnded(woken(received(undefined, KEY, sent(["a"], { gatherMs: 0 }), 0), 0), "error", 1_000);
+    expect(decide(received(failed, KEY, sent(["a", "b"], { gatherMs: 0 }), 2_000), { ...idle, now: 2_000 })).toBe(failed.nextAt);
   });
 });
 

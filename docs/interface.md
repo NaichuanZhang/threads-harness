@@ -71,15 +71,16 @@ TH-App: build-watch
 | `text` | What to do, and how to tell the app that something is done. Up to 4,000 characters |
 | `items` | What is open, up to 100. `id`: up to 100 characters. `text`: one line, up to 500 |
 | `againAfter` | How long to wait before asking again: `10m` (default), `2h`, `1d`. From one minute to seven days |
+| `gather` | What is new within this time after a wake waits, and shares the next one: `1m` (default), `5s`, `0s`. At most an hour. Short for somebody who waits for an answer; `wakesPerHour` still holds |
 | `tries` | How often to ask before you are told. Default 3, at most 20 |
 
 What the list does:
 
-- **A new id wakes the agent.** At once, or together with others that come within a minute. When the
-  agent is working, it hears of it in the running turn.
+- **A new id wakes the agent.** At once, or together with others when the last wake was less
+  than `gather` ago. When the agent is working, it hears of it in the running turn.
 - **An id that is gone is done.** An empty list closes everything.
-- **The same list again does nothing,** so send it as often as you like. A new `text`, `againAfter` or
-  `tries` is kept and wakes nobody; `againAfter` counts from the next wait on. With another `place` it is a new list.
+- **The same list again does nothing,** so send it as often as you like. A new `text`, `againAfter`,
+  `gather` or `tries` is kept and wakes nobody; `againAfter` counts from the next wait on. With another `place` it is a new list.
 - **What stays open is asked for again** after `againAfter`, counted from the end of the last turn in
   that thread, and never while the agent works. One wait after the last try, the bot mentions you in
   the thread and stops. A new item starts the tries again, for everything that is open.

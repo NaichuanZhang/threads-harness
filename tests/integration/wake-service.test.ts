@@ -97,7 +97,7 @@ describe("a request", () => {
     const reply = await send(["a", "b"]);
     expect(reply).toMatchObject({
       status: 200,
-      body: { name: "red", place: `discord:${thread.id}`, againAfter: "10m", tries: 3, paused: false, items: [{ id: "a", state: "waiting", since: "2030-01-01T00:00:00.000Z", wokenAt: null }, { id: "b" }] },
+      body: { name: "red", place: `discord:${thread.id}`, againAfter: "10m", gather: "1m", tries: 3, paused: false, items: [{ id: "a", state: "waiting", since: "2030-01-01T00:00:00.000Z", wokenAt: null }, { id: "b" }] },
     });
     expect(agent.asked).toEqual([{ id: thread.id, userName: "app ci", text: expect.stringMatching(/^Builds are red\.\n\nOpen now:\n- a: a failed \(new\)\n- b: b failed \(new\)\n\nThis comes from a program/) }]);
     expect(thread.said).toEqual(["-# 🔔 ci · 2 open items"]);
@@ -108,6 +108,16 @@ describe("a request", () => {
     expect(agent.asked).toHaveLength(1);
     expect(await states()).toEqual({ a: "woken", b: "woken" });
     expect((await request("GET", "open")).body.lists).toHaveLength(1);
+  });
+
+  it("hears of the next item right away when the app gathers for a moment only", async () => {
+    await send(["a"], { gather: "2s" });
+    await pass(1_000);
+    expect((await send(["a", "b"], { gather: "2s" })).body.gather).toBe("2s");
+    expect(agent.asked).toHaveLength(1);
+    await pass(1_500);
+    expect(agent.asked).toHaveLength(2);
+    expect((await send(["a", "b"], { gather: "0s" })).body.gather).toBe("0s");
   });
 
   it("closes everything with an empty list", async () => {
@@ -143,6 +153,8 @@ describe("a request", () => {
     ["a long text", { text: "x".repeat(4001) }],
     ["no time", { againAfter: "soon" }],
     ["a wait that is too short", { againAfter: "5s" }],
+    ["a time to gather that is too long", { gather: "2h" }],
+    ["a time to gather without a unit", { gather: "5" }],
     ["an unknown field", { again_after: "5m" }],
     ["another service", { place: "slack:1" }],
   ])("with %s is refused with the reason", async (_what, over) => {
