@@ -43,7 +43,9 @@ function gate() {
 it("the example of the docs wakes an idle agent, which runs the command from its text and so closes the item", async () => {
   server = await openServer((request) => {
     const asked = newest(request);
-    if (asked.includes('"tool_result"')) return { text: asked.includes('\\"id\\":\\"882') && !asked.includes("881") ? "Fixed 881." : `Unexpected: ${asked.slice(-300)}` };
+    // The whole item: a random id somewhere in the request can have these digits too.
+    const isOpen = (build: string) => asked.includes(`\\"id\\":\\"${build}\\"`);
+    if (asked.includes('"tool_result"')) return { text: isOpen("882") && !isOpen("881") ? "Fixed 881." : `Unexpected: ${asked.slice(-300)}` };
     const command = /then run `(node [^`]+) <id>`/.exec(asked)?.[1];
     return command ? { tool: "Bash", input: { command: `${command} 881`, description: "Closing 881" } } : { text: "Hello." };
   });
