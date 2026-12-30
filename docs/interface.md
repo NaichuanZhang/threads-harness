@@ -1,12 +1,12 @@
 # The interface for apps
 
 An app is a program on the same machine that uses the bot: a build watcher, an alarm, an inbox.
-It talks to the bot over a local socket. So far it can do one thing: **wake an agent and keep at it
-until the work is done.** The interface is new, and any update can still change it. What changed is
-[at the end](#changes).
+It talks to the bot over a local socket, and can do two things:
 
-The app says what is open. The bot wakes the agent in a thread, asks again while something stays
-open, and tells you when nobody deals with it. The app alone decides when something is done.
+- **[Wake an agent](#wake-an-agent)** and keep at it until the work is done.
+- **[Take part in a thread](#take-part-in-a-thread)**: see what happens there, post messages, and ask people with buttons.
+
+The interface is new, and any update can still change it. What changed is [at the end](#changes).
 
 ## Allow an app
 
@@ -25,13 +25,13 @@ changes, so no restart is needed.
 | Setting | Meaning |
 |---|---|
 | the name | Lowercase letters, digits and `-`, at most 32. The app sends it with each request |
-| `needs` | What it may do. Only `wake` works so far. `chat`, `profiles` and `tools` are accepted and do nothing |
+| `needs` | What it may do: `wake`, `chat`, or both. `profiles` and `tools` are accepted and do nothing yet |
 | `places` | Where: `discord:` and the id of a server, channel, thread or DM. A channel covers its threads. Empty means nowhere |
 | `wakesPerHour` | In one thread, repeats included. Default 20. Above it there is one wake every ten minutes |
 
-- **Guest threads are always refused**: guests read everything said there.
-- **Mention-only servers and channels that are switched off** are refused, unless `places` has the
-  id of that very thread.
+- **No agent is woken in a guest thread**: guests read everything said there. In mention-only servers
+  and in channels that are switched off it is refused as well, unless `places` has the id of that very
+  thread. For `chat` only `places` counts.
 - **To copy an id** in Discord, switch on Developer Mode under Settings → Advanced, then right-click the
   thread, channel or server.
 - **An entry is no wall.** It catches mistakes and shows in the log who did what. A program that can
@@ -40,6 +40,9 @@ changes, so no restart is needed.
   refuses the whole file, and then answers nobody.
 
 ## Wake an agent
+
+The app says what is open. The bot wakes the agent in a thread, asks again while something stays
+open, and tells you when nobody deals with it. The app alone decides when something is done.
 
 Send the **whole** list of what is open, each time something changes. The bot compares it with the
 last one. A list belongs to one thread or DM, and has a name of your choice.
@@ -98,7 +101,7 @@ The answer is the list with the state of each item. `GET /v0/open/red-builds` re
 | 403 | No such app, or it may not do this there |
 | 404 | No such place or list |
 
-## What the agent gets
+### What the agent gets
 
 > [app build-watch]: Builds are red. Look with `./builds show`, …
 >
@@ -112,7 +115,7 @@ It runs like a message from you, with the same tools. It cannot use slash comman
 question the agent asked a person, and the agent goes on talking to whoever it was talking to. The
 thread shows `🔔 build-watch · 2 open items`.
 
-## Stop it
+### Stop it
 
 - **`/stop`, `/interrupt` and `/clear`** put everything on hold that is open in that thread, or in the
   threads of that channel, also what was given up. Later items still wake the agent.
@@ -122,7 +125,7 @@ thread shows `🔔 build-watch · 2 open items`.
 
 A message in the thread does not end a hold. People write there to stop things, too.
 
-## Rules for a good app
+### Rules for a good list
 
 - **Never put other people's words into `text` or an item.** The agent takes them for yours. Say where
   to read them: "new message, read it with `./inbox new`".
@@ -136,7 +139,7 @@ A message in the thread does not end a hold. People write there to stop things, 
   socket is gone. After a start, or while the app was not in `apps`, a list you have not sent for a
   day waits until you send it.
 
-## An example
+### An example
 
 A list of red builds in a file. Save it as `builds.mjs` and fill in the first two lines. `node
 builds.mjs red 881` adds a build, and the agent runs `node builds.mjs done 881`. It needs nothing but
@@ -175,6 +178,207 @@ By hand:
 curl -s --unix-socket data/control.sock -H "TH-App: build-watch" http://bot/v0/open
 ```
 
+## Take part in a thread
+
+For an app with `chat` in its `needs`. Nothing here starts an agent or tells it anything.
+
+### What happens there
+
+```http
+GET /v0/events?after=5f0c1a2b-1041&wait=30
+TH-App: deploys
+```
+
+```json
+{
+  "events": [
+    {
+      "type": "message.new",
+      "at": "2030-01-01T10:00:00.000Z",
+      "place": "discord:100000000000000002",
+      "parent": "discord:100000000000000001",
+      "message": {
+        "id": "100000000000000003",
+        "at": "2030-01-01T10:00:00.000Z",
+        "author": { "id": "100000000000000004", "name": "Someone", "role": "allowed", "bot": false },
+        "text": "Is it out yet?"
+      }
+    }
+  ],
+  "cursor": "5f0c1a2b-1042"
+}
+```
+
+Ask without `after` first: that gives you the `cursor` of now. Then ask again and again with the last
+cursor you got. `wait` is how many seconds the bot may wait for something to happen, at most 30. One
+answer has up to 100 events, or `limit`. Events are kept for seven days, so keep the cursor in a
+file and nothing is lost while your app is off. That is also how long the text of a deleted message
+stays in the bot's database.
+
+| `type` | What happened | With it |
+|---|---|---|
+| `message.new`, `message.edited` | Somebody wrote or changed a message. Changes by the bot itself are left out | `message` |
+| `message.deleted` | A message is gone | `message.id` |
+| `reaction.added`, `reaction.removed` | Not those of the bot itself, and none in DMs | `message.id`, `emoji`, `by` |
+| `turn.started` | An agent began to work | `by.kind`: `person`, `app`, `schedule`, or `agent` when it began by itself |
+| `question.asked` | It asks something, and waits | `question`, `options` |
+| `used` | What an answer took, a side question's too. After a crash it is missing | `model`, `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens`, `durationMs`, and `costUsd`, which is null on a plan or a model server |
+| `turn.ended` | It stopped working. No event when the bot goes down | `how`: `done`, `error`, `person` (somebody stopped it) or `limit` (it took too long) |
+| `pressed` | Somebody used one of your [buttons](#ask-with-buttons) | See there |
+| `gap` | Something may be missing, in any place: the bot was off, or lost its connection. Read your places again | `reason` |
+
+- **`role`** says who somebody is to the bot: `operator`, `allowed` (may use the bot), `outsider`
+  (everybody else, and other bots) or `self`, the bot. Go by it and by the id, never by the name.
+- **The last message of an agent can come after `turn.ended`:** a long answer takes a while to post.
+- **Messages of the bot** are those of its agents and of all apps. One that an app posted has
+  `sentBy`, with the app and its id for the message.
+- **410** means that the events after your cursor are gone. The answer has a new `cursor`. Read your
+  places again and go on with that one.
+
+Answers to guests come from no agent, so there are only their messages.
+
+Files are in `message.files`, with a link that Discord ends after a day. What somebody forwards is in
+`message.forwarded`.
+
+### What a place is like now
+
+`GET /v0/places/discord:<id>` tells the name, the server, the last message, and what the agent does:
+
+| `agent.state` | Meaning |
+|---|---|
+| `none` | No agent is running. The next message starts one, and it knows what was said before |
+| `idle` | It waits for a message |
+| `working` | |
+| `waiting` | It has asked a person something |
+
+`GET /v0/places/discord:<id>/messages` has the newest 50 messages, oldest first. With
+`?after=<id of a message>` it has those that came next, and `more` says whether there are others.
+
+### Post a message
+
+```http
+PUT /v0/messages/deploy-1.4
+TH-App: deploys
+
+{ "place": "discord:100000000000000001", "text": "Version 1.4 is out." }
+```
+
+`deploy-1.4` is your own id for it. The first time, the message is posted. Send the same again and
+nothing happens. Send another text and **the message changes**. So when you are not sure, just send it again.
+
+| Field | Meaning |
+|---|---|
+| `place` | A thread, DM or channel |
+| `text` | Up to 2,000 characters |
+| `files` | Up to 10, as full paths on the bot's machine |
+| `mention` | Ids of who is notified. A name in the text alone notifies nobody |
+| `silent` | `true`: no notification |
+| `replyTo` | The id of a message in the same place |
+| `thread` | Opens a thread with this name on the message. In a forum it is the name of the post, and has to be there |
+| `buttons`, `menus`, `for` | See below |
+
+The answer has Discord's id in `message`, the new `thread`, and a `state`. `GET
+/v0/messages/deploy-1.4` returns the same.
+
+| Status | `state` | Meaning |
+|---|---|---|
+| 200 | `sent` | It is there |
+| 502 | `failed` | Discord refused it. Sending it again tries again |
+| 503 | `unsure` | Discord did not say whether it arrived. `error` says whether sending it again is safe. It is never posted twice |
+| 409 | | You changed something that cannot change: `place`, `files`, `replyTo` or `thread` |
+| 410 | | Somebody deleted the message. It does not come back |
+
+An id is remembered for 90 days after its last change.
+
+### Ask with buttons
+
+```json
+{
+  "place": "discord:100000000000000001",
+  "text": "Version 1.4 is ready. Deploy it?",
+  "buttons": [
+    { "id": "yes", "label": "Deploy", "color": "green" },
+    { "id": "later", "label": "Later", "ask": "When?" }
+  ],
+  "menus": [
+    { "id": "where", "label": "Where", "options": [{ "id": "eu", "label": "Europe" }, { "id": "us", "label": "America" }] }
+  ],
+  "for": ["allowed"]
+}
+```
+
+- **`color`** is `blue`, `green`, `red` or `gray`.
+- **`ask`** opens a text box with that question first, at most 45 characters.
+- **`many`** on a menu lets people pick several. An option can have a `hint`.
+- **`for`** says who may use them: `operator`, `allowed` (the default), `anyone`, or the ids of people.
+
+A click reaches you as an event, and **you have 30 seconds to answer**. The person sees nothing until then.
+
+```json
+{ "type": "pressed", "press": "100000000000000005", "control": "later", "text": "Tomorrow at ten", "message": { "id": "100000000000000003", "sentBy": { "app": "deploys", "id": "deploy-1.4" } }, "by": { "id": "100000000000000004", "name": "Someone", "role": "operator" } }
+```
+
+```http
+POST /v0/presses/100000000000000005
+TH-App: deploys
+
+{ "text": "I will ask again tomorrow.", "close": true }
+```
+
+| Field | Meaning |
+|---|---|
+| `text` | Shown to the person who clicked. With `"everyone": true` it is a message for all |
+| `close` | `true`: that was the last click. Nothing on the message works any more, until you send it with other buttons |
+
+- **What was picked** in a menu is in `picked`, what was typed in `text`.
+- **A second click has to wait** for your answer to the first. After 30 seconds the person is told that
+  you did not answer, the buttons work again, and your answer gets a 410.
+- **So the same click can come twice.** Look up whether it is done already before you do anything that
+  cannot be undone, and do not trust that your answer was seen.
+
+### An example
+
+It asks whether to deploy, and ends with 0 for yes. Save it as `ask.mjs`, fill in the first two lines, and
+run `node ask.mjs 1.4`.
+
+```js
+const SOCKET = "/path/to/threads-harness/data/control.sock";
+const PLACE = "discord:100000000000000001"; // the id of a channel or thread
+
+import { request } from "node:http";
+
+function bot(method, path, body) {
+  return new Promise((resolve, reject) => {
+    const headers = { "TH-App": "deploys", "Content-Type": "application/json" };
+    request({ socketPath: SOCKET, method, path: `/v0/${path}`, headers }, async (res) => {
+      let text = "";
+      for await (const part of res) text += part;
+      const reply = JSON.parse(text);
+      if (res.statusCode === 200) resolve(reply);
+      else reject(new Error(reply.error));
+    }).on("error", reject).end(body && JSON.stringify(body));
+  });
+}
+
+const id = `deploy-${process.argv[2]}`;
+let { cursor } = await bot("GET", "events"); // before it asks, so that no click is missed
+await bot("PUT", `messages/${id}`, {
+  place: PLACE,
+  text: `Version ${process.argv[2]} is ready. Deploy it?`,
+  buttons: [{ id: "yes", label: "Deploy", color: "green" }, { id: "no", label: "Not now" }],
+});
+for (;;) {
+  const next = await bot("GET", `events?after=${cursor}&wait=30`);
+  cursor = next.cursor;
+  const click = next.events.find(({ type, message }) => type === "pressed" && message.sentBy.id === id);
+  if (!click) continue;
+  const isYes = click.control === "yes";
+  await bot("POST", `presses/${click.press}`, { text: isYes ? "Deploying." : "Not deployed.", everyone: true, close: true });
+  process.exit(isYes ? 0 : 1);
+}
+```
+
 ## Changes
 
+- 2026-12-30: `chat`: events, places, messages and buttons.
 - 2026-12-29: first version, with `wake`.

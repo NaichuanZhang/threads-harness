@@ -36,18 +36,16 @@ async function connect(restUrl: string): Promise<{ stop: () => Promise<void> }> 
   const { goingDown } = await import("../../src/restart.js");
   const { createClient, startBot, stopBot } = await import("../../src/bot/client.js");
   const client = createClient({ restUrl });
+  const { AppInterface } = await import("../../src/interface/index.js");
+  const apps = new AppInterface(client);
   await startBot(client);
-  const { WakeService } = await import("../../src/interface/wake-service.js");
-  const { AppRoutes } = await import("../../src/interface/routes.js");
-  const wakes = new WakeService(client);
-  (await import("../../src/bot/wakes.js")).setWakeService(wakes);
-  wakes.start();
   const { startControlServer } = await import("../../src/control/server.js");
-  const control = await startControlServer({ apps: new AppRoutes(client, wakes) } as Parameters<typeof startControlServer>[0]);
+  const control = await startControlServer({ apps: apps.routes } as Parameters<typeof startControlServer>[0]);
+  apps.startWaking();
   return {
     async stop() {
       goingDown();
-      wakes.stop();
+      apps.stop();
       control.close();
       await stopAllSdkSessions();
       await stopBot(client);

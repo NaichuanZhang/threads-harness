@@ -27,7 +27,7 @@ import {
   type TurnUsage,
 } from "../providers/types.js";
 import { DATA_DIR } from "../shared/paths.js";
-import { threadEvents, type HowItEnded } from "../shared/thread-events.js";
+import { threadEvents, type HowItEnded, type StartedBy } from "../shared/thread-events.js";
 import { getChannelConfig, getThreadIds, addMessage, type TokenUsage } from "../db/index.js";
 import { forgetWaiting, markNotStarted, markStarted } from "../db/waiting.js";
 import { goingDown, isRestarting } from "../restart.js";
@@ -88,7 +88,7 @@ import { cancelQuestionsFor } from "../agent/questions.js";
 import { createLogger } from "../logging/logger.js";
 import { formatPlanUsage, latestPlanUsage, rememberPlanUsage } from "./plan-usage.js";
 import { computeTurnCost } from "./turn-cost.js";
-import { turnMetrics } from "./turn-metrics.js";
+import { figuresOf, turnMetrics } from "./turn-metrics.js";
 import { compactAtNow, type SessionTuning } from "./tuning.js";
 import { describeWorkDir, forgetWorkDir, openWorkDir, withoutPaths, type WorkDir } from "./work-dir.js";
 import {
@@ -188,7 +188,12 @@ export interface SdkIncomingMessage {
 }
 
 /** One message on its way to the agent. */
-type Queued = AgentMessage & { userId: string; waitingId?: string; at: number; isFromApp?: boolean };
+type Queued = AgentMessage & { userId: string; waitingId?: string; at: number; isFromApp?: boolean; from: StartedBy };
+
+function senderOf({ isFromApp, scheduled, userId, userName }: SdkIncomingMessage): StartedBy {
+  if (isFromApp) return { kind: "app", id: userName.replace(/^app /, "") };
+  return scheduled ? { kind: "schedule" } : { kind: "person", id: userId };
+}
 
 /** Outcome of interrupting an SDK session's current turn. */
 export interface SdkInterruptResult {
@@ -303,6 +308,8 @@ export class SdkSession {
   private local: ModelServer | undefined;
 
   private turnActive = false;
+  /** Who the running work is for. It stays when another agent goes on with it. */
+  private worksFor: StartedBy | undefined;
   /** interrupt() ended the turn: who, or what. */
   private interruptedBy: "person" | "limit" | undefined;
   /** An app's messages that the agent still had when a person interrupted. It cannot give them back, so it is stopped again when it begins with them. */
@@ -604,6 +611,7 @@ export class SdkSession {
     const steered = this.turnActive && this.sawTurnOutput && !this.moving && !message.isFromApp;
 
     const id = randomUUID();
+    const from = senderOf(message);
     this.queue.push({
       id,
       userId: message.userId,
@@ -611,10 +619,11 @@ export class SdkSession {
       waitingId: message.waitingId,
       at: message.loggedAt ?? Date.now(),
       isFromApp: message.isFromApp,
+      from,
     });
     if (message.waitingId) this.waiting.set(id, message.waitingId);
 
-    if (!joinsTurn) this.beginTurn();
+    if (!joinsTurn) this.beginTurn(from);
     this.markModel(message.react);
     this.wakeAgent();
 
@@ -777,8 +786,12 @@ export class SdkSession {
 
   /** Turn is over: flush output, stop typing, reset per-turn markers. */
   /** Mark a turn as running: typing indicator on, watchdog armed. */
-  private beginTurn(): void {
+  private beginTurn(by: StartedBy): void {
     this.turnActive = true;
+    if (!this.worksFor) {
+      this.worksFor = by;
+      threadEvents.emit("started", { channelId: this.channelId, by });
+    }
     this.interruptedBy = undefined;
     this.startTyping();
     this.armTurnWatchdog();
@@ -790,7 +803,8 @@ export class SdkSession {
    * subagent it had left running ends.
    */
   private noteTurn(): void {
-    if (!this.turnActive && !this.closed && !this.moving) this.beginTurn();
+    if (this.turnActive || this.closed || this.moving) return;
+    this.beginTurn(this.pendingReplay[0]?.from ?? { kind: "agent" });
   }
 
   /**
@@ -830,7 +844,10 @@ export class SdkSession {
     // Before the flags reset: an interrupted or errored turn still said things,
     // and logTurn() clears its own buffer, so this is safe to call on every path.
     const reply = this.turnText.join("\n\n");
-    this.logTurn(usage);
+    // Before `keepTotals()` moves the cost baseline on, so the cost is this turn's alone.
+    const metrics = usage && this.metricsOf(usage);
+    this.logTurn(metrics);
+    if (metrics) threadEvents.emit("used", { channelId: this.channelId, figures: figuresOf(metrics) });
     this.clearTurnWatchdog();
     this.turnActive = false;
     this.turnModels = [];
@@ -848,7 +865,10 @@ export class SdkSession {
     // model server: the title comes from the provider's own connection.
     if (!this.local) void maybeTitleThread(this.target, reply, createTitler(this.provider, () => smallModelFor(this.provider)));
     // It runs twice for one turn that somebody ends. While the bot goes down nobody can say how it ended.
-    if (how && wasActive && !isRestarting()) threadEvents.emit("ended", { channelId: this.channelId, how });
+    if (!how || !wasActive) return;
+    const by = this.worksFor;
+    this.worksFor = undefined;
+    if (!isRestarting()) threadEvents.emit("ended", { channelId: this.channelId, how, by });
   }
 
   /**
@@ -1136,7 +1156,7 @@ export class SdkSession {
     this.sdkSessionId = undefined;
     this.saysWhatItSaw = false;
     // The end of the agent before has just marked the session idle.
-    if (this.queue.length > 0) this.beginTurn();
+    if (this.queue.length > 0) this.beginTurn(this.queue[0].from);
 
     let opened: Opened | undefined;
     let ended: "over" | "moved" | "lost" = "over";
@@ -1513,7 +1533,7 @@ export class SdkSession {
    * gets a row with empty content, so its tokens are counted; the history tools
    * leave such rows out.
    */
-  private logTurn(usage?: TurnUsage): void {
+  private logTurn(usage?: TokenUsage): void {
     const text = this.turnText.join("\n\n").trim();
     this.turnText = [];
     if (!this.logSessionId || (!text && !usage)) return;
@@ -1523,8 +1543,7 @@ export class SdkSession {
         sessionId: this.logSessionId,
         role: "assistant",
         content: text,
-        // Before `keepTotals()` moves the cost baseline on, so the cost is this turn's alone.
-        ...(usage ? { usage: this.metricsOf(usage) } : {}),
+        ...(usage ? { usage } : {}),
       });
     } catch (err) {
       console.error(

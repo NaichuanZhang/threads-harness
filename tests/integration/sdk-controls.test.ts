@@ -24,21 +24,21 @@ describe("turn watchdog", () => {
   });
 
   it("arms on every turn start via beginTurn, not just the first", () => {
-    expect(sessionSrc).toContain("private beginTurn()");
-    expect(sessionSrc).toMatch(/beginTurn\(\)[\s\S]*armTurnWatchdog\(\)/);
+    expect(sessionSrc).toContain("private beginTurn(");
+    expect(sessionSrc).toMatch(/beginTurn\([\s\S]*armTurnWatchdog\(\)/);
     // Both the initial submit and the resume-retry path must go through it.
-    const calls = sessionSrc.match(/this\.beginTurn\(\)/g) ?? [];
+    const calls = sessionSrc.match(/this\.beginTurn\(/g) ?? [];
     expect(calls.length).toBeGreaterThanOrEqual(2);
     // beginTurn() owns the whole turn-start trio, so no caller can drift.
-    const begin = sessionSrc.slice(sessionSrc.indexOf("private beginTurn()"));
+    const begin = sessionSrc.slice(sessionSrc.indexOf("private beginTurn("));
     expect(begin.slice(0, 300)).toContain("this.turnActive = true");
-    expect(begin.slice(0, 300)).toContain("this.startTyping()");
+    expect(begin.slice(0, 400)).toContain("this.startTyping()");
   });
 
   it("clears when the turn ends and when the session stops", () => {
     expect(sessionSrc).toContain("private clearTurnWatchdog()");
     const endTurn = sessionSrc.slice(sessionSrc.indexOf("private endTurn("));
-    expect(endTurn.slice(0, 400)).toContain("clearTurnWatchdog()");
+    expect(endTurn.slice(0, 900)).toContain("clearTurnWatchdog()");
     const stop = sessionSrc.slice(sessionSrc.indexOf("async stop("));
     expect(stop.slice(0, 400)).toContain("clearTurnWatchdog()");
   });

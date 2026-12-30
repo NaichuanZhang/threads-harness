@@ -1,0 +1,163 @@
+// ---------------------------------------------------------------------------
+// Buttons and menus of apps
+//
+// Somebody uses one, the app hears of it as an event, and its answer goes back to that
+// person. The bot decides who may use it and does nothing else with it: no agent hears of
+// it. What a button does is in the app, so it has to be ready for the same one twice.
+// ---------------------------------------------------------------------------
+
+import {
+  LabelBuilder, ModalBuilder, TextInputBuilder, TextInputStyle,
+  type ButtonInteraction, type Interaction, type ModalSubmitInteraction, type StringSelectMenuInteraction,
+} from "discord.js";
+import { createLogger } from "../logging/logger.js";
+import { coversPlace, type Whereabouts } from "../shared/apps.js";
+import type { EventLog } from "./events.js";
+import { roleOf, type Role } from "./message-view.js";
+import { isAppCustomId, MAX_TYPED, readCustomId, type MessageSpec } from "./message-spec.js";
+import { getMessageByNumber, type AppMessage } from "./message-store.js";
+import type { Outbox } from "./outbox.js";
+import { appWith, placeOf, Refusal } from "./request.js";
+
+const log = createLogger("apps");
+
+/** How long the app has. The person sees nothing happen meanwhile. */
+const ANSWER_MS = 30_000;
+const TEXT_FIELD = "text";
+
+export type Press = ButtonInteraction | StringSelectMenuInteraction | ModalSubmitInteraction;
+
+export interface PressAnswer {
+  /** Shown to the person who pressed, or to everybody. */
+  text?: string;
+  everyone: boolean;
+  /** Nothing of this message can be used any more. */
+  close: boolean;
+}
+
+interface Waiting {
+  app: string;
+  message: AppMessage;
+  press: Press;
+  timer: NodeJS.Timeout;
+}
+
+/** `allowed` is everybody who may use the bot, the operator included. */
+function isFor(list: MessageSpec["for"], userId: string, role: Role): boolean {
+  return list.some((who) => who === userId || who === "anyone" || who === role || (who === "allowed" && role === "operator"));
+}
+
+const whisper = (text: string) => ({ content: text, ephemeral: true, allowedMentions: { parse: [] } });
+
+export class Presses {
+  /** By the id of the press. */
+  private readonly waiting = new Map<string, Waiting>();
+
+  constructor(private readonly events: EventLog, private readonly outbox: Outbox, private readonly answerMs = ANSWER_MS) {}
+
+  /** Discord wants to hear something within three seconds, so nothing here waits for the app before that. */
+  async handle(press: Press): Promise<void> {
+    const found = this.find(press);
+    if (!found) return void (await press.reply(whisper("This does not work any more.")));
+    const { message, where, control } = found;
+    const role = roleOf(press.user.id, press.client.user?.id);
+    if (!isFor(message.spec.for, press.user.id, role)) return void (await press.reply(whisper("This is not for you.")));
+
+    const ask = message.spec.buttons.find(({ id }) => id === control)?.ask;
+    if (ask && press.isButton()) return void (await press.showModal(textBox(press, ask)));
+    if ([...this.waiting.values()].some((one) => one.message.n === message.n)) {
+      return void (await press.reply(whisper("One moment, the last click is still being worked on. Then try again.")));
+    }
+
+    this.wait(message, press);
+    try {
+      await press.deferUpdate();
+      this.events.tell(message.app, where, {
+        type: "pressed",
+        press: press.id,
+        message: { id: press.message!.id, sentBy: { app: message.app, id: message.id } },
+        control,
+        ...(press.isStringSelectMenu() ? { picked: press.values } : {}),
+        ...(press.isModalSubmit() ? { text: press.fields.getTextInputValue(TEXT_FIELD).trim() } : {}),
+        by: { id: press.user.id, name: press.user.globalName ?? press.user.username, role },
+      });
+    } catch (err) {
+      this.take(press.id);
+      throw err;
+    }
+    log.info("Told an app of a click", { app: message.app, message: message.id, control, userId: press.user.id });
+  }
+
+  /** The app says what came of it. */
+  async answer(app: string, id: string, { text, everyone, close }: PressAnswer): Promise<void> {
+    const found = this.waiting.get(id);
+    if (!found || found.app !== app) throw new Refusal(410, "nobody waits for this any more");
+    this.take(id);
+    const { press, message } = found;
+    try {
+      if (close) await this.outbox.close(message, readCustomId(press.customId)!.control, (components) => press.editReply({ components: components as never }));
+      if (text) await press.followUp({ ...whisper(text), ephemeral: !everyone });
+    } catch (err) {
+      log.warn("Could not show what an app answered to a click", { app, message: message.id, error: String(err) });
+      throw new Refusal(502, `could not show it: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  stop(): void {
+    for (const id of [...this.waiting.keys()]) this.take(id);
+  }
+
+  /** The message and the app, while both still are what they were. */
+  private find(press: Press): { message: AppMessage; where: Whereabouts; control: string } | undefined {
+    const { n, control } = readCustomId(press.customId) ?? {};
+    const message = n === undefined ? undefined : getMessageByNumber(n);
+    // Another database can have given the number to another message.
+    if (!message || !control || message.used !== null || message.messageId !== press.message?.id) return undefined;
+    const { buttons, menus } = message.spec;
+    if (![...buttons, ...menus].some(({ id }) => id === control)) return undefined;
+    const app = appWith(message.app, "chat");
+    const { channel, channelId, guildId } = press;
+    const where = { id: channelId ?? "", parentId: channel?.isThread() ? channel.parentId : null, guildId };
+    return app && coversPlace(app, where) ? { message, where, control } : undefined;
+  }
+
+  private wait(message: AppMessage, press: Press): void {
+    const timer = setTimeout(() => {
+      this.take(press.id);
+      log.warn("An app did not answer a click", { app: message.app, message: message.id });
+      press.followUp(whisper(`\`${message.app}\` did not answer. Look whether something happened before you try again.`)).catch(() => {});
+    }, this.answerMs);
+    timer.unref?.();
+    this.waiting.set(press.id, { app: message.app, message, press, timer });
+  }
+
+  private take(id: string): void {
+    clearTimeout(this.waiting.get(id)?.timer);
+    this.waiting.delete(id);
+  }
+}
+
+function textBox(press: ButtonInteraction, ask: string): ModalBuilder {
+  const label = "label" in press.component ? press.component.label : null;
+  const input = new TextInputBuilder().setCustomId(TEXT_FIELD).setStyle(TextInputStyle.Paragraph).setMaxLength(MAX_TYPED).setRequired(true);
+  return new ModalBuilder()
+    .setCustomId(press.customId)
+    .setTitle((label ?? ask).slice(0, 45))
+    .addLabelComponents(new LabelBuilder().setLabel(ask).setTextInputComponent(input));
+}
+
+let current: Presses | undefined;
+export function setPresses(presses: Presses | undefined): void {
+  current = presses;
+}
+
+/** The use of something on an app's message. Undefined for every other interaction. */
+export function appPress(interaction: Interaction): Press | undefined {
+  const isPress = interaction.isButton() || interaction.isStringSelectMenu() || interaction.isModalSubmit();
+  return isPress && isAppCustomId(interaction.customId) ? interaction : undefined;
+}
+
+export async function handleAppPress(press: Press): Promise<void> {
+  if (current) return current.handle(press);
+  await press.reply(whisper("The bot is starting. Try again in a moment."));
+}

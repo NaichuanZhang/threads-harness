@@ -33,7 +33,7 @@ Integration tests live in `tests/integration/` and use **vitest**. They validate
 
 GitHub Actions (`.github/workflows/ci.yml`) runs the typecheck, the tests and a secret scan on every PR. `tests/setup-database.ts` creates an empty database once, in a temporary folder, and `tests/own-database.ts` gives each test file its own copy as `DISCORDCLAW_DATA_DIR`, because the files run at the same time. So running the tests never touches a live bot's data.
 
-`end-to-end.test.ts`, `btw-end-to-end.test.ts` and `wake-end-to-end.test.ts` run a conversation with the real bot, discord.js and Claude CLI, set up by `openServer()` in `tests/helpers/whole-bot.ts`. `guest-menu-end-to-end.test.ts` uses it for a guest's menu and button, with a real program behind them. `discord-digital-twin` (a dev dependency) is the Discord it connects to, over HTTP and a WebSocket, through `createClient({ restUrl })`; `tests/helpers/messages-api.ts` is the model. The twin has no DMs, forums or polls and refuses nothing for its length, rate or permissions, so those stay with `tests/helpers/fake-discord.ts` and the live test. `docs/live-test.md` says which check belongs where.
+`end-to-end.test.ts`, `btw-end-to-end.test.ts`, `wake-end-to-end.test.ts` and `app-chat-end-to-end.test.ts` run a conversation with the real bot, discord.js and Claude CLI, set up by `openServer()` in `tests/helpers/whole-bot.ts`. `guest-menu-end-to-end.test.ts` uses it for a guest's menu and button, with a real program behind them. `discord-digital-twin` (a dev dependency) is the Discord it connects to, over HTTP and a WebSocket, through `createClient({ restUrl })`; `tests/helpers/messages-api.ts` is the model. The twin has no DMs, forums or polls and refuses nothing for its length, rate or permissions, so those stay with `tests/helpers/fake-discord.ts` and the live test. `docs/live-test.md` says which check belongs where.
 
 To add new tests, create files matching `tests/**/*.test.ts`.
 
@@ -361,7 +361,7 @@ All logging functions are **non-blocking and never throw** — errors during log
 
 ### Apps
 
-A program on the machine sends the bot what is open, and the bot wakes an agent for it until the program says it is done. User docs, with an example that `wake-end-to-end.test.ts` runs: `docs/interface.md`. An entry in `apps` (`shared/apps.ts`) is the operator's approval, by name, need and place; the `TH-App` header only says who asks, because whoever can open the socket could do all of it anyway. Without entries nothing here does anything. `src/interface/`:
+A program on the machine can wake an agent (`wake`: it sends what is open, and the bot asks again until the program says it is done) and take part in a thread (`chat`: events, messages, buttons). User docs, with examples that `wake-end-to-end.test.ts` and `app-chat-end-to-end.test.ts` run: `docs/interface.md`. An entry in `apps` (`shared/apps.ts`) is the operator's approval, by name, need and place; the `TH-App` header only says who asks, because whoever can open the socket could do all of it anyway. Without entries nothing here does anything. `src/interface/index.ts#AppInterface` puts it together, before the bot connects. For `wake`:
 
 - `open-list.ts` holds all rules and is pure: `decide()` says wake, give up, or when to look again. **Only the app closes an item.** The tries count per list, from the last new item.
 - `wake-service.ts` has the one timer. It re-reads the row after everything it waited for, because the app can send the list again and a person can stop it meanwhile, and saves `woken` only once `submitUnasked()` took the text. It asks Discord for the place before each wake: gone means given up and an error in `/logs`, no answer means later. At most three steps begin in five seconds, since each can start an agent.
@@ -369,6 +369,13 @@ A program on the machine sends the bot what is open, and the bot wakes an agent 
 - **Who stops an agent holds what is open.** `/stop`, `/interrupt`, `/clear` and a voice call go through `holdWakes()` in `bot/wakes.ts`, first, so that what the app adds afterwards still wakes. A new way to stop an agent has to do the same. The CLI cannot give back a message it has queued, so `/interrupt` interrupts once more when it takes in a wake (`SdkSession.unwanted`). The service exists before the bot connects, because a command can come in at once; it wakes nobody before `start()`. Only Go on in `/wakes` ends a hold; a message does not. `/stopall` sets `config.apps_stopped`, for lists that come later too.
 - `places.ts#whyNotThere()`: guest threads never; mention-only servers and switched-off channels only when that very thread is listed.
 - **The wake itself** goes through `sdk/unasked-turn.ts`, like a scheduled job, but without `scheduled` (a repeat comes later than a five-minute cache lasts), with `isFromApp`, so that `ask_user` still asks the person who was talking, and as the operator. It does not pass `messages.ts`: no commands, endings or prefixes are read in it, and it cannot answer a question. It is logged as a user row that starts with `[app <name>]:`.
+
+For `chat`:
+
+- **Events** (`events.ts`) are recorded from the raw gateway packets, before `client.ts` asks who may use the bot, so what outsiders write is in there too, with their `role`. Nothing is recorded while no app with `chat` covers the place. One after another, because the parent of an old thread has to be asked for first. Whatever may be missing is a `gap`: a `READY` (the bot was off, or the connection could not be taken up again) and an event that could not be recorded. A cursor is the name of the list and a number; one from another database, or older than what is kept, is a 410.
+- **What an agent does** comes from `threadEvents`: `started` (who the work is for, once for each stretch, also when another agent goes on with it), `used` (in `endTurn()` and for side questions) and `ended`. `used` is an event of its own because an interrupted turn ends before its figures come.
+- **Posting** (`outbox.ts`): `PUT` with the app's own id, so the app can repeat it. The row is there before Discord is asked. Only a 4xx is a no. After anything else the row stays `sending`, which the app sees as `unsure`: for two minutes the same `nonce` with `enforceNonce` makes a repeat safe, later nobody guesses. Forum posts take no nonce. A message that somebody deleted does not come back.
+- **Clicks** (`presses.ts`) are handled in `handleInteraction()` before the allowlist, because the message says who may use its buttons. The event goes to the app that posted the message only. It is acknowledged first and recorded after that: what the person was told has failed must not reach the app. `close` is kept in the row (`used`), so the buttons stay off after a restart. A custom id has the number of the row, and the row has to name that very Discord message.
 
 ### Database Schema
 
@@ -382,6 +389,8 @@ SQLite with WAL mode, FKs enabled. Key tables in `src/db/index.ts`:
 - `file_edits` — which thread edited which file, for 30 days and at most 10,000 rows
 - `waiting_messages` — messages that were taken and not answered yet (see **Messages around a restart**)
 - `open_lists` — what each app says is open, one row per list, as JSON (see **Apps**)
+- `app_events` — what happened in the places of apps with `chat`, for 7 days and at most 100,000 rows
+- `app_messages` — what apps have posted, for 90 days after the last change; the buttons carry the row's number
 - `side_sessions`, `side_messages` — the side questions of each thread and which Discord messages belong to them, for 30 days after their last use (see **Side questions**)
 - `message_history` — archived messages from deleted/expired sessions (preserves conversation history across cleanup); carries `guild_id` so the history tools can stay inside one server
 - `application_log` — structured application log entries (level, category, message, metadata)

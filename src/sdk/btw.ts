@@ -34,13 +34,14 @@ import { getModelServer, hideAddress, type ModelServer } from "../shared/local-m
 import { seatDir, setUpAgent } from "./agent-setup.js";
 import { frameSideQuestion, type SideSource } from "./btw-source.js";
 import { editPayload, sendPayloadTo, type SdkChannelTarget } from "./channel-target.js";
+import { threadEvents } from "../shared/thread-events.js";
 import { keepSideCost } from "./conversation-store.js";
 import { turnTimeoutMs } from "./env.js";
 import { dropFileEdits, noteFileEdits } from "./file-edits.js";
 import { rememberPlanUsage } from "./plan-usage.js";
 import { SdkRelayQueue } from "./relay-queue.js";
 import { ensureSdkSessionDir } from "./session-dirs.js";
-import { isBilled, turnMetrics } from "./turn-metrics.js";
+import { figuresOf, isBilled, turnMetrics } from "./turn-metrics.js";
 import type { SessionTuning } from "./tuning.js";
 import { openWorkDir, withoutPaths, type WorkDir } from "./work-dir.js";
 
@@ -504,6 +505,7 @@ export class SideRun {
       if (this.logSessionId) {
         addMessage({ sessionId: this.logSessionId, role: "assistant", content, sideSession: this.id, ...(metrics ? { usage: metrics } : {}) });
       }
+      if (metrics) threadEvents.emit("used", { channelId: side.channelId, figures: figuresOf(metrics) });
       if (this.closed) return;
       if (usage?.totalCostUsd) this.keep({ costUsd: usage.totalCostUsd });
       if (metrics?.costUsd && isBilled({ provider, local })) keepSideCost(side, metrics.costUsd);

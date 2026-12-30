@@ -92,10 +92,10 @@ function checked<T>(parse: (body: unknown) => T, body: unknown): T {
 
 async function handle(req: IncomingMessage, services: ControlServices): Promise<Reply> {
   const { cronService, skillService, apps } = services;
-  const { pathname } = new URL(req.url ?? "/", "http://bot");
+  const { pathname, searchParams: query } = new URL(req.url ?? "/", "http://bot");
   if (pathname.startsWith("/v0/")) {
     const path = pathname.slice("/v0/".length).split("/").map(decoded);
-    return apps.handle({ method: req.method ?? "", path, app: req.headers["th-app"]?.toString(), body: () => readJson(req) });
+    return apps.handle({ method: req.method ?? "", path, query, app: req.headers["th-app"]?.toString(), body: () => readJson(req) });
   }
   const [resource, rawId, ...extra] = pathname.split("/").filter(Boolean);
   const id = rawId === undefined ? undefined : decodeURIComponent(rawId);

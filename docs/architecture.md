@@ -353,12 +353,23 @@ threads-harness/
 │   │   ├── health.ts          # Bot health: database, Discord, services
 │   │   └── server.ts          # Local unix socket: health probe, cron and skill requests, apps under /v0/
 │   ├── interface/             # The interface for apps (docs/interface.md)
-│   │   ├── routes.ts          # Requests, their checks and answers
+│   │   ├── index.ts           # All of it put together
+│   │   ├── routes.ts          # Who answers a request
+│   │   ├── request.ts         # What requests have in common: the app, checks, refusals
+│   │   ├── wake-routes.ts     # What is open
 │   │   ├── places.ts          # Where an app may wake an agent
 │   │   ├── open-list.ts       # The rules: when to wake, ask again, hold or give up
 │   │   ├── wake-service.ts    # The clock, Discord and the sessions behind them
 │   │   ├── wake-text.ts       # What the agent and the people read
-│   │   └── store.ts           # The lists in the database
+│   │   ├── store.ts           # The lists in the database
+│   │   ├── chat-routes.ts     # Events, places, messages and clicks
+│   │   ├── events.ts          # Records what happens in the places of apps
+│   │   ├── event-store.ts     # The events in the database, and cursors
+│   │   ├── message-view.ts    # A message as apps get it
+│   │   ├── message-spec.ts    # A message as apps want it
+│   │   ├── outbox.ts          # Posts and changes messages, never one twice
+│   │   ├── message-store.ts   # The messages of apps in the database
+│   │   └── presses.ts         # Clicks on their buttons
 │   ├── daemon/                # Watchdog daemon (standalone process)
 │   │   └── index.ts           # Spawns bot, health monitoring, crash recovery with backoff
 │   └── db/
