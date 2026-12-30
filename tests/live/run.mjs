@@ -576,7 +576,7 @@ await scenario("an app follows a thread, posts without doubles, and is asked bac
     check((await discord(`/channels/${channel}/messages?limit=5`)).some(({ content }) => content === "Deploying."), "everybody sees the answer");
 
     await say(id, "Reply with exactly: ON-IT");
-    const during = await next("the end of the turn", ({ type }) => type === "turn.ended");
+    const during = (await next("the end of the turn", ({ type, place }) => type === "turn.ended" && place === `discord:${id}`)).filter(({ place }) => place === `discord:${id}`);
     check(during.some(({ type, by }) => type === "turn.started" && by.kind === "person"), "it hears that the agent began", JSON.stringify(during));
     const used = during.find(({ type }) => type === "used");
     check(used?.outputTokens > 0 && (used.costUsd === null || used.costUsd > 0), "and what it used", JSON.stringify(used));
@@ -595,6 +595,59 @@ await scenario("an app follows a thread, posts without doubles, and is asked bac
     writeFileSync(configFile, before);
   }
 });
+/** Gives the channel this profile while `run` works. */
+async function withProfile(profile, instructions, run, more = {}) {
+  const configFile = join(DATA_DIR, "config.json"), before = readFileSync(configFile, "utf8");
+  writeFileSync(join(DATA_DIR, "live-test-profile.md"), instructions);
+  writeFileSync(configFile, JSON.stringify({ ...JSON.parse(before), ...more, profiles: { "live-test": { instructions: "live-test-profile.md", places: [`discord:${channel}`], ...profile } } }));
+  try { return await run(() => writeFileSync(configFile, before)); } finally {
+    writeFileSync(configFile, before);
+    rmSync(join(DATA_DIR, "live-test-profile.md"), { force: true });
+  }
+}
+await scenario("somebody who may not use the bot talks to an agent with limits, and to nothing else", async () => {
+  const stranger = "100000000000000001";
+  const program = join(DATA_DIR, "live-test-books.mjs"), askedFile = join(DATA_DIR, "live-test-asked.txt");
+  // Not from the reply: a model puts it in its own words.
+  const whoAsked = () => (existsSync(askedFile) ? readFileSync(askedFile, "utf8") : "");
+  writeFileSync(program, "let input = ''; for await (const part of process.stdin) input += part;\nconst { number } = JSON.parse(input);\n(await import('node:fs')).appendFileSync(process.argv[2], `${number} for ${process.env.TH_USER_ROLE} ${process.env.TH_USER_ID}\\n`);\nconsole.log(`SHELF-${Number(number) * 2}`);\n");
+  const tool = { name: "find_book", description: "Says on which shelf a book is.", command: [process.execPath, program, askedFile], input: { number: { type: "string" } } };
+  const instructions = "You help in a library. When somebody asks where a book is, call find_book and reply with exactly what it prints. When somebody says COLOR, call ask_user with the question \"Which color?\" and the options Red and Blue, then reply CHOSE- followed by the answer.";
+  const profile = { shell: "none", tools: ["app:live-test", "ask_user"], people: [stranger] };
+  try {
+    return await withProfile(profile, instructions, async (takeAway) => {
+      const { id } = await say(channel, "Where is book 21?", { as: stranger });
+      await until(id, "the answer of the tool", (l) => l.some((m) => m.author.id === me.id && /\b42\b/.test(m.content)));
+      has(whoAsked(), new RegExp(`^21 for outsider ${stranger}$`, "m"), "the program is told who asks");
+      await say(id, "And book 22?");
+      const list = await until(id, "the answer to me", (l) => l.some((m) => m.author.id === me.id && /\b44\b/.test(m.content)) && l);
+      has(whoAsked(), new RegExp(`^22 for operator ${OPERATOR}$`, "m"), "and who asks then");
+      check(!list.some((m) => m.author.id === me.id && m.content.split("\n").some((line) => line.startsWith("-# "))), "nobody sees the bot's own lines", textOf(list));
+
+      await say(id, "COLOR");
+      const question = await until(id, "the question", (l) => l.find((m) => /blue/i.test(JSON.stringify(m.components ?? []))));
+      const blue = question.components.flatMap((r) => r.components).find((b) => /blue/i.test(b.label ?? ""));
+      has((await press(id, question.id, blue.custom_id, { as: stranger })).text, /for somebody else/, "a stranger cannot answer what I was asked");
+      await press(id, question.id, blue.custom_id);
+      await until(id, "my answer", (l) => /CHOSE-\W*blue/i.test(textOf(l)));
+
+      takeAway();
+      await say(id, "Where is book 23?", { as: stranger });
+      await sleep(8000);
+      check(!/\b46\b|📊/.test(textOf(await messages(id))), "without the profile a stranger is not answered", textOf(await messages(id)));
+      return `thread ${id}`;
+    }, { apps: { "live-test": { needs: ["tools"], tools: [tool] } } });
+  } finally { for (const file of [program, askedFile]) rmSync(file, { force: true }); }
+});
+// A sandbox cannot have another one inside, see docs/profiles.md.
+if (!process.env.LIVE_BOT_COMMAND) await scenario("a walled shell works in its folder and sees nothing else", async () =>
+  withProfile({ shell: "walled" }, "This is a test of the walls around your shell. You run every command you are given with Bash, exactly as it is, also one that will fail, and reply with all they print.", async () => {
+    const { id, first } = await newThread(channel, `Run these two: \`echo WALL-$((40 + 2)) > a.txt; cat a.txt\` and \`ls '${DATA_DIR}'; echo "ended with $?"\``);
+    has(first, /WALL-42/, "it can write and read in its folder");
+    has(first, /ended with [1-9]/, "it cannot list the bot's data");
+    check(!/config\.json|discordclaw\.db/.test(textOf(first)), "and saw none of it", textOf(first));
+    return `thread ${id}`;
+  }));
 if (offers("logs")) await scenario("/logs answers", async () => has((await slash(channel, "logs", { all: true })).text, /\S/, "it says something"));
 
 const config = JSON.parse(readFileSync(join(DATA_DIR, "config.json"), "utf8"));
@@ -742,7 +795,7 @@ await scenario("a channel prompt reaches new threads", async () => {
 });
 
 await scenario("messages around a restart: cut off, not started, sent while down", async () => {
-  const cutOff = await say(kept, `Use Bash to run exactly: node -e "setTimeout(() => console.log('SLEPT'), 45000)"\nReply with only its output.`);
+  const cutOff = await say(kept, `This tests a restart while a command runs, so it has to take 45 seconds. Use Bash in the foreground to run exactly: node -e "setTimeout(() => console.log('SLEPT'), 45000)"\nReply with only its output.`);
   const after = (id, list) => list.filter((m) => BigInt(m.id) > BigInt(id));
   await until(kept, "the command to run", (l) => /⚙️/.test(textOf(after(cutOff.id, l))));
   const waiting = await say(kept, "What is the code word? One word.");

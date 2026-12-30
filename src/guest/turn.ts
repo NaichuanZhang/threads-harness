@@ -11,7 +11,8 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { hasDirectApi } from "../providers/claude/auth.js";
 import { anthropicClient } from "../providers/claude/client.js";
 import type { GuestThread } from "../shared/config.js";
-import { runGuestTool, toolDefinition, type GuestToolContext, type GuestToolResult } from "./tools.js";
+import type { ToolResult } from "../shared/command-tool.js";
+import { runGuestTool, toolDefinition, type GuestToolContext } from "./tools.js";
 
 /** Model calls per message, tool rounds included. */
 export const GUEST_MAX_STEPS = 4;
@@ -139,7 +140,7 @@ export async function runGuestTurn(input: GuestTurnInput): Promise<GuestTurnResu
     const results: Anthropic.ToolResultBlockParam[] = [];
     for (const call of calls) {
       const tool = tools.find((t) => t.name === call.name);
-      const result: GuestToolResult = tool
+      const result: ToolResult = tool
         ? await runTool(tool, call.input, input.context)
         : { ok: false, text: "There is no such tool." };
       if (tool && result.ok) toolsUsed.push(tool.name);

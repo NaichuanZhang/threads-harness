@@ -515,6 +515,47 @@ describe("sent while the bot was down", () => {
     expect(next.waiting()).toEqual([]);
   });
 
+  it("is found where a profile lets somebody else write, in a DM too, and counts once for their day", async () => {
+    const [data, dm, t] = [process.env.DISCORDCLAW_DATA_DIR!, discord.dm(STRANGER), thread()];
+    const helper = { instructions: "helper.md", shell: "none", places: [`discord:${dm.id}`, `discord:${t.id}`], people: [STRANGER], dailyLimit: 5 };
+    writeFileSync(join(data, "helper.md"), "You lend books.");
+    writeFileSync(join(data, "profiles.json"), JSON.stringify({ profiles: { helper } }));
+    vi.stubEnv("DISCORDCLAW_CONFIG", join(data, "profiles.json"));
+    const bot = await seenOnce();
+    await bot.restart();
+    dm.write(STRANGER, "in private");
+    dm.hears = "raw"; // how those that come later arrive
+    const next = await start();
+    await until(() => dm.said.includes("the answer"));
+
+    dm.write(STRANGER, "and again");
+    await until(() => dm.said.filter((line) => line === "the answer").length === 2);
+
+    // One that was at work is told in the words for strangers.
+    agent.does = "work";
+    dm.write(STRANGER, "look it up");
+    await until(() => agent.asked.length === 4);
+    next.crash();
+    agent.does = "answer";
+    const third = await start();
+    await until(() => dm.said.includes("Sorry, I can't answer right now. Please try again later."));
+    expect(notices(dm)).toEqual([]);
+
+    // It was counted before the restart, so it must not be the one too many when it comes back.
+    agent.does = "think";
+    t.write(STRANGER, "the fourth of five");
+    await until(() => agent.asked.length === 5);
+    await third.restart();
+    await start();
+    await until(() => agent.asked.length === 6);
+    agent.does = "answer";
+    t.write(STRANGER, "the fifth");
+    await until(() => agent.asked.length === 7);
+    const tooMany = t.write(STRANGER, "one too many");
+    await until(() => tooMany.replies.length > 0);
+    expect(agent.asked).toHaveLength(7);
+  });
+
   it("counts while the bot is shutting down too", async () => {
     const bot = await seenOnce();
     const t = thread();

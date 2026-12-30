@@ -5,8 +5,9 @@
 // the bot's own user, and could do all of it anyway.
 
 import { z } from "zod";
+import { commandToolSchema } from "./command-tool.js";
 
-/** What an app can ask for. Listed before they are built, so that a file written for a later version loads. */
+/** What an app can ask for. `profiles` does nothing: they are the operator's, in the same file. */
 const NEEDS = ["wake", "chat", "profiles", "tools"] as const;
 export type AppNeed = (typeof NEEDS)[number];
 
@@ -16,6 +17,8 @@ const app = z.strictObject({
   places: z.array(z.string().regex(/^discord:\d{15,22}$/, 'must be "discord:" and an id')).default([]),
   /** In one place, repeats included. Above it the agent is woken every ten minutes at most. */
   wakesPerHour: z.number().int().positive().default(20),
+  /** What it can do for an agent. A profile gives them to one, see profiles.ts. */
+  tools: z.array(commandToolSchema).default([]),
 });
 
 export type App = z.infer<typeof app>;

@@ -70,6 +70,7 @@ A script or monitor that called `/api/...` on the dashboard's port can use the
 | `modelWindows` | How many tokens a model takes, by id, when the list of your proxy is wrong. See [Long conversations](#long-conversations) |
 | `mcpServers` | Extra tools for every session, see below |
 | `apps` | Programs on this machine that may use the bot, what for, and where. Empty = none. See [The interface for apps](interface.md) |
+| `profiles` | What an agent is and may do in a place: without a shell, or in a walled one, and also for people who may not use the bot. Empty = every agent may do everything. See [Profiles](profiles.md) |
 
 Ids are strings, in quotes. Edits apply without a restart. So do the keys in `.env` that
 `modelServers` refers to, but the bot reads everything else in `.env` only when it starts:

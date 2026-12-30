@@ -384,8 +384,9 @@ export class SkillService {
   // System prompt
   // ---------------------------------------------------------------------------
 
-  buildSkillsPromptSection(): string {
-    const enabled = this.getEnabledSkills();
+  /** `only`: of these, and without where they are, which is nothing for strangers. */
+  buildSkillsPromptSection(only?: readonly string[]): string {
+    const enabled = this.getEnabledSkills().filter(({ name }) => !only || only.includes(name));
     if (enabled.length === 0) return "";
 
     // SDK pattern: metadata-only listing with on-demand loading via read_skill tool
@@ -403,7 +404,7 @@ export class SkillService {
       if (skill.description) {
         lines.push(`    <description>${skill.description}</description>`);
       }
-      lines.push(`    <location>${skill.filePath}</location>`);
+      if (!only) lines.push(`    <location>${skill.filePath}</location>`);
       lines.push("  </skill>");
     }
 

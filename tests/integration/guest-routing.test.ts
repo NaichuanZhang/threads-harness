@@ -32,7 +32,7 @@ const client = Object.assign(new EventEmitter(), { login: () => new Promise(() =
 let sent = 0;
 async function send(authorId: string, channelId: string, guildId: string | null = null): Promise<void> {
   client.emit("messageCreate", {
-    id: String(++sent), channelId, guildId, author: { id: authorId, bot: false }, channel: { isDMBased: () => false },
+    id: String(++sent), channelId, guildId, author: { id: authorId, bot: false }, channel: { isDMBased: () => false, isThread: () => false },
   });
   await new Promise((r) => setTimeout(r, 5));
 }

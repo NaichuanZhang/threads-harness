@@ -28,9 +28,12 @@ import { createLogger } from "../logging/logger.js";
 import { getProvider } from "../providers/registry.js";
 import { ConversationGoneError, type AgentEvent, type AgentMessage, type AgentProvider, type AgentSession, type TurnUsage } from "../providers/types.js";
 import { isRestarting } from "../restart.js";
-import { mayUse, refusalNote } from "../shared/access.js";
+import { mayUse, refusalNote, roleOf } from "../shared/access.js";
+import { profileAt } from "../shared/config.js";
 import { splitMessage } from "../shared/discord-utils.js";
 import { getModelServer, hideAddress, type ModelServer } from "../shared/local-model.js";
+import { isQuiet } from "../shared/profiles.js";
+import { versionOf } from "./profile-setup.js";
 import { seatDir, setUpAgent } from "./agent-setup.js";
 import { frameSideQuestion, type SideSource } from "./btw-source.js";
 import { editPayload, sendPayloadTo, type SdkChannelTarget } from "./channel-target.js";
@@ -40,6 +43,7 @@ import { turnTimeoutMs } from "./env.js";
 import { dropFileEdits, noteFileEdits } from "./file-edits.js";
 import { rememberPlanUsage } from "./plan-usage.js";
 import { SdkRelayQueue } from "./relay-queue.js";
+import { asSaidWithProfile } from "./speaker.js";
 import { ensureSdkSessionDir } from "./session-dirs.js";
 import { figuresOf, isBilled, turnMetrics } from "./turn-metrics.js";
 import type { SessionTuning } from "./tuning.js";
@@ -106,6 +110,8 @@ export class SideRun {
   private activeModel: string | null = null;
   private instructions = "";
 
+  /** The profile of the place when the agent began, as it was then. */
+  private profileThen: string | undefined;
   private closed = false;
   private readonly abort = new AbortController();
   private wake: (() => void) | undefined;
@@ -138,6 +144,18 @@ export class SideRun {
     return this.side.id;
   }
 
+  private get isQuiet(): boolean {
+    const profile = profileAt(this.side.channelId, this.side.parentId);
+    return profile !== undefined && isQuiet(profile);
+  }
+
+  private profileNow = (): string => versionOf(profileAt(this.side.channelId, this.side.parentId));
+
+  /** Has the profile of the place changed since the agent began? Then it can do what it no longer should. */
+  get hasOldProfile(): boolean {
+    return this.profileThen !== undefined && this.profileThen !== this.profileNow();
+  }
+
   get isClosed(): boolean {
     return this.closed;
   }
@@ -164,7 +182,8 @@ export class SideRun {
       return;
     }
     const isFirst = this.source !== undefined && this.loop === undefined;
-    const said = `[${userName}]: ${text}`;
+    const from = { kind: "person", id: userId } as const;
+    const said = profileAt(this.side.channelId, this.side.parentId) ? asSaidWithProfile({ text, userName, from }) : `[${userName}]: ${text}`;
     const handed: Handed = {
       id: randomUUID(),
       text: isFirst ? frameSideQuestion(said, this.hooks.isBusy(this.side.channelId)) : said,
@@ -241,9 +260,11 @@ export class SideRun {
     const resume = this.side.sdkSessionId ?? this.copyId;
     if (this.closed || resume === undefined) return undefined;
 
+    this.profileThen = this.profileNow();
     const { instructionsHash, options } = setUpAgent(seat, {
       isBusy: this.hooks.isBusy,
       getUserId: () => this.lastUserId,
+      getSpeaker: () => (this.lastUserId ? { id: this.lastUserId, role: roleOf(this.lastUserId) } : undefined),
       openEditable: (payload) => this.outbound.pushEditable(payload),
       submitChat: (text, userId, userName) => this.submit({ text, userId, userName }),
       side: { key: this.key, onPosted: (messageId) => this.notePosted(messageId) },
@@ -297,7 +318,7 @@ export class SideRun {
         return;
       case "text": {
         const text = event.text.trim();
-        if (!text) return;
+        if (!text || (event.isError && this.isQuiet)) return;
         this.keepCopy();
         this.hasOutput = true;
         this.turnText = [...this.turnText, text];
@@ -357,7 +378,7 @@ export class SideRun {
 
   private finishTurn({ error, usage }: { error?: string; usage?: TurnUsage }): void {
     // A refused request can arrive as a reply as well. Once is enough.
-    if (error && error.trim() !== this.turnText.at(-1)) this.fail(error);
+    if (error && (this.isQuiet || error.trim() !== this.turnText.at(-1))) this.fail(error);
     else if (!error && !this.hasPosted) this.say("-# btw ended without an answer");
     this.logTurn(usage);
     this.hasPosted = false;
@@ -467,7 +488,11 @@ export class SideRun {
   }
 
   private fail(reason: string): void {
-    this.say(sideFailure(reason.slice(0, MAX_ERROR_CHARS)));
+    const profile = profileAt(this.side.channelId, this.side.parentId);
+    if (profile && isQuiet(profile)) {
+      log.error("No answer on the side in a place with a profile", reason, { channelId: this.side.channelId, profile: profile.name });
+      this.say(profile.notices.error);
+    } else this.say(sideFailure(reason.slice(0, MAX_ERROR_CHARS)));
   }
 
   private failWith(err: unknown): void {
@@ -541,7 +566,7 @@ export function newSideRun(target: SdkChannelTarget, source: SideSource, hooks: 
 /** The one that has this conversation, started again when it has ended. Undefined when it ended before it had read the question. */
 export function sideRunOf(target: SdkChannelTarget, side: SideSession, hooks: SideHooks): SideRun | undefined {
   const running = runs.get(side.id);
-  if (running && !running.isClosed) {
+  if (running && !running.isClosed && !running.hasOldProfile) {
     running.setTarget(target);
     return running;
   }

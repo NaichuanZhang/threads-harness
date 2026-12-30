@@ -25,6 +25,7 @@ export const codex: AgentProvider = {
   tuningDefault: (kind) => (kind === "effort" ? {} : undefined),
   reportsCost: false,
   compaction: codexCompaction,
+  keepsWalls: false,
   start: startCodex,
   fork: forkCodexThread,
   ask: askCodex,

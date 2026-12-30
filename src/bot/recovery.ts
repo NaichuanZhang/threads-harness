@@ -24,7 +24,9 @@ import {
 import { createLogger } from "../logging/logger.js";
 import { isRestarting } from "../restart.js";
 import { hasConversation } from "../sdk/conversations.js";
-import { allowedUsers, guestThreadFor, isUserAllowed } from "../shared/access.js";
+import { getAppConfig, profileAt } from "../shared/config.js";
+import { isQuiet } from "../shared/profiles.js";
+import { allowedUsers, guestThreadFor, mayWriteIn } from "../shared/access.js";
 import { compareIds } from "../shared/discord-utils.js";
 import { holdMessages, receiveMessage, wasTaken } from "./client.js";
 import { isForBot } from "./messages.js";
@@ -53,7 +55,8 @@ export interface LeftBehind {
   release: () => void;
 }
 
-type Again = { message: Message; tries: number };
+/** `isNew`: no bot has seen it before. */
+type Again = { message: Message; tries: number; isNew?: true };
 
 /**
  * What the last run left. To be read before the bot connects, because new messages
@@ -80,7 +83,7 @@ export async function recoverMessages(client: Client, left: LeftBehind): Promise
     const notStarted = await findNotStarted(client, left.waiting);
 
     const again = [...notStarted, ...missed].sort((a, b) => compareIds(a.message.id, b.message.id));
-    for (const { message, tries } of again) await answerAgain(message, tries);
+    for (const one of again) await answerAgain(one);
     if (again.length > 0) log.info("Answering messages from before the start", { waiting: notStarted.length, missed: missed.length });
   } catch (err) {
     log.error("Could not recover the messages from before the start", err);
@@ -120,8 +123,11 @@ async function reportUnfinished(client: Client, waiting: WaitingMessage[]): Prom
       if (!channel?.isSendable()) return;
       // Without a stored conversation, "continue" would mean nothing to the agent.
       const next = hasConversation(getChannelConfig(conversation)?.settings) ? 'Say "continue" to go on from there.' : "Please send it again if you still need it.";
+      const profile = profileAt(conversation, channel.isThread() ? channel.parentId : null);
       await channel.send(
-        `-# 🔄 I restarted before finishing this. Part of it may be done, so I did not start it again. ${next}`,
+        profile && isQuiet(profile)
+          ? profile.notices.error
+          : `-# 🔄 I restarted before finishing this. Part of it may be done, so I did not start it again. ${next}`,
       );
       forgetWaiting(ids);
     });
@@ -175,11 +181,11 @@ async function whileReachable(messageIds: string[], run: () => Promise<void>): P
 }
 
 /** Hand it over as if it had just arrived: the same checks, and a new row. */
-async function answerAgain(message: Message, tries: number): Promise<void> {
+async function answerAgain({ message, tries, isNew }: Again): Promise<void> {
   if (isRestarting() || wasTaken(message.id)) return;
   forgetWaiting([message.id]);
   if (tries < MAX_TRIES) {
-    await receiveMessage(message, tries + 1);
+    await receiveMessage(message, tries + 1, isNew);
     return;
   }
   log.error("A message was left unanswered, because the bot restarted each time it was started", undefined, { messageId: message.id });
@@ -202,13 +208,13 @@ async function findMissed(client: Client, left: LeftBehind): Promise<Again[]> {
   const found: Message[] = [];
   for (const channel of await channelsWithNews(client, after)) {
     const messages = await messagesAfter(channel, after);
-    found.push(...messages.filter((m) => !known.has(m.id) && !wasTaken(m.id) && isUserAllowed(m.author.id) && isForBot(m)));
+    found.push(...messages.filter((m) => !known.has(m.id) && !wasTaken(m.id) && mayWriteIn(m.author.id, m.channelId, m.channel.isThread() ? m.channel.parentId : null) && isForBot(m)));
   }
   const newest = found.sort((a, b) => compareIds(a.id, b.id)).slice(-MAX_MISSED);
   if (newest.length < found.length) {
     log.warn(`Only the newest ${MAX_MISSED} messages sent while the bot was down are answered`, { left: found.length - newest.length });
   }
-  return newest.map((message) => ({ message, tries: 0 }));
+  return newest.map((message) => ({ message, tries: 0, isNew: true }));
 }
 
 /**
@@ -228,6 +234,14 @@ async function channelsWithNews(client: Client, after: string): Promise<TextBase
       channels.set(dm.id, dm);
     } catch (err) {
       couldNotLook("in a DM", err, { userId });
+    }
+  }
+  // A DM that a profile is for. Discord does not mention those either.
+  for (const { places } of Object.values(getAppConfig().profiles)) {
+    for (const id of places.map((place) => place.slice("discord:".length))) {
+      if (channels.has(id)) continue;
+      const channel = await patiently(() => client.channels.fetch(id)).catch((err) => couldNotLook("in a place of a profile", err, { channelId: id }));
+      if (channel) channels.set(id, channel);
     }
   }
   return [...channels.values()].filter((channel): channel is TextBasedChannel =>

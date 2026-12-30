@@ -22,6 +22,7 @@ import { guestThreadFor, mayUse, refusalNote } from "../shared/access.js";
 import { serverProblem } from "../shared/local-model.js";
 import { askAboutUnlisted } from "../shared/server-list-refresh.js";
 import { describeThreadModelChoice } from "../shared/thread-model.js";
+import { profileNote } from "./model-switch.js";
 import { threadEvents } from "../shared/thread-events.js";
 import type { RealtimeSetup } from "../voice/realtime.js";
 import { dispatchToSdkSession } from "./messages.js";
@@ -141,7 +142,8 @@ export class Secretary {
       answer.threads.map(async ({ id, title, status, last_message, excerpts }: any) => {
         const thread = await this.visible(id);
         if (!thread) return undefined;
-        const found = excerpts?.map((one: { by: string; text: string }) => `${one.by}: ${shorten(one.text, 200)}`);
+        // What strangers wrote is left out here as well.
+        const found = excerpts?.filter((one: { by: string }) => one.by !== "outsider").map((one: { by: string; text: string }) => `${one.by}: ${shorten(one.text, 200)}`);
         return {
           thread: this.numberOf(id), title, channel: thread.parent?.name, status, model: modelIn(thread),
           ...(last_message ? { last_message: ago(Date.parse(last_message)) } : {}),
@@ -201,6 +203,8 @@ export class Secretary {
     const { member } = this.options;
     const choice = model ? choiceNamed(model) : undefined;
     if (model && choice?.kind !== "model") return { error: `There is no model ${model}. There are: ${modelNames().join(", ")}` };
+    const profile = choice && profileNote({ channelId: channel.id });
+    if (profile) return { error: profile };
     const chosen = choice?.kind === "model" ? providerOf(choice.id) : undefined;
     const refused = chosen ? (mayUse(member.id, chosen) ? undefined : chosen) : refusedProvider(member.id, channel.id);
     if (refused) return { error: refusalNote(refused) };

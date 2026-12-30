@@ -7,10 +7,11 @@
 // whose session is no longer running.
 // ---------------------------------------------------------------------------
 
-import { getChannelConfig, setChannelConfig } from "../db/index.js";
+import { getChannelConfig, getDb, setChannelConfig } from "../db/index.js";
 import type { AgentProvider } from "../providers/types.js";
 import {
   agentOf,
+  beginAnew,
   beginLate,
   behindSince,
   caughtUp,
@@ -18,6 +19,7 @@ import {
   currentConversation,
   dropConversations,
   hasConversation,
+  hasProfile,
   lose,
   putAside,
   settled,
@@ -65,6 +67,9 @@ export interface Opened {
   moved: boolean;
 }
 
+/** Whether a conversation anywhere was held under a profile. */
+export const hadProfiles = (): boolean => getDb().prepare(`SELECT 1 FROM channel_configs WHERE settings LIKE '%"profile":%' LIMIT 1`).get() !== undefined;
+
 /**
  * Settle which conversation the next agent goes on with, and make it the current one.
  * The one before is put aside: it has not seen what was said from `since` on.
@@ -73,7 +78,12 @@ export function openConversation(place: Place, to: Destination, since: number): 
   const settings = getChannelConfig(place.channelId)?.settings;
   const current = currentConversation(settings);
   const next = conversationFor(settings, to);
-  const behind = () => behindSince(getChannelConfig(place.channelId)?.settings);
+  // Between two profiles nothing is handed over: what one was told is not for the other.
+  const isAlike = hasProfile(settings, to.profile);
+  const behind = () => {
+    if (!isAlike) update(place, (before) => beginAnew(before, since));
+    return behindSince(getChannelConfig(place.channelId)?.settings);
+  };
 
   if (next && next.sdkSessionId === current?.sdkSessionId) {
     update(place, settled);
@@ -85,14 +95,14 @@ export function openConversation(place: Place, to: Destination, since: number): 
   }
   // The very first one here has missed nothing. One that was lost, or never started, has.
   if (!hasConversation(settings) && behindSince(settings) === undefined) return { moved: false };
-  update(place, (before) => beginLate(putAside(before, since), { provider: to.provider.id, server: to.server ?? false }));
+  update(place, (before) => beginLate(putAside(before, since), { provider: to.provider.id, server: to.server ?? false }, to.profile));
   return { behindSince: behind(), moved: true };
 }
 
 /** Its agent has it open. Undefined instructions did not reach it: it still goes by the ones stored. */
 export function keepConversation(
   place: Place,
-  one: Pick<Conversation, "sdkSessionId" | "provider" | "server" | "model" | "instructionsHash">,
+  one: Pick<Conversation, "sdkSessionId" | "provider" | "server" | "model" | "instructionsHash" | "profile">,
 ): void {
   const { instructionsHash, ...others } = one;
   update(place, (before) => ({ ...before, ...others, ...(instructionsHash ? { instructionsHash } : {}) }));

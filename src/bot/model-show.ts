@@ -58,6 +58,7 @@ export function describeSource(source: string): string {
 }
 
 const TUNING_SOURCE: Record<TuningValue["source"], string> = {
+  profile: "from the profile of this place",
   here: "set here",
   channel: "from the parent channel",
   everywhere: "set everywhere",
@@ -118,6 +119,7 @@ export function resolveStartModel(channelId: string, parentId?: string | null): 
     };
   }
   const model = destinationOf(planned).model ?? "";
+  if (planned.profile) return { model, source: `from the profile \`${planned.profile}\`` };
   if (pinned) {
     const isOwn = getChannelConfig(channelId)?.settings?.[THREAD_MODEL_SETTING] !== undefined;
     return { model, source: isOwn ? "set here" : "from the parent channel" };

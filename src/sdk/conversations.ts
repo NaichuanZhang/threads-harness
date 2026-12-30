@@ -15,6 +15,8 @@ import { getProvider } from "../providers/registry.js";
 import type { AgentProvider } from "../providers/types.js";
 
 const ASIDE_SETTING = "otherConversations";
+/** Since when the thread has the profile it has, or none. */
+const LIMITS_SETTING = "limitsSince";
 /** What all of them cost together, where that is billed. */
 const SPENT_SETTING = "spentUsd";
 /**
@@ -55,6 +57,8 @@ const conversationSchema = z.object({
   /** The running total its agent reported last. */
   sdkCostUsd: lenient(z.number()),
   contextTokens: lenient(z.number()),
+  /** The profile its agent has. Absent: none, so it could do everything. */
+  profile: lenient(z.string()),
   /** Set by `/fork`, see fork.ts. */
   forkedFrom: z.unknown().optional(),
   /** It began in the middle of the thread, so it has only a summary of what came before. */
@@ -149,9 +153,9 @@ export function withNextOf(settings: Settings | undefined, before: Settings | un
 }
 
 /** A new conversation is about to begin with this agent, and has to be told what was said before it. */
-export function beginLate(settings: Settings | undefined, agent: Holder | undefined): Settings {
+export function beginLate(settings: Settings | undefined, agent: Holder | undefined, profile?: string): Settings {
   const { provider, server } = agent ?? {};
-  return { ...dropCurrent(settings), provider, server, partial: true, behindSince: 0 } satisfies Settings & Partial<Conversation>;
+  return { ...dropCurrent(settings), provider, server, profile, partial: true, behindSince: 0 } satisfies Settings & Partial<Conversation>;
 }
 
 /**
@@ -159,13 +163,39 @@ export function beginLate(settings: Settings | undefined, agent: Holder | undefi
  * thread stays with it all the same, unless somebody has given it to another one.
  */
 export function lose(settings: Settings | undefined, server: string | false): Settings {
-  return withNextOf(beginLate(settings, currentAgent(withServer(settings, server))), settings);
+  return withNextOf(beginLate(settings, currentAgent(withServer(settings, server)), profileOf(settings)), settings);
 }
 
 /** Since when (ms) the current conversation missed what was said. Undefined: it missed nothing. */
 export function behindSince(settings: Settings | undefined): number | undefined {
   return conversationSchema.shape.behindSince.parse(settings?.behindSince);
 }
+
+const profileOf = (settings: Settings | undefined): string | undefined => conversationSchema.shape.profile.parse(settings?.profile);
+
+/** Was the thread last with an agent of the same profile, or like now without one? */
+export function hasProfile(settings: Settings | undefined, profile: string | undefined): boolean {
+  return (!hasConversation(settings) && behindSince(settings) === undefined) || profileOf(settings) === profile;
+}
+
+/** Everything before `now` is from an agent with other limits, and stays with that one, also when this conversation is lost. */
+export const beginAnew = (settings: Settings | undefined, now: number): Settings => ({ ...caughtUp(settings), [LIMITS_SETTING]: now });
+
+/** From when on (ms) the thread is with an agent of its present limits. */
+export function limitsSince(settings: Settings | undefined): number {
+  const since = settings?.[LIMITS_SETTING];
+  return typeof since === "number" ? since : 0;
+}
+
+/** From when on (ms) an agent is told what was said that it has not seen. Never what was said under other limits. */
+export const handoverSince = (settings: Settings | undefined, behindSince: number): number => Math.max(behindSince, limitsSince(settings));
+
+/** Did an agent without a profile work here before? */
+export const hasUnlimitedConversation = (settings: Settings | undefined): boolean =>
+  [currentConversation(settings), ...conversationsAside(settings)].some((one) => one !== undefined && one.profile === undefined);
+
+/** Whether somebody may have written here who may not use the bot. Their words can be in the name of the thread. */
+export const wasLimited = (settings: Settings | undefined): boolean => profileOf(settings) !== undefined || limitsSince(settings) > 0;
 
 /** The current conversation is up to date. */
 export function caughtUp(settings: Settings | undefined): Settings {
@@ -235,6 +265,8 @@ export interface Destination {
    * agent shrink it. Not what people set, which counts for every model alike.
    */
   takesUpTo?: number;
+  /** The profile of the place. */
+  profile?: string;
 }
 
 /**
@@ -256,7 +288,8 @@ export function fits(one: Conversation, { server, model, window, takesUpTo }: De
  * takes a new one.
  */
 export function conversationFor(settings: Settings | undefined, to: Destination): Conversation | undefined {
-  const isUsable = (one: Conversation) => agentOf(one) === to.provider && fits(one, to);
+  // What an agent without limits has read is not for one with a profile, and what strangers wrote not for one without.
+  const isUsable = (one: Conversation) => one.profile === to.profile && agentOf(one) === to.provider && fits(one, to);
   const current = [currentConversation(settings)].flatMap((one) => (one && isUsable(one) ? [one] : []));
   // With the model it has there is no reason to change.
   if (current[0]?.model !== undefined && current[0].model === to.model) return current[0];

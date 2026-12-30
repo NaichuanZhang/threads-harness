@@ -1,5 +1,7 @@
 // The events that say a session began to work, for whom, and that it stopped, and how:
 // once each time, however it ends. Of Claude only the Agent SDK's query() is a stand-in.
+import { writeFileSync } from "node:fs";
+import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { HowItEnded, StartedBy } from "../../src/shared/thread-events.js";
 
@@ -48,6 +50,7 @@ const { threadEvents } = await import("../../src/shared/thread-events.js");
 const { getChannelConfig, initDb, setChannelConfig } = await import("../../src/db/index.js");
 const sdk = await import("../../src/sdk/index.js");
 const restart = await import("../../src/restart.js");
+const { getRecentLogs } = await import("../../src/logging/queries.js");
 
 let id = 0;
 let channelId = "";
@@ -104,6 +107,19 @@ it.each([
   await vi.waitFor(() => expect(ended).toEqual(how), 5_000);
   await settled();
   expect(ended).toEqual(how);
+});
+
+it("a turn that ran too long says so to people who do not see the bot's own lines", async () => {
+  const data = process.env.DISCORDCLAW_DATA_DIR!;
+  writeFileSync(path.join(data, "helper.md"), "You lend books.");
+  writeFileSync(path.join(data, "config.json"), JSON.stringify({ profiles: { helper: { instructions: "helper.md", shell: "none", places: ["discord:100000000000000050"], people: ["100000000000000002"] } } }));
+  vi.stubEnv("DISCORDCLAW_CONFIG", path.join(data, "config.json"));
+  channelId = "100000000000000050";
+  ask("wait");
+  await vi.waitFor(() => expect(ended).toEqual(["limit"]), 5_000);
+  await vi.waitFor(() => expect(said).toEqual(["Sorry, I can't answer right now. Please try again later."]));
+  expect(JSON.stringify(getRecentLogs({ sinceMs: 60_000, limit: 1 }))).toContain("ran past");
+  vi.stubEnv("DISCORDCLAW_CONFIG", "");
 });
 
 it("a turn that somebody interrupted, once, and the next one", async () => {

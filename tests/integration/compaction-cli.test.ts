@@ -230,6 +230,6 @@ it("says which setting to change when the CLI gives up", async () => {
   const end = seen.find((event) => event.type === "turn-end");
   expect(end).toMatchObject({ error: expect.stringContaining("Raise `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (now 100000) in .env") });
   // The CLI says it twice. In the same words, so the channel gets it once.
-  expect(said).toEqual({ type: "text", text: (end as { error: string }).error });
+  expect(said).toEqual({ type: "text", isError: true, text: (end as { error: string }).error });
   expect(seen.filter((event) => event.type === "compacted")).toMatchObject([{ after: 66_001 }, { after: 66_001 }, { after: 66_001 }]);
 }, TIMEOUT_MS);

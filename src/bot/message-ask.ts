@@ -23,7 +23,9 @@ import { formatAttachmentBlock, saveSdkAttachments } from "../sdk/attachments.js
 import { plannedAgent } from "../sdk/destination.js";
 import { sdkSessionInboxDir } from "../sdk/session-dirs.js";
 import type { SdkChannelTarget } from "../sdk/session.js";
-import { guestThreadFor } from "../shared/access.js";
+import { profileAt } from "../shared/config.js";
+import { plain, quoted } from "../sdk/speaker.js";
+import { guestThreadFor, roleOf } from "../shared/access.js";
 import { isGuildTextChannel } from "../shared/discord-utils.js";
 import { messageText } from "../shared/message-text.js";
 import { parseServerPrefix } from "../shared/thread-model.js";
@@ -103,7 +105,7 @@ async function handOver({ interaction, channel, message, question }: Ask): Promi
   });
 
   const parentId = target.isThread() ? target.parentId : null;
-  const { text, files } = await quoted(message, sdkSessionInboxDir(target.id, parentId));
+  const { text, files } = await describe(message, sdkSessionInboxDir(target.id, parentId), profileAt(target.id, parentId) !== undefined);
   if (isNew) {
     markThreadForTitle({ threadId: target.id, parentId, guildId: interaction.guildId, name: (target as ThreadChannel).name, ask: [question, text].filter(Boolean).join("\n\n") });
   }
@@ -146,7 +148,7 @@ const nameOf = ({ member, user }: ModalSubmitInteraction): string =>
   member && "displayName" in member ? (member.displayName as string) : (user.displayName ?? user.username);
 
 /** The message for the agent, with its files saved where the agent can read them. */
-async function quoted(message: Message, inboxDir: string): Promise<{ text: string; files: string[] }> {
+async function describe(message: Message, inboxDir: string, hasProfile: boolean): Promise<{ text: string; files: string[] }> {
   const forwarded = forwardedAttachments(snapshotsFromMessage(message)).filter((file) => file.url);
   const files = [...attachmentsOf(message), ...forwarded].map((file) => ({ ...file, name: file.name ?? "attachment" }));
   const [saved, transcript] = await Promise.all([
@@ -155,10 +157,12 @@ async function quoted(message: Message, inboxDir: string): Promise<{ text: strin
   ]);
   const said = [messageText(message), transcript && `[Voice message transcription]: ${transcript}`].filter(Boolean).join("\n\n");
   const body = said.length > MAX_QUOTED_CHARS ? `${said.slice(0, MAX_QUOTED_CHARS)}… [${said.length - MAX_QUOTED_CHARS} more characters]` : said;
+  // An agent with a profile goes by who said something, and this is not said by who asks.
+  const author = hasProfile ? `${roleOf(message.author.id)}, ${plain(nameOfAuthor(message))}` : nameOfAuthor(message);
   return {
     text: [
-      `[Message from ${nameOfAuthor(message)}, sent ${message.createdAt.toISOString()}, message_id ${message.id}]`,
-      body || "(no text)",
+      `[Message from ${author}, sent ${message.createdAt.toISOString()}, message_id ${message.id}]`,
+      (hasProfile ? quoted(body) : body) || "(no text)",
       "[End of the message]",
       saved ? formatAttachmentBlock(saved).trim() : "",
     ].filter(Boolean).join("\n"),

@@ -260,7 +260,7 @@ describe("message dispatch", () => {
   it("logs the user side of a turn into the conversation tables", () => {
     const logSrc = readFileSync(new URL("../../src/bot/log-message.ts", import.meta.url), "utf8");
     expect(logSrc).toContain('role: "user"');
-    expect(messagesSrc).toContain("const { logSessionId, loggedAt } = logUserMessage(input);");
+    expect(messagesSrc).toContain("const { logSessionId, loggedAt } = logUserMessage(");
     expect(messagesSrc).toContain("logSessionId,");
   });
 

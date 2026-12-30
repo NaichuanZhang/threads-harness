@@ -27,6 +27,7 @@ import {
 } from "../sdk/index.js";
 import { checkProject, readProject } from "../sdk/project.js";
 import { describeWorkDir, forkWorkDir, readWorkDir, withoutPaths, withWorkDir } from "../sdk/work-dir.js";
+import { profileAt } from "../shared/config.js";
 import { getModelServer, hideAddress } from "../shared/local-model.js";
 import { markThreadForTitle } from "../shared/thread-title.js";
 import { dispatchToSdkSession, generateThreadName, registerBotThread } from "./messages.js";
@@ -104,6 +105,7 @@ function original({ source, from }: ForkRequest) {
       server: server ?? false,
       ...(model ? { model } : {}),
       ...(instructionsHash ? { instructionsHash } : {}),
+      ...(from?.profile ? { profile: from.profile } : {}),
     },
   };
 }
@@ -112,14 +114,18 @@ export async function forkThread(request: ForkRequest): Promise<{ thread: Thread
   const { source, to, from, prompt, text = prompt, attachmentNames = [], user } = request;
   const { provider, serverName, sdkSessionId, midTurn, settings } = original(request);
   if (!sdkSessionId) throw new Error(NOTHING_TO_FORK);
+  const profile = profileAt(source.id, source.parentId);
+  // The new thread has the channel's, and what an agent read with one is not for another.
+  if (profile?.name !== profileAt(to.id)?.name) throw new Error("this thread and a new one there do not have the same profile");
   const server = serverName ? getModelServer(serverName) : undefined;
-  const work = readWorkDir(settings);
+  // A profile works in its own folder, whatever the thread had before.
+  const work = profile ? undefined : readWorkDir(settings);
   // Not `to`: that is where the copy goes, and the original's files are under its own channel.
   const { parentId } = source;
   const moved = to.id !== parentId;
   const origin: ForkOrigin = { channelId: source.id, parentId, ...(work ? { dir: work.dir } : {}), ...(moved ? { moved } : {}), midTurn };
   // Both first, so that a fork that cannot work leaves no empty thread.
-  const project = moved ? readProject(getChannelConfig(to.id)?.settings) : undefined;
+  const project = moved && !profileAt(to.id) ? readProject(getChannelConfig(to.id)?.settings) : undefined;
   if (project) {
     await checkProject(project).catch((err: unknown) => {
       throw new Error(`the project of <#${to.id}> cannot be used. ${withoutPaths(err instanceof Error ? err.message : String(err))}`);

@@ -45,9 +45,9 @@ export interface ReadMessage {
 type Reference = Pick<Message, "channelId" | "reference">;
 
 /** Is it with the agent and model server of the place? Whoever was replaced there must not get to read more. */
-function isWithAgentHere({ channelId, parentId, provider, server }: SideSession): boolean {
+function isWithAgentHere({ channelId, parentId, provider, server, profile }: SideSession): boolean {
   const here = plannedAgent(channelId, parentId);
-  return provider === here.provider.id && server === (here.server ?? null);
+  return provider === here.provider.id && server === (here.server ?? null) && profile === (here.profile ?? null);
 }
 
 /** The side question a message replies to. */

@@ -17,7 +17,7 @@ export interface MessagesRequest {
 /**
  * What the model answers: text, or a tool it wants to use. `tokens`: the size it says
  * the request had. `late`: only at the end of the reply, as LiteLLM does with cached ones.
- * `refuse`: no answer but this status.
+ * `refuse`: no answer but this status. The CLI tries again after 500 and more.
  */
 export type Answer = { refuse: number } | Said;
 type Said = ({ text: string } | { tool: string; input: object }) & { tokens?: number; late?: boolean };
@@ -83,7 +83,7 @@ export function messagesApi(
       const said = await answer(body);
       if (!("refuse" in said)) return stream(res, said);
       res.writeHead(said.refuse, { "content-type": "application/json" });
-      res.end(JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } }));
+      res.end(JSON.stringify({ type: "error", error: said.refuse < 500 ? { type: "invalid_request_error", message: "Your credit balance is too low" } : { type: "overloaded_error", message: "Overloaded" } }));
     });
   });
   return {

@@ -21,6 +21,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { profileAt } from "../shared/config.js";
 import { DATA_DIR } from "../shared/paths.js";
 
 /**
@@ -33,6 +34,9 @@ export const SDK_SESSIONS_DIR = path.join(DATA_DIR, "sdk", "workspace", "session
 
 /** The folder all of it is in, as far up as notes for an agent count. */
 export const SDK_WORKSPACE_DIR = path.dirname(SDK_SESSIONS_DIR);
+
+/** The folders of places with a profile. */
+const SDK_PROFILES_DIR = path.join(SDK_WORKSPACE_DIR, "profiles");
 
 /**
  * One path segment, safe to join. Discord ids are numeric snowflakes, but this
@@ -57,12 +61,17 @@ export function safeSegment(id: string): string {
  * together the way settings and `/clear` already resolve thread-then-parent.
  *
  * No parent (a text channel, a DM, a group DM) stays flat at the top level.
+ *
+ * A place with a profile has its folder elsewhere, see `profiles` in the config.
  */
 export function sdkSessionDir(
   channelId: string,
   parentId?: string | null,
 ): string {
   const own = safeSegment(channelId);
+  // Not where a session without limits has worked: its notes and files are not for this one.
+  const profile = profileAt(channelId, parentId);
+  if (profile) return path.join(SDK_PROFILES_DIR, profile.name, own);
   if (!parentId || parentId.trim().length === 0) {
     return path.join(SDK_SESSIONS_DIR, own);
   }
@@ -124,6 +133,7 @@ export function ensureSdkSessionDir(
   const dir = sdkSessionDir(channelId, parentId);
   try {
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+    if (profileAt(channelId, parentId)) return dir; // it gets no notes
     const claudeMd = path.join(dir, "CLAUDE.md");
     if (!existsSync(claudeMd)) {
       writeFileSync(claudeMd, sessionClaudeMd(channelId, parentId, channelName));

@@ -1,10 +1,11 @@
 # The interface for apps
 
 An app is a program on the same machine that uses the bot: a build watcher, an alarm, an inbox.
-It talks to the bot over a local socket, and can do two things:
+It talks to the bot over a local socket, and can do three things:
 
 - **[Wake an agent](#wake-an-agent)** and keep at it until the work is done.
 - **[Take part in a thread](#take-part-in-a-thread)**: see what happens there, post messages, and ask people with buttons.
+- **[Give tools to an agent](profiles.md#tools-of-an-app)** that has a profile, and so nothing but what it is given.
 
 The interface is new, and any update can still change it. What changed is [at the end](#changes).
 
@@ -25,8 +26,9 @@ changes, so no restart is needed.
 | Setting | Meaning |
 |---|---|
 | the name | Lowercase letters, digits and `-`, at most 32. The app sends it with each request |
-| `needs` | What it may do: `wake`, `chat`, or both. `profiles` and `tools` are accepted and do nothing yet |
+| `needs` | What it may do: `wake`, `chat`, `tools`. `profiles` is accepted and does nothing: [profiles](profiles.md) are yours to write |
 | `places` | Where: `discord:` and the id of a server, channel, thread or DM. A channel covers its threads. Empty means nowhere |
+| `tools` | What it offers to agents, see [Profiles](profiles.md#tools-of-an-app). For those the profile says where, not `places` |
 | `wakesPerHour` | In one thread, repeats included. Default 20. Above it there is one wake every ten minutes |
 
 - **No agent is woken in a guest thread**: guests read everything said there. In mention-only servers
@@ -402,5 +404,6 @@ for (;;) {
 
 ## Changes
 
+- 2026-12-30: `tools`, for agents with a profile.
 - 2026-12-30: `chat`: events, places, messages, reactions and buttons.
 - 2026-12-29: first version, with `wake`.
