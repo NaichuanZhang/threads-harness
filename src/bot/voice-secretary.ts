@@ -29,6 +29,7 @@ import { choiceNamed } from "./model-choices.js";
 import { resolveStartModel, startLabel } from "./model-show.js";
 import { openThread } from "./open-thread.js";
 import { whyNoThreads } from "./thread-target.js";
+import { holdItems } from "./wakes.js";
 import { ago, instructionsFor, type KnownThread } from "./voice-context.js";
 import { modelNames, toolsFor } from "./voice-tools.js";
 
@@ -240,13 +241,14 @@ export class Secretary {
   }
 
   private async stop(thread: ThreadChannel): Promise<object> {
-    if (!isSdkSessionBusy(thread.id)) return { error: "Nothing is running there" };
+    const note = holdItems(thread.id) ? { note: "What apps wanted from it is on hold, until somebody chooses Go on in /wakes" } : {};
+    if (!isSdkSessionBusy(thread.id)) return { error: "Nothing is running there", ...note };
     // They know. It reports again with the next work it gets.
     const reports = this.watched.delete(thread.id);
     const result = await interruptSdkSession(thread.id);
-    if (result?.ok) return { stopped: true };
+    if (result?.ok) return { stopped: true, ...note };
     if (reports) this.watched.add(thread.id);
-    return { error: "It could not be stopped" };
+    return { error: "It could not be stopped", ...note };
   }
 
   // --- Reports ------------------------------------------------------------------

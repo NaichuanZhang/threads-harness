@@ -5,7 +5,7 @@
 // The twin has no DMs, forums or polls, and refuses nothing that Discord would for
 // its length, its rate or a missing permission. Those need fake-discord.ts or the
 // live test.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ChannelType } from "discord.js";
@@ -19,7 +19,8 @@ export const OPERATOR = "100000000000000001";
 /** Somebody else in the server, who may not use the bot. */
 export const GUEST = "100000000000000002";
 const BOT = "100000000000000009";
-const CHANNEL = "100000000000000030";
+/** Where the bot is talked to. */
+export const CHANNEL = "100000000000000030";
 /** A second channel, where nobody talks to the bot. */
 export const OTHER_CHANNEL = "100000000000000031";
 
@@ -36,9 +37,18 @@ async function connect(restUrl: string): Promise<{ stop: () => Promise<void> }> 
   const { createClient, startBot, stopBot } = await import("../../src/bot/client.js");
   const client = createClient({ restUrl });
   await startBot(client);
+  const { WakeService } = await import("../../src/interface/wake-service.js");
+  const { AppRoutes } = await import("../../src/interface/routes.js");
+  const wakes = new WakeService(client);
+  (await import("../../src/bot/wakes.js")).setWakeService(wakes);
+  wakes.start();
+  const { startControlServer } = await import("../../src/control/server.js");
+  const control = await startControlServer({ apps: new AppRoutes(client, wakes) } as Parameters<typeof startControlServer>[0]);
   return {
     async stop() {
       goingDown();
+      wakes.stop();
+      control.close();
       await stopAllSdkSessions();
       await stopBot(client);
     },
@@ -85,6 +95,13 @@ export async function openServer(answer: (request: MessagesRequest) => Answer | 
     discord,
     /** What the model was sent, oldest first. */
     requests,
+    data: path.join(home, "data"),
+    /** The bot's config from now on. */
+    configure(config: object) {
+      const file = path.join(home, "data", "config.json");
+      writeFileSync(file, JSON.stringify(config));
+      vi.stubEnv("DISCORDCLAW_CONFIG", file);
+    },
     /** The operator mentions the bot in the channel. Resolves with the thread that opens. */
     async mention(text: string) {
       await discord.simulateUserMessage({

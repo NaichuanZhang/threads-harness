@@ -17,8 +17,10 @@ export interface MessagesRequest {
 /**
  * What the model answers: text, or a tool it wants to use. `tokens`: the size it says
  * the request had. `late`: only at the end of the reply, as LiteLLM does with cached ones.
+ * `refuse`: no answer but this status.
  */
-export type Answer = ({ text: string } | { tool: string; input: object }) & { tokens?: number; late?: boolean };
+export type Answer = { refuse: number } | Said;
+type Said = ({ text: string } | { tool: string; input: object }) & { tokens?: number; late?: boolean };
 
 const usage = { input_tokens: 1, output_tokens: 1 };
 const reply = { type: "message", role: "assistant", model: "stand-in", stop_sequence: null, usage };
@@ -27,7 +29,7 @@ const reply = { type: "message", role: "assistant", model: "stand-in", stop_sequ
 const newId = (kind: "msg" | "toolu"): string => `${kind}_${randomUUID().replaceAll("-", "")}`;
 
 /** One streamed reply. */
-function stream(res: http.ServerResponse, answer: Answer): void {
+function stream(res: http.ServerResponse, answer: Said): void {
   const [content, delta, stop_reason] =
     "text" in answer
       ? [{ type: "text", text: "" }, { type: "text_delta", text: answer.text }, "end_turn"]
@@ -78,7 +80,10 @@ export function messagesApi(
       if (req.method !== "POST" || !req.url?.startsWith(`${at.path ?? ""}/v1/messages?`)) return void res.writeHead(404).end("{}");
       const { model, stream: isStreamed } = JSON.parse(body) as MessagesRequest;
       if (!isStreamed) return answerProbe(res, knows(model), model);
-      stream(res, await answer(body));
+      const said = await answer(body);
+      if (!("refuse" in said)) return stream(res, said);
+      res.writeHead(said.refuse, { "content-type": "application/json" });
+      res.end(JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } }));
     });
   });
   return {

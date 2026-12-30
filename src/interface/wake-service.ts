@@ -1,0 +1,291 @@
+// ---------------------------------------------------------------------------
+// Wakes agents for what apps say is open
+//
+// The rules are in open-list.ts. This has the clock, asks Discord about a place, and
+// hands the text to the session there. One timer serves all lists. The rows are the
+// truth: they are read again whenever something was waited for, because an app can send
+// a list, and a person stop one, at any moment.
+// ---------------------------------------------------------------------------
+
+import { getChannelConfig } from "../db/index.js";
+import { createLogger } from "../logging/logger.js";
+import { isRestarting } from "../restart.js";
+import { isSdkSessionBusy } from "../sdk/index.js";
+import { sendPayloadTo } from "../sdk/channel-target.js";
+import { submitUnasked } from "../sdk/unasked-turn.js";
+import type { App } from "../shared/apps.js";
+import { getAppConfig } from "../shared/config.js";
+import { threadEvents, type HowItEnded } from "../shared/thread-events.js";
+import {
+  SLOW_MS, afterRestart, cutOffTooOften, decide, givenUp, held, inState, isOld, isOutage, isOutageOver, received, released, turnEnded, woken, type OpenList, type SentList,
+} from "./open-list.js";
+import { findPlace, isRefusal, whyNotThere, type Target } from "./places.js";
+import { allLists, areAppsStopped, getList, saveList, setAppsStopped } from "./store.js";
+import { itemsOf, noticeText, wakeLine, wakeText, type Notice } from "./wake-text.js";
+
+const log = createLogger("apps");
+
+const MINUTE = 60_000, HOUR = 60 * MINUTE;
+/** So long until a list is looked at again that cannot go out: no connection, not allowed any more, or an agent at work. */
+const RETRY_MS = MINUTE;
+/** Each wake can start an agent, and after a start of the bot many lists can be due. So at most this many in this time. */
+const AT_ONCE = 3;
+const AT_ONCE_MS = 5_000;
+/** setTimeout() takes no more than about 24 days. */
+const LONGEST_TIMER_MS = HOUR;
+
+export type ListKey = Pick<OpenList, "app" | "name">;
+type Step = "wake" | Notice;
+
+const keyOf = ({ app, name }: ListKey): string => `${app}/${name}`;
+
+export class WakeService {
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  /** The lists something is being done about. */
+  private readonly atWork = new Set<string>();
+  /** When to look at a list again that could not go out. */
+  private readonly notBefore = new Map<string, number>();
+  /** When an app woke an agent in a place, for its rate. */
+  private readonly wakes = new Map<string, number[]>();
+  /** When the last few things were begun, for all apps. */
+  private begun: number[] = [];
+  /** Before start() only a person can change something, for example with /stop. */
+  private isStarted = false;
+
+  constructor(private readonly client: any) {}
+
+  /** Discord is there, and no other bot works with these rows. */
+  start(): void {
+    this.isStarted = true;
+    const now = Date.now();
+    for (const list of allLists()) saveList(afterRestart(list, now));
+    threadEvents.on("ended", this.onEnded);
+    this.look();
+  }
+
+  stop(): void {
+    this.isStarted = false;
+    threadEvents.off("ended", this.onEnded);
+    clearTimeout(this.timer);
+  }
+
+  // --- From the app ----------------------------------------------------------
+
+  /** Keep the list as the app sent it. */
+  receive(key: ListKey, sent: SentList, target?: Target): OpenList {
+    const list = this.placed(received(getList(key), key, sent, Date.now()), target);
+    saveList(list);
+    this.notBefore.delete(keyOf(key));
+    this.look();
+    return list;
+  }
+
+  // --- From a person ---------------------------------------------------------
+
+  /** Somebody stopped the agent in this place and the threads below it. How many items that holds. */
+  hold(channelId: string): number {
+    const here = allLists().filter((list) => list.placeId === channelId || this.parentOf(list) === channelId);
+    for (const list of here) saveList(held(list));
+    return here.reduce((sum, list) => sum + inState(list, "waiting", "woken", "given_up").length, 0);
+  }
+
+  /** The row does not say it while Discord has not answered. */
+  private parentOf({ placeId, parentId }: OpenList): string | null | undefined {
+    return parentId ?? this.client.channels.cache.get(placeId)?.parentId ?? getChannelConfig(placeId)?.parentId;
+  }
+
+  pause(key: ListKey): void {
+    const list = getList(key);
+    if (list) saveList({ ...list, paused: true });
+  }
+
+  goOn(key: ListKey): void {
+    const list = getList(key);
+    if (list) saveList(released(list));
+    this.look();
+  }
+
+  /** False when there are no apps to stop. */
+  stopAll(): boolean {
+    if (Object.keys(getAppConfig().apps).length === 0 && allLists().length === 0) return false;
+    setAppsStopped(true);
+    return true;
+  }
+
+  goOnAll(): void {
+    setAppsStopped(false);
+    this.look();
+  }
+
+  // --- The clock -------------------------------------------------------------
+
+  /** After what is running now: a turn can end while its wake is still being handed over. */
+  private readonly onEnded = ({ channelId, how }: { channelId: string; how: HowItEnded }): void => {
+    queueMicrotask(() => {
+      try {
+        const now = Date.now();
+        for (const list of allLists()) if (list.placeId === channelId) saveList(turnEnded(list, how, now));
+        this.look();
+      } catch (err) {
+        log.error("Could not note the end of a turn", err, { channelId, how });
+      }
+    });
+  };
+
+  /** See what is due, soon. */
+  private look(at = Date.now()): void {
+    clearTimeout(this.timer);
+    if (!this.isStarted) return;
+    this.timer = setTimeout(this.tick, Math.min(Math.max(at - Date.now(), 0), LONGEST_TIMER_MS));
+    this.timer.unref?.();
+  }
+
+  private readonly tick = (): void => {
+    if (isRestarting()) return;
+    let next = Infinity;
+    try {
+      const now = Date.now();
+      this.begun = this.begun.filter((at) => at > now - AT_ONCE_MS);
+      // Whoever waited longest comes first, or a busy list takes every wake that the rate leaves.
+      for (const list of allLists().sort((a, b) => (a.lastWakeAt ?? 0) - (b.lastWakeAt ?? 0))) {
+        if (this.atWork.has(keyOf(list))) continue;
+        const step = this.nextStep(list, now);
+        if (typeof step === "number") next = Math.min(next, step);
+        else if (step && this.begun.length >= AT_ONCE) next = Math.min(next, this.begun[0] + AT_ONCE_MS);
+        else if (step) {
+          this.begun = [...this.begun, now];
+          void this.take(list, step);
+        }
+      }
+    } catch (err) {
+      log.error("Could not look at the open lists", err);
+      next = Date.now() + RETRY_MS;
+    }
+    if (next < Infinity) this.look(next);
+  };
+
+  /** What to do about it now, when to look again, or nothing. */
+  private nextStep(list: OpenList, now: number): Step | number | undefined {
+    const key = keyOf(list);
+    const app = appFor(list.app);
+    const isOpen = inState(list, "waiting", "woken").length > 0;
+    if (!app) {
+      // Work from weeks ago is not to begin when the app is back.
+      if (isOpen && !list.asleep && isOld(list, now)) saveList({ ...list, asleep: true });
+      return isOpen ? now + RETRY_MS : undefined;
+    }
+    // Known without Discord, so it takes nobody's turn.
+    if (list.parentId !== undefined && whyNotThere(app, { ...list, id: list.placeId })) return isOpen ? now + RETRY_MS : undefined;
+    const notBefore = this.notBefore.get(key) ?? 0;
+
+    const state = { now, isWorking: isSdkSessionBusy(list.placeId), isStopped: areAppsStopped() };
+    const decision = decide(list, { ...state, slowUntil: this.slowUntil(list, app, now) });
+    // The end of the turn is what it waits for. This is in case nobody says so.
+    if (decision === undefined) return isOpen && state.isWorking ? now + RETRY_MS : undefined;
+    if (now < notBefore) return notBefore;
+    if (cutOffTooOften(list).length > 0) return "restarts";
+    if (isOutage(list)) return "outage";
+    if (decision === "give_up") return isOutageOver(list) ? "outage over" : "tries";
+    if (typeof decision === "number" && !list.toldRate && decide(list, state) === "wake") return "rate";
+    return decision;
+  }
+
+  /** When this app woke somebody there within the last hour. */
+  private lately({ app, placeId }: OpenList, now: number): number[] {
+    return (this.wakes.get(`${app}/${placeId}`) ?? []).filter((at) => at > now - HOUR);
+  }
+
+  /** Above its rate: when the app may wake somebody there again. */
+  private slowUntil(list: OpenList, app: App, now: number): number | undefined {
+    const lately = this.lately(list, now);
+    if (lately.length < app.wakesPerHour) return undefined;
+    return Math.min(lately.at(-1)! + SLOW_MS, lately.at(-app.wakesPerHour)! + HOUR);
+  }
+
+  private async take(key: ListKey, step: Step): Promise<void> {
+    const name = keyOf(key);
+    this.atWork.add(name);
+    try {
+      const isDone = await this.does(key, step);
+      if (isDone) this.notBefore.delete(name);
+      else this.notBefore.set(name, Date.now() + RETRY_MS);
+    } catch (err) {
+      log.error("Could not wake an agent", err, { app: key.app, list: key.name, step });
+      this.notBefore.set(name, Date.now() + RETRY_MS);
+    } finally {
+      this.atWork.delete(name);
+      this.look();
+    }
+  }
+
+  /** False: not now, look again later. */
+  private async does(key: ListKey, step: Step): Promise<boolean> {
+    const before = getList(key);
+    if (!before) return true;
+    const found = await findPlace(this.client, before.placeId);
+    // Discord took a moment. The list can be another one now, or held.
+    const now = Date.now();
+    const list = getList(key);
+    if (isRestarting() || list?.placeId !== before.placeId || this.nextStep(list, now) !== step) return true;
+    if ("problem" in found) {
+      if (found.problem === "unreachable") return false;
+      saveList(givenUp(list, inState(list, "waiting", "woken")));
+      log.error(`${key.app} cannot wake anybody any more: the place of its list "${key.name}" is gone`, undefined, { channelId: list.placeId });
+      return true;
+    }
+    const { target } = found;
+    const app = appFor(key.app);
+    if (!app || whyNotThere(app, target)) return false;
+    if (step === "wake") this.wake(this.placed(list, target), target, app, now);
+    else await this.tell(this.placed(list, target), target, step, now);
+    return true;
+  }
+
+  private wake(list: OpenList, target: Target, app: App, now: number): void {
+    const lately = this.lately(list, now);
+    // Just below the rate it is above it again in a minute, and the operator knows.
+    const isSlow = lately.length > app.wakesPerHour / 2;
+    submitUnasked(target, {
+      text: wakeText(list, now),
+      userId: getAppConfig().discord.operatorUserId,
+      userName: `app ${list.app}`,
+      channelName: `app:${list.app}`,
+      isFromApp: true,
+    });
+    // Only now: a list is not to say "woken" about something nobody was told.
+    saveList(woken(list, now, isSlow));
+    this.wakes.set(`${list.app}/${list.placeId}`, [...lately, now]);
+    log.info("Woke an agent", { app: list.app, list: list.name, channelId: list.placeId, items: list.items.length });
+    target.send(wakeLine(list)).catch((err) => log.warn("Could not say who woke the agent", { channelId: list.placeId, error: String(err) }));
+  }
+
+  /** Tell the operator in the thread, and keep that they know. */
+  private async tell(list: OpenList, target: Target, what: Notice, now: number): Promise<void> {
+    const { operatorUserId } = getAppConfig().discord;
+    const text = `${operatorUserId ? `<@${operatorUserId}> ` : ""}${noticeText(what, list, now)}`;
+    const message = { content: text, allowedMentions: { users: operatorUserId ? [operatorUserId] : [] } };
+    try {
+      await sendPayloadTo(target, message);
+    } catch (err) {
+      if (!isRefusal(err)) throw err;
+      log.error("The operator could not be told about an open list", err, { app: list.app, list: list.name, channelId: list.placeId, text });
+    }
+    // Not the one from before: something can have changed while Discord took the message.
+    const latest = getList(list);
+    if (latest?.placeId !== list.placeId) return;
+    if (what === "outage") saveList({ ...latest, toldOutage: true });
+    else if (what === "rate") saveList({ ...latest, toldRate: true });
+    else saveList(givenUp(latest, itemsOf(what, list)));
+  }
+
+  private placed(list: OpenList, target: Target | undefined): OpenList {
+    return target ? { ...list, parentId: target.parentId ?? null, guildId: target.guildId ?? null } : list;
+  }
+}
+
+/** The app's entry, while it may wake anybody at all. */
+export function appFor(name: string): App | undefined {
+  const { apps } = getAppConfig();
+  const app = Object.hasOwn(apps, name) ? apps[name] : undefined;
+  return app?.needs.includes("wake") ? app : undefined;
+}

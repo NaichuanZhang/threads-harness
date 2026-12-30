@@ -27,6 +27,7 @@ vi.mock("../../src/sdk/index.js", async (original) => ({
 
 const { initDb, setChannelConfig } = await import("../../src/db/index.js");
 const { AT_WORK, Secretary } = await import("../../src/bot/voice-secretary.js");
+const { setWakeService } = await import("../../src/bot/wakes.js");
 const { attendAll, followVoiceState } = await import("../../src/bot/voice.js");
 const { threadEvents } = await import("../../src/shared/thread-events.js");
 const { createQuestion, waitForAnswer } = await import("../../src/agent/questions.js");
@@ -209,6 +210,22 @@ describe("the secretary", () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(news).toEqual([]);
     stop();
+  });
+
+  it("holds what apps want from a thread it is told to stop, also when nothing runs there, and says so", async () => {
+    const { secretary, stop } = await withThread();
+    await secretary.run("start_thread", { task: "fix it" });
+    const hold = vi.fn(() => 2);
+    setWakeService({ hold } as never);
+    try {
+      expect(await secretary.run("stop_thread", { thread: 1 })).toEqual({ error: "Nothing is running there", note: expect.stringContaining("Go on in /wakes") });
+      expect(hold).toHaveBeenCalledWith("50");
+      hold.mockReturnValue(0);
+      expect(await secretary.run("stop_thread", { thread: 1 })).toEqual({ error: "Nothing is running there" });
+    } finally {
+      setWakeService(undefined);
+      stop();
+    }
   });
 
   it("says so when there is no such thread", async () => {

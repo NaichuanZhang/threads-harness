@@ -20,6 +20,7 @@ export type LogLevel = "debug" | "info" | "warn" | "error" | "fatal";
 
 export type LogCategory =
   | "agent"
+  | "apps"
   | "bot"
   | "browser"
   | "claude"

@@ -12,5 +12,6 @@
   },
   "modelServers": {},
   "shareThreadsAcrossModels": false,
-  "modelWindows": {}
+  "modelWindows": {},
+  "apps": {}
 }
