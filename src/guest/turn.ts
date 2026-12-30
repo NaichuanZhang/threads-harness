@@ -93,6 +93,7 @@ export interface GuestTurnInput {
   context: GuestToolContext;
   client?: Pick<Anthropic, "messages">;
   maxTokens?: number;
+  timeoutMs?: number;
   runTool?: typeof runGuestTool;
 }
 
@@ -125,11 +126,13 @@ export async function runGuestTurn(input: GuestTurnInput): Promise<GuestTurnResu
         // The last step has to end in words, not in one more tool call.
         ...(tools.length && last ? { tool_choice: { type: "none" as const } } : {}),
       },
-      { timeout: TIMEOUT_MS },
+      { timeout: input.timeoutMs ?? TIMEOUT_MS },
     );
     const calls = res.content.filter((c): c is Anthropic.ToolUseBlock => c.type === "tool_use");
-    if (calls.length === 0) {
+    // Not every server knows that the last step is to have no tools.
+    if (calls.length === 0 || last) {
       const text = res.content.map((c) => (c.type === "text" ? c.text : "")).join("").trim();
+      if (!text && res.stop_reason === "max_tokens") throw new Error("The model used up its tokens before it had said anything");
       return { text, toolsUsed };
     }
     messages.push({ role: "assistant", content: res.content });
