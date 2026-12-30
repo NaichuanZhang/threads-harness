@@ -66,8 +66,10 @@ A script or monitor that called `/api/...` on the dashboard's port can use the
 | `discord.guestServers` | Servers where listed members who are *not* on the allowlist can chat with the bot, see below. Empty = off |
 | `localLlm.baseUrl`, `localLlm.model` | Local llama.cpp server, called `local` in the list of models |
 | `modelServers` | Other model servers a thread can run on, see below |
+| `shareThreadsAcrossModels` | `true`: agents find all threads, whichever model server they ran on, and so do voice calls. Default `false`. See [How threads find each other](#how-threads-find-each-other) |
 | `modelWindows` | How many tokens a model takes, by id, when the list of your proxy is wrong. See [Long conversations](#long-conversations) |
 | `mcpServers` | Extra tools for every session, see below |
+| `apps` | Programs on this machine that may wake an agent, and where. Empty = none. See [The interface for apps](interface.md) |
 
 Ids are strings, in quotes. Edits apply without a restart. So do the keys in `.env` that
 `modelServers` refers to, but the bot reads everything else in `.env` only when it starts:
@@ -323,7 +325,8 @@ server which models it has and offers those too, as `<server>/<id>`:
 - **This is no wall between conversations.** With the history tools, a conversation on
   another model can read what was said elsewhere in the same Discord server, also what the
   bot did not pass on. The tools that [find threads](#how-threads-find-each-other) leave out
-  those that are or were on another server unless you ask for them. All models of one entry count as the same server.
+  those that are or were on another server, unless you ask for them or set
+  [`shareThreadsAcrossModels`](#how-threads-find-each-other). All models of one entry count as the same server.
 - **A scheduled job runs on a server when the thread or channel it posts in does:** use
   a thread on it, such as one opened with `/thread model:free`. A job cannot have a server
   as its `model:`. If one in `jobs.json` does, it fails, and `/cron show` says why.
@@ -587,6 +590,13 @@ give each other work.
 
 - **Only the channel, unless you ask for the whole Discord server.** Other servers and DMs
   stay out. Only you, the operator, can search everything, in your own DM with the bot.
+- **Threads on another [model server](#other-model-servers-modelservers) are left out, unless you ask
+  for them**, because the model that reads them would get what was never sent to it. The agent sees how many were left
+  out. If you do not mind which model reads what, put `"shareThreadsAcrossModels": true` in
+  `data/config.json`: then none is left out for this reason, and
+  [voice calls](#voice-calls) can use them too. The other limits here still apply.
+- **A [lean](#other-model-servers-modelservers) session cannot look for threads.** It has only a few tools. Its own
+  thread can be found.
 - **What `/clear` hides is not found**, neither messages nor edits.
 - **Private threads are not found**, except when you ask in a private thread of the same
   channel. An agent that already has the id of one, or reads the history of the whole
@@ -761,7 +771,7 @@ count the open threads of the server, and search the bot's memory.
 - You can also put the key into `.env` as `BOSON_API_KEY` and run `/restart`. The one from `/voice setup` comes first.
 - It does not come by itself to the AFK channel, stage channels, or servers in `discord.mentionOnlyGuildIds`.
 - It hears only the person it came for, but everybody in the channel hears what it says. It leaves out private threads, and threads that person cannot see.
-- Threads on a [model server](#other-model-servers-modelservers) of your own stay out of it too, because what it reads goes to Boson. Use those in writing.
+- Threads on a [model server](#other-model-servers-modelservers) of your own stay out of it too, because what it reads goes to Boson. Use those in writing, or set [`shareThreadsAcrossModels`](#how-threads-find-each-other).
 - What you say goes to Boson, whose Higgs Realtime model answers. So do `SOUL.md`, the names of channels, projects and recent threads, and what it reads in threads and memory for you. What it finds in memory is said aloud, so mind who else is in the channel.
 - New threads go to the channel you name, or else to the one used last. With `/voice join`, to the one you typed it in.
 - Name a model for a new thread if you like ("use Opus"). Otherwise it picks one for the task: Haiku for small things, Sonnet for everyday work, Opus for hard work. It leaves that alone where a model is set, for the channel or everywhere, and when the router picks (`/model set name:auto`).
@@ -826,3 +836,6 @@ The other fields are `name`, `description`, `enabled`, `payload`, `delivery`,
 `deleteAfterRun` and `timeoutMs`. Each one you send replaces the old value as a
 whole, and the rest stays. The answer is the changed task, or an error that says
 what is wrong with it.
+
+To let a program wake an agent when something needs doing, and keep at it until it is done, use
+[the interface for apps](interface.md).

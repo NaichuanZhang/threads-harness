@@ -86,6 +86,7 @@ account, and answers only the operator until you
 - **A channel per project:** `/config set-project` lets the threads of a channel [work in one folder](docs/configuration.md#project-folders-config-set-project), or each in a git worktree of it. The agents can [find the other threads](docs/configuration.md#how-threads-find-each-other), and see who edited a file.
 - **Skills:** add folders to `data/skills/`, or use `/skills add-github`. Those in `skills/` come with the bot: `/skills disable` switches one off, and your own skill of the same name replaces it.
 - **More tools:** add MCP servers under `mcpServers` in `data/config.json`.
+- **Apps:** a program on the same machine can [wake an agent](docs/interface.md) and ask again until the work is done. List it under `apps` in `data/config.json`.
 - **More models:** add [model servers](docs/configuration.md#other-model-servers-modelservers) under `modelServers` in `data/config.json`, with Anthropic's or OpenAI's API. Whoever runs one sees the whole conversation and decides which commands run on the bot's machine.
 - **Browser:** install Chromium and set `BROWSER_ENABLED=1` in `.env`. It is a plain headless browser and does not hide that from websites.
 - **Voice messages:** run `./scripts/setup-whispercpp.sh` once.
@@ -106,6 +107,7 @@ account, and answers only the operator until you
 | `/interrupt` | Stop the current turn, keep the context |
 | `/stop`, `/stopall` | End the sessions here, or everywhere |
 | `/clear` | Forget this conversation; in a channel, its threads too |
+| `/wakes` | What [apps](docs/interface.md) say is open, with Pause and Go on. Also after you stopped an agent they woke |
 | `/cache` | Keep conversations cached for 5 minutes or 1 hour between messages |
 | `/effort` | How hard the model thinks |
 | `/autocompact` | How full a conversation gets before it is summarised, in percent of what the model takes |
@@ -159,6 +161,7 @@ git fetch upstream && git merge upstream/main
 ## Learn more
 
 - [Configuration](docs/configuration.md): every setting
+- [The interface for apps](docs/interface.md): let your own programs wake an agent
 - [Hosting on a Mac](docs/mac.md): in a sandbox that hides your home folder
 - [LiteLLM](docs/litellm.md): Claude through your own cloud account, such as Amazon Bedrock
 - [Architecture](docs/architecture.md): how it works, with diagrams

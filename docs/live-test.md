@@ -52,7 +52,8 @@ npm run test:live -- fork cron    # only the checks whose name contains one of t
 | `LIVE_COMPACT=<folder>` | Also test compaction, at the lowest limit that `/autocompact` gives. The folder is the bot's `.claude/projects`. Leave Claude Code's two variables for the limit unset |
 | `LIVE_OLD_THREAD=<id>` | A thread from an earlier run, printed at its end, to prove that an update keeps conversations |
 
-Checks for something this version or setup does not have are skipped.
+Checks for something this version or setup does not have are skipped. The one for
+[apps](interface.md) adds an entry to `data/config.json` while it runs, and takes it out again.
 
 ## How it speaks as a person
 

@@ -16,6 +16,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { appsSchema } from "./apps.js";
 import { mcpServersSchema } from "./mcp-servers.js";
 import { modelServersSchema } from "./model-servers.js";
 import { DATA_DIR } from "./paths.js";
@@ -131,10 +132,14 @@ const schema = z.strictObject({
     .prefault({}),
   /** More servers a conversation can run on, by name. `${NAME}` in a value is read from the environment. */
   modelServers: modelServersSchema,
+  /** Threads on one model server may be found from those on another, and from a voice call, without anybody asking. */
+  shareThreadsAcrossModels: z.boolean().default(false),
   /** How many tokens a model takes, by id, where the provider's list is wrong about it. */
   modelWindows: z.record(z.string().min(1), z.number().int().positive()).default({}),
   /** Extra tools for every session. `${NAME}` in a value is read from the environment. */
   mcpServers: mcpServersSchema,
+  /** Programs that may use the bot over its local socket, by name. Nobody when empty. */
+  apps: appsSchema,
 });
 
 export type AppConfig = z.infer<typeof schema>;

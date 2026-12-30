@@ -489,6 +489,51 @@ if (offers("soul", "file")) await scenario("/soul file replaces the personality"
   check(readFileSync(join(DATA_DIR, "SOUL.md"), "utf8").trim() === old.trim(), "the old personality is back");
 });
 
+if (offers("wakes")) await scenario("an app wakes an agent until its work is done, a stop holds it, and a crash loses nothing", async () => {
+  const configFile = join(DATA_DIR, "config.json"), before = readFileSync(configFile, "utf8");
+  const doneFile = join(DATA_DIR, "live-test-done.txt");
+  rmSync(doneFile, { force: true });
+  const isDone = (id) => existsSync(doneFile) && readFileSync(doneFile, "utf8").includes(id);
+  const send = (threadId, name, ids) => control(`/v0/open/${name}`, {
+    place: `discord:${threadId}`,
+    text: `There is work to do. For each open item, use Bash to run exactly: echo ITEM >> '${doneFile}' with the id of the item in place of ITEM. Then reply only DONE.`,
+    items: ids.map((id) => ({ id, text: "waits for its line in the file" })),
+  }, "PUT", { "TH-App": "live-test" });
+  const states = async (name) => (await control(`/v0/open/${name}`, undefined, "GET", { "TH-App": "live-test" })).items.map(({ state }) => state).join();
+  const untilDone = async (id) => { for (let i = 0; i < 100 && !isDone(id); i++) await sleep(1200); check(isDone(id), `the agent did ${id}`); };
+  const bells = (list) => list.filter((m) => m.content.startsWith("-# 🔔 live-test")).length;
+
+  writeFileSync(configFile, JSON.stringify({ ...JSON.parse(before), apps: { "live-test": { needs: ["wake"], places: [`discord:${channel}`] } } }));
+  try {
+    const { id } = await newThread(channel, "Reply OK.");
+    const { id: other } = await newThread(channel, "Reply OK.");
+    await send(id, "first", ["job-1"]);
+    await untilDone("job-1");
+    await until(id, "the end of the turn", (l) => bells(l) === 1 && textOf(l).match(/📊/g)?.length === 2);
+
+    // Within a minute of the last wake it waits, and a stop then holds it.
+    await send(id, "first", ["job-2"]);
+    has((await slash(id, "stop")).text, /1 open item from apps on hold/, "/stop says what it holds");
+    await sleep(65_000);
+    check(await states("first") === "held" && !isDone("job-2"), "it stays on hold", await states("first"));
+    const overview = await slash(id, "wakes");
+    has(overview.text, /live-test\/first[\s\S]*job-2[\s\S]*on hold/, "/wakes shows it");
+    await pick(id, (await messages(id)).at(-1).id, "wakes:goon", ["live-test/first"]);
+    await untilDone("job-2");
+    await send(id, "first", []);
+
+    await send(other, "second", ["job-3"]);
+    await until(other, "the wake", (l) => bells(l) === 1);
+    await stopBot("SIGKILL");
+    await startBot();
+    await until(other, "a second wake", (l) => bells(l) === 2);
+    await untilDone("job-3");
+    await send(other, "second", []);
+  } finally {
+    writeFileSync(configFile, before);
+    rmSync(doneFile, { force: true });
+  }
+});
 if (offers("logs")) await scenario("/logs answers", async () => has((await slash(channel, "logs", { all: true })).text, /\S/, "it says something"));
 
 const config = JSON.parse(readFileSync(join(DATA_DIR, "config.json"), "utf8"));

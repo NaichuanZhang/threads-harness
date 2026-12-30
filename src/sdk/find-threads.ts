@@ -14,6 +14,7 @@ import { getChannelConfig, type ConversationScope } from "../db/index.js";
 import { findFileEditors } from "../db/file-edits.js";
 import { findThreads, providersIn, searchThreads, type FoundMessage } from "../db/threads.js";
 import { excerpt } from "../memory/query.js";
+import { getAppConfig } from "../shared/config.js";
 import { channelRefusal, resolveScope, type ConversationPlace } from "../shared/conversation-history.js";
 import { isSameServer } from "../shared/local-model.js";
 import { plannedAgent } from "./destination.js";
@@ -75,10 +76,13 @@ async function readLimits(input: Record<string, unknown>, session: AskingSession
   return {
     scope,
     ...(everywhere ? {} : { parentId: above ?? session.channelId }),
-    otherServers: input.other_servers === true,
+    otherServers: areThreadsShared() || input.other_servers === true,
     ...(here?.type === ChannelType.PrivateThread && here.parentId ? { privateIn: here.parentId } : {}),
   };
 }
+
+/** Has the operator said that every model may read every thread? */
+export const areThreadsShared = (): boolean => getAppConfig().shareThreadsAcrossModels;
 
 const SERVER_PROVIDER = "local:";
 

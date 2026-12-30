@@ -11,5 +11,7 @@
     "model": "local-model"
   },
   "modelServers": {},
-  "modelWindows": {}
+  "shareThreadsAcrossModels": false,
+  "modelWindows": {},
+  "apps": {}
 }
