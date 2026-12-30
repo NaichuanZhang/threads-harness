@@ -19,6 +19,7 @@ import { createClient, startBot, stopBot } from "./bot/client.js";
 import { endAllCalls } from "./voice/call.js";
 import { setCommandsSkillService, setCommandsCronService } from "./bot/commands.js";
 import { noticeRemovedDashboard } from "./bot/dashboard-notice.js";
+import { guestServerWarnings } from "./guest/answered-by.js";
 import { startControlServer } from "./control/server.js";
 import { AppRoutes } from "./interface/routes.js";
 import { pruneOpenLists } from "./interface/store.js";
@@ -297,7 +298,8 @@ async function main(): Promise<void> {
   const warnings = [
     ...providers.warnings,
     ...accessWarnings(config),
-    ...(config.discord.guestThreads.length + config.discord.guestServers.length && !hasDirectApi()
+    ...guestServerWarnings(config.discord.guestThreads),
+    ...(config.discord.guestThreads.filter((t) => !t.server).length + config.discord.guestServers.length && !hasDirectApi()
       ? ["Guest threads and guest servers need a Claude API key. They answer with their error notice."]
       : []),
   ];

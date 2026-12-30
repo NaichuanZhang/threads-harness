@@ -61,6 +61,8 @@ const guestThread = z.strictObject({
   promptFile: z.string().min(1),
   /** Empty = the bot's normal model. */
   model: z.string().default(""),
+  /** A model server from `modelServers` (or `local`) that answers here instead. It reads the conversation. */
+  server: z.string().default(""),
   dailyLimit: z.number().int().positive().default(30),
   /** Fixed replies, so they can be in the guests' language. */
   notices: z
@@ -76,6 +78,9 @@ const guestThread = z.strictObject({
   tools: z.array(guestTool).default([]),
   /** Program to run when a guest clicks a `guest:<value>` button or picks from a `guest-select:<value>` menu. */
   buttonCommand: z.array(z.string().min(1)).min(1).optional(),
+}).refine((t) => !(t.server && t.model), {
+  message: "A guest thread takes a `model` or a `server`, not both. Another model of a server is `<server>/<model>`.",
+  path: ["model"],
 });
 
 /** Members of a server who may chat with the bot, wherever it answers there. No tools: they are not one thread's. */
