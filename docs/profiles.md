@@ -48,6 +48,9 @@ answer. The conversation goes on, unless the place had another profile or none b
 - **The agent knows who is speaking.** Before each message stands `operator`, `allowed`, `outsider` or
   `app`, from the id and not from the name, and what outsiders write is quoted. It can still be talked
   into things. So give it only tools with which that does no harm, and let a tool check what matters.
+- **It is not told what others post in its place:** messages and clicks of an app, or a file that the agent
+  of another thread sent there. So it can ask for something that has long been done. Give it
+  `get_channel_history` and say in the instructions when to look, or let a tool say how things stand.
 - **Only the person whose message it works on can answer** a question of the agent. When an app or a scheduled
   job woke it, or several people wait for it, everybody who may write there can.
 - **It starts anew.** A thread that had an agent before gets a new conversation and another folder. Nothing
