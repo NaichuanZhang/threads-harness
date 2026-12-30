@@ -30,11 +30,15 @@ const services = {
     update: vi.fn(async (id: string) => (id === "s1" ? { id } : null)),
     remove: vi.fn((id: string) => id === "s1"),
   },
+  apps: {
+    handle: vi.fn(async ({ body, ...request }: { method: string; body: () => Promise<unknown> }) =>
+      ({ status: 200, body: { ...request, body: request.method === "PUT" ? await body() : undefined } })),
+  },
 };
 
-function call(method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
+function call(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: any }> {
   return new Promise((resolve, reject) => {
-    const req = request({ socketPath: sock, method, path }, (res) => {
+    const req = request({ socketPath: sock, method, path, headers }, (res) => {
       let raw = "";
       res.on("data", (c) => (raw += c));
       res.on("end", () => resolve({ status: res.statusCode ?? 0, body: JSON.parse(raw) }));
@@ -81,6 +85,16 @@ describe("control socket", () => {
     setHealthDiscordClient({ ws: { status: 0 } });
     setServicesReady(true);
     expect(await call("GET", "/health")).toEqual({ status: 200, body: { status: "ok" } });
+  });
+
+  it("hands what apps ask for to their interface, with who asks", async () => {
+    await start();
+    expect((await call("PUT", "/v0/open/red%20builds", { items: [] }, { "TH-App": "ci" })).body).toEqual({
+      method: "PUT", path: ["open", "red builds"], app: "ci", body: { items: [] },
+    });
+    expect((await call("GET", "/v0/open")).body).toEqual({ method: "GET", path: ["open"] });
+    expect((await call("PUT", "/v0/open/red", "no json")).status).toBe(400);
+    expect((await call("GET", "/v0/open/%E0%A4%A")).status).toBe(400);
   });
 
   it("lists, creates, changes and removes cron jobs", async () => {

@@ -254,6 +254,7 @@ threads-harness/
 │   │   ├── open-thread.ts     # Opens a thread for a task (/thread, voice)
 │   │   ├── thread-target.ts   # Whether somebody can have a thread opened in a channel
 │   │   ├── fork.ts            # /fork and `. fork`
+│   │   ├── wakes.ts           # /wakes, and what a person who stops an agent puts on hold
 │   │   ├── log-message.ts     # Writes what a person said to the conversation tables
 │   │   └── commands.ts        # Slash commands: /ping /config /clear /soul /skills /cron /restart /stop /interrupt
 │   ├── voice/                 # Voice calls
@@ -304,6 +305,7 @@ threads-harness/
 │   │   ├── btw-source.ts      # Which conversation a side question copies, and what it is told
 │   │   ├── channel-target.ts  # What a session needs of a Discord channel
 │   │   ├── turn-metrics.ts    # A turn's usage as it is stored
+│   │   ├── unasked-turn.ts    # Starts a turn that no message asked for: a job's, an app's
 │   │   ├── cron-route.ts      # Routes a cron agentTurn to a session: fresh thread, the thread itself, or the DM
 │   │   ├── env.ts             # Session settings from the environment
 │   │   └── index.ts           # Public surface
@@ -326,6 +328,8 @@ threads-harness/
 │   │   ├── paths.ts           # Project root resolution
 │   │   ├── config.ts          # Loads data/config.json: the only source of ids, hosts and repo URL
 │   │   ├── access.ts          # Who may use the bot
+│   │   ├── apps.ts            # Programs that may use the socket, from data/config.json
+│   │   ├── thread-events.ts   # Tells the rest of the bot when a turn ended or an agent asks
 │   │   ├── mcp-servers.ts     # Extra MCP servers from data/config.json
 │   │   ├── model-servers.ts   # Other model servers from data/config.json
 │   │   ├── model-label.ts     # How a model is shown: `opus-5-5 · Claude`, or `Claude (proxy)`
@@ -347,7 +351,14 @@ threads-harness/
 │   │   └── service.ts         # Timer loop, execution, retry, auto-disable, thread-only delivery for agentTurn
 │   ├── control/
 │   │   ├── health.ts          # Bot health: database, Discord, services
-│   │   └── server.ts          # Local unix socket: health probe, cron and skill requests
+│   │   └── server.ts          # Local unix socket: health probe, cron and skill requests, apps under /v0/
+│   ├── interface/             # The interface for apps (docs/interface.md)
+│   │   ├── routes.ts          # Requests, their checks and answers
+│   │   ├── places.ts          # Where an app may wake an agent
+│   │   ├── open-list.ts       # The rules: when to wake, ask again, hold or give up
+│   │   ├── wake-service.ts    # The clock, Discord and the sessions behind them
+│   │   ├── wake-text.ts       # What the agent and the people read
+│   │   └── store.ts           # The lists in the database
 │   ├── daemon/                # Watchdog daemon (standalone process)
 │   │   └── index.ts           # Spawns bot, health monitoring, crash recovery with backoff
 │   └── db/

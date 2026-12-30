@@ -109,6 +109,7 @@ import type { CronService } from "../cron/service.js";
 import type { CronJob, CronSchedule, CronPayload, CronDelivery } from "../cron/types.js";
 import { handleSubagentInteraction, isSubagentCustomId } from "./subagent-interactions.js";
 import { handleBrowserInteraction, isBrowserCustomId } from "./browser-interactions.js";
+import { handleWakes, handleWakesClick, holdWakes, isWakesCustomId, stopWakes, wakesCommand } from "./wakes.js";
 
 // ---------------------------------------------------------------------------
 // Service references (set from index.ts after init)
@@ -327,6 +328,7 @@ export const slashCommands: ApplicationCommandData[] = [
     ],
   },
   autocompactCommand,
+  wakesCommand,
   {
     name: "thread",
     description: "Start a new thread on a chosen model and effort",
@@ -720,6 +722,12 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
     return;
   }
 
+  // Pause and Go on in /wakes.
+  if ((interaction.isButton() || interaction.isStringSelectMenu()) && isWakesCustomId(interaction.customId)) {
+    await handleWakesClick(interaction);
+    return;
+  }
+
   // The Answer button of a question form, and the form itself.
   if (interaction.isButton() || interaction.isModalSubmit()) {
     const form = parseFormCustomId(interaction.customId);
@@ -815,6 +823,9 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
         break;
       case "effort":
         await handleTuning(interaction, "effort", interaction.options.getString("level"));
+        break;
+      case "wakes":
+        await handleWakes(interaction);
         break;
       case "autocompact":
         await handleAutocompact(interaction);
@@ -1235,6 +1246,7 @@ async function handleClear(
   // threads, so /clear in the parent channel resets the channel *and* the
   // threads under it, running or idle, which otherwise kept their context while
   // this reported success.
+  const held = holdWakes(interaction.channelId);
   const { stopped, idle } = await resetSdkSessionScope(interaction.channelId);
 
   // Our own rows are still what /history and the archive read, so clear them
@@ -1256,9 +1268,9 @@ async function handleClear(
 
   await interaction.reply({
     content:
-      stopped > 0 || idle > 0
+      (stopped > 0 || idle > 0
         ? `Dropped the context of ${stopped} running and ${idle} idle session(s). The next message starts fresh.`
-        : "No session here — cleared the conversation rows, so the next message starts fresh.",
+        : "No session here — cleared the conversation rows, so the next message starts fresh.") + held,
     ephemeral: true,
   });
   console.log(
@@ -1276,6 +1288,7 @@ const stoppedSides = (count: number): string => (count > 0 ? ` Stopped **${count
 async function handleStop(
   interaction: import("discord.js").ChatInputCommandInteraction,
 ): Promise<void> {
+  const held = holdWakes(interaction.channelId);
   const scoped = sdkSessionChannelIdsUnder(interaction.channelId);
   const [count, sides] = await Promise.all([
     stopSdkSessionsUnder(interaction.channelId),
@@ -1283,7 +1296,7 @@ async function handleStop(
   ]);
   if (scoped.length === 0) {
     await interaction.reply({
-      content: sides > 0 ? `🛑${stoppedSides(sides)}` : "No active session here to stop. (`/stopall` stops every session.)",
+      content: (sides > 0 ? `🛑${stoppedSides(sides)}` : "No active session here to stop. (`/stopall` stops every session.)") + held,
       ephemeral: true,
     });
     return;
@@ -1291,7 +1304,7 @@ async function handleStop(
   await interaction.reply({
     content: `🛑 Stopped **${count}** session(s) here:\n${scoped
       .map((id) => `\`${id}\``)
-      .join("\n")}${sides > 0 ? `\n${stoppedSides(sides).trim()}` : ""}`,
+      .join("\n")}${sides > 0 ? `\n${stoppedSides(sides).trim()}` : ""}${held}`,
     ephemeral: true,
   });
   console.log(`[bot] ${count} session(s) stopped in ${interaction.channelId} by ${interaction.user.tag}`);
@@ -1300,12 +1313,13 @@ async function handleStop(
 async function handleStopAll(
   interaction: import("discord.js").ChatInputCommandInteraction,
 ): Promise<void> {
+  const stopped = stopWakes();
   const sdkChannels = activeSdkChannelIds();
   const sides = await stopAllSideRuns();
 
   if (sdkChannels.length === 0) {
     await interaction.reply({
-      content: sides > 0 ? `🛑${stoppedSides(sides)}` : "No active sessions to stop.",
+      content: (sides > 0 ? `🛑${stoppedSides(sides)}` : "No active sessions to stop.") + stopped,
       ephemeral: true,
     });
     return;
@@ -1318,7 +1332,7 @@ async function handleStopAll(
   await interaction.reply({
     content: `🛑 Stopped **${sdkCount}** active session(s):\n${sdkChannels
       .map((channelId) => `\`${channelId}\``)
-      .join("\n")}${sides > 0 ? `\n${stoppedSides(sides).trim()}` : ""}`,
+      .join("\n")}${sides > 0 ? `\n${stoppedSides(sides).trim()}` : ""}${stopped}`,
     ephemeral: true,
   });
   console.log(`[bot] ${sdkCount} session(s) stopped by ${interaction.user.tag}`);
@@ -1337,15 +1351,16 @@ async function handleInterrupt(
   const channelId = interaction.channelId;
   // Sessions are keyed to threads, so in the parent channel this means the ones
   // under it.
+  const held = holdWakes(channelId);
   const isIdle = sdkSessionChannelIdsUnder(channelId).length === 0;
   if (isIdle && answeringCount(channelId) === 0) {
-    await interaction.reply({ content: "No active session here.", ephemeral: true });
+    await interaction.reply({ content: `No active session here.${held}`, ephemeral: true });
     return;
   }
   // A turn can take longer to end than Discord waits for an answer.
   await interaction.deferReply();
   // They are ended for good: a reply starts them again with what they had.
-  const sides = stoppedSides(await stopSideRunsUnder(channelId));
+  const sides = stoppedSides(await stopSideRunsUnder(channelId)) + held;
   if (isIdle) {
     await interaction.editReply(`⏹️${sides || " No active session here."}`);
     return;
@@ -1365,7 +1380,7 @@ async function handleInterrupt(
     result = under[0]?.result ?? null;
   }
   if (!result) {
-    await interaction.editReply("No active session here.");
+    await interaction.editReply(`No active session here.${held}`);
     return;
   }
 

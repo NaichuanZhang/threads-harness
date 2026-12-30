@@ -26,9 +26,9 @@ export async function discord(path, init = {}) {
   }
 }
 
-export function onSocket(socketPath, path, body, method = body === undefined ? "GET" : "POST") {
+export function onSocket(socketPath, path, body, method = body === undefined ? "GET" : "POST", headers = {}) {
   return new Promise((done, fail) => {
-    const req = request({ socketPath, path, method, headers: { "content-type": "application/json" } }, async (res) => {
+    const req = request({ socketPath, path, method, headers: { "content-type": "application/json", ...headers } }, async (res) => {
       let text = "";
       for await (const c of res) text += c;
       const value = text ? JSON.parse(text) : undefined;
@@ -40,7 +40,7 @@ export function onSocket(socketPath, path, body, method = body === undefined ? "
 }
 
 export const DATA_DIR = DATA;
-export const control = (path, body, method) => onSocket(join(DATA, "control.sock"), path, body, method);
+export const control = (path, body, method, headers) => onSocket(join(DATA, "control.sock"), path, body, method, headers);
 
 let child;
 export const log = [];

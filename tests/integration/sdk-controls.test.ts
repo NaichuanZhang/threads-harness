@@ -45,7 +45,7 @@ describe("turn watchdog", () => {
 
   it("interrupts rather than kills, so the session survives a timeout", () => {
     const arm = sessionSrc.slice(sessionSrc.indexOf("private armTurnWatchdog()"));
-    expect(arm.slice(0, 700)).toContain("this.interrupt()");
+    expect(arm.slice(0, 700)).toContain('this.interrupt("limit")');
     expect(arm.slice(0, 700)).not.toContain("this.stop()");
   });
 

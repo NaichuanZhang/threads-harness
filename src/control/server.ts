@@ -13,6 +13,7 @@
 //   POST   /skills        install from { source: "upload" | "github", ... }
 //   PUT    /skills/:id    { enabled?, content? }
 //   DELETE /skills/:id    remove a skill
+//   *      /v0/...        the interface for apps, see interface/routes.ts
 //
 // Try it: curl -s --unix-socket data/control.sock http://bot/health
 // ---------------------------------------------------------------------------
@@ -23,6 +24,7 @@ import { connect } from "node:net";
 import { join } from "node:path";
 import type { CronService } from "../cron/service.js";
 import { parseCronJobCreate, parseCronJobPatch } from "../cron/validate.js";
+import type { AppRoutes } from "../interface/routes.js";
 import { getHealth } from "./health.js";
 import { DATA_DIR } from "../shared/paths.js";
 import type { SkillService } from "../skills/service.js";
@@ -38,6 +40,7 @@ export interface ControlServices {
     SkillService,
     "list" | "installFromGitHub" | "installFromUpload" | "update" | "remove"
   >;
+  apps: Pick<AppRoutes, "handle">;
 }
 
 interface Reply {
@@ -70,6 +73,14 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   return parsed as Record<string, unknown>;
 }
 
+function decoded(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    throw new BadRequest("the address is not encoded as it should be");
+  }
+}
+
 /** Run a check on the request body; what it throws is the caller's mistake. */
 function checked<T>(parse: (body: unknown) => T, body: unknown): T {
   try {
@@ -80,8 +91,12 @@ function checked<T>(parse: (body: unknown) => T, body: unknown): T {
 }
 
 async function handle(req: IncomingMessage, services: ControlServices): Promise<Reply> {
-  const { cronService, skillService } = services;
+  const { cronService, skillService, apps } = services;
   const { pathname } = new URL(req.url ?? "/", "http://bot");
+  if (pathname.startsWith("/v0/")) {
+    const path = pathname.slice("/v0/".length).split("/").map(decoded);
+    return apps.handle({ method: req.method ?? "", path, app: req.headers["th-app"]?.toString(), body: () => readJson(req) });
+  }
   const [resource, rawId, ...extra] = pathname.split("/").filter(Boolean);
   const id = rawId === undefined ? undefined : decodeURIComponent(rawId);
   const route = extra.length ? "" : `${req.method} ${resource}${id === undefined ? "" : "/:id"}`;

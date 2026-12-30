@@ -96,7 +96,7 @@ interface Place {
   isThread?: () => boolean;
   isDMBased?: () => boolean;
   /** Of a DM: who it is with. */
-  recipientId?: string;
+  recipientId?: string | null;
 }
 
 /**

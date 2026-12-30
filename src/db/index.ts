@@ -240,6 +240,14 @@ export function initDb(): void {
       side_id TEXT NOT NULL REFERENCES side_sessions(id) ON DELETE CASCADE
     );
     CREATE INDEX IF NOT EXISTS idx_side_messages_side ON side_messages(side_id);
+
+    -- What apps say is open. list is an OpenList as JSON, see interface/open-list.ts
+    CREATE TABLE IF NOT EXISTS open_lists (
+      app TEXT NOT NULL,
+      name TEXT NOT NULL,
+      list TEXT NOT NULL,
+      PRIMARY KEY (app, name)
+    );
   `);
 
   // ---------------------------------------------------------------------------

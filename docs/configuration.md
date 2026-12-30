@@ -69,6 +69,7 @@ A script or monitor that called `/api/...` on the dashboard's port can use the
 | `shareThreadsAcrossModels` | `true`: agents find all threads, whichever model server they ran on, and so do voice calls. Default `false`. See [How threads find each other](#how-threads-find-each-other) |
 | `modelWindows` | How many tokens a model takes, by id, when the list of your proxy is wrong. See [Long conversations](#long-conversations) |
 | `mcpServers` | Extra tools for every session, see below |
+| `apps` | Programs on this machine that may wake an agent, and where. Empty = none. See [The interface for apps](interface.md) |
 
 Ids are strings, in quotes. Edits apply without a restart. So do the keys in `.env` that
 `modelServers` refers to, but the bot reads everything else in `.env` only when it starts:
@@ -834,3 +835,6 @@ The other fields are `name`, `description`, `enabled`, `payload`, `delivery`,
 `deleteAfterRun` and `timeoutMs`. Each one you send replaces the old value as a
 whole, and the rest stays. The answer is the changed task, or an error that says
 what is wrong with it.
+
+To let a program wake an agent when something needs doing, and keep at it until it is done, use
+[the interface for apps](interface.md).
