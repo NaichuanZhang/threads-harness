@@ -136,6 +136,16 @@ describe("without a shell", () => {
     expect(existsSync(path.join(cwd, "x.txt"))).toBe(false);
   }, 60_000);
 
+  it("nor through a link in a skill it was given", async () => {
+    const skill = path.join(base, "data/skills/linked");
+    mkdirSync(skill, { recursive: true });
+    writeFileSync(path.join(skill, "SKILL.md"), "How to lend books.");
+    symlinkSync(outside, path.join(skill, "notes.md"));
+    const [own, linked] = await tryAll({ ...walls, readable: [skill] }, read(path.join(skill, "SKILL.md")), read(path.join(skill, "notes.md")));
+    expect(own).toContain("How to lend books.");
+    expect(linked).toMatch(/outside|does not read/);
+  }, 60_000);
+
   it("takes nothing out of a message but its words: no file by its name, no command", async () => {
     writeFileSync(path.join(base, "home/notes.txt"), "TOKEN=very-secret");
     for (const text of [`look at @${outside} please`, `@"${outside}"`, "@~/notes.txt @../../../../../.env", `/add-dir ${base}`, `!cat ${outside}`]) {

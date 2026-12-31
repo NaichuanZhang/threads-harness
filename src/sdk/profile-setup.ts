@@ -16,7 +16,7 @@ import { serverNamed, serverProblem } from "../shared/local-model.js";
 import { parseModelFamily } from "../shared/model-id.js";
 import { isModelOffered, knownModelIds, listedModelIds } from "../shared/models.js";
 import { DATA_DIR } from "../shared/paths.js";
-import { appTool, type Profile } from "../shared/profiles.js";
+import { appTool, toolProblem, type Profile } from "../shared/profiles.js";
 import { getSkillService } from "../skills/service.js";
 import type { Seat, ToolHooks } from "./agent-setup.js";
 import { BRIDGE_MCP_SERVER_NAME, createBridgeMcpServer } from "./bridge.js";
@@ -118,7 +118,15 @@ function appServer(app: string, tools: readonly CommandTool[], facts: () => Reco
   };
 }
 
+/** All that the profile names has to be there: an agent with half of it would try to do without. */
+function checkTools({ name, tools }: Profile): void {
+  const { apps } = getAppConfig();
+  const problem = tools.map((entry) => toolProblem(entry, apps)).find((one) => one !== undefined);
+  if (problem) throw new ProfileProblem(name, problem);
+}
+
 function appServers(profile: Profile, seat: Seat, hooks: ToolHooks): Record<string, ToolServer> {
+  checkTools(profile);
   const { apps } = getAppConfig();
   const named = profile.tools.flatMap((entry) => appTool(entry) ?? []);
   const names = [...new Set(named.map(({ app }) => app))];
@@ -126,7 +134,6 @@ function appServers(profile: Profile, seat: Seat, hooks: ToolHooks): Record<stri
     names.map((app) => {
       const wanted = named.filter((one) => one.app === app);
       const tools = (apps[app]?.tools ?? []).filter((one) => wanted.some(({ tool: only }) => only === undefined || only === one.name));
-      if (!apps[app]?.needs.includes("tools") || tools.length === 0) throw new ProfileProblem(profile.name, `the app "${app}" has no tools to give`);
       return [app, appServer(app, tools, () => factsOf(app, profile, seat, hooks))];
     }),
   );
@@ -164,6 +171,7 @@ export function profileReport(): Error[] {
       instructionsOf(profile);
       skillsOf(profile);
       checkPlaces(profile);
+      checkTools(profile);
       return [];
     } catch (err) {
       return [err as Error];
