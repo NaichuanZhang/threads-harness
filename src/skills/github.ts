@@ -244,7 +244,8 @@ async function writeFiles(git: Git, files: readonly Entry[], dir: string): Promi
   const strange = files.find((file) => file.path.split("/").some((part) => part === "" || part === "." || part === ".." || /[\\\p{Cc}]/u.test(part)));
   if (strange) throw new Error(`A file in it has the name ${JSON.stringify(strange.path)}`);
   const contents = await git.read(files);
-  // The links last, so that no file is written through one.
+  // Folders first and links last, so that nothing is written through a link.
+  for (const { path: name } of files) mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
   for (const { path: name, mode, id } of [...files].sort((a, b) => Number(a.mode === LINK) - Number(b.mode === LINK))) {
     const content = contents.get(id)!;
     if (content.subarray(0, LFS.length).toString() === LFS) throw new Error(`${name} is kept in Git LFS, which does not work here`);
@@ -255,7 +256,6 @@ async function writeFiles(git: Git, files: readonly Entry[], dir: string): Promi
 /** A disk that ignores case takes two names for one, and then one file would hide the other. */
 function writeOne(full: string, name: string, content: Buffer, mode: string): void {
   try {
-    mkdirSync(path.dirname(full), { recursive: true });
     if (mode === LINK) return symlinkSync(content.toString(), full);
     writeFileSync(full, content, { flag: "wx" });
     chmodSync(full, mode === PROGRAM ? 0o755 : 0o644);

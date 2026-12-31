@@ -165,6 +165,16 @@ describe("what is fetched", () => {
     github.service.discard(found);
   });
 
+  it("never takes a link for a folder whose name differs in capitals", async () => {
+    github.put({ "SKILL.md": skillText("hello") });
+    const target = github.git("rev-parse", "HEAD:SKILL.md");
+    const link = execFileSync("git", ["-C", github.repo, "hash-object", "-w", "--stdin"], { input: "elsewhere", encoding: "utf8" }).trim();
+    github.git("update-index", "--add", "--cacheinfo", `120000,${link},Notes`, "--cacheinfo", `120000,${link},notes/a`, "--cacheinfo", `100644,${target},elsewhere/b`);
+    github.git("commit", "-qm", "x");
+    // On a disk that knows capitals the links lead to nothing, or out of their folder.
+    await expect(github.offer()).rejects.toThrow(/same name as another file|link out of the folder/);
+  });
+
   it("cannot be written outside, whatever a name is", async () => {
     github.put({ "SKILL.md": skillText("hello") });
     const file = github.git("rev-parse", "HEAD:SKILL.md");
