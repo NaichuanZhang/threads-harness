@@ -43,7 +43,7 @@ differ for someone else running this project, it is config.
 | Scheduled tasks and where they post | `data/cron/jobs.json` | No |
 | Per-channel settings and prompts | SQLite `channel_configs` | No |
 | Personality, memory, installed skills | `data/` | No |
-| Settings, keys and places of plugins | `data/plugins/` | No |
+| Added plugins, and the settings, keys and places of all | `data/plugins/` | No |
 | Skills and plugins for everybody | `skills/`, `plugins/` | Yes |
 | Behaviour, limits, protocol constants | `src/` | Yes |
 

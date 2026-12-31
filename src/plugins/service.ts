@@ -10,14 +10,18 @@ import { createLogger } from "../logging/logger.js";
 import { getAppConfig } from "../shared/config.js";
 import { isExecutable, readPlugin, type Plugin, type PluginSkill } from "./manifest.js";
 import { missingSettings, valueOf } from "./settings.js";
-import { allPlaced, dataDirOf, EVERYWHERE, labelOf, readKeys, type Entry, type Placed, type PluginId, type Value } from "./store.js";
+import { allPlaced, dataDirOf, EVERYWHERE, isFromGitHub, readKeys, sourceOf, type Entry, type Placed, type PluginId, type Value } from "./store.js";
+import { filesDir, readVersions, type Versions } from "./versions.js";
 
 const log = createLogger("plugins");
 
 export interface Found {
   id: PluginId;
+  /** With its plugin.json. */
   dir: string;
   entry: Entry;
+  /** Of one from GitHub. Missing when nobody can read which there are. */
+  versions?: Versions;
   /** Missing when its folder cannot be used, see `problem`. */
   plugin?: Plugin;
   /** Why it does nothing although it is on, in words for the operator. */
@@ -75,22 +79,36 @@ export function findPlugins(): Found[] {
     const yields = one.entry.places.filter(ownerOf);
     if (yields.length === 0) return [...before, one];
     const isLeftOut = yields.length === one.entry.places.length;
-    return [...before, { ...one, yields, ...(isLeftOut ? { problem: `the ${labelOf(ownerOf(yields[0]!)!.id)} plugin ${one.plugin!.name} is on in the same place` } : {}) }];
+    return [...before, { ...one, yields, ...(isLeftOut ? { problem: `the ${sourceOf(ownerOf(yields[0]!)!.id)} plugin ${one.plugin!.name} is on in the same place` } : {}) }];
   }, []);
 }
 
 const isUsed = ({ entry, problem }: Found): boolean => entry.on && !problem;
 
 function look({ id, dir, entry }: Placed): Found {
-  let plugin: Plugin | undefined;
+  if (!isFromGitHub(id)) return lookIn({ id, dir, entry });
   try {
-    plugin = readPlugin(dir);
-    const problem = problemOf(id, plugin, entry);
-    return { id, dir, entry, plugin, ...(problem ? { problem } : {}) };
+    const versions = readVersions(id);
+    if (!versions) throw new Error("its files are gone. Add it again");
+    return lookIn({ id, dir: filesDir(id, versions.used), entry, versions });
   } catch (err) {
-    return { id, dir, entry, ...(plugin ? { plugin } : {}), problem: (err as Error).message };
+    return { id, dir, entry, problem: (err as Error).message };
   }
 }
+
+function lookIn(one: Found): Found {
+  let plugin: Plugin | undefined;
+  try {
+    plugin = readPlugin(one.dir);
+    const problem = problemOf(one.id, plugin, one.entry);
+    return { ...one, plugin, ...(problem ? { problem } : {}) };
+  } catch (err) {
+    return { ...one, ...(plugin ? { plugin } : {}), problem: (err as Error).message };
+  }
+}
+
+/** Also of one that cannot be read. */
+export const nameOf = ({ dir, plugin, versions }: Found): string => plugin?.name ?? versions?.used.name ?? path.basename(dir);
 
 export const covers = ({ places }: Entry, { channelId, parentId }: Place): boolean => [EVERYWHERE, channelId, parentId].some((one) => one && places.includes(one));
 
@@ -128,11 +146,11 @@ export function usedAt(all: readonly Found[], { channelId, parentId }: Place): (
 /** As agents see it, so that two plugins can have a skill of the same name. */
 export const skillName = (plugin: Plugin, skill: PluginSkill): string => `${plugin.name}:${skill.name}`;
 
-/** A skill of a plugin that is on in this place. Its files can be links to others of the plugin. */
-export function pluginSkill(name: string, place: Place): { dir: string; within: string } | undefined {
+/** A skill of one of these. Its files can be links to others of the plugin. */
+export function pluginSkill(name: string, plugins: readonly Plugin[]): { dir: string; within: string } | undefined {
   const [pluginName, own] = name.split(":");
   if (own === undefined) return undefined;
-  const plugin = pluginsAt(place).find((one) => one.plugin.name === pluginName)?.plugin;
+  const plugin = plugins.find((one) => one.name === pluginName);
   const skill = plugin?.skills.find((one) => one.name === own);
   return plugin && skill && { dir: skill.dir, within: plugin.dir };
 }
@@ -154,5 +172,8 @@ const lastRuns = new Map<PluginId, { last: LastRun; failed?: LastRun }>();
 export function noteRun(id: PluginId, run: LastRun): void {
   lastRuns.set(id, { last: run, failed: run.ok ? lastRuns.get(id)?.failed : run });
 }
+
+/** Another version has not run yet. */
+export const forgetRuns = (id: PluginId): void => void lastRuns.delete(id);
 
 export const runsOf = (id: PluginId): { last?: LastRun; failed?: LastRun } => lastRuns.get(id) ?? {};

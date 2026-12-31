@@ -7,7 +7,6 @@
 // begin to count again.
 // ---------------------------------------------------------------------------
 
-import path from "node:path";
 import { deleteConfig, getChannelConfig, getConfig, setConfig } from "../db/index.js";
 import { FRESH_MS, listKeyOf, pluginKeyOf, type CheckResult } from "../interface/check-list.js";
 import type { OpenList } from "../interface/open-list.js";
@@ -23,8 +22,8 @@ import { profileAt } from "../shared/config.js";
 import { getModelServer } from "../shared/local-model.js";
 import { runCheck } from "./check.js";
 import { everyMs } from "./manifest.js";
-import { envOf, findPlugins, rivalIn, usedAt, type Found } from "./service.js";
-import { change, dataDirOf, keyOf, labelOf, readKeys, type PluginId } from "./store.js";
+import { envOf, findPlugins, nameOf, rivalIn, usedAt, type Found } from "./service.js";
+import { change, dataDirOf, keyOf, readKeys, sourceOf, type PluginId } from "./store.js";
 
 const log = createLogger("plugins");
 
@@ -122,7 +121,7 @@ export class CheckService implements PluginChecks {
     const { places } = this.find(keyOf(id))!.entry;
     const isOnThere = usedAt(this.all(), { channelId }).some((one) => one.id === id);
     const rival = isOnThere ? undefined : rivalIn(this.all(), id, channelId);
-    if (rival) throw new Error(`Not in this channel: the ${labelOf(rival.id)} plugin ${before.plugin.name} is used there`);
+    if (rival) throw new Error(`Not in this channel: the ${sourceOf(rival.id)} plugin ${before.plugin.name} is used there`);
     change(id, { wakesIn: channelId, ...(isOnThere ? {} : { places: [...places, channelId] }) });
     this.remembered = undefined;
     this.due.set(keyOf(id), Date.now() + everyMs(before.plugin));
@@ -291,7 +290,6 @@ export class CheckService implements PluginChecks {
   }
 }
 
-const nameOf = ({ dir, plugin }: Found): string => plugin?.name ?? path.basename(dir);
 const rowOf = (key: string): string => `plugin_check:${key}`;
 const envFor = ({ id, entry, plugin }: Found): Record<string, string> => envOf(plugin!, dataDirOf(id), entry.settings, readKeys(id));
 const printOf = ({ id, dir, entry: { on, wakesIn, settings } }: Found): string => JSON.stringify([dir, on, wakesIn, settings, readKeys(id)]);

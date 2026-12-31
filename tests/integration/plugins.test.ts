@@ -82,6 +82,9 @@ describe("plugin.json", () => {
     ["two tools have one name", () => make({ ...own, tools: [tool, tool] }), /two tools have the name look/],
     ["a program is not named in requires", () => make({ ...own, tools: [{ ...tool, command: ["python3", "x.py"] }] }), /runs python3\. Name it in requires/],
     ["its own program is not there", () => make({ ...own, tools: [{ ...tool, command: ["./run"] }] }), /not in the folder/],
+    ["its script is not there", () => make({ ...own, tools: [{ ...tool, command: ["node", "dist/look.js"] }] }), /runs dist\/look\.js, which is not in the folder/],
+    ["there is more to run than a card can show", () => make({ ...own, tools: [{ ...tool, command: ["node", "look.mjs", "x".repeat(800)] }] }), /more than 800 characters in all/],
+    ["a command has something that nobody can see", () => make({ ...own, tools: [{ ...tool, command: ["node", "look.mjs", "a\u202eb"] }] }), /a character that nobody can see/],
     ["its own program is somewhere else", () => make({ ...own, tools: [{ ...tool, command: ["./../../bin/sh"] }] }), /not in the folder/],
     ["a key has a default", () => make(setting({ sensitive: true, default: "abc" })), /a key cannot have a default/],
     ["a default is of another type", () => make(setting({ default: 3 })), /the default is not a string/],
@@ -249,18 +252,21 @@ describe("its programs", () => {
     mkdirSync(path.join(dir, "skills/look"), { recursive: true });
     symlinkSync("../../shared/how.md", path.join(dir, "skills/look/SKILL.md"));
     change(add(dir).id, { on: true, places: [CHANNEL] });
-    expect(JSON.parse(handleSkillTool("read_skill", { skill_name: "watch:look" }, { channelId: CHANNEL })).content).toContain("Look closely.");
+    expect(JSON.parse(handleSkillTool("read_skill", { skill_name: "watch:look" }, pluginsAt({ channelId: CHANNEL }).map(({ plugin }) => plugin))).content).toContain("Look closely.");
   });
 
   it("have skills under the plugin's name, which can be read while it is on", () => {
     const { id } = add(make(own, {}, { "skills/look/SKILL.md": skillFile() }));
     change(id, { on: true, places: [CHANNEL] });
     expect(pluginSkills(pluginsAt({ channelId: CHANNEL }))).toEqual([{ name: "watch:look", description: "How to look.", filePath: path.join(root, "watch/skills/look/SKILL.md") }]);
-    const read = (channelId: string) => JSON.parse(handleSkillTool("read_skill", { skill_name: "watch:look" }, { channelId }));
+    const had = (channelId: string) => pluginsAt({ channelId }).map(({ plugin }) => plugin);
+    const read = (channelId: string, plugins = had(channelId)) => JSON.parse(handleSkillTool("read_skill", { skill_name: "watch:look" }, plugins));
     expect(read(CHANNEL).content).toContain("Look closely.");
     expect(read(OTHER).error).toContain("not found");
+    const before = had(CHANNEL);
     change(id, { on: false });
     expect(read(CHANNEL).error).toContain("not found");
+    expect(read(CHANNEL, before).content).toContain("Look closely."); // an agent that began with it still has its tools too
   });
 });
 
@@ -273,8 +279,8 @@ describe("/plugins", () => {
     loud: { type: "boolean", title: "Loud" },
     last: { type: "string", title: "Last" },
   };
-  const command = (name: string, options: Record<string, string> = {}, by = OPERATOR) => ({ user: { id: by }, options: { getSubcommand: () => name, getString: (option: string) => options[option] }, reply: vi.fn() });
-  const say = async (...args: Parameters<typeof command>) => { const one = command(...args); await handlePlugins(one as never, () => ""); return one.reply.mock.calls[0]![0] as { content: string; components?: unknown }; };
+  const command = (name: string, options: Record<string, string> = {}, by = OPERATOR) => ({ user: { id: by }, options: { getSubcommand: () => name, getString: (option: string) => options[option] }, reply: vi.fn(), deferReply: vi.fn(), editReply: vi.fn() });
+  const say = async (...args: Parameters<typeof command>) => { const one = command(...args); await handlePlugins(one as never, () => ""); return (one.reply.mock.calls[0] ?? one.editReply.mock.calls[0])![0] as { content: string; components?: unknown }; };
   const idOf = (card: unknown, what: string) => new RegExp(`plugin:[0-9a-f]+:${what}`).exec(JSON.stringify(card))![0];
   async function press(customId: string, more: object = {}): Promise<{ content: string }> {
     const click = { customId, user: { id: OPERATOR }, channelId: THREAD, channel: { isThread: () => true, parentId: CHANNEL }, isButton: () => true, isModalSubmit: () => false, isAnySelectMenu: () => false, update: vi.fn(), reply: vi.fn(), showModal: vi.fn(), ...more };
@@ -284,13 +290,13 @@ describe("/plugins", () => {
 
   it("is for the operator only, the buttons too", async () => {
     expect((await say("list", {}, ALLOWED)).content).toContain("for the operator");
-    const card = await say("add", { folder: make() });
+    const card = await say("add", { from: make() });
     expect((await press(idOf(card, "on"), { user: { id: ALLOWED } })).content).toContain("for the operator");
     expect(local()[0]!.entry.on).toBe(false);
   });
 
   it("goes from a folder to a plugin that works, and back", async () => {
-    const card = await say("add", { folder: make({ ...own, settings }) });
+    const card = await say("add", { from: make({ ...own, settings }) });
     expect(card.content).toMatch(/off[\s\S]+Nobody has reviewed it/);
     expect((await press(idOf(card, "on"))).content).toContain("first needs a value for Site, Token");
 
@@ -313,7 +319,7 @@ describe("/plugins", () => {
 
   it("does not go where an agent has a profile", async () => {
     configure({ profiles: { helper: { instructions: "helper.md", shell: "none", places: [`discord:${CHANNEL}`] } } });
-    const card = await say("add", { folder: make() });
+    const card = await say("add", { from: make() });
     expect((await press(idOf(card, "here"))).content).toContain("has a profile");
     const chosen = { isAnySelectMenu: () => true, values: [THREAD], channels: new Map([[THREAD, { parentId: CHANNEL }]]) };
     expect((await press(idOf(card, "places"), chosen)).content).toContain("has a profile");
@@ -354,7 +360,7 @@ describe("/plugins", () => {
   });
 
   it("can be switched off when it is broken, and says what is wrong", async () => {
-    const card = await say("add", { folder: make() });
+    const card = await say("add", { from: make() });
     await press(idOf(card, "on"));
     writeFileSync(path.join(root, "watch/plugin.json"), "{");
     const shown = await say("show", { name: "Watch" });
@@ -391,7 +397,7 @@ describe("/plugins", () => {
   });
 
   it("is on where its button was pressed, or says that it is not", async () => {
-    const card = await say("add", { folder: make() });
+    const card = await say("add", { from: make() });
     await press(idOf(card, "on"));
     await press(idOf(card, "on").replace(":on", ":off"));
     const elsewhere = { channelId: OTHER, channel: { isThread: () => false } };
@@ -413,7 +419,7 @@ describe("/plugins", () => {
   });
 
   it("does not open an empty pop-up from an old card", async () => {
-    const card = await say("add", { folder: make({ ...own, settings }) });
+    const card = await say("add", { from: make({ ...own, settings }) });
     make({ ...own, settings: { site: settings.site } });
     expect((await press(idOf(card, "settings-1"))).content).toContain("from another version");
   });
@@ -439,8 +445,8 @@ describe("/plugins", () => {
   });
 
   it("takes only a folder that is there, by its full path", async () => {
-    expect((await say("add", { folder: "plugins/x" })).content).toContain("full path");
-    expect((await say("add", { folder: path.join(root, "gone") })).content).toContain("There is no folder");
+    expect((await say("add", { from: "plugins/x" })).content).toContain("full path");
+    expect((await say("add", { from: path.join(root, "gone") })).content).toContain("There is no folder");
     expect((await say("show", { name: "nobody" })).content).toContain("There is no plugin nobody");
     expect(pluginChoices("").every(({ value }) => value.length <= 100)).toBe(true);
   });

@@ -18,7 +18,7 @@ import { LOCAL_BRIDGE_TOOLS, type ModelServer } from "../shared/local-model.js";
 import { findProfile, profileForAll, type Profile } from "../shared/profiles.js";
 import { resolveMcpServers } from "../shared/mcp-servers.js";
 import { modelWindows, resolveFallbackModel } from "../shared/models.js";
-import { pluginsAt } from "../plugins/service.js";
+import { pluginsAt, type Ready } from "../plugins/service.js";
 import { pluginServers, pluginSkills } from "../plugins/tools.js";
 import { BRIDGE_MCP_SERVER_NAME, createBridgeMcpServer, type SdkBridgeOptions } from "./bridge.js";
 import type { SdkChannelTarget } from "./channel-target.js";
@@ -94,7 +94,7 @@ function configuredTools(): Record<string, ToolServer> {
 }
 
 /** The bot's own tools. */
-function bridgeTools({ channelId, parentId, target, local }: Seat, hooks: ToolHooks): ToolServer {
+function bridgeTools({ channelId, parentId, target, local }: Seat, hooks: ToolHooks, plugins: readonly Ready[]): ToolServer {
   return {
     type: "in-process",
     create: () =>
@@ -108,6 +108,7 @@ function bridgeTools({ channelId, parentId, target, local }: Seat, hooks: ToolHo
         sessionDir: sdkSessionDir(channelId, parentId),
         mayRunIn: (id) => !refusedProvider(hooks.getUserId() ?? "", id, getChannelConfig(id)?.parentId),
         ...hooks,
+        plugins: plugins.map(({ plugin }) => plugin),
         ...(local?.lean ? { onlyTools: LOCAL_BRIDGE_TOOLS } : {}),
       }),
   };
@@ -193,7 +194,7 @@ function withoutLimits(seat: Seat, hooks: ToolHooks): AgentSetup {
       ...(context ? { foreignNotes: foreignNotes(spot, context), env: contextEnv(spot, context) } : {}),
       instructions,
       tools: {
-        [BRIDGE_MCP_SERVER_NAME]: bridgeTools(seat, hooks),
+        [BRIDGE_MCP_SERVER_NAME]: bridgeTools(seat, hooks, plugins),
         ...(local?.lean ? {} : configuredTools()),
         ...pluginServers(plugins, seat, hooks),
       },

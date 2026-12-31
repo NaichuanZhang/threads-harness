@@ -1,17 +1,19 @@
-// npm run plugin:try -- <folder> [tool] ['{"input": "as JSON"}'] [--check] [--set name=value …]
+// npm run plugin:try -- <folder or address on GitHub> [tool] ['{"input": "as JSON"}'] [--check] [--set name=value …]
 //
 // Reads a plugin as the bot does and runs one of its tools, or its check, as the bot would. No Discord, no
 // model, no config. For whoever writes one, see docs/plugins.md.
 
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runCheck } from "../src/plugins/check.js";
-import { readPlugin, type Plugin } from "../src/plugins/manifest.js";
+import { fetchPlugin } from "../src/plugins/github.js";
+import { MANIFEST, readPlugin, type Plugin } from "../src/plugins/manifest.js";
 import { envOf, missingPrograms } from "../src/plugins/service.js";
 import { missingSettings, valueFrom } from "../src/plugins/settings.js";
 import type { Value } from "../src/plugins/store.js";
 import { runPluginTool } from "../src/plugins/tools.js";
+import { parseGitHubAddress } from "../src/skills/github-address.js";
 
 const isCheck = process.argv.includes("--check");
 const args = process.argv.slice(2).filter((arg) => arg !== "--check");
@@ -42,10 +44,10 @@ function summary({ name, version, description, tools, skills, settings, check }:
   ].join("\n");
 }
 
-if (!folder) fail("Which folder? npm run plugin:try -- <folder> [tool] ['{…}'] [--check] [--set name=value]");
+if (!folder) fail("Which one? npm run plugin:try -- <folder or address on GitHub> [tool] ['{…}'] [--check] [--set name=value]");
 let plugin: Plugin;
 try {
-  plugin = readPlugin(path.resolve(folder));
+  plugin = /^https?:/i.test(folder) ? await fetched(folder) : readPlugin(path.resolve(folder));
 } catch (err) {
   fail((err as Error).message);
 }
@@ -82,6 +84,14 @@ const started = Date.now();
 const { ok, text } = await runPluginTool(plugin, tool!, given, { ...envOf(plugin, data, values, keys), TH_PLACE: "discord:100000000000000001", TH_PARENT: "", TH_FOLDER: data, TH_USER_ID: "", TH_USER_ROLE: "" });
 console.log(`${ok ? "✓" : "✗"} ${tool!.name}, ${((Date.now() - started) / 1000).toFixed(1)} s. The agent gets:\n${text || (ok ? "Done." : "It failed.")}`);
 process.exit(ok ? 0 : 1);
+
+/** What others get, which can be less than what is in the author's own folder. */
+async function fetched(address: string): Promise<Plugin> {
+  const { plugin, dir, commit } = await fetchPlugin(parseGitHubAddress(address, MANIFEST));
+  process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
+  console.log(`From commit ${commit}`);
+  return plugin;
+}
 
 /** Twice, because the bot does it again and again: what has another id the second time would wake an agent each time. */
 async function tryCheck(): Promise<never> {

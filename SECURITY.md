@@ -35,7 +35,12 @@ Threads Harness is an agent with a shell, not a sandboxed chatbot.
   sandbox. It is not handed the bot's keys, but it can read the files they are in. In
   Discord only the operator can add one or switch it on, and none runs where an agent has
   a profile. That is no wall: an agent with a shell can change `data/plugins` itself.
-  One with a check starts agents by itself, with a shell and while nobody is watching.
+- **Nobody reviews plugins from GitHub.** Only those marked `official` are from this project.
+  Before you turn one on, or take an update, the bot shows the commit and every program it
+  can start. What these programs do is in their files, so read those. A plugin that you
+  turned on has seen what the bot can see: removing it takes its files and its keys away,
+  and undoes nothing it did. If you no longer trust one, change the keys the bot has.
+- **A plugin with a check starts agents by itself,** with a shell and while nobody is watching.
   Do not use that for things that strangers can write.
 - **It can change its own code.** The checkout is on the same disk, and the
   prompt asks it to use a branch and a pull request, but nothing enforces that.
@@ -57,6 +62,12 @@ Threads Harness is an agent with a shell, not a sandboxed chatbot.
    (`ssh -L 3000:127.0.0.1:3000 your-host`), a VPN or an HTTPS proxy. Never put it
    on the open internet.
 5. Turn on branch protection for any repository it can push to.
+
+## A plugin that does harm
+
+Remove it, change the keys that your bot has, and
+[report the repository to GitHub](https://docs.github.com/en/communities/maintaining-your-safety-on-github/reporting-abuse-or-spam).
+Tell us too, as described below. We cannot take it down or switch it off for others.
 
 ## Reporting a vulnerability
 
