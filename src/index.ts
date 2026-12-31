@@ -48,6 +48,10 @@ import { accessWarnings } from "./shared/access.js";
 import { serverNotModelNote } from "./shared/local-model.js";
 import { getAppConfig } from "./shared/config.js";
 
+// Said about the agent that started the bot, when one did. Not about those that the bot starts.
+delete process.env.TH_CONTEXT;
+delete process.env.TH_PLACE;
+
 /** What ends the bot. SIGHUP: the terminal was closed. */
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 

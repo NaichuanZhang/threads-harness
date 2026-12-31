@@ -641,6 +641,7 @@ the server's. With `threadsApart`, every thread in there is on its own.
 - **An agent that is running keeps what it started with.** The next start goes by the new
   setting, and takes the shared notes out of an older conversation. What was said there
   stays: use `/clear` when it is about others.
+- **Forks from before you set it up** are in no context. List them if they should be.
 - **It is no wall.** It keeps out what would get in by itself, and tells the agent not to
   look further. An agent with a shell can still open any file. For people you do not
   trust, use a [profile](profiles.md).
