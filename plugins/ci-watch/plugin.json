@@ -28,7 +28,7 @@
       "tools": [
         {
           "name": "failed_builds",
-          "description": "The latest builds on GitHub Actions that failed, newest first, with their ids. Says as well when the newest build is fine again.",
+          "description": "Which workflows failed on GitHub Actions in the last two weeks, with the id of the newest failed build of each branch, and whether a later one is fine.",
           "command": ["node", "builds.mjs", "failed"]
         },
         {

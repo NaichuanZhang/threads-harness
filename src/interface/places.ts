@@ -12,8 +12,8 @@ export type Target = SdkChannelTarget & { isThread: () => boolean; isDMBased: ()
 
 export type Found =
   | { target: Target }
-  /** No thread or DM, or none that the bot can see. */
-  | { problem: "gone" | "other" }
+  /** No thread or DM, or none that the bot can see (`isHidden`). */
+  | { problem: "gone" | "other"; isHidden?: boolean }
   /** Discord did not answer. */
   | { problem: "unreachable" };
 
@@ -33,7 +33,8 @@ export async function findPlace(client: any, id: string): Promise<Found> {
     if (!channel) return { problem: "gone" };
     return channel.isThread() || channel.isDMBased() ? { target: channel } : { problem: "other" };
   } catch (err) {
-    return { problem: isRefusal(err) ? "gone" : "unreachable" };
+    // Hidden from the bot is not deleted: somebody may be changing who sees it.
+    return isRefusal(err) ? { problem: "gone", isHidden: (err as { status?: number }).status === 403 } : { problem: "unreachable" };
   }
 }
 

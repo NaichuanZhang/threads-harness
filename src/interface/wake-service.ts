@@ -46,8 +46,10 @@ type Step = "open" | "wake" | Notice;
 
 /** Plugins whose check says what is open, by their key. */
 export interface PluginChecks {
-  /** It is on, and there is a place where it wakes. */
+  /** It is on, works, and there is a place where it wakes. */
   isActive(key: string): boolean;
+  /** The same, also while it has a problem. */
+  isWanted(key: string): boolean;
   /** Why it can wake nobody now, in words for the log and the operator. */
   whyNot(key: string): string | undefined;
   /** Why no agent can be woken in this thread any more, although its channel is fine. */
@@ -133,9 +135,15 @@ export class WakeService {
   }
 
   /** Does anybody hear of it at all? Not of one whose plugin is off. */
-  isActive({ app }: OpenList): boolean {
+  isWanted({ app }: OpenList): boolean {
     const key = pluginKeyOf(app);
-    return key === undefined || (this.checks?.isActive(key) ?? false);
+    return key === undefined || (this.checks?.isWanted(key) ?? false);
+  }
+
+  /** Of a plugin: why nobody is woken for it, in words for people. */
+  whyNot({ app }: OpenList): string | undefined {
+    const key = pluginKeyOf(app);
+    return key === undefined ? undefined : this.checks?.whyNot(key);
   }
 
   private sourceOf({ app }: ListKey): Source | undefined {
@@ -152,7 +160,7 @@ export class WakeService {
     const here = allLists().filter((list) => list.placeId === channelId || this.parentOf(list) === channelId);
     for (const list of here) saveList(held(list));
     // Not those of a plugin that is off: nobody would be asked for them anyway, and /wakes does not show them.
-    return here.filter((list) => this.isActive(list)).reduce((sum, list) => sum + inState(list, "waiting", "woken", "given_up").length, 0);
+    return here.filter((list) => this.isWanted(list)).reduce((sum, list) => sum + inState(list, "waiting", "woken", "given_up").length, 0);
   }
 
   /** The row does not say it while Discord has not answered. */
@@ -317,6 +325,7 @@ export class WakeService {
     if (isRestarting() || list?.placeId !== before.placeId || this.nextStep(list, now) !== step) return true;
     if ("problem" in found) {
       if (found.problem === "unreachable") return false;
+      if (list.plugin && found.isHidden) return false;
       if (list.plugin) {
         saveList(withoutThread(list));
         log.warn(`The thread of ${titleOf(list)} is gone, so what its agent was told is on hold`, { channelId: list.placeId });
@@ -365,7 +374,7 @@ export class WakeService {
     if (list?.placeId !== before.placeId || this.nextStep(list, Date.now()) !== "open") return true;
     saveList(givenUp(list, inState(list, "waiting", "woken")));
     log.error(`${titleOf(list)} cannot open a thread`, undefined, { channelId: list.placeId, why });
-    await tellOperator(this.client, `⚠️ **${titleOf(list)}** has something for an agent in <#${list.placeId}>, but I cannot open a thread there: ${why}. \`/plugins show\` can choose another place.`);
+    await tellOperator(this.client, `⚠️ **${titleOf(list)}** has something for an agent in <#${list.placeId}>, but I cannot open a thread there: ${why}. \`/plugins show\` can choose another place. I stopped trying: once that is repaired, \`/wakes\` has a menu to go on.`);
     return true;
   }
 

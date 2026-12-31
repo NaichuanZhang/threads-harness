@@ -212,7 +212,7 @@ npm run plugin:try -- /home/bot/disk --check --set limit=10
 - **An id that is missing is done,** once it has been missing for an hour. So leave one out only when you know that it is
   done, not because you did not see it this time. With more than 100, print those that have been open longest.
 - **Within that hour it is the same thing** when it comes back. When you know that something new has broken, give it a
-  new id: ci-watch adds the number of the first red build.
+  new id: ci-watch adds the number of the build since which it is red.
 - **When you cannot look, fail:** print why to stderr and end with an exit code other than 0. Nothing is changed then, and
   nobody is asked about anything. `"items": []` says that all is fine.
 - **The agent may be done when a person is not,** for example with a pull request that waits. Say in `text` what counts as

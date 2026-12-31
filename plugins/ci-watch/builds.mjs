@@ -12,19 +12,39 @@ const SHOWN = 10;
 const lineOf = ({ id, name, head_branch, event, display_title, updated_at, html_url }) =>
   `${id}: ${name} on ${head_branch} (${event}), "${String(display_title).slice(0, 100)}", ${updated_at}, ${html_url}`;
 
-async function failed() {
-  const query = new URLSearchParams({ per_page: "50", ...(branch ? { branch } : {}) });
-  const { workflow_runs: runs } = await (await ask(`actions/runs?${query}`)).json();
+const LATELY_MS = 14 * 86_400_000;
+
+async function builds(status, more = {}) {
+  const query = new URLSearchParams({ per_page: "100", ...(branch ? { branch } : {}), ...(status ? { status } : {}), ...more });
   // What strangers send in from their copies is not looked at, and its titles are theirs.
-  const done = runs.filter((run) => run.status === "completed" && isOwn(run));
-  if (done.length === 0) return `${repository} has no finished builds${branch ? ` of the branch ${branch}. Is that its name?` : "."}`;
-  const red = done.filter(({ conclusion }) => FAILED.includes(conclusion));
-  if (red.length === 0) return `None of the last ${done.length} builds${branch ? ` of ${branch}` : ""} failed.`;
-  // Red, and nothing newer of the same workflow and branch is green.
-  const isOpen = (run) => !done.some((other) => other.workflow_id === run.workflow_id && other.head_branch === run.head_branch && other.conclusion === "success" && other.run_number > run.run_number);
-  const open = red.filter(isOpen), over = red.filter((run) => !isOpen(run));
-  const list = (title, some) => (some.length === 0 ? [] : [title, ...some.slice(0, SHOWN).map(lineOf), ...(some.length > SHOWN ? [`… and ${some.length - SHOWN} more`] : [])]);
-  return [...list("Still failing:", open), ...list("Failed, and a later build of the same branch passed:", over)].join("\n");
+  return (await (await ask(`actions/runs?${query}`)).json()).workflow_runs.filter(isOwn);
+}
+
+/** Is there a green build of the same workflow and branch, newer than this one or the same run again? */
+async function isFineAgain(run, green) {
+  const isIt = (other) => other.workflow_id === run.workflow_id && other.head_branch === run.head_branch && other.run_number >= run.run_number;
+  if (green.some(isIt)) return true;
+  if (!token) return false; // there are 60 questions an hour, and this could be ten of them
+  const query = new URLSearchParams({ per_page: "1", branch: run.head_branch, status: "success" });
+  const { workflow_runs: newest } = await (await ask(`actions/workflows/${run.workflow_id}/runs?${query}`)).json();
+  return newest.some(isIt);
+}
+
+async function failed() {
+  const [red, green] = await Promise.all([builds("failure"), builds("success")]);
+  if (red.length + green.length === 0) return `${repository} has no finished builds${branch ? ` of the branch ${branch}. Is that its name?` : "."}`;
+  const recent = red.filter((run) => Date.now() - Date.parse(run.updated_at) < LATELY_MS);
+  // Of each workflow and branch the newest one. The others say nothing more.
+  const newest = recent.filter((run) => !recent.some((other) => other.workflow_id === run.workflow_id && other.head_branch === run.head_branch && other.run_number > run.run_number));
+  if (newest.length === 0) return `No build${branch ? ` of ${branch}` : ""} has failed in the last two weeks.`;
+  const shown = newest.slice(0, SHOWN);
+  const fine = await Promise.all(shown.map((run) => isFineAgain(run, green)));
+  const list = (title, some) => (some.length === 0 ? [] : [title, ...some.map(lineOf)]);
+  return [
+    ...list("Still failing:", shown.filter((_, n) => !fine[n])),
+    ...list("Failed, and a later build of the same branch passed:", shown.filter((_, n) => fine[n])),
+    ...(newest.length > SHOWN ? [`… and ${newest.length - SHOWN} more workflows and branches`] : []),
+  ].join("\n");
 }
 
 async function logOf(job) {

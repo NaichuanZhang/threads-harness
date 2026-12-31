@@ -101,8 +101,9 @@ function itemLine({ id, text, state, since }: OpenItem, now: number): string {
 function listText(list: OpenList, now: number): string {
   const items = openItems(list);
   const more = items.length - SHOWN_ITEMS;
+  const why = service?.whyNot(list);
   return [
-    `**${labelOf(list)}** in <#${list.placeId}>${list.paused ? " · ⏸️ paused" : ""}`,
+    `**${labelOf(list)}** in <#${list.placeId}>${list.paused ? " · ⏸️ paused" : ""}${why ? ` · ⚠️ not now: ${why}` : ""}`,
     ...items.slice(0, SHOWN_ITEMS).map((item) => itemLine(item, now)),
     ...(more > 0 ? [`- and ${more} more`] : []),
   ].join("\n");
@@ -127,7 +128,7 @@ const goOnButton = {
 /** Those of the place it is asked in come first, then those that wait for a person. */
 export function wakesView(channelId: string, now = Date.now()) {
   const rank = (list: OpenList) => (list.placeId === channelId || list.parentId === channelId ? 0 : 2) + (isHeldUp(list) ? 0 : 1);
-  const lists = allLists().filter((list) => (openItems(list).length > 0 || list.paused) && (service?.isActive(list) ?? true)).sort((a, b) => rank(a) - rank(b));
+  const lists = allLists().filter((list) => (openItems(list).length > 0 || list.paused) && (service?.isWanted(list) ?? true)).sort((a, b) => rank(a) - rank(b));
   const isStopped = areAppsStopped();
   const parts = [
     ...(isStopped ? ["🛑 Somebody used `/stopall`, so no app wakes an agent. Go on ends that."] : []),

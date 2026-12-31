@@ -110,6 +110,12 @@ export function pluginsAt(place: Place): Ready[] {
   return usedAt(all, place).map(({ id, entry, plugin }) => ({ id, plugin, env: envOf(plugin, dataDirOf(id), entry.settings, readKeys(id)) }));
 }
 
+/** Another one of its name that has this channel, and comes first. */
+export function rivalIn(all: readonly Found[], id: PluginId, channelId: string): Found | undefined {
+  const mine = all.findIndex((one) => one.id === id);
+  return all.slice(0, mine).find((one) => isUsed(one) && one.plugin?.name === all[mine]?.plugin?.name && one.entry.places.includes(channelId));
+}
+
 /** Of these, the ones that agents have in this place. */
 export function usedAt(all: readonly Found[], { channelId, parentId }: Place): (Found & { plugin: Plugin })[] {
   const closest = [channelId, parentId, EVERYWHERE].flatMap((where) => all.filter((one) => isUsed(one) && where && one.entry.places.includes(where) && !one.yields?.includes(where)));

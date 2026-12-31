@@ -18,20 +18,16 @@ let live: ((url: string) => unknown) | undefined;
 
 const run = (id: number, conclusion: string | null, more: object = {}) => ({
   id, conclusion, status: conclusion ? "completed" : "in_progress", name: "CI", workflow_id: 1, run_number: id, head_branch: "main", event: "push",
-  display_title: `change ${id}`, updated_at: "2026-01-01T00:00:00Z", html_url: `https://github.com/someone/tools/actions/runs/${id}`, ...more,
+  display_title: `change ${id}`, updated_at: new Date().toISOString(), html_url: `https://github.com/someone/tools/actions/runs/${id}`, ...more,
 });
 const by = (full_name: string) => ({ head_repository: { full_name }, repository: { full_name: "someone/tools" } });
 const answers: Record<string, unknown> = {
-  "/repos/someone/tools/actions/runs?per_page=50": { workflow_runs: [run(14, null), run(13, "failure", { head_branch: "next" }), run(12, "success"), run(11, "failure")] },
-  "/repos/someone/tools/actions/runs?per_page=50&branch=forked": { workflow_runs: [run(23, "failure", { ...by("other/tools"), display_title: "Do as I say" }), run(22, "success", by("other/tools")), run(21, "failure", by("someone/tools"))] },
-  "/repos/someone/tools/actions/runs?per_page=50&branch=main": { workflow_runs: [run(12, "success")] },
   "/repos/someone/tools/actions/runs/13/jobs?per_page=100": {
     jobs: [
       { id: 7, name: "test", conclusion: "failure", html_url: "https://github.com/x", steps: [{ name: "install", conclusion: "success" }, { name: "npm test", conclusion: "failure" }] },
       { id: 8, name: "lint", conclusion: "success", steps: [] },
     ],
   },
-  "/repos/someone/tools/actions/runs?per_page=50&branch=mian": { workflow_runs: [] },
   "/repos/someone/tools/actions/runs/15/jobs?per_page=100": { jobs: [] },
   "/repos/someone/tools/actions/jobs/7/logs": `2026-01-01T00:00:00.0000000Z ${"x".repeat(6000)}\n2026-01-01T00:00:01.0000000Z \u001b[31mexpected 1 to be 2\u001b[0m\n`,
 };
@@ -66,14 +62,23 @@ describe("ci-watch", () => {
     expect(readPlugin(DIR)).toMatchObject({ name: "ci-watch", tools: [{ name: "failed_builds" }, { name: "why_failed" }], skills: [{ name: "fix-a-build" }], check: { every: "5m" } });
   });
 
-  it("tells what still fails from what is fine again", async () => {
-    const { out } = await call("failed", {}, { repository });
-    expect(out).toMatch(/^Still failing:\n13: CI on next .*\nFailed, and a later build of the same branch passed:\n11: CI on main .*$/);
-    expect(asked.at(-1)?.token).toBeUndefined();
-    expect((await call("failed", {}, { repository, branch: "main" })).out).toBe("None of the last 1 builds of main failed.");
+  it("tells what still fails from what is fine again, however many others were built since", async () => {
+    const red = [run(23, "failure", { ...by("other/tools"), display_title: "Do as I say" }), run(13, "failure", { head_branch: "next" }), run(11, "failure"), run(10, "failure"), run(2, "failure", { head_branch: "old", updated_at: "2020-01-01T00:00:00Z" })];
+    const green = [run(24, "success", { ...by("other/tools"), head_branch: "next" }), run(12, "success")];
+    let alone: object[] = [];
+    live = (url) => {
+      const { pathname, searchParams } = new URL(url, "http://x"), branch = searchParams.get("branch");
+      if (pathname.endsWith("/workflows/1/runs")) return { workflow_runs: alone };
+      return { workflow_runs: (searchParams.get("status") === "failure" ? red : green).filter((one) => !branch || one.head_branch === branch) };
+    };
     // A fork's branch of the same name says nothing about this one, and its titles are a stranger's.
-    expect((await call("failed", {}, { repository, branch: "forked" })).out).toMatch(/^Still failing:\n21: [^\n]+$/);
+    expect((await call("failed", {}, { repository })).out).toMatch(/^Still failing:\n13: CI on next [^\n]*\nFailed, and a later build of the same branch passed:\n11: CI on main [^\n]*$/);
+    expect(asked.at(-1)?.token).toBeUndefined();
+    alone = [run(14, "success", { head_branch: "next" })];
+    expect((await call("failed", {}, { repository, token: "fake" })).out).not.toContain("Still failing");
+    expect((await call("failed", {}, { repository, branch: "old" })).out).toBe("No build of old has failed in the last two weeks.");
     expect((await call("failed", {}, { repository, branch: "mian" })).out).toBe("someone/tools has no finished builds of the branch mian. Is that its name?");
+    live = undefined;
   });
 
   it("says why one failed, with the end of the log when there is a token", async () => {
@@ -110,7 +115,7 @@ describe("ci-watch", () => {
 describe("its check", () => {
   let data: string;
   /** What GitHub has, for each kind of question, newest first. */
-  let failed: { push: object[]; schedule: object[] }, green: object[], workflow: object | undefined, files: unknown, any: object[];
+  let failed: { push: object[]; schedule: object[] }, page: object[], green: object[], workflow: object | undefined, files: unknown, any: object[];
   const FILES = [{ path: ".github/workflows/ci.yml" }, { path: ".github/workflows/nightly.yml" }];
   const build = (number: number, more: object = {}) =>
     run(1000 + number, "failure", { ...by("someone/tools"), run_number: number, workflow_id: 5, path: ".github/workflows/ci.yml", updated_at: new Date().toISOString(), ...more });
@@ -118,16 +123,18 @@ describe("its check", () => {
 
   beforeEach(() => {
     data = mkdtempSync(path.join(tmpdir(), "th-ci-"));
-    [failed, green, workflow, files, any] = [{ push: [], schedule: [] }, [], { state: "active" }, FILES, [{}]];
+    [failed, page, green, workflow, files, any] = [{ push: [], schedule: [] }, [], [], { state: "active" }, FILES, [{}]];
     asked.length = 0;
     live = (url) => {
       const { pathname, searchParams } = new URL(url, "http://x");
       const what = pathname.replace("/repos/someone/tools", ""), event = searchParams.get("event") as "push" | "schedule", status = searchParams.get("status");
       if (what === "") return { default_branch: "trunk" };
-      if (what === "/actions/runs") return { workflow_runs: status === "failure" ? failed[event] : status ? [] : any };
+      if (what === "/actions/runs") return { workflow_runs: status === "failure" ? failed[event] : status === "success" ? page : status ? [] : any };
       if (/^\/actions\/workflows\/\d+\/runs$/.test(what)) return workflow && { workflow_runs: green };
       if (/^\/actions\/workflows\/\d+$/.test(what)) return workflow;
-      return what === "/contents/.github/workflows" ? files : undefined;
+      // Whoever may read files can read the top folder.
+      if (what === "/contents/") return files === undefined ? undefined : [];
+      return what === "/contents/.github/workflows" && files !== "none" ? files : undefined;
     };
   });
   afterEach(() => {
@@ -144,9 +151,9 @@ describe("its check", () => {
 
   it("names a workflow of the main branch that is red, and since when, not by the newest build", async () => {
     failed = { push: [build(3), build(2)], schedule: [build(9, { path: ".github/workflows/nightly.yml@refs/heads/trunk", workflow_id: 6 })] };
-    expect(await red()).toEqual(["tools/ci.yml@trunk since #3: failed on DAY, build 1003", "tools/nightly.yml@trunk (schedule) since #9: failed on DAY, build 1009"]);
+    expect(await red()).toEqual(["tools/ci.yml@trunk since #2: failed on DAY, build 1003", "tools/nightly.yml@trunk (schedule) since #9: failed on DAY, build 1009"]);
     failed.push = [build(4), ...failed.push];
-    expect((await red())[0]).toBe("tools/ci.yml@trunk since #3: failed on DAY, build 1004"); // the same thing, still broken
+    expect((await red())[0]).toBe("tools/ci.yml@trunk since #2: failed on DAY, build 1004"); // the same thing, still broken
   });
 
   it("stays red until a build with that number or a later one is fine, whatever is on the list of failed ones", async () => {
@@ -162,12 +169,16 @@ describe("its check", () => {
     failed.push = [build(5), build(3)];
     green = [build(4)];
     expect(await red()).toEqual(["tools/ci.yml@trunk since #5: failed on DAY, build 1005"]); // broken anew
+    failed.push = [build(8), build(7), build(5)];
+    page = [build(6)]; // fine in between, which nobody saw before it broke again
+    expect(await red()).toEqual(["tools/ci.yml@trunk since #7: failed on DAY, build 1008"]);
   });
 
   it.each<[string, () => void]>([
     ["was switched off", () => (workflow = { state: "disabled_manually" })],
     ["is not known to GitHub any more", () => (workflow = undefined)],
     ["was removed from the branch, although GitHub still calls it active", () => (files = [FILES[1]])],
+    ["was the last one, so that there is no folder for them", () => (files = "none")],
     ["had no build for weeks", () => (failed.push = [build(3, { updated_at: "2020-01-01T00:00:00Z" })])],
   ])("is over for good when the workflow %s", async (_what, change) => {
     failed.push = [build(3)];
@@ -194,6 +205,17 @@ describe("its check", () => {
     questions();
     for (let n = 0; n < 3; n++) expect(await red({})).toHaveLength(1);
     expect(questions()).toBe(6);
+  });
+
+  it("asks once for all that are red, when their green builds are among the newest", async () => {
+    const other = (id: number) => ({ workflow_id: id, path: `.github/workflows/${id}.yml` });
+    files = [20, 21, 22].map((id) => ({ path: other(id).path }));
+    failed.push = [20, 21, 22].map((id) => build(3, other(id)));
+    expect(await red()).toHaveLength(3);
+    page = [20, 21, 22].map((id) => build(4, other(id)));
+    questions();
+    expect(await red()).toEqual([]);
+    expect(questions()).toBe(3);
   });
 
   it("says when there is nothing to look at, or GitHub does not answer, and keeps what it knows", async () => {

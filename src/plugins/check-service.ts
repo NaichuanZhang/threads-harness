@@ -7,6 +7,7 @@
 // begin to count again.
 // ---------------------------------------------------------------------------
 
+import path from "node:path";
 import { deleteConfig, getChannelConfig, getConfig, setConfig } from "../db/index.js";
 import { FRESH_MS, listKeyOf, pluginKeyOf, type CheckResult } from "../interface/check-list.js";
 import type { OpenList } from "../interface/open-list.js";
@@ -22,8 +23,8 @@ import { profileAt } from "../shared/config.js";
 import { getModelServer } from "../shared/local-model.js";
 import { runCheck } from "./check.js";
 import { everyMs } from "./manifest.js";
-import { envOf, findPlugins, usedAt, type Found } from "./service.js";
-import { change, dataDirOf, keyOf, readKeys, type PluginId } from "./store.js";
+import { envOf, findPlugins, rivalIn, usedAt, type Found } from "./service.js";
+import { change, dataDirOf, keyOf, labelOf, readKeys, type PluginId } from "./store.js";
 
 const log = createLogger("plugins");
 
@@ -66,6 +67,7 @@ export class CheckService implements PluginChecks {
   private readonly due = new Map<string, number>();
   private readonly running = new Map<string, Promise<void>>();
   private remembered: { at: number; found: Found[] } | undefined;
+  private isBroken = false;
 
   constructor(private readonly client: any, private readonly wakes: WakeService) {}
 
@@ -77,7 +79,7 @@ export class CheckService implements PluginChecks {
     } catch (err) {
       log.error("No check runs", err);
     }
-    this.active().forEach(({ id }, index) => this.due.set(keyOf(id), Date.now() + FIRST_RUN_MS + index * BETWEEN_FIRST_MS));
+    this.wanted().forEach(({ id }, index) => this.due.set(keyOf(id), Date.now() + FIRST_RUN_MS + index * BETWEEN_FIRST_MS));
     this.plan();
   }
 
@@ -110,6 +112,7 @@ export class CheckService implements PluginChecks {
 
   /** Wake an agent in this channel from now on. Throws, and changes nothing, when the check fails. */
   async begin(id: PluginId, channelId: string, which: Begin): Promise<OpenList> {
+    this.remembered = undefined;
     const before = this.find(keyOf(id));
     if (!before?.plugin) throw new Error("This plugin is not there any more");
     const result = await this.tryOut(before);
@@ -118,6 +121,8 @@ export class CheckService implements PluginChecks {
     // As it is by now: somebody can have changed where it is on.
     const { places } = this.find(keyOf(id))!.entry;
     const isOnThere = usedAt(this.all(), { channelId }).some((one) => one.id === id);
+    const rival = isOnThere ? undefined : rivalIn(this.all(), id, channelId);
+    if (rival) throw new Error(`Not in this channel: the ${labelOf(rival.id)} plugin ${before.plugin.name} is used there`);
     change(id, { wakesIn: channelId, ...(isOnThere ? {} : { places: [...places, channelId] }) });
     this.remembered = undefined;
     this.due.set(keyOf(id), Date.now() + everyMs(before.plugin));
@@ -135,6 +140,10 @@ export class CheckService implements PluginChecks {
     return this.active().some(({ id }) => keyOf(id) === key);
   }
 
+  isWanted(key: string): boolean {
+    return this.wanted().some(({ id }) => keyOf(id) === key);
+  }
+
   isAny(): boolean {
     return this.active().length > 0;
   }
@@ -143,6 +152,7 @@ export class CheckService implements PluginChecks {
     const one = this.find(key);
     const channelId = one?.entry.wakesIn;
     if (!one || !channelId) return "no channel is chosen";
+    if (one.problem) return one.problem;
     return this.whyNotIn(channelId) ?? (usedAt(this.all(), { channelId }).some(({ id }) => id === one.id) ? undefined : "the plugin is not on in that channel");
   }
 
@@ -178,21 +188,31 @@ export class CheckService implements PluginChecks {
     let found: Found[] = [];
     try {
       found = findPlugins();
-    } catch {
-      // pluginsAt() has said why
+      this.isBroken = false;
+    } catch (err) {
+      if (!this.isBroken) this.saysBroken(err);
+      this.isBroken = true;
     }
     this.remembered = { at: now, found };
     return found;
   }
 
+  /** Nobody can say which plugins are on. Whoever relies on a check has to hear of it. */
+  private saysBroken(err: unknown): void {
+    log.error("No check runs", err);
+    if (this.due.size > 0) void tellOperator(this.client, `⚠️ No check of a plugin runs any more: ${(err as Error).message}.`);
+  }
+
   private find = (key: string): Found | undefined => this.all().find(({ id }) => keyOf(id) === key);
-  private active = (): Found[] => this.all().filter(({ entry, plugin, problem }) => entry.on && !problem && plugin?.check && entry.wakesIn);
+  private wanted = (): Found[] => this.all().filter(({ entry, plugin }) => entry.on && entry.wakesIn && (!plugin || plugin.check));
+  private active = (): Found[] => this.wanted().filter(({ plugin, problem }) => plugin && !problem);
 
   private plan(): void {
     clearTimeout(this.timer);
     if (!this.isStarted) return;
     const now = Date.now();
-    const next = this.running.size >= AT_ONCE ? Infinity : Math.min(...[...this.due].flatMap(([key, at]) => (this.running.has(key) ? [] : [at])));
+    // Whoever ends plans again. And while nobody knows which plugins are on, what is due stays due.
+    const next = this.running.size >= AT_ONCE || this.isBroken ? Infinity : Math.min(...[...this.due].flatMap(([key, at]) => (this.running.has(key) ? [] : [at])));
     this.timer = setTimeout(this.tick, Math.min(Math.max(next - now, 0), LOOK_AGAIN_MS));
     this.timer.unref?.();
   }
@@ -200,16 +220,16 @@ export class CheckService implements PluginChecks {
   private readonly tick = (): void => {
     if (isRestarting()) return;
     const now = Date.now();
-    const active = this.active();
-    const keys = new Set(active.map(({ id }) => keyOf(id)));
-    for (const key of this.due.keys()) if (!keys.has(key)) this.due.delete(key);
-    for (const one of active) {
+    const wanted = this.wanted();
+    const keys = new Set(wanted.map(({ id }) => keyOf(id)));
+    for (const key of this.due.keys()) if (!keys.has(key) && !this.isBroken) this.due.delete(key);
+    for (const one of wanted) {
       const key = keyOf(one.id);
       if (this.running.size >= AT_ONCE) break;
       const due = this.due.get(key) ?? 0;
       // Further away than it can be: the clock was put back.
-      if (this.running.has(key) || (due > now && due <= now + Math.max(everyMs(one.plugin!), AFTER_FAILURE_MS))) continue;
-      this.due.set(key, now + everyMs(one.plugin!));
+      if (this.running.has(key) || (due > now && due <= now + Math.max(everyMs(one.plugin), AFTER_FAILURE_MS))) continue;
+      this.due.set(key, now + everyMs(one.plugin));
       this.running.set(key, this.run(one).finally(() => {
         this.running.delete(key);
         this.plan();
@@ -224,6 +244,8 @@ export class CheckService implements PluginChecks {
     try {
       let result: CheckResult | undefined, problem = "";
       try {
+        // One that cannot be used is a check that fails: whoever relies on it would hear nothing.
+        if (one.problem) throw new Error(one.problem);
         result = await this.tryOut(one);
       } catch (err) {
         problem = (err as Error).message;
@@ -235,20 +257,20 @@ export class CheckService implements PluginChecks {
       this.keep(key, { lastRunAt: Date.now(), failures: 0 });
       this.wakes.checked({ key, title: one.plugin!.name, channelId: one.entry.wakesIn! }, result);
     } catch (err) {
-      log.error(`The check of ${one.plugin!.name} could not be kept`, err);
+      log.error(`The check of ${nameOf(one)} could not be kept`, err);
     }
   }
 
-  private async failed({ id, plugin }: Found, problem: string): Promise<void> {
-    const key = keyOf(id), now = Date.now(), before = this.past(key);
+  private async failed(one: Found, problem: string): Promise<void> {
+    const key = keyOf(one.id), name = nameOf(one), now = Date.now(), before = this.past(key);
     const past: Past = { lastRunAt: now, failures: (before?.failures ?? 0) + 1, failingSince: before?.failingSince ?? now, problem, ...(before?.told ? { told: true } : {}) };
-    this.due.set(key, now + Math.min(everyMs(plugin!), AFTER_FAILURE_MS));
+    this.due.set(key, now + Math.min(everyMs(one.plugin), AFTER_FAILURE_MS));
     const isTime = past.failures >= TELL_AFTER && now - past.failingSince! >= TELL_AFTER_MS && !past.told;
     this.keep(key, isTime ? { ...past, told: true } : past);
-    if (past.failures === 1) log.warn(`The check of ${plugin!.name} failed: ${problem}`);
+    if (past.failures === 1) log.warn(`The check of ${name} failed: ${problem}`);
     if (isTime) {
-      log.error(`The check of ${plugin!.name} has failed since ${new Date(past.failingSince!).toISOString()}`, undefined, { problem });
-      await tellOperator(this.client, `⚠️ The check of **${plugin!.name}** has failed since <t:${Math.floor(past.failingSince! / 1000)}:t>, so it wakes nobody. \`/plugins show name:${plugin!.name}\` has the settings. It said:\n${asQuote(problem)}`);
+      log.error(`The check of ${name} has failed since ${new Date(past.failingSince!).toISOString()}`, undefined, { problem });
+      await tellOperator(this.client, `⚠️ The check of **${name}** has failed since <t:${Math.floor(past.failingSince! / 1000)}:t>, so it wakes nobody. \`/plugins show name:${name}\` has the settings. It said:\n${asQuote(problem)}`);
     }
   }
 
@@ -269,6 +291,7 @@ export class CheckService implements PluginChecks {
   }
 }
 
+const nameOf = ({ dir, plugin }: Found): string => plugin?.name ?? path.basename(dir);
 const rowOf = (key: string): string => `plugin_check:${key}`;
 const envFor = ({ id, entry, plugin }: Found): Record<string, string> => envOf(plugin!, dataDirOf(id), entry.settings, readKeys(id));
 const printOf = ({ id, dir, entry: { on, wakesIn, settings } }: Found): string => JSON.stringify([dir, on, wakesIn, settings, readKeys(id)]);

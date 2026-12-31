@@ -219,7 +219,8 @@ export const isOutage = (list: OpenList): boolean => list.errors >= TELL_AFTER_E
 
 /** Somebody stopped the agent: nothing that is on the list now is asked for again. */
 export function held(list: OpenList): OpenList {
-  return { ...list, ...WORKS_AGAIN, items: change(list, ["waiting", "woken", "given_up"], { state: "held" }), nextAt: null, wasCutOff: false };
+  const next = { ...list, ...WORKS_AGAIN, items: change(list, ["waiting", "woken", "given_up"], { state: "held" }), wasCutOff: false };
+  return isOut(next) ? next : { ...next, nextAt: null };
 }
 
 /** "Go on": everything on it counts as new. */

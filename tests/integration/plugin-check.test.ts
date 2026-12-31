@@ -286,6 +286,22 @@ describe("what is counted", () => {
     expect(agent.asked[1]!.text).not.toContain("before a restart");
   });
 
+  it("somebody who stops the agent while nothing is open does not get it back sooner", async () => {
+    await wakesHere();
+    finds("home");
+    await pass(5 * MIN);
+    await turnEnds();
+    finds();
+    await pass(5 * MIN);
+    wakes.holdItems(threads()[0]!.id);
+    finds("home");
+    await pass(5 * MIN);
+    apps.stop();
+    start();
+    await pass(HOUR);
+    expect(agent.asked).toHaveLength(1);
+  });
+
   it("wakes that came to nothing because the model did not answer do not use up the day", async () => {
     await wakesHere();
     finds("home");
@@ -336,6 +352,34 @@ describe("a check that fails", () => {
     finds("home");
     await pass(10 * MIN);
     expect(JSON.parse(getConfig(`plugin_check:${keyOf(id)}`)!)).toMatchObject({ failures: 0 });
+  });
+
+  it("is what a plugin has that cannot be used any more: the operator hears of it, and /wakes still has what is open", async () => {
+    await wakesHere();
+    finds("home");
+    await pass(5 * MIN);
+    await turnEnds();
+    const file = path.join(root, "disk/plugin.json"), manifest = readFileSync(file, "utf8");
+    writeFileSync(file, "{");
+    await pass(3 * HOUR);
+    expect(dms()).toEqual([expect.stringMatching(/The check of \*\*disk\*\* has failed since[^]+plugin\.json is not valid JSON/)]);
+    expect(wakes.wakesView(channel.id).content).toMatch(/\*\*disk\*\* in <#\d+> · ⚠️ not now: plugin\.json is not valid JSON[^]+`home`/);
+    const { runs } = program;
+    writeFileSync(file, manifest);
+    await pass(11 * MIN);
+    expect(program.runs).toBeGreaterThan(runs);
+  });
+
+  it("is said at once when nobody can know which plugins are on", async () => {
+    await wakesHere();
+    const file = path.join(PLUGINS_DIR, "state.json"), state = readFileSync(file, "utf8");
+    writeFileSync(file, "{");
+    await pass(HOUR);
+    expect(dms()).toEqual([expect.stringMatching(/No check of a plugin runs any more: plugins\/state\.json in the data folder cannot be read/)]);
+    writeFileSync(file, state);
+    const { runs } = program;
+    await pass(10 * MIN);
+    expect(program.runs).toBeGreaterThan(runs);
   });
 
   it("does not count when its settings were changed while it ran, and is asked again with the new ones", async () => {
@@ -463,6 +507,20 @@ describe("the operator", () => {
     expect((await press("wake-all")).content).toContain("nobody is woken until somebody presses Go on");
   });
 
+  it("cannot have it wake where another plugin of its name is used", async () => {
+    const dir = path.join(root, "first");
+    mkdirSync(dir);
+    writeFileSync(path.join(dir, "plugin.json"), readFileSync(path.join(root, "disk/plugin.json")));
+    const mine = id;
+    const other = add(dir).id;
+    change(other, { on: true, places: ["everywhere"] });
+    id = other;
+    expect((await press("wake-all")).content).toMatch(/❌ Not in this channel.*the local plugin disk is used there/);
+    expect(plugin().entry).toMatchObject({ places: ["everywhere"] });
+    expect(plugin().entry.wakesIn).toBeUndefined();
+    id = mine;
+  });
+
   it("can end it while the plugin has a problem", async () => {
     await wakesHere();
     const file = path.join(root, "disk/plugin.json");
@@ -532,6 +590,19 @@ describe("the thread", () => {
     expect([states(), agent.asked.length, threads().length]).toEqual([{ backup: "woken" }, 3, 1]);
   });
 
+  it("that is hidden from the bot for a while is not given up", async () => {
+    await wakesHere();
+    finds("home");
+    await pass(5 * MIN);
+    await turnEnds();
+    threads()[0]!.problem = refused(403, 50001);
+    await pass(5 * HOUR);
+    expect(states()).toEqual({ home: "woken" });
+    threads()[0]!.problem = undefined;
+    await pass(HOUR);
+    expect(agent.asked).toHaveLength(2);
+  });
+
   it("is left when guests are let in there, or an agent with a profile", async () => {
     await wakesHere();
     finds("home");
@@ -553,7 +624,7 @@ describe("the thread", () => {
     channel.threads.create = async () => { tries++; throw refused(403, 50013); };
     await pass(3 * HOUR);
     expect(tries).toBe(1);
-    expect(dms()).toEqual([expect.stringContaining("I cannot open a thread there")]);
+    expect(dms()).toEqual([expect.stringMatching(/I cannot open a thread there[^]+`\/wakes` has a menu to go on/)]);
     expect(states()).toEqual({ home: "given_up" });
   });
 });

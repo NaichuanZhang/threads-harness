@@ -12,8 +12,9 @@ description: "How to deal with a failed build on GitHub Actions: find the cause,
    - **The code:** it fails on this machine too. Fix it.
    - **The build's machine:** a timeout, a download, a service that did not answer. Run the build again once. If it fails in the same way, it is not chance.
    - **A test that fails now and then:** say so, and name the test. Do not switch it off or raise its limits to make it green.
-4. Work on a branch and run the failed step here first. Look at `failed_builds` once more: if it is fine by now, somebody was
-   faster, and you are done. Otherwise open a pull request. Do not push to the main branch, unless this is how the project works.
+4. Work on a branch and run the failed step here first. Look at `failed_builds` once more: if a later build has passed by
+   now, somebody was faster, and you are done. Otherwise open a pull request. Do not push to the main branch, unless this
+   is how the project works.
 5. Answer in one or two lines: what was wrong, what you did, and the link. From then on it is a person's turn. If you are asked
    again and it still waits for them, say that in one line.
 

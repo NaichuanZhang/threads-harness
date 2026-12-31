@@ -4,7 +4,10 @@
 // fine. Everything else changes nothing: a build that runs again shows no result for that
 // time, one can be cancelled, and in a busy repository the red one is soon not among the
 // latest any more. So GitHub is asked for the failed ones only, what is red is kept in a
-// file, and for each of them GitHub is asked for a green one.
+// file, and it is over when there is a green one.
+//
+// Without a token GitHub takes 60 questions an hour, and the tools need some of them too.
+// So then only the failed ones are asked for each time, and the rest four times an hour.
 
 import { createHash } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -19,8 +22,10 @@ import { ask, hasToken, isOwn, Missing, Problem, repository } from "./github.mjs
 const EVENTS = ["push", "schedule"];
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 /** How a build can fail besides "failure". It is rare, so it is looked for less often. */
-const RARE = ["timed_out", "startup_failure"], RARE_EVERY = 30 * MINUTE;
+const RARE = ["timed_out", "startup_failure"], RARE_EVERY = hasToken ? 30 * MINUTE : HOUR;
 const GREEN_EVERY = hasToken ? 0 : 15 * MINUTE;
+/** Workflows that are asked about one by one, each time GREEN_EVERY has passed. */
+const ONE_BY_ONE = hasToken ? 50 : 1;
 /** Without a newer build for so long, nobody runs it here any more, whatever GitHub says about it. Some are planned once a month. */
 const FORGOTTEN = { push: 14 * DAY, schedule: 35 * DAY };
 const FILE = path.join(process.env.TH_DATA ?? ".", "red.json");
@@ -48,20 +53,14 @@ const builds = async (where, more) => (await get(`${where}?${new URLSearchParams
 /** ".github/workflows/ci.yml" */
 const fileOf = (run) => String(run.path ?? run.name).split("@")[0];
 
-/** Of each workflow the newest one. */
-const newestOf = (runs) =>
-  runs.filter(isOwn).reduce((all, run) => (all.get(run.workflow_id)?.run_number >= run.run_number ? all : new Map([...all, [run.workflow_id, run]])), new Map());
+const own = (runs) => runs.filter(isOwn);
+/** The numbers of the builds, by workflow. */
+const numbersOf = (runs) => runs.reduce((all, run) => new Map([...all, [run.workflow_id, [...(all.get(run.workflow_id) ?? []), run.run_number]]]), new Map());
 
 async function failedBuilds(branch, event, withRare) {
   const kinds = ["failure", ...(withRare ? RARE : [])];
   const found = await Promise.all(kinds.map((status) => builds("actions/runs", { per_page: "100", branch, event, status })));
-  return newestOf(found.flat());
-}
-
-/** Is a build with this number or a later one fine? */
-async function isGreen({ workflow, branch, event, number }) {
-  const [green] = await builds(`actions/workflows/${workflow}/runs`, { per_page: "1", branch, event, status: "success" });
-  return green !== undefined && green.run_number >= number;
+  return own(found.flat()).sort((a, b) => b.run_number - a.run_number);
 }
 
 /** Does the branch still have it, and is it switched on? */
@@ -69,33 +68,39 @@ async function isRun({ workflow, branch, event, file, at }) {
   if (Date.now() - Date.parse(at) > FORGOTTEN[event]) return false;
   const { state } = await get(`actions/workflows/${workflow}`);
   if (state !== "active") return false;
-  try {
-    const files = await get(`contents/${path.posix.dirname(file)}?${new URLSearchParams({ ref: branch })}`);
-    return !Array.isArray(files) || files.length >= 1000 || files.some((one) => one.path === file);
-  } catch (err) {
-    if (err instanceof Problem) return true; // a token may read builds and not the files
-    throw err;
-  }
+  const filesIn = async (folder) => {
+    try {
+      return await get(`contents/${folder}?${new URLSearchParams({ ref: branch })}`);
+    } catch (err) {
+      if (err instanceof Problem) return undefined;
+      throw err;
+    }
+  };
+  const files = await filesIn(path.posix.dirname(file));
+  if (Array.isArray(files)) return files.length >= 1000 || files.some((one) => one.path === file);
+  // A token may read builds and not the files. If it may read them, the whole folder is gone.
+  return (await filesIn("")) === undefined;
 }
 
-/** What is asked about one entry, and what is left of it: undefined when it is over. */
+/** What is left of an entry when this is the newest green build, 0 for none: undefined when it is over. */
+function afterGreen(entry, green) {
+  if (green < entry.first) return entry;
+  if (green >= entry.number) return undefined;
+  return { ...entry, first: entry.number, since: Date.now() }; // it was fine in between, so this is something new
+}
+
+/** Ask about one alone: is it green, and does anybody run it at all? */
 async function lookedAt(entry) {
-  const now = Date.now();
-  let seen = entry;
+  const { workflow, branch, event } = entry;
   try {
-    if (now - seen.greenAskedAt >= GREEN_EVERY) {
-      if (await isGreen(seen)) return undefined;
-      seen = { ...seen, greenAskedAt: now };
-    }
-    if (now - seen.runAskedAt >= HOUR) {
-      if (!(await isRun(seen))) return undefined;
-      seen = { ...seen, runAskedAt: now };
-    }
+    const [green] = await builds(`actions/workflows/${workflow}/runs`, { per_page: "1", branch, event, status: "success" });
+    const left = afterGreen({ ...entry, askedAt: Date.now() }, green?.run_number ?? 0);
+    if (!left || Date.now() - left.runAskedAt < HOUR) return left;
+    return (await isRun(left)) ? { ...left, runAskedAt: Date.now() } : undefined;
   } catch (err) {
     if (err instanceof Missing) return undefined; // the workflow is not there any more
     throw err;
   }
-  return seen;
 }
 
 async function watchedBranch(setting, state) {
@@ -111,8 +116,50 @@ async function anyBuild(branch) {
   return found.some((runs) => runs.length > 0);
 }
 
+/** What is left of an entry, or that it is over: then the builds up to it do not count any more. */
+function keep(state, key, left) {
+  if (!left) state.over[key] = state.red[key].number;
+  const { [key]: _, ...others } = state.red;
+  state.red = left ? { ...others, [key]: left } : others;
+}
+
+/** Note what failed. Returns the numbers of the failed builds of each workflow, and whether any of them is new. */
+async function learnFailed(state, branch, event, withRare) {
+  const failed = await failedBuilds(branch, event, withRare), numbers = numbersOf(failed);
+  let isNew = false;
+  for (const run of failed) {
+    const key = `${run.workflow_id} ${event} ${branch}`, entry = state.red[key], over = state.over[key] ?? 0;
+    if (run.run_number <= Math.max(over, entry?.number ?? 0)) continue;
+    // `first`: from which build on it is red, as far as is known. After a green one it is another, and so something new.
+    const before = { workflow: run.workflow_id, event, branch, first: Math.min(...numbers.get(run.workflow_id).filter((number) => number > over)), since: Date.now(), runAskedAt: 0, askedAt: 0 };
+    keep(state, key, { ...before, ...entry, file: fileOf(run), build: run.id, number: run.run_number, at: run.updated_at });
+    isNew = true;
+  }
+  return { numbers, isNew };
+}
+
+/** One question for all that are red: which of them are among the newest green builds? */
+async function learnGreen(state, branch, event, numbers) {
+  const red = Object.entries(state.red).filter(([, entry]) => entry.event === event);
+  if (red.length === 0) return;
+  const green = numbersOf(own(await builds("actions/runs", { per_page: "100", branch, event, status: "success" })));
+  for (const [key, entry] of red) {
+    const newest = Math.max(...(green.get(entry.workflow) ?? [0]));
+    const left = afterGreen(entry, newest);
+    const failedSince = (numbers.get(entry.workflow) ?? []).filter((number) => number > newest);
+    keep(state, key, left && left !== entry && failedSince.length > 0 ? { ...left, first: Math.min(...failedSince) } : left);
+  }
+}
+
+/** The rest one by one: all that are new, and of the others the one that was asked about longest ago. */
+async function learnAlone(state) {
+  const all = Object.entries(state.red).sort(([, a], [, b]) => a.askedAt - b.askedAt);
+  const isNew = ([, entry]) => entry.askedAt === 0;
+  for (const [key, entry] of [...all.filter(isNew), ...all.filter((one) => !isNew(one)).slice(0, ONE_BY_ONE)]) keep(state, key, await lookedAt(entry));
+}
+
 export async function check(setting) {
-  const state = known();
+  const state = known(), now = Date.now();
   try {
     const { branch } = await watchedBranch(setting, state);
     // A branch with a wrong name has no builds, and that would look as if all was fine.
@@ -121,24 +168,16 @@ export async function check(setting) {
       state.hasBuilds = branch;
     }
     state.red = Object.fromEntries(Object.entries(state.red).filter(([, entry]) => entry.branch === branch));
-    const withRare = Date.now() - (state.rareAt ?? 0) >= RARE_EVERY;
+    const withRare = now - (state.rareAt ?? 0) >= RARE_EVERY, withGreen = now - (state.greenAt ?? 0) >= GREEN_EVERY;
+    let isAnyNew = false;
     for (const event of EVENTS) {
-      for (const [workflow, run] of await failedBuilds(branch, event, withRare)) {
-        const key = `${workflow} ${event} ${branch}`, entry = state.red[key];
-        if (run.run_number <= Math.max(state.over[key] ?? 0, entry?.number ?? 0)) continue;
-        // `first`: from which build on it has been red. After a green one that is another, and so something new.
-        state.red[key] = { workflow, event, branch, first: run.run_number, since: Date.now(), runAskedAt: 0, ...entry, file: fileOf(run), build: run.id, number: run.run_number, at: run.updated_at, greenAskedAt: 0 };
-      }
+      const { numbers, isNew } = await learnFailed(state, branch, event, withRare);
+      if (withGreen || isNew) await learnGreen(state, branch, event, numbers);
+      isAnyNew ||= isNew;
     }
-    if (withRare) state.rareAt = Date.now();
-    for (const [key, entry] of Object.entries(state.red)) {
-      const left = await lookedAt(entry);
-      if (left) state.red[key] = left;
-      else {
-        state.over[key] = entry.number;
-        delete state.red[key];
-      }
-    }
+    if (withGreen || isAnyNew) await learnAlone(state);
+    if (withRare) state.rareAt = now;
+    if (withGreen) state.greenAt = now;
   } finally {
     save(state); // also what was learned before a question failed
   }

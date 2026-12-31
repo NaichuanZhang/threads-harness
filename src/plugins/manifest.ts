@@ -92,7 +92,8 @@ export interface Plugin {
   check?: z.infer<typeof check>;
 }
 
-export const everyMs = (plugin: Plugin): number => waitMs(plugin.check?.every ?? "", EVERY) ?? UNIT_MS.d;
+/** Of one that cannot be read, or has no check: soon enough to see that it works again. */
+export const everyMs = (plugin: Plugin | undefined): number => waitMs(plugin?.check?.every ?? "", EVERY) ?? 5 * UNIT_MS.m;
 
 /** Throws with what is wrong, in words for whoever wrote it. */
 export function readPlugin(dir: string): Plugin {

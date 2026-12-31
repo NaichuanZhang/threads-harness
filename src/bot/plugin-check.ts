@@ -97,13 +97,14 @@ export async function wakeClick<T>(one: Found, what: string, click: ButtonIntera
   const which: Begin = what === "wake-new" ? "new" : "all";
   const list = await service.begin(one.id, channelId, which);
   log.info("A plugin wakes agents from now on", { id: one.id, channelId, which });
-  return { note: whatFollows(list, which) };
+  return { note: whatFollows(list, which, service.status(one.id).whyNot) };
 }
 
-function whatFollows(list: OpenList, which: Begin): string {
+function whatFollows(list: OpenList, which: Begin, whyNot: string | undefined): string {
   const where = hasThread(list) ? `in <#${list.placeId}>` : "in a new thread here";
   const later = openItems(list).length === 0 ? `Nothing is open now. When something is, it wakes an agent ${where}.` : `What is open now is on hold, see \`/wakes\`. For anything new it wakes an agent ${where}.`;
   if (areAppsStopped()) return "Saved. But everything is stopped with `/stopall`, so nobody is woken until somebody presses Go on in `/wakes`.";
+  if (whyNot) return `Saved. But nobody is woken now: ${whyNot}.`;
   return which === "all" && inState(list, "waiting").length > 0 ? `An agent starts now, ${where}.` : later;
 }
 
