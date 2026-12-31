@@ -13,7 +13,7 @@ import {
   type ChatInputCommandInteraction,
   type StringSelectMenuInteraction,
 } from "discord.js";
-import { inState, type ItemState, type OpenItem, type OpenList } from "../interface/open-list.js";
+import { inState, openItems, titleOf, type ItemState, type OpenItem, type OpenList } from "../interface/open-list.js";
 import type { ListKey, WakeService } from "../interface/wake-service.js";
 import { inWords, shownItem } from "../interface/wake-text.js";
 import { allLists, areAppsStopped } from "../interface/store.js";
@@ -29,7 +29,7 @@ const SHOWN_ITEMS = 5;
 
 export const wakesCommand = {
   name: "wakes",
-  description: "What apps say is open, with Pause and Go on",
+  description: "What apps and plugins say is open, with Pause and Go on",
 } as const;
 
 let service: WakeService | undefined;
@@ -89,6 +89,7 @@ const STATES: Record<ItemState, string> = {
 };
 
 const keyOf = ({ app, name }: ListKey): string => `${app}/${name}`;
+const labelOf = (list: OpenList): string => (list.plugin ? titleOf(list) : keyOf(list));
 /** Would Go on change anything? */
 const isHeldUp = (list: OpenList): boolean => list.paused || inState(list, "held", "given_up").length > 0;
 const canPause = (list: OpenList): boolean => !list.paused;
@@ -98,10 +99,12 @@ function itemLine({ id, text, state, since }: OpenItem, now: number): string {
 }
 
 function listText(list: OpenList, now: number): string {
-  const more = list.items.length - SHOWN_ITEMS;
+  const items = openItems(list);
+  const more = items.length - SHOWN_ITEMS;
+  const why = service?.whyNot(list);
   return [
-    `**${keyOf(list)}** in <#${list.placeId}>${list.paused ? " · ⏸️ paused" : ""}`,
-    ...list.items.slice(0, SHOWN_ITEMS).map((item) => itemLine(item, now)),
+    `**${labelOf(list)}** in <#${list.placeId}>${list.paused ? " · ⏸️ paused" : ""}${why ? ` · ⚠️ not now: ${why}` : ""}`,
+    ...items.slice(0, SHOWN_ITEMS).map((item) => itemLine(item, now)),
     ...(more > 0 ? [`- and ${more} more`] : []),
   ].join("\n");
 }
@@ -109,7 +112,7 @@ function listText(list: OpenList, now: number): string {
 function menu(action: "pause" | "goon", placeholder: string, lists: readonly OpenList[]) {
   if (lists.length === 0) return [];
   const options = lists.slice(0, MOST_CHOICES).map((list) => ({
-    label: keyOf(list), value: keyOf(list), description: `${list.items.length} open`,
+    label: labelOf(list), value: keyOf(list), description: `${openItems(list).length} open`,
   }));
   return [{
     type: ComponentType.ActionRow as const,
@@ -125,7 +128,7 @@ const goOnButton = {
 /** Those of the place it is asked in come first, then those that wait for a person. */
 export function wakesView(channelId: string, now = Date.now()) {
   const rank = (list: OpenList) => (list.placeId === channelId || list.parentId === channelId ? 0 : 2) + (isHeldUp(list) ? 0 : 1);
-  const lists = allLists().filter((list) => list.items.length > 0 || list.paused).sort((a, b) => rank(a) - rank(b));
+  const lists = allLists().filter((list) => (openItems(list).length > 0 || list.paused) && (service?.isWanted(list) ?? true)).sort((a, b) => rank(a) - rank(b));
   const isStopped = areAppsStopped();
   const parts = [
     ...(isStopped ? ["🛑 Somebody used `/stopall`, so no app wakes an agent. Go on ends that."] : []),

@@ -43,6 +43,9 @@ changes, so no restart is needed.
 
 ## Wake an agent
 
+If all you need is to look at something every few minutes, write a [plugin with a check](plugins.md#a-check): the bot
+runs it, so there is no program to keep alive, and it opens the threads. What follows is for a program of your own.
+
 The app says what is open. The bot wakes the agent in a thread, asks again while something stays
 open, and tells you when nobody deals with it. The app alone decides when something is done.
 

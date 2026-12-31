@@ -17,7 +17,7 @@ import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { appsSchema } from "./apps.js";
-import { commandToolSchema } from "./command-tool.js";
+import { commandToolSchema } from "./command-spec.js";
 import { contextProblems, contextsSchema, findContext, type Context, type Spot } from "./contexts.js";
 import { mcpServersSchema } from "./mcp-servers.js";
 import { modelServersSchema } from "./model-servers.js";

@@ -31,6 +31,8 @@ const entry = z.object({
   on: z.boolean().default(false),
   /** Ids of channels, threads and DMs, or `everywhere`. A channel covers its threads. */
   places: z.array(z.string()).default([]),
+  /** The channel where its check wakes agents. Nobody is woken without one. */
+  wakesIn: z.string().optional(),
   settings: z.record(z.string(), value).default({}),
   /** Where a local one is. Read in place, so its author sees every change at once. */
   dir: z.string().optional(),
@@ -44,6 +46,8 @@ type State = z.infer<typeof state>;
 export type PluginId = string;
 export type Label = "official" | "local";
 export const labelOf = (id: PluginId): Label => (id.startsWith("official:") ? "official" : "local");
+/** Short enough for an id of a button, and never the same for two. */
+export const keyOf = (id: PluginId): string => createHash("sha256").update(id).digest("hex").slice(0, 12);
 /** Readable, and never the same for two. */
 const folderOf = (id: PluginId): string => path.join(PLUGINS_DIR, `${labelOf(id)}-${path.basename(id.slice(id.indexOf(":") + 1)).replace(/[^A-Za-z0-9-]/g, "-").slice(0, 40)}-${createHash("sha256").update(id).digest("hex").slice(0, 8)}`);
 

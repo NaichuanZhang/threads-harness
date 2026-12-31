@@ -27,6 +27,20 @@ export interface OpenItem {
   wokenAt: number | null;
   /** How many restarts cut off a turn that was about it. */
   restarts: number;
+  /** Only of a plugin: since when its check does not list it any more. Nobody is asked about it, and it is kept for a while in case it comes back. */
+  goneAt?: number;
+}
+
+/** What only the list of a plugin's check has, see check-list.ts. */
+export interface PluginPart {
+  /** What people read. `app` is a key. */
+  title: string;
+  /** Where its threads are opened. The list has this as its place until it has a thread. */
+  channelId: string;
+  /** Its wakes of the last day, for the most it may have. */
+  wakes: number[];
+  /** Its thread was opened for the next wake, and nothing stands in it yet. */
+  isNewThread?: boolean;
 }
 
 export interface OpenList {
@@ -59,6 +73,8 @@ export interface OpenList {
   toldOutage: boolean;
   toldRate: boolean;
   sentAt: number;
+  /** Set when a plugin's check says what is open, and not an app. */
+  plugin?: PluginPart;
 }
 
 /** What an app sends. */
@@ -87,9 +103,13 @@ const OLD_MS = 24 * 60 * MINUTE;
 /** Above the hourly rate there is still one wake in this time. */
 export const SLOW_MS = 10 * MINUTE;
 
-export const inState = (list: OpenList, ...states: ItemState[]): OpenItem[] => list.items.filter((item) => states.includes(item.state));
+/** What is open as far as anybody knows. */
+export const openItems = (list: OpenList): OpenItem[] => list.items.filter((item) => item.goneAt === undefined);
+export const inState = (list: OpenList, ...states: ItemState[]): OpenItem[] => openItems(list).filter((item) => states.includes(item.state));
+/** What people read about whose list it is. */
+export const titleOf = ({ app, plugin }: OpenList): string => plugin?.title ?? app;
 const change = (list: OpenList, from: ItemState[], to: Partial<OpenItem>): OpenItem[] =>
-  list.items.map((item) => (from.includes(item.state) ? { ...item, ...to } : item));
+  list.items.map((item) => (from.includes(item.state) && item.goneAt === undefined ? { ...item, ...to } : item));
 
 const WORKS_AGAIN = { errors: 0, toldOutage: false };
 
@@ -111,8 +131,8 @@ export function received(before: OpenList | undefined, key: { app: string; name:
   return { ...list, nextAt: list.errors > 0 ? list.nextAt : null, wasCutOff: false };
 }
 
-/** Is there something the agent was told about and has not dealt with? */
-const isOut = (list: OpenList): boolean => inState(list, "woken").length > 0;
+/** Is there something the agent was told about and has not dealt with? Also when it is missing at the moment: the wait goes on in case it comes back. */
+const isOut = (list: OpenList): boolean => list.items.some(({ state }) => state === "woken");
 
 /** What the harness knows at this moment. */
 export interface Now {
@@ -134,7 +154,7 @@ export type Decision = "wake" | "give_up" | number | undefined;
 export function decide(list: OpenList, { now, isWorking, isStopped, slowUntil = 0 }: Now): Decision {
   if (isStopped || list.paused || list.asleep) return undefined;
   const isNew = inState(list, "waiting").length > 0;
-  if (!isNew && !isOut(list)) return undefined;
+  if (!isNew && inState(list, "woken").length === 0) return undefined;
   if (isOutageOver(list) && !isWorking) return "give_up";
 
   const isFailing = list.errors > 0 && list.nextAt !== null;
@@ -199,7 +219,8 @@ export const isOutage = (list: OpenList): boolean => list.errors >= TELL_AFTER_E
 
 /** Somebody stopped the agent: nothing that is on the list now is asked for again. */
 export function held(list: OpenList): OpenList {
-  return { ...list, ...WORKS_AGAIN, items: change(list, ["waiting", "woken", "given_up"], { state: "held" }), nextAt: null, wasCutOff: false };
+  const next = { ...list, ...WORKS_AGAIN, items: change(list, ["waiting", "woken", "given_up"], { state: "held" }), wasCutOff: false };
+  return isOut(next) ? next : { ...next, nextAt: null };
 }
 
 /** "Go on": everything on it counts as new. */

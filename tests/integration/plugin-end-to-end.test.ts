@@ -1,7 +1,7 @@
 // A plugin in a conversation: the operator adds it with /plugins and presses Turn on, and
 // agents in that channel have its tool and its skill, those elsewhere do not. The bot,
 // discord.js and the Claude CLI are real, see helpers/whole-bot.ts.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import type { MessagesRequest } from "../helpers/messages-api.js";
@@ -74,4 +74,41 @@ it("is there where the operator switched it on, and nowhere else", async () => {
   expect(elsewhere.some(has)).toBe(false);
   expect(JSON.stringify(elsewhere)).not.toContain("watch:closely");
   skills.stop();
+}, 120_000);
+
+it("wakes an agent by itself, in a thread of its own, once the operator has seen what it finds", async () => {
+  server = await openServer(({ messages }) => {
+    const all = JSON.stringify(messages);
+    if (/looked at 7 for[^"]*/.test(all)) return { text: `Seen: ${/looked at 7 for[^"\\]*/.exec(all)![0]}` };
+    return all.includes("[plugin watch]: Look at each.") ? { tool: "mcp__watch__look", input: { id: "7" } } : { text: "Unexpected." };
+  });
+  const { discord, shown } = server;
+  const folder = writePlugin(path.join(server.data, "my-plugin"));
+  const manifest = JSON.parse(readFileSync(path.join(folder, "plugin.json"), "utf8"));
+  Object.assign(manifest.extensions["dev.threads-harness"], { interface: 2, settings: {}, check: { command: ["node", "check.mjs"], every: "1m" } });
+  writeFileSync(path.join(folder, "plugin.json"), JSON.stringify(manifest));
+  writeFileSync(path.join(folder, "check.mjs"), `console.log(JSON.stringify({ text: "Look at each.", items: [{ id: "7", text: "is open" }] }))`);
+  const channel = discord.channel(CHANNEL), operator = channel.user(OPERATOR);
+  await operator.runSlashCommand({ name: "plugins", options: [{ name: "add", type: 1, options: [{ name: "folder", type: 3, value: folder }] }] });
+  const card = await channel.waitForMessage({ timeout: 10_000, predicate: ({ content }) => content.includes("Watches things") });
+  const key = /plugin:([0-9a-f]+):on/.exec(JSON.stringify(card.components))![1];
+  const press = (what: string) => operator.clickButton({ messageId: card.id, customId: `plugin:${key}:${what}` });
+  const says = (text: string) => vi.waitFor(async () => expect(await channel.text()).toContain(text), SOON);
+
+  await press("on");
+  await says("Wake an agent here** shows first what it finds");
+  await press("wake-here");
+  await says("The check works, and finds 1 open");
+  await press("wake-all");
+  const { id } = await channel.waitForThread({ timeout: 10_000 });
+  await vi.waitFor(async () => expect(await shown(id)).toContain("📊"), SOON);
+  expect((await shown(id)).replace(/^-# ✅.*\n/m, "")).toMatchInlineSnapshot(`
+    "--- from: assistant (bot)
+    <@100000000000000001> 🔔 **watch** · 1 open item
+    - \`7\` is open
+    -# An agent looks at it. \`/stop\` here puts it on hold.
+    -# 🔵 running on \`opus-5-5\` · Claude (proxy)
+    Seen: looked at 7 for  in discord:100000000000000030, undefined, token none
+    -# 📊 usage"
+  `);
 }, 120_000);

@@ -1,11 +1,11 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "ci-watch",
-  "version": "1.0.0",
-  "description": "Builds on GitHub Actions: which ones failed, and why.",
+  "version": "1.1.0",
+  "description": "Builds on GitHub Actions: which ones failed, and why. Can wake an agent when a push or a scheduled build of the main branch fails.",
   "extensions": {
     "dev.threads-harness": {
-      "interface": 1,
+      "interface": 2,
       "settings": {
         "repository": {
           "type": "string",
@@ -16,7 +16,7 @@
         "branch": {
           "type": "string",
           "title": "Branch",
-          "description": "Only builds of this branch. Empty: of all"
+          "description": "Empty: tools show all, and only the main one can wake an agent"
         },
         "token": {
           "type": "string",
@@ -28,7 +28,7 @@
       "tools": [
         {
           "name": "failed_builds",
-          "description": "The latest builds on GitHub Actions that failed, newest first, with their ids. Says as well when the newest build is fine again.",
+          "description": "Which workflows failed on GitHub Actions in the last two weeks, with the id of the newest failed build of each branch, and whether a later one is fine.",
           "command": ["node", "builds.mjs", "failed"]
         },
         {
@@ -39,7 +39,11 @@
             "build": { "type": "string", "description": "The id from failed_builds", "maxLength": 20 }
           }
         }
-      ]
+      ],
+      "check": {
+        "command": ["node", "builds.mjs", "check"],
+        "every": "5m"
+      }
     }
   }
 }

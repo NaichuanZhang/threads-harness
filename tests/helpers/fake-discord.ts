@@ -201,6 +201,7 @@ export class FakeChannel {
     fetch: async (id: string) => this.discord.channels.get(id),
   };
   members = { add: async () => {} };
+  delete = async () => void this.discord.channels.delete(this.id);
   /** Members who may not see what was written before they came. */
   readonly withoutHistory = new Set<string>();
   permissionsFor = (member: { id: string }) => ({ has: () => !this.withoutHistory.has(member.id) });

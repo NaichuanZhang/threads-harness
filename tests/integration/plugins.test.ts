@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { add, cardOf, handlePluginClick, handlePlugins, listText, pluginChoices, saveSettings, settingsForm, showText } from "../../src/bot/plugins.js";
+import { readResult, runCheck } from "../../src/plugins/check.js";
 import { EXTENSION, INTERFACE, readPlugin } from "../../src/plugins/manifest.js";
 import { findPlugins, pluginsAt, runsOf } from "../../src/plugins/service.js";
 import { change, dataDirOf, EVERYWHERE, PLUGINS_DIR, readKeys } from "../../src/plugins/store.js";
@@ -58,11 +59,19 @@ describe("plugin.json", () => {
     expect(readPlugin(make(undefined, {}, { "skills/look/SKILL.md": skillFile(">\n  How to\n  look.") })).skills[0]!.description).toBe("How to look.");
   });
 
+  it("can be a check alone, which needs the interface that has checks", () => {
+    const check = { command: ["node", "look.mjs"] };
+    expect(readPlugin(make({ interface: 2, check }))).toMatchObject({ tools: [], check: { every: "5m" } });
+    expect(() => readPlugin(make({ interface: 1, check }))).toThrow(/a check needs "interface": 2/);
+    expect(() => readPlugin(make({ interface: 2, check: { ...check, every: "10s" } }))).toThrow(/check\.every: must be a time such as "5m"/);
+    expect(() => readPlugin(make({ interface: 2, check: { command: ["ruby", "x.rb"] } }))).toThrow(/the check runs ruby\. Name it in requires/);
+  });
+
   const setting = (more: object) => ({ ...own, settings: { a: { type: "string", title: "A", ...more } } });
   it.each<[string, () => string, RegExp]>([
     ["there is none", () => { const dir = make(); rmSync(path.join(dir, "plugin.json")); return dir; }, /There is no plugin\.json/],
     ["it is no JSON", () => make(own, {}, { "plugin.json": "{" }), /not valid JSON/],
-    ["it brings nothing", () => make({ interface: 1 }), /neither tools nor skills/],
+    ["it brings nothing", () => make({ interface: 1 }), /no tools, no skills and no check/],
     ["it is made for a later bot", () => make({ ...own, interface: INTERFACE + 1 }), /made for a newer Threads Harness/],
     ["it does not say for which", () => make({ tools: [tool] }), /interface/],
     ["a setting is misspelt", () => make({ ...own, tool: [] }), /Unrecognized key/],
@@ -96,6 +105,39 @@ it("the example in docs/plugins.md is one", () => {
   writeFileSync(path.join(dir, "weather.mjs"), part("js"));
   expect(readPlugin(dir)).toMatchObject({ name: "weather", tools: [{ name: "forecast", command: ["node", "weather.mjs"] }], settings: { city: { required: true } } });
   rmSync(dir, { recursive: true });
+});
+
+it("the check in docs/plugins.md is one, and works here", async () => {
+  const doc = readFileSync(path.resolve("docs/plugins.md"), "utf8");
+  const manifest = [...doc.matchAll(/```json\n([^]*?)```/g)][1]![1];
+  const dir = mkdtempSync(path.join(tmpdir(), "th-test-doc-"));
+  writeFileSync(path.join(dir, "plugin.json"), manifest!);
+  writeFileSync(path.join(dir, "disk.sh"), /```sh\n([^]*?)```/.exec(doc)![1]!, { mode: 0o755 });
+  const plugin = readPlugin(dir);
+  const at = (limit: string) => runCheck(plugin, { TH_SETTING_LIMIT: limit });
+  expect((await at("0")).items).toEqual([{ id: "home", text: expect.stringMatching(/^\d+ percent used$/) }]);
+  expect((await at("101")).items).toEqual([]);
+  await expect(runCheck({ ...plugin, check: { every: "5m", command: ["false"] } }, {})).rejects.toThrow(/exit code 1/);
+  rmSync(dir, { recursive: true });
+});
+
+describe("what a check prints", () => {
+  const item = { id: "home", text: "91 percent used" };
+  it("is the whole list of what is open", () => {
+    expect(readResult(JSON.stringify({ text: "Look.", items: [item] }))).toEqual({ text: "Look.", items: [item], againAfterMs: 4 * 3_600_000, maxTries: 2 });
+    expect(readResult('{"items": []}').items).toEqual([]);
+    expect(readResult(JSON.stringify({ text: "Look.", items: [item], againAfter: "1d", tries: 1 }))).toMatchObject({ againAfterMs: 86_400_000, maxTries: 1 });
+  });
+
+  it.each([
+    ["", /printed nothing\. With nothing open it has to print \{"items": \[\]\}/],
+    ["All is fine", /printed no JSON: All is fine/],
+    [JSON.stringify({ items: [item] }), /text: is missing/],
+    [JSON.stringify({ text: "x", items: [item, item] }), /items: two items have the same id/],
+    [JSON.stringify({ text: "x", items: [{ ...item, text: "two\nlines" }] }), /items\.0\.text: must be one line/],
+    [JSON.stringify({ text: "x", items: Array.from({ length: 101 }, (_, n) => ({ ...item, id: `${n}` })) }), /more than 100\. Print those that have been open longest/],
+    [JSON.stringify({ text: "x", items: [], againAfter: "1m" }), /againAfter: must be a time/],
+  ])("is refused as %j", (text, why) => expect(() => readResult(text)).toThrow(why));
 });
 
 describe("where it is on", () => {

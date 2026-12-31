@@ -5,7 +5,7 @@
 // the bot's own user, and could do all of it anyway.
 
 import { z } from "zod";
-import { commandToolSchema } from "./command-tool.js";
+import { commandToolSchema } from "./command-spec.js";
 
 /** What an app can ask for. `profiles` does nothing: they are the operator's, in the same file. */
 const NEEDS = ["wake", "chat", "profiles", "tools"] as const;
