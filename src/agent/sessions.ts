@@ -8,6 +8,7 @@ import {
   pruneMessageHistory,
   type Session,
 } from "../db/index.js";
+import { getAppConfig, unreadConfig } from "../shared/config.js";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -15,8 +16,7 @@ import {
 
 const DEFAULT_TTL_HOURS = 24;
 
-/** Archived messages are kept for 30 days by default */
-const MESSAGE_HISTORY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 function getSessionTtlMs(): number {
   const hours = Number(process.env.SESSION_TTL_HOURS) || DEFAULT_TTL_HOURS;
@@ -129,7 +129,7 @@ export function clearSession(sessionId: string): void {
 /**
  * Delete all sessions that have been inactive longer than the TTL.
  * Messages are archived to message_history before deletion.
- * Also prunes very old archived messages (30 days).
+ * Also prunes archived messages older than `keepMessagesDays`.
  * Returns the number of sessions deleted.
  */
 export function cleanExpiredSessions(): number {
@@ -141,11 +141,7 @@ export function cleanExpiredSessions(): number {
     .all(cutoff) as { id: string }[];
 
   if (expired.length === 0) {
-    // Still prune old archived messages periodically
-    const pruned = pruneMessageHistory(MESSAGE_HISTORY_RETENTION_MS);
-    if (pruned > 0) {
-      console.log(`[sessions] Pruned ${pruned} old archived message(s)`);
-    }
+    pruneArchive();
     return 0;
   }
 
@@ -156,11 +152,15 @@ export function cleanExpiredSessions(): number {
 
   console.log(`[sessions] Cleaned ${expired.length} expired session(s) (messages archived)`);
 
-  // Also prune very old archived messages
-  const pruned = pruneMessageHistory(MESSAGE_HISTORY_RETENTION_MS);
+  pruneArchive();
+  return expired.length;
+}
+
+/** Not while the config cannot be read: nobody knows then how long the operator wants to keep them. */
+function pruneArchive(): void {
+  if (unreadConfig()) return;
+  const pruned = pruneMessageHistory(getAppConfig().keepMessagesDays * DAY_MS);
   if (pruned > 0) {
     console.log(`[sessions] Pruned ${pruned} old archived message(s)`);
   }
-
-  return expired.length;
 }

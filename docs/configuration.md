@@ -68,6 +68,7 @@ A script or monitor that called `/api/...` on the dashboard's port can use the
 | `modelServers` | Other model servers a thread can run on, see below |
 | `shareThreadsAcrossModels` | `true`: agents find all threads, whichever model server they ran on, and so do voice calls. Default `false`. See [How threads find each other](#how-threads-find-each-other) |
 | `modelWindows` | How many tokens a model takes, by id, when the list of your proxy is wrong. See [Long conversations](#long-conversations) |
+| `keepMessagesDays` | For how many days the bot keeps old messages in its database, where agents look up what was said before. Default `30`. It is about the bot's own copy only: Discord keeps its messages, and [Claude's records](#how-long-conversations-are-kept) have a setting of their own |
 | `mcpServers` | Extra tools for every session, see below |
 | `apps` | Programs on this machine that may use the bot, what for, and where. Empty = none. See [The interface for apps](interface.md) |
 | `profiles` | What an agent is and may do in a place: without a shell, or in a walled one, and also for people who may not use the bot. Empty = every agent may do everything. See [Profiles](profiles.md) |
@@ -757,6 +758,18 @@ To leave it to the agents, set both to `0`. Set both, not one: with only the win
 `0`, a 1M model waits until 784,000 tokens. Claude then summarises a 1M model at 967,000
 tokens, or 367,000 behind a proxy, and a 200K one when the API refuses the message. Codex
 decides itself.
+
+## How long conversations are kept
+
+| What | How long | To keep it longer |
+|---|---|---|
+| The bot's copy of what was said, in `data/discordclaw.db`. Agents look up earlier conversations there | 30 days after it was said, once the session has ended | `keepMessagesDays` in `data/config.json`, such as `3650` for ten years. It counts from the next hourly cleanup on, without a restart |
+| Claude's own record of each conversation, with every prompt and tool call, in `~/.claude/projects` | The bot deletes none. But when you run `claude` yourself as the same user, that deletes what is older than 30 days, the bot's conversations too. A thread that goes on after that starts again with the text of the thread | `"cleanupPeriodDays": 3650` in `~/.claude/settings.json` |
+
+A mistake in `data/config.json` never shortens this: the last good version goes on counting, and when there
+is none since the start, no messages are deleted. When you add the setting, look into the bot's log for
+`[config] Cannot use`, because until the file is right the old number counts. Longer means more disk space:
+the messages are small, Claude's records are not.
 
 ## Voice calls
 

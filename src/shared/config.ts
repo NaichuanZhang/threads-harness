@@ -111,6 +111,8 @@ const schema = z.strictObject({
   shareThreadsAcrossModels: z.boolean().default(false),
   /** How many tokens a model takes, by id, where the provider's list is wrong about it. */
   modelWindows: z.record(z.string().min(1), z.number().int().positive()).default({}),
+  /** For how many days after it was said a message is kept, once its session has ended. */
+  keepMessagesDays: z.number().int().positive().default(30),
   /** Extra tools for every session. `${NAME}` in a value is read from the environment. */
   mcpServers: mcpServersSchema,
   /** Programs that may use the bot over its local socket, by name. Nobody when empty. */
