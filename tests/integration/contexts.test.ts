@@ -181,6 +181,7 @@ describe("what an agent in a context is told", () => {
     const { instructions } = setup(RED_1);
     expect(instructions).toContain(path.join(dataDir, "memory/contexts/red/"));
     expect(instructions).toMatch(/## Kept apart/);
+    expect(instructions).toContain("not in a cloud memory"); // a soul can say to search one
     expect(instructions).not.toContain(`write it as Markdown in ${path.join(dataDir, "memory")}/ `);
     expect(setup(MINE).instructions).not.toMatch(/Kept apart|contexts/);
   });

@@ -171,7 +171,7 @@ function separation(sharesWith: Context | undefined): string {
 ## Kept apart
 
 This conversation belongs to "${sharesWith.name}". It shares what it knows with the other conversations of "${sharesWith.name}" and with nobody else, and the tools for memory, history and threads show you only those.
-- Do not look for more with the shell or by reading files: not in other sessions' folders, not in memory outside ${contextMemory(sharesWith)}/, not in the bot's database or stored conversations. Records that a skill keeps for all are read only through its commands.
+- Do not look for more with the shell or by reading files: not in other sessions' folders, not in memory outside ${contextMemory(sharesWith)}/, not in the bot's database or stored conversations, and not in a cloud memory such as mem9, whatever else is said here about recalling things. Records that a skill keeps for all are read only through its commands.
 - When something about others reaches you all the same, do not use it, write it down or mention it.
 - When the task cannot be done without it, say so and ask.`;
 }
