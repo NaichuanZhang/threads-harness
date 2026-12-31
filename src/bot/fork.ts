@@ -27,7 +27,8 @@ import {
 } from "../sdk/index.js";
 import { checkProject, readProject } from "../sdk/project.js";
 import { describeWorkDir, forkWorkDir, readWorkDir, withoutPaths, withWorkDir } from "../sdk/work-dir.js";
-import { profileAt } from "../shared/config.js";
+import { contextOf, settingsKeptWith } from "../sdk/context.js";
+import { contextAt, profileAt } from "../shared/config.js";
 import { getModelServer, hideAddress } from "../shared/local-model.js";
 import { markThreadForTitle } from "../shared/thread-title.js";
 import { dispatchToSdkSession, generateThreadName, registerBotThread } from "./messages.js";
@@ -59,6 +60,8 @@ export function whyNotTo(
   // Whoever is on the other server could then ask for what was said on this one.
   if (to.guildId !== source.guildId) return "A thread can only be forked into a channel of this Discord server.";
   if (to.type !== ChannelType.GuildText) return `<#${to.id}> is no text channel, so a fork cannot go there.`;
+  const theirs = contextAt({ channelId: to.id, guildId: to.guildId })?.name;
+  if (theirs && to.id !== source.parentId && theirs !== contextOf({ channelId: source.id, parentId: source.parentId, guildId: source.guildId })?.name) return `<#${to.id}> is kept apart from this thread (\`contexts\` in the config), so a fork cannot go there.`;
   const creates = source.type === ChannelType.PrivateThread ? "CreatePrivateThreads" : "CreatePublicThreads";
   return whyNoThreads(to as TextChannel, { person, me }, { person: ["SendMessagesInThreads"], bot: [creates] });
 }
@@ -152,7 +155,7 @@ export async function forkThread(request: ForkRequest): Promise<{ thread: Thread
     // So a /clear in the channel reaches it before its first turn.
     parentId: to.id,
     systemPrompt: getChannelConfig(source.id)?.systemPrompt,
-    settings: withWorkDir(forkSettings(kept, copy, origin), ownWork),
+    settings: { ...withWorkDir(forkSettings(kept, copy, origin), ownWork), ...settingsKeptWith({ channelId: source.id, parentId: source.parentId, guildId: source.guildId }) },
   });
   seedForkNotes(origin, { channelId: thread.id, parentId: to.id, name: thread.name });
   await thread.members.add(user.id).catch((err) => log.warn("Could not add somebody to a fork", { threadId: thread.id, error: String(err) }));

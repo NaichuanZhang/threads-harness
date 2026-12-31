@@ -102,9 +102,10 @@ async function threadParams(options: StartOptions, sockets: ToolSocket[]): Promi
       mcp_servers: servers,
       // The session's notes file, and the ones above it up to the workspace root
       // (the folder that has `sessions` in it), but not the bot's own source docs.
-      // Elsewhere, in a channel's project, only that folder's own.
+      // Elsewhere, in a channel's project, only that folder's own. The same when
+      // some of those above are for others: Codex takes all of them or none.
       project_doc_fallback_filenames: ["CLAUDE.md"],
-      project_root_markers: isInsideDir(options.workspace, options.cwd) ? ["sessions"] : [],
+      project_root_markers: isInsideDir(options.workspace, options.cwd) && !options.foreignNotes?.length ? ["sessions"] : [],
     },
   };
 }
@@ -268,7 +269,7 @@ export function startCodex(options: StartOptions): AgentSession {
     if (!options.local && codexAuth() === "none") {
       throw new Error("Codex is not installed or not signed in. Run `npm run codex:setup` on the bot's machine.");
     }
-    const codex = await startAppServer({ cwd: options.cwd, signal, modelServer: options.local });
+    const codex = await startAppServer({ cwd: options.cwd, signal, modelServer: options.local, env: options.env });
     server = codex;
     void codex.exited.then((reason) => {
       outbox.end(signal.aborted ? undefined : new Error(reason));

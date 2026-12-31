@@ -63,13 +63,15 @@ function cleanLine(line: string, wanted: (file: string) => boolean): string {
 }
 
 /** Which notes are for a conversation: those in the workspace and in its own folder, but not another channel's. */
-function wantedNotes({ workspace, cwd, leftChannel }: NotePlaces): (file: string) => boolean {
+function wantedNotes({ workspace, cwd, leftChannel, foreignNotes = [] }: NotePlaces): (file: string) => boolean {
   const isIn = (folder: string) => {
     const real = realFolder(folder).normalize("NFC");
     return (file: string) => isInsideDir(real, file.normalize("NFC"));
   };
   const [inWorkspace, inCwd, isLeft] = [isIn(workspace), isIn(cwd), leftChannel ? isIn(leftChannel) : () => false];
-  return (file) => inCwd(file) || (inWorkspace(file) && !isLeft(file));
+  const others = foreignNotes.map((folder) => realFolder(folder).normalize("NFC"));
+  const isForeign = (file: string) => others.some((folder) => path.dirname(file.normalize("NFC")) === folder || isInsideDir(path.join(folder, ".claude"), file.normalize("NFC")));
+  return (file) => inCwd(file) || (inWorkspace(file) && !isLeft(file) && !isForeign(file));
 }
 
 /**

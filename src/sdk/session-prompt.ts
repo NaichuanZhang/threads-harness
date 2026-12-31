@@ -9,8 +9,9 @@
 import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { describeServerModel, modelServerNote, type ModelServer } from "../shared/local-model.js";
+import { contextMemory, type Context } from "../shared/contexts.js";
 import { DATA_DIR, PROJECT_ROOT } from "../shared/paths.js";
-import { MEMORY_RECALL_INSTRUCTIONS } from "../shared/prompt-fragments.js";
+import { MEMORY_RECALL_INSTRUCTIONS, memoryRecallIn } from "../shared/prompt-fragments.js";
 import { getSkillService, type ListedSkill } from "../skills/service.js";
 import { getSoul } from "../soul/soul.js";
 import { buildForkPrompt } from "./fork.js";
@@ -25,6 +26,10 @@ export interface SessionPromptContext {
   dir: string;
   /** The channel's project, when that is where it works. */
   work?: WorkDir;
+  /** When it shares what it knows with some places only. */
+  sharesWith?: Context;
+  /** Folders above its own whose notes are for others too. */
+  notesNotFor?: readonly string[];
   /** From `/config set-prompt`. */
   channelPrompt?: string;
   /** Of the plugins that are on here. */
@@ -36,9 +41,9 @@ export interface SessionPromptContext {
 }
 
 /** SOUL.md and the memory-recall rules: the bot's identity and habits. */
-function identity(): string {
+function identity({ sharesWith }: SessionPromptContext): string {
   const soul = getSoul();
-  return `\n\n${[...(soul ? [`## Soul\n\n${soul}`] : []), MEMORY_RECALL_INSTRUCTIONS].join("\n\n")}`;
+  return `\n\n${[...(soul ? [`## Soul\n\n${soul}`] : []), sharesWith ? memoryRecallIn(sharesWith) : MEMORY_RECALL_INSTRUCTIONS].join("\n\n")}`;
 }
 
 function channelInstructions(prompt: string | undefined): string {
@@ -103,15 +108,15 @@ function ownFolder(dir: string): string[] {
 }
 
 /** The notes an agent finds by itself only when it works below them. */
-function notesAbove(dir: string): string[] {
+function notesAbove(dir: string, notFor: readonly string[] = []): string[] {
   const folders: string[] = [];
   for (let up = path.dirname(dir); up.startsWith(WORKSPACE_DIR); up = path.dirname(up)) folders.unshift(up);
-  return folders.map((folder) => path.join(folder, "CLAUDE.md")).filter((file) => existsSync(file));
+  return folders.filter((folder) => !notFor.includes(folder)).map((folder) => path.join(folder, "CLAUDE.md")).filter((file) => existsSync(file));
 }
 
 /** A session that works in its channel's project. */
-function projectFolder(dir: string, { dir: cwd, worktree }: WorkDir): string[] {
-  const above = notesAbove(dir);
+function projectFolder(dir: string, { dir: cwd, worktree }: WorkDir, notFor?: readonly string[]): string[] {
+  const above = notesAbove(dir, notFor);
   return [
     ...(worktree
       ? [
@@ -155,6 +160,22 @@ function isOwnSource({ worktree }: WorkDir): boolean {
   }
 }
 
+/**
+ * For work that must not mix. The tools keep to it by themselves, a shell does not, and
+ * the text above says where the other folders are.
+ */
+function separation(sharesWith: Context | undefined): string {
+  if (!sharesWith) return "";
+  return `
+
+## Kept apart
+
+This conversation belongs to "${sharesWith.name}". It shares what it knows with the other conversations of "${sharesWith.name}" and with nobody else, and the tools for memory, history and threads show you only those.
+- Do not look for more with the shell or by reading files: not in other sessions' folders, not in memory outside ${contextMemory(sharesWith)}/, not in the bot's database or stored conversations, and not in a cloud memory such as mem9, whatever else is said here about recalling things. Records that a skill keeps for all are read only through its commands.
+- When something about others reaches you all the same, do not use it, write it down or mention it.
+- When the task cannot be done without it, say so and ask.`;
+}
+
 function full(context: SessionPromptContext): string {
   const { dir, work } = context;
   return [
@@ -163,7 +184,7 @@ function full(context: SessionPromptContext): string {
     "is relayed to that channel, so answer conversationally and concisely, with",
     "Discord markdown. Keep replies short unless asked for depth.",
     "",
-    ...(work ? projectFolder(dir, work) : ownFolder(dir)),
+    ...(work ? projectFolder(dir, work, context.notesNotFor) : ownFolder(dir)),
     `other session's folder under ${SDK_SESSIONS_DIR}) and the bot's own source`,
     `checkout (${PROJECT_ROOT}; read its CLAUDE.md before you work on it). Tool`,
     `calls are not gated, so treat anything outside your ${work ? "two folders" : "own folder"} with care,`,
@@ -196,12 +217,13 @@ function lean(context: SessionPromptContext, server: ModelServer): string {
     "mcp__discordclaw__memory_search. Use a tool only when it is needed.",
     `Your working directory is ${context.work?.dir ?? context.dir}; write files there.`,
     "Do not edit the bot's source code.",
+    ...(context.sharesWith ? [`This conversation belongs to "${context.sharesWith.name}" only: do not look for what is about others, not with the shell either.`] : []),
   ].join("\n");
 }
 
 export function buildSessionPrompt(context: SessionPromptContext): string {
-  const about = identity() + channelInstructions(context.channelPrompt) + buildForkPrompt(context.settings);
+  const about = identity(context) + channelInstructions(context.channelPrompt) + buildForkPrompt(context.settings);
   const { local } = context;
   if (local?.lean) return lean(context, local) + about;
-  return full(context) + WORKING_WITH_PEOPLE + about + skills(context.pluginSkills) + (local ? modelServerNote(local) : "");
+  return full(context) + separation(context.sharesWith) + WORKING_WITH_PEOPLE + about + skills(context.pluginSkills) + (local ? modelServerNote(local) : "");
 }

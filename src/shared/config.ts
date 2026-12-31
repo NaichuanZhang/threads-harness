@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { appsSchema } from "./apps.js";
 import { commandToolSchema } from "./command-tool.js";
+import { contextProblems, contextsSchema, findContext, type Context, type Spot } from "./contexts.js";
 import { mcpServersSchema } from "./mcp-servers.js";
 import { modelServersSchema } from "./model-servers.js";
 import { DATA_DIR } from "./paths.js";
@@ -117,6 +118,8 @@ const schema = z.strictObject({
   apps: appsSchema,
   /** What an agent is and may do in a place, by name. Without one it may do everything. */
   profiles: profilesSchema,
+  /** Places that share memory, notes and other threads with each other only, by name. */
+  contexts: contextsSchema,
 });
 
 export type AppConfig = z.infer<typeof schema>;
@@ -143,7 +146,7 @@ function withoutRetiredSettings(raw: unknown): unknown {
 /** Validate a parsed config file and lay the env overrides on top. Throws on an invalid file. */
 export function parseAppConfig(raw: unknown, env: Env = {}): AppConfig {
   const cfg = schema.parse(withoutRetiredSettings(raw ?? {}));
-  const problems = profileProblems(cfg);
+  const problems = [...profileProblems(cfg), ...contextProblems(cfg)];
   if (problems.length > 0) throw new z.ZodError(problems.map((problem) => ({ code: "custom", input: undefined, ...problem })));
   const id = (name: string, current: string) => idList(env[name] ?? "")[0] ?? current;
   const ids = (name: string, current: string[]) => (env[name]?.trim() ? idList(env[name]!) : current);
@@ -160,11 +163,11 @@ export function getConfigPath(env: Env = process.env): string {
 }
 
 let cached: { key: string; config: AppConfig } | null = null;
-let unread: "with profiles" | "without profiles" | undefined;
+let unread: "with limits" | "without limits" | undefined;
 
 /**
  * Set while the file cannot be read, with no earlier version to go by. When it has
- * profiles, nobody knows which places they are for, so no place may get an agent.
+ * profiles or contexts, nobody knows which places they are for, so no place may get an agent.
  */
 export function unreadConfig(): typeof unread {
   getAppConfig();
@@ -172,9 +175,9 @@ export function unreadConfig(): typeof unread {
 }
 
 /** A file that cannot even be opened may have some. */
-function mentionsProfiles(path: string): boolean {
+function mentionsLimits(path: string): boolean {
   try {
-    return /"profiles"\s*:\s*\{\s*"/.test(readFileSync(path, "utf8")); // not the empty one of the example
+    return /"(?:profiles|contexts)"\s*:\s*\{\s*"/.test(readFileSync(path, "utf8")); // not the empty one of the example
   } catch {
     return true;
   }
@@ -213,7 +216,7 @@ export function getAppConfig(): AppConfig {
       `[config] Cannot use ${path}: ${detail}\n[config] ` +
         (cached ? "Keeping the previous config." : "Starting with an empty config; only env overrides apply."),
     );
-    if (!cached || unread) unread = mentionsProfiles(path) ? "with profiles" : "without profiles";
+    if (!cached || unread) unread = mentionsLimits(path) ? "with limits" : "without limits";
     config = cached?.config ?? parseAppConfig({}, process.env);
   }
   cached = { key, config };
@@ -222,6 +225,9 @@ export function getAppConfig(): AppConfig {
 
 /** The profile of a place. For a thread always with its channel, see `findProfile`. */
 export const profileAt = (channelId: string, parentId?: string | null): Profile | undefined => findProfile(getAppConfig(), channelId, parentId);
+
+/** The context of a place by the config alone, see sdk/context.ts. For a thread always with its channel. */
+export const contextAt = (spot: Spot): Context | undefined => findContext(getAppConfig(), spot);
 
 /** Test hook: forget the cached file. */
 export function resetAppConfigCache(): void {

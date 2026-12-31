@@ -80,6 +80,7 @@ import {
   sdkSessionChannelIdsUnder,
   stopSdkSessionsUnder,
 } from "../sdk/index.js";
+import { contextOf } from "../sdk/context.js";
 import { TUNING, resolveTuning, setTuning, type TuningKind, type TuningValue } from "../sdk/tuning.js";
 import {
   parseQuestionCustomId,
@@ -1130,6 +1131,12 @@ function settingsChannelId(interaction: import("discord.js").ChatInputCommandInt
   return parentId ?? interaction.channelId;
 }
 
+/** Only where it shares what it knows with some places alone. */
+function describeContext({ channelId, guildId }: Pick<import("discord.js").ChatInputCommandInteraction, "channelId" | "guildId">, parentId: string): { name: string; value: string; inline: true }[] {
+  const context = contextOf({ channelId, guildId, parentId: parentId === channelId ? null : parentId });
+  return context ? [{ name: "Kept apart", value: `Shares memory and threads only within "${context.name}"`, inline: true }] : [];
+}
+
 /** Which messages get an answer here, by the same rules as messages.ts. */
 function describeAnswers(interaction: import("discord.js").ChatInputCommandInteraction): string {
   if (!interaction.guildId) return "Every message";
@@ -1175,6 +1182,7 @@ async function handleConfig(
             value: describeAnswers(interaction),
             inline: true,
           },
+          ...describeContext(interaction, settingsChannelId(interaction)),
           {
             name: "Project",
             value: fitEmbedField(describeProject(channelId, settingsChannelId(interaction))),

@@ -75,6 +75,7 @@ function fullOptions(options: StartOptions, limits: CliLimits): Options {
       overrides: {
         ...(local ? buildLocalModelEnv(local) : { ANTHROPIC_MODEL: model }),
         ...limits.env,
+        ...options.env,
       },
     }),
     // Unguarded by operator choice: no permission prompts, no canUseTool.

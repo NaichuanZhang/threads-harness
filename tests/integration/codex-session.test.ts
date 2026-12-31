@@ -127,6 +127,21 @@ describe("a Codex thread", () => {
     expect(path.basename(session.SDK_SESSIONS_DIR)).toBe("sessions");
   });
 
+  it("is shown only its own notes where those above are for others too", async () => {
+    // Codex takes all of the notes from that folder down, or only the session's own.
+    const t = thread();
+    const file = path.join(session.SDK_DIR, "contexts.json");
+    writeFileSync(file, JSON.stringify({ contexts: { blue: { places: [`discord:${t.id}`] } } }));
+    vi.stubEnv("DISCORDCLAW_CONFIG", file);
+    try {
+      await t.say("hello");
+      await t.until(/📊/);
+    } finally {
+      vi.stubEnv("DISCORDCLAW_CONFIG", undefined);
+    }
+    expect(askedFor("thread/start")[0]).toMatchObject({ config: { project_root_markers: [] } });
+  });
+
   it("works in the channel's project, and is shown the notes of that folder only", async () => {
     const t = thread();
     const site = path.join(session.SDK_DIR, "website");

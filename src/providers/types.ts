@@ -193,6 +193,10 @@ export interface StartOptions {
    * Only Claude can leave them out; for others, the instructions have to do.
    */
   leftChannel?: string;
+  /** Folders above `cwd` whose own notes are for others too, and so not for this conversation. */
+  foreignNotes?: readonly string[];
+  /** Variables for the agent, and so for the programs it runs, besides those of the bot. */
+  env?: Readonly<Record<string, string>>;
   abort: AbortController;
   model: string;
   /**
