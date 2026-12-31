@@ -295,19 +295,26 @@ export async function handlePluginClick(click: Click, note: () => string): Promi
 /** The check can take a minute, and Discord waits three seconds. */
 async function handleWake(click: ButtonInteraction, one: Found, key: string, what: string): Promise<void> {
   await click.deferUpdate();
+  if (atWork.has(key)) return; // a second click changes nothing
+  atWork.add(key);
   const show = (note: string, more?: object) => {
     const now = byKey(key);
     return click.editReply(now ? cardOf(now, `\n\n${note}`, more ? [more] : []) : { content: "This plugin is not there any more.", components: [] });
   };
   try {
     if (!one.plugin?.check || !one.entry.on) throw new Error(OLD_BUTTON);
-    if (one.problem) throw new Error(one.problem);
+    if (what !== "wake-nobody") await click.editReply({ content: showText(one, "\n\n⏳ The check is running. This can take a minute."), components: [] });
     const { note, more } = await wakeClick(one, what, click, buttonFor(key));
     await show(note, more);
   } catch (err) {
     await show(`❌ ${plain((err as Error).message.slice(0, 600))}`);
+  } finally {
+    atWork.delete(key);
   }
 }
+
+/** Plugins whose check runs for somebody who pressed a button. */
+const atWork = new Set<string>();
 
 const OLD_BUTTON = "This button is from another version. Use the ones here";
 

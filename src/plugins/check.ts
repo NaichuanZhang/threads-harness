@@ -9,8 +9,8 @@ import type { Plugin } from "./manifest.js";
 import { programOf } from "./tools.js";
 
 const AGAIN: Span = [10 * UNIT_MS.m, 7 * UNIT_MS.d];
-/** All that the limits below allow, and more than that is a mistake. */
-const OUTPUT_CHARS = 200_000;
+/** More than the limits below allow, also when each sign is written as "\\u770b". */
+const OUTPUT_CHARS = 500_000;
 const MOST_ITEMS = 100;
 
 const printed = z
@@ -46,5 +46,6 @@ export async function runCheck(plugin: Plugin, env: Record<string, string>): Pro
   const program = { name: "check", description: "", input: {}, command: programOf(plugin.check.command) };
   const { ok, text } = await runCommandTool(program, {}, env, { ...COMMAND_LIMITS, outputChars: OUTPUT_CHARS, cwd: plugin.dir });
   if (!ok) throw new Error(text || "It failed without a word");
+  if (/\n… cut after [\d,]+ characters$/.test(text)) throw new Error(`It printed more than ${OUTPUT_CHARS.toLocaleString("en-US")} characters`);
   return readResult(text);
 }

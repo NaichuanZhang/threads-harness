@@ -17,6 +17,7 @@ import { createLogger } from "../logging/logger.js";
 import { isRestarting } from "../restart.js";
 import { plannedAgent } from "../sdk/destination.js";
 import { guestThreadFor, isMentionOnlyGuild } from "../shared/access.js";
+import type { Whereabouts } from "../shared/apps.js";
 import { profileAt } from "../shared/config.js";
 import { getModelServer } from "../shared/local-model.js";
 import { runCheck } from "./check.js";
@@ -114,9 +115,10 @@ export class CheckService implements PluginChecks {
     const result = await this.tryOut(before);
     if (this.isOther(before)) throw new Error("Something about it was changed meanwhile. Try again");
     this.keep(keyOf(id), { lastRunAt: Date.now(), failures: 0 });
-    const { places } = before.entry;
+    // As it is by now: somebody can have changed where it is on.
+    const { places } = this.find(keyOf(id))!.entry;
     const isOnThere = usedAt(this.all(), { channelId }).some((one) => one.id === id);
-    change(id, { wakesIn: channelId, places: isOnThere ? places : [...places, channelId] });
+    change(id, { wakesIn: channelId, ...(isOnThere ? {} : { places: [...places, channelId] }) });
     this.remembered = undefined;
     this.due.set(keyOf(id), Date.now() + everyMs(before.plugin));
     this.plan();
@@ -156,13 +158,16 @@ export class CheckService implements PluginChecks {
 
   /** Why no agent can be woken in this channel, in words for the operator. */
   whyNotIn(channelId: string): string | undefined {
-    const channel = this.client.channels.cache.get(channelId);
-    if (profileAt(channelId)) return "the agent there has a profile, and so no plugins";
-    if (guestThreadFor(channelId)) return "guests read along there";
-    if (isMentionOnlyGuild(channel?.guildId)) return "I only answer mentions in that server";
-    if (getChannelConfig(channelId)?.enabled === false) return "I am switched off in that channel";
-    const { server } = plannedAgent(channelId);
-    return server !== undefined && isLean(server) ? "the model of that channel is too small for plugins" : undefined;
+    return this.whyNotInThread({ id: channelId, guildId: this.client.channels.cache.get(channelId)?.guildId });
+  }
+
+  whyNotInThread({ id, parentId, guildId }: Whereabouts): string | undefined {
+    if (profileAt(id, parentId)) return "the agent there has a profile, and so no plugins";
+    if (guestThreadFor(id) || guestThreadFor(parentId)) return "guests read along there";
+    if (isMentionOnlyGuild(guildId)) return "I only answer mentions in that server";
+    if (getChannelConfig(parentId ?? id)?.enabled === false) return "I am switched off in that channel";
+    const { server } = plannedAgent(id, parentId);
+    return server !== undefined && isLean(server) ? "the model there is too small for plugins" : undefined;
   }
 
   // --- The clock ---------------------------------------------------------------
@@ -201,7 +206,9 @@ export class CheckService implements PluginChecks {
     for (const one of active) {
       const key = keyOf(one.id);
       if (this.running.size >= AT_ONCE) break;
-      if (this.running.has(key) || (this.due.get(key) ?? 0) > now) continue;
+      const due = this.due.get(key) ?? 0;
+      // Further away than it can be: the clock was put back.
+      if (this.running.has(key) || (due > now && due <= now + Math.max(everyMs(one.plugin!), AFTER_FAILURE_MS))) continue;
       this.due.set(key, now + everyMs(one.plugin!));
       this.running.set(key, this.run(one).finally(() => {
         this.running.delete(key);

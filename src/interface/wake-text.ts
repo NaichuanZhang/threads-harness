@@ -58,7 +58,7 @@ function named(items: readonly OpenItem[]): string {
 }
 
 const GO_ON = "`/wakes` has a menu to go on.";
-const UNTIL_FINE = "\n-# I say nothing more about this until it was fine for an hour.";
+const UNTIL_FINE = "\n-# I say nothing more about this until it was fine for an hour, or something new comes.";
 
 /** What a notice is about. With the first three it is given up. */
 export const itemsOf = (what: Notice, list: OpenList): OpenItem[] =>

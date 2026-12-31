@@ -8,7 +8,7 @@
 // Pure. The clock and the programs are in ../plugins/check-service.ts.
 // ---------------------------------------------------------------------------
 
-import { inState, openItems, received, type OpenItem, type OpenList, type PluginPart } from "./open-list.js";
+import { held, inState, openItems, received, released, type OpenItem, type OpenList, type PluginPart } from "./open-list.js";
 
 const HOUR = 60 * 60_000;
 /** What is missing for so long is done. */
@@ -40,10 +40,12 @@ export const hasThread = ({ placeId, plugin }: OpenList): boolean => plugin !== 
 /** The list after a check. `channelId`: where the next thread is opened. */
 export function checkedList(before: OpenList | undefined, { key, title, channelId }: { key: string } & Pick<PluginPart, "title" | "channelId">, result: CheckResult, now: number): OpenList {
   const isListed = ({ id }: OpenItem) => result.items.some((item) => item.id === id);
-  const missing = (before?.items ?? []).filter((item) => !isListed(item)).map((item) => ({ ...item, goneAt: item.goneAt ?? now })).filter(({ goneAt }) => now - goneAt < GONE_MS);
-  const staysThere = before && hasThread(before) && (before.items.length > 0 || now - (before.lastWakeAt ?? 0) < SAME_THREAD_MS);
-  // As if nothing was missing: whatever is gone goes on in its state when it comes back. Without a thread, another channel changes nothing either.
-  const known = before && { ...before, placeId: hasThread(before) ? before.placeId : channelId, items: before.items.map(({ goneAt: _, ...item }) => item) };
+  // Also when it is listed again: the check may look once a day only, or the bot was off.
+  const items = (before?.items ?? []).filter(({ goneAt }) => goneAt === undefined || now - goneAt < GONE_MS);
+  const missing = items.filter((item) => !isListed(item)).map((item) => ({ ...item, goneAt: item.goneAt ?? now }));
+  const staysThere = before && hasThread(before) && before.plugin!.channelId === channelId && (items.length > 0 || now - (before.lastWakeAt ?? 0) < SAME_THREAD_MS);
+  // As if nothing was missing: whatever is gone goes on in its state when it comes back. Another channel, or the next thread, changes nothing about that.
+  const known = before && { ...before, placeId: staysThere ? before.placeId : channelId, items: items.map(({ goneAt: _, ...item }) => item) };
   const sent = {
     placeId: staysThere ? before.placeId : channelId,
     text: result.text || (before?.text ?? ""),
@@ -59,7 +61,7 @@ export function checkedList(before: OpenList | undefined, { key, title, channelI
     // A channel is in no other channel. Where a thread is, Discord has said.
     parentId: staysThere ? before.parentId : null,
     guildId: before?.guildId,
-    plugin: { title, channelId: staysThere ? before.plugin!.channelId : channelId, wakes: before?.plugin?.wakes ?? [], ...(staysThere && before.plugin!.isNewThread ? { isNewThread: true } : {}) },
+    plugin: { title, channelId, wakes: before?.plugin?.wakes ?? [], ...(staysThere && before.plugin!.isNewThread ? { isNewThread: true } : {}) },
   };
 }
 
@@ -67,13 +69,29 @@ export function checkedList(before: OpenList | undefined, { key, title, channelI
 export const inThread = (list: OpenList, { id, parentId, guildId }: { id: string; parentId?: string | null; guildId?: string | null }): OpenList =>
   ({ ...list, placeId: id, parentId: parentId ?? null, guildId: guildId ?? null, plugin: { ...list.plugin!, isNewThread: true } });
 
-/** Somebody deleted the thread. The next one is opened when something is asked for again. */
-export const withoutThread = (list: OpenList): OpenList => ({ ...list, placeId: list.plugin!.channelId, parentId: null, plugin: withoutNew(list.plugin!) });
+/**
+ * Its thread is gone, or no place for an agent any more. Whoever saw to that has had enough of what was said in
+ * there. What nobody was told of yet is asked for in the next thread.
+ */
+export function withoutThread(list: OpenList): OpenList {
+  const told = held({ ...list, items: list.items.filter(({ state }) => state !== "waiting") }).items;
+  const items = list.items.map((item) => told.find(({ id }) => id === item.id) ?? item);
+  return { ...list, items, nextAt: null, placeId: list.plugin!.channelId, parentId: null, plugin: withoutNew(list.plugin!) };
+}
+
+/** Somebody chose to be woken from now on: for all that is open, also what an agent was told before, or only for what comes. */
+export function begun(list: OpenList, which: "all" | "new"): OpenList {
+  const from = withFreshDay({ ...list, paused: false });
+  if (which === "new") return held(from);
+  return released({ ...from, items: from.items.map((item) => (item.goneAt === undefined && item.state === "woken" ? { ...item, state: "held" } : item)), nextAt: null });
+}
 
 const withoutNew = ({ isNewThread: _, ...plugin }: PluginPart): PluginPart => plugin;
 const lately = ({ plugin }: OpenList, now: number): number[] => (plugin?.wakes ?? []).filter((at) => at > now - DAY && at <= now);
 
 export const noteWake = (list: OpenList, now: number): OpenList => (list.plugin ? { ...list, plugin: { ...withoutNew(list.plugin), wakes: [...lately(list, now), now] } } : list);
+/** The model did not answer, so nobody did anything. */
+export const withoutLastWake = (list: OpenList): OpenList => (list.plugin ? { ...list, plugin: { ...list.plugin, wakes: list.plugin.wakes.slice(0, -1) } } : list);
 export const isUsedUp = (list: OpenList, now: number): boolean => lately(list, now).length >= MOST_WAKES_A_DAY;
 /** Somebody pressed Go on. */
 export const withFreshDay = (list: OpenList): OpenList => (list.plugin ? { ...list, plugin: { ...list.plugin, wakes: [] } } : list);

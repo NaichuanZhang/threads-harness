@@ -109,7 +109,7 @@ export const inState = (list: OpenList, ...states: ItemState[]): OpenItem[] => o
 /** What people read about whose list it is. */
 export const titleOf = ({ app, plugin }: OpenList): string => plugin?.title ?? app;
 const change = (list: OpenList, from: ItemState[], to: Partial<OpenItem>): OpenItem[] =>
-  list.items.map((item) => (from.includes(item.state) ? { ...item, ...to } : item));
+  list.items.map((item) => (from.includes(item.state) && item.goneAt === undefined ? { ...item, ...to } : item));
 
 const WORKS_AGAIN = { errors: 0, toldOutage: false };
 
@@ -131,8 +131,8 @@ export function received(before: OpenList | undefined, key: { app: string; name:
   return { ...list, nextAt: list.errors > 0 ? list.nextAt : null, wasCutOff: false };
 }
 
-/** Is there something the agent was told about and has not dealt with? */
-const isOut = (list: OpenList): boolean => inState(list, "woken").length > 0;
+/** Is there something the agent was told about and has not dealt with? Also when it is missing at the moment: the wait goes on in case it comes back. */
+const isOut = (list: OpenList): boolean => list.items.some(({ state }) => state === "woken");
 
 /** What the harness knows at this moment. */
 export interface Now {
@@ -154,7 +154,7 @@ export type Decision = "wake" | "give_up" | number | undefined;
 export function decide(list: OpenList, { now, isWorking, isStopped, slowUntil = 0 }: Now): Decision {
   if (isStopped || list.paused || list.asleep) return undefined;
   const isNew = inState(list, "waiting").length > 0;
-  if (!isNew && !isOut(list)) return undefined;
+  if (!isNew && inState(list, "woken").length === 0) return undefined;
   if (isOutageOver(list) && !isWorking) return "give_up";
 
   const isFailing = list.errors > 0 && list.nextAt !== null;

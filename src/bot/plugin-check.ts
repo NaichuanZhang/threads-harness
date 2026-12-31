@@ -1,6 +1,7 @@
 // The part of a plugin's card about its check: what it found, and where it wakes agents.
 
 import { ButtonStyle, ChannelType, ComponentType, type ButtonInteraction } from "discord.js";
+import { hasThread } from "../interface/check-list.js";
 import { inState, openItems, type OpenList } from "../interface/open-list.js";
 import { areAppsStopped } from "../interface/store.js";
 import { shownItem } from "../interface/wake-text.js";
@@ -12,6 +13,8 @@ import { change, type PluginId } from "../plugins/store.js";
 const log = createLogger("plugins");
 
 const NAMED = 5;
+/** Of an id and of a text, so that five of them, and the question, fit into what the card has room for. */
+const SHOWN_CHARS = 55;
 
 let service: CheckService | undefined;
 
@@ -77,22 +80,31 @@ export async function wakeClick<T>(one: Found, what: string, click: ButtonIntera
     return { note: "It wakes nobody any more. An agent that is at work goes on." };
   }
   if (!service) throw new Error("This bot runs no checks");
+  if (one.problem) throw new Error(one.problem);
   const channelId = channelOf(click);
   const why = service.whyNotIn(channelId);
   if (why) throw new Error(`Not in this channel: ${why}`);
   if (what === "wake-here") {
     const { items } = await service.tryOut(one);
     if (items.length > 0) {
+      const known = service.status(one.id).list;
       const more = items.length - NAMED;
-      const lines = [...items.slice(0, NAMED).map(({ id, text }) => `- ${shownItem(id, text, 100)}`), ...(more > 0 ? [`- and ${more} more`] : [])];
+      const told = (id: string) => (known && hasThread(known) && known.items.some((item) => item.id === id && item.state === "woken") ? ` · an agent knows, in <#${known.placeId}>` : "");
+      const lines = [...items.slice(0, NAMED).map(({ id, text }) => `- ${shownItem(id, text, SHOWN_CHARS)}${told(id)}`), ...(more > 0 ? [`- and ${more} more`] : [])];
       return { note: `The check works, and finds ${items.length} open:\n${lines.join("\n")}\nIs an agent to look at ${items.length === 1 ? "it" : "them"} now?`, more: choice(button) };
     }
   }
   const which: Begin = what === "wake-new" ? "new" : "all";
   const list = await service.begin(one.id, channelId, which);
   log.info("A plugin wakes agents from now on", { id: one.id, channelId, which });
-  const open = openItems(list).length;
-  return { note: open === 0 ? "Nothing is open now. From now on it wakes an agent here, in a thread of its own." : which === "new" ? "What is open now is on hold, see `/wakes`. For anything new it wakes an agent here." : "An agent starts now, in a thread here." };
+  return { note: whatFollows(list, which) };
+}
+
+function whatFollows(list: OpenList, which: Begin): string {
+  const where = hasThread(list) ? `in <#${list.placeId}>` : "in a new thread here";
+  const later = openItems(list).length === 0 ? `Nothing is open now. When something is, it wakes an agent ${where}.` : `What is open now is on hold, see \`/wakes\`. For anything new it wakes an agent ${where}.`;
+  if (areAppsStopped()) return "Saved. But everything is stopped with `/stopall`, so nobody is woken until somebody presses Go on in `/wakes`.";
+  return which === "all" && inState(list, "waiting").length > 0 ? `An agent starts now, ${where}.` : later;
 }
 
 /** The text channel it was pressed in, or that of the thread. */

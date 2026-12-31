@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "ci-watch",
   "version": "1.1.0",
-  "description": "Builds on GitHub Actions: which ones failed, and why. Can wake an agent when one turns red.",
+  "description": "Builds on GitHub Actions: which ones failed, and why. Can wake an agent when a push or a scheduled build of the main branch fails.",
   "extensions": {
     "dev.threads-harness": {
       "interface": 2,

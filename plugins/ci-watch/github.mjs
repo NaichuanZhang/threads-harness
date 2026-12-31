@@ -2,6 +2,7 @@
 
 export const { TH_SETTING_REPOSITORY: repository = "" } = process.env;
 const { TH_SETTING_TOKEN: token = "" } = process.env;
+export const hasToken = token !== "";
 const API = process.env.CI_WATCH_API ?? "https://api.github.com"; // tests have one of their own
 
 export const FAILED = ["failure", "timed_out", "startup_failure"];

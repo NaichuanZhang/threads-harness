@@ -18,7 +18,7 @@ import { getAppConfig, profileAt } from "../shared/config.js";
 import { ensureThread, isGuildTextChannel } from "../shared/discord-utils.js";
 import { isQuiet } from "../shared/profiles.js";
 import { threadEvents, type HowItEnded } from "../shared/thread-events.js";
-import { checkedList, hasThread, inThread, isFresh, isUsedUp, listKeyOf, noteWake, pluginKeyOf, threadNameOf, withFreshDay, withoutThread, type CheckResult } from "./check-list.js";
+import { begun, checkedList, hasThread, inThread, isFresh, isUsedUp, listKeyOf, noteWake, pluginKeyOf, threadNameOf, withFreshDay, withoutLastWake, withoutThread, type CheckResult } from "./check-list.js";
 import {
   SLOW_MS, afterRestart, cutOffTooOften, decide, givenUp, held, inState, isOld, isOutage, isOutageOver, received, released, titleOf, turnEnded, woken, type OpenItem, type OpenList, type PluginPart, type SentList,
 } from "./open-list.js";
@@ -33,6 +33,7 @@ const log = createLogger("apps");
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
 /** So long until a list is looked at again that cannot go out: no connection, not allowed any more, or an agent at work. */
 const RETRY_MS = MINUTE;
+const LONGEST_RETRY_MS = 30 * MINUTE;
 /** Each wake can start an agent, and after a start of the bot many lists can be due. So at most this many in this time. */
 const AT_ONCE = 3;
 const AT_ONCE_MS = 5_000;
@@ -47,8 +48,10 @@ type Step = "open" | "wake" | Notice;
 export interface PluginChecks {
   /** It is on, and there is a place where it wakes. */
   isActive(key: string): boolean;
-  /** Why it can wake nobody there now, in words for the log and the operator. */
+  /** Why it can wake nobody now, in words for the log and the operator. */
   whyNot(key: string): string | undefined;
+  /** Why no agent can be woken in this thread any more, although its channel is fine. */
+  whyNotInThread(where: Whereabouts): string | undefined;
   /** Run the check before its time, if it may. Says when to look at the list again (ms). */
   lookAgain(key: string, now: number): number;
   /** Is there any that can wake somebody? */
@@ -69,6 +72,8 @@ export class WakeService {
   private readonly atWork = new Set<string>();
   /** When to look at a list again that could not go out. */
   private readonly notBefore = new Map<string, number>();
+  /** How often in a row. For a plugin each look can be another run of its check. */
+  private readonly misses = new Map<string, number>();
   /** When an app woke an agent in a place, for its rate. */
   private readonly wakes = new Map<string, number[]>();
   /** When the last few things were begun, for all apps. */
@@ -115,7 +120,7 @@ export class WakeService {
   checked(plugin: { key: string } & Pick<PluginPart, "title" | "channelId">, result: CheckResult, begin?: "all" | "new"): OpenList {
     const key = listKeyOf(plugin.key);
     const found = checkedList(getList(key), plugin, result, Date.now());
-    const list = begin === "all" ? withFreshDay(released(found)) : begin === "new" ? { ...held(withFreshDay(found)), paused: false } : found;
+    const list = begin ? begun(found, begin) : found;
     saveList(list);
     this.notBefore.delete(keyOf(key));
     this.look();
@@ -146,7 +151,8 @@ export class WakeService {
   hold(channelId: string): number {
     const here = allLists().filter((list) => list.placeId === channelId || this.parentOf(list) === channelId);
     for (const list of here) saveList(held(list));
-    return here.reduce((sum, list) => sum + inState(list, "waiting", "woken", "given_up").length, 0);
+    // Not those of a plugin that is off: nobody would be asked for them anyway, and /wakes does not show them.
+    return here.filter((list) => this.isActive(list)).reduce((sum, list) => sum + inState(list, "waiting", "woken", "given_up").length, 0);
   }
 
   /** The row does not say it while Discord has not answered. */
@@ -184,7 +190,11 @@ export class WakeService {
     queueMicrotask(() => {
       try {
         const now = Date.now();
-        for (const list of allLists()) if (list.placeId === channelId) saveList(turnEnded(list, how, now));
+        for (const list of allLists()) {
+          if (list.placeId !== channelId) continue;
+          const wasOurs = list.nextAt === null && inState(list, "woken").length > 0;
+          saveList(turnEnded(how === "error" && wasOurs ? withoutLastWake(list) : list, how, now));
+        }
         this.look();
       } catch (err) {
         log.error("Could not note the end of a turn", err, { channelId, how });
@@ -271,15 +281,27 @@ export class WakeService {
     this.atWork.add(name);
     try {
       const isDone = await this.does(key, step);
-      if (isDone) this.notBefore.delete(name);
-      else this.notBefore.set(name, Date.now() + RETRY_MS);
+      if (isDone) this.reached(name);
+      else this.missed(key);
     } catch (err) {
       log.error("Could not wake an agent", err, { app: key.app, list: key.name, step });
-      this.notBefore.set(name, Date.now() + RETRY_MS);
+      this.missed(key);
     } finally {
       this.atWork.delete(name);
       this.look();
     }
+  }
+
+  private reached(name: string): void {
+    this.notBefore.delete(name);
+    this.misses.delete(name);
+  }
+
+  private missed(key: ListKey): void {
+    const name = keyOf(key);
+    const misses = pluginKeyOf(key.app) === undefined ? 0 : (this.misses.get(name) ?? 0);
+    this.misses.set(name, misses + 1);
+    this.notBefore.set(name, Date.now() + Math.min(RETRY_MS * 2 ** misses, LONGEST_RETRY_MS));
   }
 
   /** False: not now, look again later. */
@@ -296,9 +318,8 @@ export class WakeService {
     if ("problem" in found) {
       if (found.problem === "unreachable") return false;
       if (list.plugin) {
-        // Whoever deletes the thread has had enough of it. Go on, or something new, opens another one.
-        saveList(withoutThread(held(list)));
-        log.warn(`The thread of ${titleOf(list)} is gone, so what was open in it is on hold`, { channelId: list.placeId });
+        saveList(withoutThread(list));
+        log.warn(`The thread of ${titleOf(list)} is gone, so what its agent was told is on hold`, { channelId: list.placeId });
         return true;
       }
       saveList(givenUp(list, inState(list, "waiting", "woken")));
@@ -306,6 +327,11 @@ export class WakeService {
       return true;
     }
     const { target } = found;
+    if (list.plugin && this.checks?.whyNotInThread(target)) {
+      saveList(withoutThread(list));
+      log.warn(`${titleOf(list)} leaves its thread: ${this.checks.whyNotInThread(target)}`, { channelId: list.placeId });
+      return true;
+    }
     const source = this.sourceOf(key);
     if (!source || source.whyNot(target)) return false;
     if (step === "wake") this.wake(this.placed(list, target), target, source, now);
@@ -335,7 +361,8 @@ export class WakeService {
 
   private async cannotOpen(before: OpenList, why: string): Promise<boolean> {
     const list = getList(before);
-    if (!list) return true;
+    // Somebody chose another channel, or stopped it.
+    if (list?.placeId !== before.placeId || this.nextStep(list, Date.now()) !== "open") return true;
     saveList(givenUp(list, inState(list, "waiting", "woken")));
     log.error(`${titleOf(list)} cannot open a thread`, undefined, { channelId: list.placeId, why });
     await tellOperator(this.client, `⚠️ **${titleOf(list)}** has something for an agent in <#${list.placeId}>, but I cannot open a thread there: ${why}. \`/plugins show\` can choose another place.`);

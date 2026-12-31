@@ -29,23 +29,25 @@ Which one do I need?
 
 **[ci-watch](../plugins/ci-watch)** comes with the bot. It tells an agent which builds of a repository failed on
 GitHub Actions and why, and how to go about fixing one. It can also watch the main branch, and wake an agent when a
-build of it turns red.
+build of it fails that a push or a schedule started.
 
 ### Let it wake an agent
 
 A plugin with a check has one more button: **Wake an agent here**.
 
 1. It runs the check first and shows what it finds. When it does not work, you see why, and nothing is saved.
-2. **Wake for these** starts an agent now. **Only for new ones** leaves alone what is open already.
+2. **Wake for these** starts an agent now, also for what one was told before. **Only for new ones** puts on hold what is
+   open already.
 3. From then on the check runs every few minutes. For something new the bot opens a thread in that channel, mentions
    you in it, and wakes an agent there, with the same rights as when you write yourself.
 
 What happens after that:
 
 - **The check alone decides what is done.** While something stays open, the agent is asked again after a few hours. After
-  the last time the bot mentions you and says nothing more about it until it was fine for an hour.
+  the last time the bot mentions you, and says nothing more until it was fine for an hour or something new comes.
 - **What comes meanwhile goes into the same thread,** also for half a day after the last time. Then a new thread is opened.
-- **`/stop`** in the thread puts what is open on hold. **`/wakes`** shows it, with **Pause** and **Go on**. `/stopall`
+- **Another channel:** press **Wake nobody**, and **Wake an agent here** in the new one.
+- **`/stop`** in the thread puts what is open on hold. So does deleting it. **`/wakes`** shows it, with **Pause** and **Go on**. `/stopall`
   stops this for all plugins and apps.
 - **It wakes at most ten times a day.** Then it is paused, and you are told.
 - **When the check itself fails,** nobody is woken. The card says so, and you get a direct message after two hours.
@@ -182,7 +184,8 @@ This whole plugin watches a disk. It has no tool and no skill, and is a shell sc
 ```sh
 #!/bin/sh
 used=$(df -P "$HOME" | awk 'NR == 2 { sub("%", "", $5); print $5 }')
-if [ "$used" -ge "$TH_SETTING_LIMIT" ]; then
+case "$used" in ''|*[!0-9]*) echo "df does not say how full the disk is" >&2; exit 1 ;; esac
+if [ "$used" -ge "${TH_SETTING_LIMIT%.*}" ]; then
   echo "{ \"text\": \"The disk is nearly full. Find out what grew, and say what can go. Delete nothing before a person agrees.\",
           \"items\": [{ \"id\": \"home\", \"text\": \"$used percent used\" }] }"
 else
@@ -194,7 +197,7 @@ fi
 npm run plugin:try -- /home/bot/disk --check --set limit=10
 ```
 
-`every` goes from `1m` to `1d`. The program prints JSON:
+`every` goes from `1m` to `1d`. The program has 60 seconds, like a tool. It prints JSON:
 
 | Field | Meaning |
 |---|---|
@@ -208,6 +211,8 @@ npm run plugin:try -- /home/bot/disk --check --set limit=10
   the check twice and tells you when an id has changed.
 - **An id that is missing is done,** once it has been missing for an hour. So leave one out only when you know that it is
   done, not because you did not see it this time. With more than 100, print those that have been open longest.
+- **Within that hour it is the same thing** when it comes back. When you know that something new has broken, give it a
+  new id: ci-watch adds the number of the first red build.
 - **When you cannot look, fail:** print why to stderr and end with an exit code other than 0. Nothing is changed then, and
   nobody is asked about anything. `"items": []` says that all is fine.
 - **The agent may be done when a person is not,** for example with a pull request that waits. Say in `text` what counts as
@@ -222,7 +227,7 @@ Say in `text` which tool to begin with, when the plugin has any. `plugins/ci-wat
 
 | Variable | Meaning |
 |---|---|
-| `TH_SETTING_<NAME>` | The value of the setting `name`, in capitals. Missing when it has none |
+| `TH_SETTING_<NAME>` | The value of the setting `name`, in capitals. A boolean is the text `true` or `false`. Missing when it has none |
 | `TH_DATA` | A folder of its own for what it wants to keep. It survives updates |
 | `TH_PLUGIN` | The plugin's name |
 | `TH_PLACE`, `TH_PARENT` | `discord:` and the id of the thread or channel, and of the channel above it |

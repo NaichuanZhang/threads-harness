@@ -1,6 +1,6 @@
 // A plugin's check: when it runs, what becomes of what it finds, and what the operator can do.
 // The programs and the sessions are stand-ins. With both real: plugin-end-to-end.test.ts.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ChannelType } from "discord.js";
@@ -252,6 +252,71 @@ describe("the check", () => {
   });
 });
 
+describe("what is counted", () => {
+  it("something that was missing for more than an hour is new, also for a check that looks once a day", async () => {
+    await wakesHere();
+    finds("home");
+    await pass(5 * MIN);
+    await turnEnds();
+    finds();
+    await pass(5 * MIN);
+    apps.stop();
+    await pass(20 * HOUR);
+    finds("home");
+    start();
+    await pass(10_000);
+    expect([states(), agent.asked.length]).toEqual([{ home: "woken" }, 2]);
+  });
+
+  it("a turn that ended while something was missing is over, also for the next start of the bot", async () => {
+    await wakesHere();
+    finds("home");
+    await pass(5 * MIN);
+    finds();
+    await pass(5 * MIN);
+    await turnEnds();
+    finds("home");
+    await pass(5 * MIN);
+    apps.stop();
+    start();
+    await pass(HOUR);
+    expect(agent.asked).toHaveLength(1);
+    await pass(3 * HOUR);
+    expect(agent.asked).toHaveLength(2);
+    expect(agent.asked[1]!.text).not.toContain("before a restart");
+  });
+
+  it("wakes that came to nothing because the model did not answer do not use up the day", async () => {
+    await wakesHere();
+    finds("home");
+    await pass(5 * MIN);
+    for (let n = 0; n < 40; n++) {
+      await turnEnds("error");
+      await pass(31 * MIN);
+    }
+    expect(agent.asked.length).toBeGreaterThan(20);
+    expect(list()!.paused).toBe(false);
+  });
+
+  it("a check does not run all the time because Discord does not answer, or not at all because the clock was wrong", async () => {
+    await wakesHere();
+    finds("home");
+    await pass(5 * MIN);
+    await turnEnds();
+    const [thread] = threads();
+    thread!.problem = Object.assign(new Error("503"), { status: 503 });
+    await pass(4 * HOUR);
+    const { runs } = program;
+    await pass(5 * HOUR);
+    expect(program.runs - runs).toBeLessThan(80); // 60 of them are its own
+    thread!.problem = undefined;
+    vi.setSystemTime(Date.now() - 24 * HOUR);
+    const before = program.runs;
+    await pass(30 * MIN);
+    expect(program.runs - before).toBeGreaterThan(3);
+  });
+});
+
 describe("a check that fails", () => {
   it("changes nothing, is tried again, and the operator hears of it once after two hours, also over a restart", async () => {
     await wakesHere();
@@ -346,23 +411,66 @@ describe("the operator", () => {
     expect((await press("on")).content).toContain("while everything is stopped");
   });
 
-  it("who chooses another channel, or turns it off and on, gets no second agent for the same", async () => {
+  it("who turns it off and on gets no second agent for the same", async () => {
     await wakesHere();
     finds("home");
     await pass(5 * MIN);
-    const other = discord.channel(ChannelType.GuildText);
-    await press("wake-nobody");
+    await press("off");
     expect(wakes.wakesView(channel.id).content).toBe("No app has anything open.");
-    await press("wake-all", other);
-    expect(plugin().entry).toMatchObject({ wakesIn: other.id, places: [channel.id, other.id] });
+    expect(wakes.holdWakes(threads()[0]!.id)).toBe(""); // it says nothing about a list that /wakes does not show
+    await press("on");
     await pass(HOUR);
     expect([agent.asked.length, threads().length]).toEqual([1, 1]);
-    await turnEnds();
-    finds();
-    await pass(14 * HOUR);
+  });
+
+  it("who chooses another channel sees that an agent knows of it already, and gets the next one there", async () => {
+    await wakesHere();
     finds("home");
     await pass(5 * MIN);
+    const [first] = threads();
+    const other = discord.channel(ChannelType.GuildText);
+    await press("wake-nobody");
+    expect((await press("wake-here", other)).content).toContain(`home failed · an agent knows, in <#${first!.id}>`);
+    expect((await press("wake-new", other)).content).toMatch(/What is open now is on hold[^]+it wakes an agent in a new thread here/);
+    expect(plugin().entry).toMatchObject({ wakesIn: other.id, places: [channel.id, other.id] });
+    await pass(5 * HOUR);
+    expect(agent.asked).toHaveLength(1);
+    finds("home", "backup");
+    await pass(5 * MIN);
     expect(threads().at(-1)!.parentId).toBe(other.id);
+    expect(agent.asked[1]!.text).toContain("home: home failed (open for 5 h, held by a person: leave it alone)");
+
+    await press("wake-nobody", other);
+    expect((await press("wake-all")).content).toContain("An agent starts now, in a new thread here");
+    await pass(MIN); // it shares a wake with what came less than a minute after the last one
+    expect(agent.asked).toHaveLength(3);
+  });
+
+  it("can change where it is on while the check runs for a button, and what is said is true", async () => {
+    let answer: (ids: string[]) => void = () => {};
+    program.says = () => new Promise((resolve) => (answer = resolve));
+    const other = discord.channel(ChannelType.GuildText);
+    const pressed = press("wake-all", other);
+    await pass(0);
+    await press("everywhere");
+    expect(await press("wake-all", other)).toBeUndefined(); // a second click
+    answer(["home"]);
+    expect((await pressed).content).toContain("An agent starts now");
+    expect(plugin().entry).toMatchObject({ places: ["everywhere"], wakesIn: other.id });
+    wakes.stopWakes();
+    program.says = async () => ["home"];
+    await press("wake-nobody");
+    expect((await press("wake-all")).content).toContain("nobody is woken until somebody presses Go on");
+  });
+
+  it("can end it while the plugin has a problem", async () => {
+    await wakesHere();
+    const file = path.join(root, "disk/plugin.json");
+    const manifest = JSON.parse(readFileSync(file, "utf8"));
+    manifest.extensions["dev.threads-harness"].settings.limit.required = true;
+    writeFileSync(file, JSON.stringify(manifest));
+    expect((await press("wake-nobody")).content).toContain("It wakes nobody any more");
+    expect(plugin().entry.wakesIn).toBeUndefined();
   });
 
   it("who removes it ends all of it", async () => {
@@ -402,6 +510,40 @@ describe("the thread", () => {
     await pass(5 * MIN);
     expect(threads()).toHaveLength(1);
     expect(agent.asked).toHaveLength(2);
+  });
+
+  it("that was deleted unnoticed keeps nothing new from being looked at, and Go on works the first time", async () => {
+    await wakesHere();
+    finds("home");
+    await pass(5 * MIN);
+    await turnEnds();
+    finds();
+    await pass(2 * HOUR); // done, and somebody tidies up
+    discord.channels.delete(threads()[0]!.id);
+    finds("backup");
+    await pass(5 * MIN);
+    expect([states(), agent.asked.length, threads().length]).toEqual([{ backup: "woken" }, 2, 1]);
+    await turnEnds("person");
+    wakes.holdItems(threads()[0]!.id);
+    discord.channels.delete(threads()[0]!.id);
+    const { app, name } = list()!;
+    await wakes.handleWakesClick({ customId: "wakes:goon", isStringSelectMenu: () => true, values: [`${app}/${name}`], channelId: channel.id, user: { id: OPERATOR }, update: async () => {} } as never);
+    await pass(MIN);
+    expect([states(), agent.asked.length, threads().length]).toEqual([{ backup: "woken" }, 3, 1]);
+  });
+
+  it("is left when guests are let in there, or an agent with a profile", async () => {
+    await wakesHere();
+    finds("home");
+    await pass(5 * MIN);
+    await turnEnds();
+    const [first] = threads();
+    configure({ discord: { operatorUserId: OPERATOR, guestThreads: [{ threadId: first!.id, userIds: ["100000000000000009"], promptFile: "p.md" }] } });
+    finds("home", "backup");
+    await pass(5 * MIN);
+    expect(agent.asked).toHaveLength(2);
+    expect(agent.asked[1]!.id).toBe(threads()[1]!.id);
+    expect(states()).toEqual({ home: "held", backup: "woken" });
   });
 
   it("that Discord refuses is said to the operator once, and not tried every minute", async () => {
