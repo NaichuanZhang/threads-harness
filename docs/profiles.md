@@ -88,8 +88,8 @@ it has something to offer to agents with a profile:
 
 The command runs as it stands there, without a shell. What the agent fills in is checked and arrives as
 JSON on stdin. An input is a `string` (`maxLength`, `enum`) or an `integer` (`min`, `max`), and can be `optional`.
-What the program prints goes to the agent, up to 20,000 characters. When it fails, the agent gets the first
-500 characters of the error. It has 60 seconds.
+What the program prints goes to the agent, up to 20,000 characters. When it fails, the agent gets the start and
+the end of the error, 500 characters in all. It has 60 seconds. Then it is stopped, with everything it started.
 
 **Who is asking comes from the bot, in the environment.** The agent cannot set or change it:
 

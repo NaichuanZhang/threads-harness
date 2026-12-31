@@ -5,11 +5,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isInsideDir } from "../sdk/session-dirs.js";
+import { skillDir as pluginSkillDir, type Place } from "../plugins/service.js";
 import { SKILLS_DIR } from "../shared/paths.js";
 import { getSkillService } from "./service.js";
 
 /** The service knows which one is used when a skill is both bundled and installed. */
-const skillDirOf = (name: string): string => getSkillService()?.getByName(name)?.dirPath ?? path.join(SKILLS_DIR, name);
+const skillDirOf = (name: string, place?: Place): string => (place && pluginSkillDir(name, place)) ?? getSkillService()?.getByName(name)?.dirPath ?? path.join(SKILLS_DIR, name);
 
 /**
  * A disabled skill is absent from the prompt listing, so a model only reaches
@@ -33,6 +34,8 @@ function disabledSkillError(skillName: string): string | null {
 export function handleSkillTool(
   name: string,
   input: Record<string, unknown>,
+  /** Where the agent is. Skills of plugins are only there where the plugin is on. */
+  place?: Place,
 ): string {
   try {
     switch (name) {
@@ -41,7 +44,7 @@ export function handleSkillTool(
         const file = (input.file as string) || "SKILL.md";
 
         // Validate skill directory exists
-        const skillDir = skillDirOf(skillName);
+        const skillDir = skillDirOf(skillName, place);
         if (!fs.existsSync(skillDir)) {
           return JSON.stringify({ error: `Skill "${skillName}" not found` });
         }
@@ -88,7 +91,7 @@ export function handleSkillTool(
 
       case "list_skill_files": {
         const skillName = input.skill_name as string;
-        const skillDir = skillDirOf(skillName);
+        const skillDir = skillDirOf(skillName, place);
 
         if (!fs.existsSync(skillDir)) {
           return JSON.stringify({ error: `Skill "${skillName}" not found` });

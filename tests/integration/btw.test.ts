@@ -1,10 +1,14 @@
 // Side questions through the real message path, sessions and database. Discord and
 // the Agent SDK's query() and forkSession() are stand-ins. A "boot" loads every
 // module again, so nothing but the database survives it.
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ChannelType } from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DATA_DIR } from "../../src/shared/paths.js";
 import { BOT, FakeDiscord, GUILD, type FakeChannel, type FakeMessage } from "../helpers/fake-discord.js";
 
 const OPERATOR = "100000000000000001";
@@ -169,12 +173,13 @@ async function working(): Promise<Bot> {
 }
 
 /** Call one of the bot's own tools, as the agent does. */
-async function callTool(child: Child, name: string, args: Record<string, unknown>): Promise<string> {
+async function callTool(child: Child, name: string, args: Record<string, unknown>, server = "discordclaw"): Promise<string> {
   const [ours, theirs] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "agent", version: "1" });
-  await child.options.mcpServers.discordclaw.instance.connect(theirs);
+  await child.options.mcpServers[server].instance.connect(theirs);
   await client.connect(ours);
   const result = (await client.callTool({ name, arguments: args })) as { content: { text: string }[] };
+  await client.close(); // so that it can be asked again
   return result.content[0].text;
 }
 
@@ -317,6 +322,26 @@ describe("a reply to a side question", () => {
     // The framing is for the first one only.
     expect(copies()[0].heard[1]).toBe("[someone]: and in short?");
     expect(main().heard).toHaveLength(1);
+  });
+
+  it("tells a plugin who is asking, and nobody while two people wait for an answer", async () => {
+    const other = "100000000000000008";
+    vi.stubEnv("ALLOWED_USER_IDS", other);
+    const dir = mkdtempSync(path.join(tmpdir(), "th-btw-plugin-"));
+    const tool = { name: "who", description: "Who asks.", command: ["node", "-p", "`${process.env.TH_USER_ID}/${process.env.TH_USER_ROLE}`"] };
+    writeFileSync(path.join(dir, "plugin.json"), JSON.stringify({ name: "who", description: "Who asks.", extensions: { "dev.threads-harness": { interface: 1, tools: [tool] } } }));
+    const { change } = await import("../../src/plugins/store.js");
+    change(`local:${dir}`, { dir, on: true, places: [channel.id] });
+    await working();
+    agents.copy = "work"; // it does not get to its answer
+    const question = thread.write(other, "publish it. btw", undefined);
+    await until(() => copies()[0]?.heard.length === 1);
+    expect(await callTool(copies()[0], "who", {}, "who")).toBe(`${other}/allowed`);
+    write("what is this about?", question.id);
+    // It is on its way to the agent, which is still at the first one.
+    await vi.waitFor(async () => expect(await callTool(copies()[0], "who", {}, "who")).toBe("/"), { timeout: 5_000 });
+    rmSync(path.join(DATA_DIR, "plugins"), { recursive: true });
+    rmSync(dir, { recursive: true });
   });
 
   it("goes on with it after a restart, and also after a crash", async () => {

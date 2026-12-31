@@ -30,6 +30,7 @@ export type LogCategory =
   | "db"
   | "memory"
   | "models"
+  | "plugins"
   | "router"
   | "sdk"
   | "skills"

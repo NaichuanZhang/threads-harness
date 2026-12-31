@@ -353,6 +353,8 @@ server which models it has and offers those too, as `<server>/<id>`:
 
 ### Extra tools (`mcpServers`)
 
+For tools of your own, or ones that only some channels should have, see [Plugins](plugins.md).
+
 Each entry is an [MCP](https://modelcontextprotocol.io) server that every session
 can use: a command to run, or a URL. Keep keys in `.env` and refer to them as
 `${NAME}`. A server that refers to an unset variable is skipped, with a warning.

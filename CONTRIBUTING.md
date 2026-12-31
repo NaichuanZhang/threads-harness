@@ -26,7 +26,9 @@ follow the [README](README.md) with a separate test bot and server.
   fakes listed in [AGENTS.md](AGENTS.md). A test enforces this for files.
 
 Should it be a [skill](docs/architecture.md#key-systems) instead? If existing
-tools can do it with the right instructions, a `SKILL.md` needs no code change.
+tools can do it with the right instructions, a `SKILL.md` needs no code change. If
+it needs a program of its own but nothing new from the bot, it can be a
+[plugin](docs/plugins.md), which also works from your own folder.
 
 PRs written with AI help are fine. You are responsible for what they contain, so
 read the diff first.

@@ -580,9 +580,9 @@
           <dd class="bit says">🍴 Forked from <span class="at">Flaky login test</span> with its conversation so far. The two are separate from here.</dd>
         </div>
         <div>
-          <dt>MCP servers</dt>
-          <dd>Add your own tools by listing MCP servers in the config file. Keys stay in <code>.env</code>.</dd>
-          <dd class="bit"><code>"docs": {</code><code>  "type": "http",</code><code>  "url": "https://example.com/mcp"</code><code>}</code></dd>
+          <dt>Plugins and MCP servers</dt>
+          <dd>Switch on more tools for a channel, and Discord asks for their settings. One that reads failed GitHub builds comes with it. <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/docs/plugins.md">Write your own</a> in any language, or list MCP servers in the config file.</dd>
+          <dd class="bit"><code>/plugins show name:ci-watch</code><code>npm run plugin:try -- ./weather</code><code>"mcpServers": { "docs": … }</code></dd>
         </div>
         <div>
           <dt>Your own programs</dt>
@@ -641,6 +641,7 @@
             <div><dt>/config</dt><dd>Project, prompt and rules for a channel</dd></div>
             <div><dt>/soul</dt><dd>Read or replace its personality</dd></div>
             <div><dt>/skills</dt><dd>Add, turn off or remove skills</dd></div>
+            <div><dt>/plugins</dt><dd>Turn on tools for a channel, with their settings</dd></div>
             <div><dt>/cron</dt><dd>Manage scheduled tasks</dd></div>
             <div><dt>/voice</dt><dd>Call it into your voice channel</dd></div>
             <div><dt>/ping, /logs</dt><dd>Status and recent errors</dd></div>
@@ -668,6 +669,7 @@
           <div><dt>data/SOUL.md</dt><dd>Its personality</dd></div>
           <div><dt>data/memory/</dt><dd>Its notes</dd></div>
           <div><dt>data/skills/</dt><dd>What you taught it</dd></div>
+          <div><dt>data/plugins/</dt><dd>Where plugins are on, and their keys</dd></div>
           <div><dt>data/cron/</dt><dd>Scheduled tasks and their runs</dd></div>
           <div><dt>data/discordclaw.db</dt><dd>Conversations and settings</dd></div>
         </dl>

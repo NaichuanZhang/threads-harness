@@ -45,6 +45,7 @@ import {
   routerTierSummary,
   startLabel,
 } from "./model-show.js";
+import { handlePluginClick, handlePlugins, isPluginAutocomplete, pluginChoices, pluginClick, pluginsCommand } from "./plugins.js";
 import { askOperator, handleSkillOffer, isSkillOfferId, mayDecide, offerSkill } from "./skill-offers.js";
 import { buildSkillListPages } from "./skills-list.js";
 import { getChannelConfig, setChannelConfig, getDb } from "../db/index.js";
@@ -334,6 +335,7 @@ export const slashCommands: ApplicationCommandData[] = [
   },
   autocompactCommand,
   wakesCommand,
+  pluginsCommand,
   {
     name: "thread",
     description: "Start a new thread on a chosen model and effort",
@@ -755,6 +757,13 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
     return;
   }
 
+  // The card of /plugins, its menu and its pop-up.
+  const onPlugin = pluginClick(interaction);
+  if (onPlugin) {
+    await handlePluginClick(onPlugin, sessionSkillsNote);
+    return;
+  }
+
   // Install or not, for a skill from GitHub.
   if (interaction.isButton() && isSkillOfferId(interaction.customId)) {
     await handleSkillOffer(interaction, sessionSkillsNote);
@@ -826,6 +835,9 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
         break;
       case "model":
         await handleModel(interaction);
+        break;
+      case "plugins":
+        await handlePlugins(interaction, sessionSkillsNote);
         break;
       case "skills":
         await handleSkills(interaction);
@@ -908,6 +920,7 @@ async function handleAutocomplete(interaction: AutocompleteInteraction): Promise
 function choicesFor(interaction: AutocompleteInteraction): Choice[] {
   const { name, value } = interaction.options.getFocused(true);
   const { commandName, channelId } = interaction;
+  if (isPluginAutocomplete(interaction)) return pluginChoices(value);
   if (commandName === "thread" && name === "model") return choicesForThread(value);
   if (commandName === "cron" && name === "model") return choicesForJob(value);
   const everywhere = interaction.options.getString("where") === "everywhere";
