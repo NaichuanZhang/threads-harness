@@ -1,10 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { mkdtemp, rm, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { SKILLS_DIR } from "../shared/paths.js";
+import { fetchCommit, filesOf, fingerprintOf, parseGitHubAddress } from "./github.js";
 import { SkillStore } from "./store.js";
 import type {
   Skill,
@@ -13,11 +10,10 @@ import type {
   SkillFrontmatter,
   SkillInstallGitHub,
   SkillInstallUpload,
+  SkillOffer,
   SkillPatch,
   SkillSource,
 } from "./types.js";
-
-const execFileAsync = promisify(execFile);
 
 // ---------------------------------------------------------------------------
 // Module-level singleton accessor (for agent.ts to import)
@@ -100,76 +96,27 @@ function parseFrontmatter(content: string): {
 }
 
 // ---------------------------------------------------------------------------
-// GitHub URL parser
+// Finding the skill in a repository
 // ---------------------------------------------------------------------------
 
-type GitHubUrlInfo =
-  | { type: "repo"; owner: string; repo: string; branch?: string; path?: string }
-  | { type: "raw"; url: string };
-
-function parseGitHubUrl(url: string): GitHubUrlInfo {
-  const parsed = new URL(url);
-
-  // raw.githubusercontent.com/* -> { type: "raw", url }
-  if (parsed.hostname === "raw.githubusercontent.com") {
-    return { type: "raw", url };
-  }
-
-  // github.com/owner/repo[/tree/branch/path]
-  const segments = parsed.pathname.split("/").filter(Boolean);
-
-  if (segments.length < 2) {
-    throw new Error(`Invalid GitHub URL: ${url}`);
-  }
-
-  const owner = segments[0]!;
-  let repo = segments[1]!;
-
-  // Strip .git suffix
-  if (repo.endsWith(".git")) {
-    repo = repo.slice(0, -4);
-  }
-
-  // github.com/owner/repo/tree/branch/path...
-  if (segments.length >= 4 && segments[2] === "tree") {
-    const branch = segments[3]!;
-    const subPath = segments.length > 4 ? segments.slice(4).join("/") : undefined;
-    return { type: "repo", owner, repo, branch, path: subPath };
-  }
-
-  return { type: "repo", owner, repo };
+/** Where repositories keep their skills: in the root, in folders, or in folders of `skills/`. */
+function skillFoldersIn(root: string): string[] {
+  const has = (folder: string) => fs.existsSync(path.join(root, folder, "SKILL.md"));
+  if (has("")) return [""];
+  const below = (folder: string) => {
+    const dir = path.join(root, folder);
+    if (!fs.existsSync(dir)) return [];
+    return fs.readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => path.posix.join(folder, entry.name)).filter(has);
+  };
+  return [...below(""), ...below("skills")];
 }
 
-// ---------------------------------------------------------------------------
-// SKILL.md finder
-// ---------------------------------------------------------------------------
-
-/**
- * Recursively look for SKILL.md in a directory.
- * Checks the root first, then one level deep.
- */
-function findSkillMd(dir: string): string | null {
-  // Check dir/SKILL.md first
-  const rootPath = path.join(dir, "SKILL.md");
-  if (fs.existsSync(rootPath)) {
-    return rootPath;
-  }
-
-  // Then check dir/*/SKILL.md one level deep
-  try {
-    const entries = fs.readdirSync(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const nestedPath = path.join(dir, entry.name, "SKILL.md");
-      if (fs.existsSync(nestedPath)) {
-        return nestedPath;
-      }
-    }
-  } catch {
-    // Directory might not exist or be unreadable
-  }
-
-  return null;
+/** The one skill in there. With several, the address has to say which. */
+function skillFolderIn(root: string): string {
+  const [first, ...others] = skillFoldersIn(root);
+  if (first === undefined) throw new Error("There is no SKILL.md in it");
+  if (others.length > 0) throw new Error(`There are several skills in it: ${[first, ...others].slice(0, 20).join(", ")}. Give the address of one of these folders`);
+  return first;
 }
 
 // ---------------------------------------------------------------------------
@@ -220,22 +167,6 @@ export class SkillService {
   }
 
   /**
-   * Remove an existing skill by name (metadata + directory), or clean up an
-   * orphan directory that has no metadata. This allows reinstalling a skill
-   * without hitting "already exists" errors.
-   */
-  private removeIfExists(name: string): void {
-    const existing = this.getByName(name);
-    if (existing && existing.source.type !== "bundled") {
-      this.remove(existing.id);
-    } else if (this.store.skillDirExists(name)) {
-      // Orphan directory with no metadata — clean it up
-      fs.rmSync(this.store.getSkillDir(name), { recursive: true, force: true });
-      log(`Cleaned up orphan skill directory: ${name}`);
-    }
-  }
-
-  /**
    * Install an uploaded SKILL.md. Of a skill that is already there it replaces
    * that one file: an upload cannot bring the others back, and whoever switched
    * the skill off did not ask for it to be on again. A bundled skill is not
@@ -263,72 +194,54 @@ export class SkillService {
     return this.added(meta, opts.content);
   }
 
-  async installFromGitHub(opts: SkillInstallGitHub): Promise<Skill> {
-    const info = parseGitHubUrl(opts.url);
-    let content: string;
-    let detectedName: string | undefined;
-    let meta: SkillMeta;
-
-    if (info.type === "raw") {
-      // Fetch raw content directly (single file — no companion files)
-      const resp = await fetch(info.url);
-      if (!resp.ok)
-        throw new Error(`Failed to fetch: ${resp.status} ${resp.statusText}`);
-      content = await resp.text();
-
-      const { frontmatter } = parseFrontmatter(content);
-      const name = SkillStore.sanitizeName(
-        opts.name || frontmatter.name || "unnamed-skill",
-      );
-      if (!SkillStore.validateName(name))
-        throw new Error(`Invalid skill name: ${name}`);
-      this.removeIfExists(name);
-
-      const source: SkillSource = { type: "github", url: opts.url };
-      meta = this.store.addSkill(name, content, source);
-    } else {
-      // Clone repo to temp dir, copy FULL skill directory (not just SKILL.md)
-      const tmpDir = await mkdtemp(path.join(tmpdir(), "skill-"));
-      try {
-        const cloneArgs = ["clone", "--depth", "1"];
-        if (info.branch) cloneArgs.push("--branch", info.branch);
-        cloneArgs.push(
-          `https://github.com/${info.owner}/${info.repo}.git`,
-          tmpDir,
-        );
-
-        await execFileAsync("git", cloneArgs, { timeout: 30_000 });
-
-        // Look for SKILL.md in the specified path or root
-        const searchDir = info.path ? path.join(tmpDir, info.path) : tmpDir;
-        const skillMdPath = findSkillMd(searchDir);
-        if (!skillMdPath) throw new Error("No SKILL.md found in repository");
-
-        // The skill directory is the parent of SKILL.md
-        const skillDir = path.dirname(skillMdPath);
-        content = await readFile(skillMdPath, "utf-8");
-        detectedName = info.repo;
-
-        const { frontmatter } = parseFrontmatter(content);
-        const name = SkillStore.sanitizeName(
-          opts.name || frontmatter.name || detectedName || "unnamed-skill",
-        );
-        if (!SkillStore.validateName(name))
-          throw new Error(`Invalid skill name: ${name}`);
-        this.removeIfExists(name);
-
-        const source: SkillSource = { type: "github", url: opts.url };
-        // Copy the full directory (scripts, references, etc.)
-        meta = this.store.addSkillFromDir(name, skillDir, source);
-      } finally {
-        await rm(tmpDir, { recursive: true, force: true });
-      }
+  /**
+   * Fetch a skill from GitHub for somebody to decide about. Nothing is installed: pass the
+   * offer to `accept` or `discard`. `from`: where repositories are, for tests.
+   */
+  async offerFromGitHub(opts: SkillInstallGitHub, from?: string): Promise<SkillOffer> {
+    const address = parseGitHubAddress(opts.url);
+    const { root, commit, committedAt } = await fetchCommit(address, from);
+    try {
+      const within = path.join(root, address.path ?? "");
+      if (!fs.existsSync(within)) throw new Error(`There is no folder ${address.path} in it`);
+      const folder = path.posix.join(address.path ?? "", skillFolderIn(within));
+      const dir = path.join(root, folder);
+      const files = filesOf(dir);
+      const { frontmatter } = parseFrontmatter(fs.readFileSync(path.join(dir, "SKILL.md"), "utf-8"));
+      const name = SkillStore.sanitizeName(opts.name || frontmatter.name || path.posix.basename(folder) || address.repo);
+      if (!SkillStore.validateName(name)) throw new Error(`Invalid skill name: ${name}`);
+      const installed = this.getByName(name);
+      return {
+        name, commit, committedAt, files, root, folder: folder === "." ? "" : folder,
+        description: frontmatter.description ?? "",
+        url: opts.url, owner: address.owner, repo: address.repo,
+        fingerprint: fingerprintOf(dir),
+        ...(installed && installed.source.type !== "bundled" ? { replaces: installed.source } : {}),
+      };
+    } catch (err) {
+      fs.rmSync(root, { recursive: true, force: true });
+      throw err;
     }
+  }
 
-    // Read the installed content and parse
-    const installedContent =
-      this.store.readSkillContent(meta.name) || content;
-    return this.added(meta, installedContent);
+  /** Install what was offered, and only that: any program of this user can change the files meanwhile. */
+  accept(offer: SkillOffer): Skill {
+    const { name, root, folder, url, commit, fingerprint } = offer;
+    try {
+      const dir = path.join(root, folder);
+      if (!fs.existsSync(dir) || fingerprintOf(dir) !== fingerprint) throw new Error("The files are not the ones you were shown any more. Ask for it again");
+      const wasOff = this.getByName(name)?.enabled === false;
+      this.store.putAside(name);
+      const meta = this.store.addSkillFromDir(name, dir, { type: "github", url, commit });
+      if (wasOff) this.store.updateSkillMeta(meta.id, { enabled: false }); // whoever switched it off did not ask for it to be on again
+      return this.added(meta, this.store.readSkillContent(name) ?? "");
+    } finally {
+      this.discard(offer);
+    }
+  }
+
+  discard({ root }: SkillOffer): void {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 
   private added(meta: SkillMeta, content: string): Skill {

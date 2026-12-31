@@ -27,6 +27,10 @@ Threads Harness is an agent with a shell, not a sandboxed chatbot.
   which on a ChatGPT plan is your personal account.
 - **Content can carry instructions.** Web pages, files, forwarded messages and
   other people's posts the bot reads may try to steer it (prompt injection).
+- **A skill from somebody else is as good as their program.** Agents do what it says,
+  with everything the bot can reach. The operator sees what is in one from GitHub before
+  it is installed. That stops mistakes, not an agent that copies the folder itself, and
+  nobody has checked the skill for you.
 - **It can change its own code.** The checkout is on the same disk, and the
   prompt asks it to use a branch and a pull request, but nothing enforces that.
 - **A live-view link controls the browser.** With the browser switched on, anyone

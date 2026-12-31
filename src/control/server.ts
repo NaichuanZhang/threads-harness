@@ -10,7 +10,8 @@
 //   PUT    /cron/:id      change a job
 //   DELETE /cron/:id      remove a job
 //   GET    /skills        list skills        
-//   POST   /skills        install from { source: "upload" | "github", ... }
+//   POST   /skills        install { source: "upload", ... }, or ask the operator for one
+//                         from { source: "github", ... }
 //   PUT    /skills/:id    { enabled?, content? }
 //   DELETE /skills/:id    remove a skill
 //   *      /v0/...        the interface for apps, see interface/routes.ts
@@ -28,6 +29,7 @@ import type { AppRoutes } from "../interface/routes.js";
 import { getHealth } from "./health.js";
 import { DATA_DIR } from "../shared/paths.js";
 import type { SkillService } from "../skills/service.js";
+import type { SkillInstallGitHub } from "../skills/types.js";
 
 /** The daemon and the skills build this same path; keep them in step. */
 export const CONTROL_SOCKET_PATH = join(DATA_DIR, "control.sock");
@@ -36,10 +38,9 @@ const MAX_BODY_BYTES = 2 * 1024 * 1024;
 
 export interface ControlServices {
   cronService: Pick<CronService, "list" | "add" | "update" | "remove">;
-  skillService: Pick<
-    SkillService,
-    "list" | "installFromGitHub" | "installFromUpload" | "update" | "remove"
-  >;
+  skillService: Pick<SkillService, "list" | "installFromUpload" | "update" | "remove">;
+  /** Shows the operator a skill from GitHub, who decides. */
+  askForSkill: (request: SkillInstallGitHub) => Promise<void>;
   apps: Pick<AppRoutes, "handle">;
 }
 
@@ -125,7 +126,10 @@ async function handle(req: IncomingMessage, services: ControlServices): Promise<
       const { source, content, url, name } = (await readJson(req)) as Record<string, string | undefined>;
       if (source === "github") {
         if (!url) throw new BadRequest("url is required for a GitHub install");
-        return ok(await skillService.installFromGitHub({ url, name }), 201);
+        await services.askForSkill({ url, name }).catch((err: unknown) => {
+          throw new BadRequest(err instanceof Error ? err.message : String(err));
+        });
+        return ok({ state: "asked", message: "The operator was asked in a direct message. The skill is there once they agree, not before." }, 202);
       }
       if (source === "upload") {
         if (!content) throw new BadRequest("content is required for an upload");

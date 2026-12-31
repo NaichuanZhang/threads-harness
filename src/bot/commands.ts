@@ -45,6 +45,7 @@ import {
   routerTierSummary,
   startLabel,
 } from "./model-show.js";
+import { askOperator, handleSkillOffer, isSkillOfferId, mayDecide, offerSkill } from "./skill-offers.js";
 import { buildSkillListPages } from "./skills-list.js";
 import { getChannelConfig, setChannelConfig, getDb } from "../db/index.js";
 import { getSoul, setSoul } from "../soul/soul.js";
@@ -437,12 +438,12 @@ export const slashCommands: ApplicationCommandData[] = [
       },
       {
         name: "add-github",
-        description: "Install a skill from a GitHub repository",
+        description: "Look at a skill on GitHub, then install it",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           {
             name: "url",
-            description: "GitHub repository URL",
+            description: "The repository, or the skill's folder in it",
             type: ApplicationCommandOptionType.String,
             required: true,
           },
@@ -751,6 +752,12 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
   // Browser board buttons and the hand-back modal they open.
   if ((interaction.isButton() || interaction.isModalSubmit()) && isBrowserCustomId(interaction.customId)) {
     await handleBrowserInteraction(interaction);
+    return;
+  }
+
+  // Install or not, for a skill from GitHub.
+  if (interaction.isButton() && isSkillOfferId(interaction.customId)) {
+    await handleSkillOffer(interaction, sessionSkillsNote);
     return;
   }
 
@@ -1536,11 +1543,12 @@ async function handleSkills(
       await interaction.deferReply({ ephemeral: true });
 
       try {
-        const skill = await skillService.installFromGitHub({ url, name });
-        await interaction.editReply({
-          content: `Skill **${skill.name}** installed from GitHub.` + sessionSkillsNote(),
-        });
-        console.log(`[bot] Skill installed via /skills add-github: ${skill.name}`);
+        if (mayDecide(interaction.user.id)) {
+          await interaction.editReply(await offerSkill({ url, name }, "you"));
+        } else {
+          await askOperator(interaction.client, { url, name }, `<@${interaction.user.id}>`);
+          await interaction.editReply("I asked the operator of this bot. The skill is there once they agree.");
+        }
       } catch (err) {
         await interaction.editReply({
           content: `Failed to install skill: ${err instanceof Error ? err.message : String(err)}`,

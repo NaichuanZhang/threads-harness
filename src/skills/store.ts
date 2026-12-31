@@ -1,10 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { nanoid } from "nanoid";
-import { BUNDLED_SKILLS_DIR, SKILLS_DIR } from "../shared/paths.js";
+import { BUNDLED_SKILLS_DIR, DATA_DIR, SKILLS_DIR } from "../shared/paths.js";
 import type { SkillMeta, SkillSource } from "./types.js";
 
 const MAX_SKILL_SIZE = 256 * 1024; // 256 KB
+
+/** Skills that another one took the place of. Their folders can hold a key or results that exist nowhere else. */
+export const REPLACED_SKILLS_DIR = path.join(DATA_DIR, "skills-replaced");
 
 /** Names of the bundled skills that are switched off. Their own folders belong to the checkout. */
 const BUNDLED_OFF_PATH = path.join(SKILLS_DIR, ".bundled-off.json");
@@ -216,6 +219,16 @@ export class SkillStore {
     return true;
   }
 
+  /** Make room for another skill of this name. Nothing is deleted. */
+  putAside(name: string): void {
+    if (!this.skillDirExists(name)) return;
+    const to = path.join(REPLACED_SKILLS_DIR, `${name}-${new Date().toISOString().replace(/[:.]/g, "-")}`);
+    fs.mkdirSync(REPLACED_SKILLS_DIR, { recursive: true });
+    fs.renameSync(this.getSkillDir(name), to);
+    this.skills = this.skills.filter((skill) => skill.name !== name || skill.source.type === "bundled");
+    log(`Moved the replaced skill "${name}" to ${to}`);
+  }
+
   /** Read the SKILL.md content for a skill, or null if not found. */
   readSkillContent(name: string): string | null {
     const filePath = path.join(this.findSkillDir(name), "SKILL.md");
@@ -254,7 +267,7 @@ export class SkillStore {
     }
 
     const destDir = this.getSkillDir(name);
-    fs.cpSync(sourceDir, destDir, { recursive: true });
+    fs.cpSync(sourceDir, destDir, { recursive: true, verbatimSymlinks: true }); // or links would lead to where they were fetched
 
     // Remove .git directory from the copy if present
     const gitDir = path.join(destDir, ".git");

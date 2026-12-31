@@ -84,7 +84,7 @@ account, and answers only the operator until you
 - **Personality:** edit `data/SOUL.md`, or send a new one with `/soul file:`.
 - **Only when mentioned:** the bot answers everything you write in the channels it can see. `/config answer-all enabled:false` makes it wait for a mention in one channel, and [`mentionOnlyGuildIds`](docs/configuration.md#dataconfigjson) in a whole server.
 - **A channel per project:** `/config set-project` lets the threads of a channel [work in one folder](docs/configuration.md#project-folders-config-set-project), or each in a git worktree of it. The agents can [find the other threads](docs/configuration.md#how-threads-find-each-other), and see who edited a file.
-- **Skills:** add folders to `data/skills/`, or use `/skills add-github`. Those in `skills/` come with the bot: `/skills disable` switches one off, and your own skill of the same name replaces it.
+- **Skills:** add folders to `data/skills/`, or use `/skills add-github`, which shows you what is in one before it installs that very commit. Those in `skills/` come with the bot: `/skills disable` switches one off, and your own skill of the same name replaces it.
 - **More tools:** add MCP servers under `mcpServers` in `data/config.json`.
 - **Apps:** a program on the same machine can [wake an agent](docs/interface.md) and ask again until the work is done. It can also follow a thread, post there, and ask with buttons. List it under `apps` in `data/config.json`.
 - **An agent for others:** a [profile](docs/profiles.md) gives the agent in one channel only what it needs, without a shell or in a walled one. Then people who may not use the bot can talk to it.
