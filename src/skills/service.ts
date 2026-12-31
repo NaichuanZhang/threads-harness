@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { SKILLS_DIR } from "../shared/paths.js";
-import { fetchCommit, filesOf, fingerprintOf, parseGitHubAddress } from "./github.js";
+import { filesOf, fingerprintOf } from "./folder.js";
+import { parseGitHubAddress } from "./github-address.js";
+import { fetchFolder, type Tree } from "./github.js";
 import { SkillStore } from "./store.js";
 import type {
   Skill,
@@ -99,25 +101,21 @@ function parseFrontmatter(content: string): {
 // Finding the skill in a repository
 // ---------------------------------------------------------------------------
 
-/** Where repositories keep their skills: in the root, in folders, or in folders of `skills/`. */
-function skillFoldersIn(root: string): string[] {
-  const has = (folder: string) => fs.existsSync(path.join(root, folder, "SKILL.md"));
-  if (has("")) return [""];
-  const below = (folder: string) => {
-    const dir = path.join(root, folder);
-    if (!fs.existsSync(dir)) return [];
-    return fs.readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => path.posix.join(folder, entry.name)).filter(has);
-  };
-  return [...below(""), ...below("skills")];
-}
-
-/** The one skill in there. With several, the address has to say which. */
-function skillFolderIn(root: string): string {
-  const [first, ...others] = skillFoldersIn(root);
+/** Where repositories keep their skills: in the root, in folders, or in folders of `skills/`. With several, the address has to say which. */
+function skillFolderIn(tree: Tree, start: string): string {
+  const has = (folder: string) => tree.file(folder ? `${folder}/SKILL.md` : "SKILL.md") !== undefined;
+  if (has(start)) return start;
+  const [first, ...others] = [...tree.foldersIn(start), ...tree.foldersIn(start ? `${start}/skills` : "skills")].filter(has);
   if (first === undefined) throw new Error("There is no SKILL.md in it");
   if (others.length > 0) throw new Error(`There are several skills in it: ${[first, ...others].slice(0, 20).join(", ")}. Give the address of one of these folders`);
   return first;
 }
+
+/** The bot writes its own, with whether the skill is on and where it is from. */
+const isOurs = (file: string): boolean => /^\.meta\.json(\/|$)/i.test(file);
+
+/** Every agent reads it, in every conversation. As much as the format of skills allows. */
+const MOST_DESCRIPTION = 1024;
 
 // ---------------------------------------------------------------------------
 // Service
@@ -200,48 +198,53 @@ export class SkillService {
    */
   async offerFromGitHub(opts: SkillInstallGitHub, from?: string): Promise<SkillOffer> {
     const address = parseGitHubAddress(opts.url);
-    const { root, commit, committedAt } = await fetchCommit(address, from);
+    const { dir, folder, commit, committedAt, isOnlyNumber } = await fetchFolder(address, skillFolderIn, isOurs, from);
     try {
-      const within = path.join(root, address.path ?? "");
-      if (!fs.existsSync(within)) throw new Error(`There is no folder ${address.path} in it`);
-      const folder = path.posix.join(address.path ?? "", skillFolderIn(within));
-      const dir = path.join(root, folder);
       const files = filesOf(dir);
       const { frontmatter } = parseFrontmatter(fs.readFileSync(path.join(dir, "SKILL.md"), "utf-8"));
       const name = SkillStore.sanitizeName(opts.name || frontmatter.name || path.posix.basename(folder) || address.repo);
-      if (!SkillStore.validateName(name)) throw new Error(`Invalid skill name: ${name}`);
-      const installed = this.getByName(name);
+      if (!SkillStore.validateName(name)) throw new Error(`"${name}" cannot be the name of a skill. Give it another one with \`name\``);
+      const description = frontmatter.description ?? "";
+      if (description.length > MOST_DESCRIPTION) throw new Error(`Its description has ${description.length} characters. More than ${MOST_DESCRIPTION} are not allowed, because every agent reads it`);
+      const replaces = this.inPlaceOf(name);
       return {
-        name, commit, committedAt, files, root, folder: folder === "." ? "" : folder,
-        description: frontmatter.description ?? "",
+        name, commit, committedAt, isOnlyNumber, files, dir, folder, description,
         url: opts.url, owner: address.owner, repo: address.repo,
         fingerprint: fingerprintOf(dir),
-        ...(installed && installed.source.type !== "bundled" ? { replaces: installed.source } : {}),
+        ...(replaces ? { replaces } : {}),
       };
     } catch (err) {
-      fs.rmSync(root, { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true });
       throw err;
     }
   }
 
-  /** Install what was offered, and only that: any program of this user can change the files meanwhile. */
-  accept(offer: SkillOffer): Skill {
-    const { name, root, folder, url, commit, fingerprint } = offer;
+  /** The skill of this name that is there now. Throws when it is something else, which can hold a key. */
+  private inPlaceOf(name: string): SkillOffer["replaces"] {
+    this.store.load(); // somebody may have put a folder there a moment ago
+    this.reloadAll();
+    const found = this.store.getMetaByName(name);
+    if (this.store.skillDirExists(name) && (!found || found.source.type === "bundled")) throw new Error(`data/skills/${name} is there and is no skill, so nothing takes its place. Give this skill another name with \`name\``);
+    return found && { id: found.id, source: found.source };
+  }
+
+  /** Install what was offered, and only that. `keptIn`: where the folder of the one before is. */
+  accept(offer: SkillOffer): { skill: Skill; keptIn?: string } {
+    const { name, dir, url, commit, fingerprint, replaces } = offer;
     try {
-      const dir = path.join(root, folder);
+      // Any program of this user can change the files meanwhile.
       if (!fs.existsSync(dir) || fingerprintOf(dir) !== fingerprint) throw new Error("The files are not the ones you were shown any more. Ask for it again");
-      const wasOff = this.getByName(name)?.enabled === false;
-      this.store.putAside(name);
-      const meta = this.store.addSkillFromDir(name, dir, { type: "github", url, commit });
-      if (wasOff) this.store.updateSkillMeta(meta.id, { enabled: false }); // whoever switched it off did not ask for it to be on again
-      return this.added(meta, this.store.readSkillContent(name) ?? "");
+      if (this.inPlaceOf(name)?.id !== replaces?.id) throw new Error("Another skill of this name was installed or removed since you were asked. Ask for it again");
+      // Whoever switched it off did not ask for it to be on again.
+      const { meta, keptIn } = this.store.installDir(name, dir, { type: "github", url, commit }, this.getByName(name)?.enabled !== false);
+      return { skill: this.added(meta, this.store.readSkillContent(name) ?? ""), keptIn };
     } finally {
       this.discard(offer);
     }
   }
 
-  discard({ root }: SkillOffer): void {
-    fs.rmSync(root, { recursive: true, force: true });
+  discard({ dir }: SkillOffer): void {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 
   private added(meta: SkillMeta, content: string): Skill {

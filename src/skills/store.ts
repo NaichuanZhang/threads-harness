@@ -1,16 +1,22 @@
 import fs from "node:fs";
 import path from "node:path";
 import { nanoid } from "nanoid";
+import { createLogger } from "../logging/logger.js";
 import { BUNDLED_SKILLS_DIR, DATA_DIR, SKILLS_DIR } from "../shared/paths.js";
 import type { SkillMeta, SkillSource } from "./types.js";
 
 const MAX_SKILL_SIZE = 256 * 1024; // 256 KB
+
+/** How the folder of a skill begins that is being copied. */
+const UNFINISHED = ".new-";
 
 /** Skills that another one took the place of. Their folders can hold a key or results that exist nowhere else. */
 export const REPLACED_SKILLS_DIR = path.join(DATA_DIR, "skills-replaced");
 
 /** Names of the bundled skills that are switched off. Their own folders belong to the checkout. */
 const BUNDLED_OFF_PATH = path.join(SKILLS_DIR, ".bundled-off.json");
+
+const errors = createLogger("skills");
 
 function log(...args: unknown[]): void {
   console.log("[skills-store]", ...args);
@@ -48,47 +54,35 @@ export class SkillStore {
 
     const entries = fs.readdirSync(SKILLS_DIR, { withFileTypes: true });
     for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-
-      const skillDir = path.join(SKILLS_DIR, entry.name);
-      const skillMdPath = path.join(skillDir, "SKILL.md");
-
-      if (!fs.existsSync(skillMdPath)) continue;
-
-      const name = entry.name;
-      const metaPath = path.join(skillDir, ".meta.json");
-      let perMeta: PerSkillMeta;
-
+      if (!entry.isDirectory() || entry.name.startsWith(UNFINISHED)) continue;
+      if (!hasSkillMd(path.join(SKILLS_DIR, entry.name))) continue;
       try {
-        const raw = fs.readFileSync(metaPath, "utf-8");
-        perMeta = JSON.parse(raw) as PerSkillMeta;
-      } catch {
-        // No .meta.json or invalid — create defaults
-        const now = Date.now();
-        perMeta = {
-          id: nanoid(),
-          source: { type: "local" },
-          enabled: true,
-          installedAt: now,
-          updatedAt: now,
-        };
-        this.writePerSkillMeta(skillDir, perMeta);
-        log(`Created .meta.json for "${name}"`);
+        this.skills.push(this.readMeta(entry.name));
+      } catch (err) {
+        // The others still work, and so does the start of the bot.
+        errors.error(`The skill ${entry.name} cannot be used`, err);
       }
-
-      this.skills.push({
-        id: perMeta.id,
-        name,
-        source: perMeta.source,
-        enabled: perMeta.enabled,
-        installedAt: perMeta.installedAt,
-        updatedAt: perMeta.updatedAt,
-      });
     }
 
     this.skills.push(...this.bundledSkills());
     log(`Scanned ${this.skills.length} skill(s) from disk`);
     return this.skills;
+  }
+
+  private readMeta(name: string): SkillMeta {
+    const skillDir = path.join(SKILLS_DIR, name);
+    let perMeta: PerSkillMeta;
+    try {
+      perMeta = JSON.parse(fs.readFileSync(path.join(skillDir, ".meta.json"), "utf-8")) as PerSkillMeta;
+    } catch {
+      // No .meta.json or invalid — create defaults
+      const now = Date.now();
+      perMeta = { id: nanoid(), source: { type: "local" }, enabled: true, installedAt: now, updatedAt: now };
+      this.writePerSkillMeta(skillDir, perMeta);
+      log(`Created .meta.json for "${name}"`);
+    }
+    const { id, source, enabled, installedAt, updatedAt } = perMeta;
+    return { id, name, source, enabled, installedAt, updatedAt };
   }
 
   /** Get all skill metadata (in-memory). */
@@ -219,16 +213,6 @@ export class SkillStore {
     return true;
   }
 
-  /** Make room for another skill of this name. Nothing is deleted. */
-  putAside(name: string): void {
-    if (!this.skillDirExists(name)) return;
-    const to = path.join(REPLACED_SKILLS_DIR, `${name}-${new Date().toISOString().replace(/[:.]/g, "-")}`);
-    fs.mkdirSync(REPLACED_SKILLS_DIR, { recursive: true });
-    fs.renameSync(this.getSkillDir(name), to);
-    this.skills = this.skills.filter((skill) => skill.name !== name || skill.source.type === "bundled");
-    log(`Moved the replaced skill "${name}" to ${to}`);
-  }
-
   /** Read the SKILL.md content for a skill, or null if not found. */
   readSkillContent(name: string): string | null {
     const filePath = path.join(this.findSkillDir(name), "SKILL.md");
@@ -248,62 +232,36 @@ export class SkillStore {
   }
 
   /**
-   * Add a skill by copying an entire source directory.
-   * Used for GitHub installs where the repo contains scripts, references, etc.
+   * Install a folder, in the place of a skill of that name. All of it or nothing: what was
+   * there stays until the new one is complete, and is then moved to `data/skills-replaced`.
    */
-  addSkillFromDir(
-    name: string,
-    sourceDir: string,
-    source: SkillSource,
-  ): SkillMeta {
-    if (!SkillStore.validateName(name)) {
-      throw new Error(
-        `Invalid skill name "${name}": must match /^[a-z][a-z0-9-]{0,63}$/`,
-      );
-    }
-
-    if (this.isInstalled(name)) {
-      throw new Error(`Skill "${name}" already exists`);
-    }
-
-    const destDir = this.getSkillDir(name);
-    fs.cpSync(sourceDir, destDir, { recursive: true, verbatimSymlinks: true }); // or links would lead to where they were fetched
-
-    // Remove .git directory from the copy if present
-    const gitDir = path.join(destDir, ".git");
-    if (fs.existsSync(gitDir)) {
-      fs.rmSync(gitDir, { recursive: true, force: true });
-    }
-
-    // Verify SKILL.md exists in the copied directory
-    if (!fs.existsSync(path.join(destDir, "SKILL.md"))) {
-      fs.rmSync(destDir, { recursive: true, force: true });
-      throw new Error("No SKILL.md found in skill directory");
-    }
-
+  installDir(name: string, sourceDir: string, source: SkillSource, enabled: boolean): { meta: SkillMeta; keptIn?: string } {
+    if (!SkillStore.validateName(name)) throw new Error(`Invalid skill name "${name}": must match /^[a-z][a-z0-9-]{0,63}$/`);
     const now = Date.now();
-    const perMeta: PerSkillMeta = {
-      id: nanoid(),
-      source,
-      enabled: true,
-      installedAt: now,
-      updatedAt: now,
-    };
-    this.writePerSkillMeta(destDir, perMeta);
-    this.forgetBundled(name);
-
-    const meta: SkillMeta = {
-      id: perMeta.id,
-      name,
-      source,
-      enabled: perMeta.enabled,
-      installedAt: now,
-      updatedAt: now,
-    };
-
-    this.skills.push(meta);
-    log(`Added skill "${name}" (${meta.id}) from directory`);
-    return meta;
+    const perMeta: PerSkillMeta = { id: nanoid(), source, enabled, installedAt: now, updatedAt: now };
+    const dir = this.getSkillDir(name);
+    const unfinished = path.join(SKILLS_DIR, `${UNFINISHED}${perMeta.id}`); // on the same disk
+    let keptIn: string | undefined;
+    try {
+      fs.cpSync(sourceDir, unfinished, { recursive: true, verbatimSymlinks: true }); // or links would lead to where they were fetched
+      if (!hasSkillMd(unfinished)) throw new Error("There is no SKILL.md in it");
+      this.writePerSkillMeta(unfinished, perMeta);
+      if (fs.existsSync(dir)) {
+        const to = path.join(REPLACED_SKILLS_DIR, `${name}-${new Date(now).toISOString().replace(/[:.]/g, "-")}`);
+        fs.mkdirSync(REPLACED_SKILLS_DIR, { recursive: true });
+        fs.renameSync(dir, to);
+        keptIn = to;
+      }
+      fs.renameSync(unfinished, dir);
+    } catch (err) {
+      if (keptIn && !fs.existsSync(dir)) fs.renameSync(keptIn, dir);
+      fs.rmSync(unfinished, { recursive: true, force: true });
+      throw err;
+    }
+    const meta: SkillMeta = { id: perMeta.id, name, source, enabled, installedAt: now, updatedAt: now };
+    this.skills = [...this.skills.filter((skill) => skill.name !== name), meta];
+    log(`Installed skill "${name}" (${meta.id})${keptIn ? `, the one before is in ${keptIn}` : ""}`);
+    return { meta, keptIn };
   }
 
   /** Where a skill is read from: the installed one, or the one that comes with the bot. */

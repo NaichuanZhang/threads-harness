@@ -1544,7 +1544,7 @@ async function handleSkills(
 
       try {
         if (mayDecide(interaction.user.id)) {
-          await interaction.editReply(await offerSkill({ url, name }, "you"));
+          await offerSkill({ url, name }, "you", true, (card) => interaction.editReply(card));
         } else {
           await askOperator(interaction.client, { url, name }, `<@${interaction.user.id}>`);
           await interaction.editReply("I asked the operator of this bot. The skill is there once they agree.");

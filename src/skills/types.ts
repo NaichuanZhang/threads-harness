@@ -2,7 +2,7 @@
 // Skills management system – type definitions
 // ---------------------------------------------------------------------------
 
-import type { FileFound } from "./github.js";
+import type { FileFound } from "./folder.js";
 
 /** Parsed from YAML frontmatter in SKILL.md files. */
 export interface SkillFrontmatter {
@@ -68,10 +68,12 @@ export interface SkillOffer {
   commit: string;
   committedAt: Date;
   files: FileFound[];
-  /** The installed skill it would take the place of. */
-  replaces?: SkillSource;
-  /** Where the files are now, and what they were like when they were fetched. */
-  root: string;
+  /** Only its number was given, and no branch or tag is there now: it can be from anybody. */
+  isOnlyNumber: boolean;
+  /** The skill it would take the place of. */
+  replaces?: Pick<SkillMeta, "id" | "source">;
+  /** A folder with these files and nothing else, and what they were like when they were fetched. */
+  dir: string;
   fingerprint: string;
 }
 
