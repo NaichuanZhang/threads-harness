@@ -56,7 +56,7 @@ Tool handlers live in the files below; their model-facing definitions are in `sd
 | `agent/tools.ts` | send_message, send_file, add_reaction, get_channel_history, create_thread, ask_user, ask_form | Discord channel operations |
 | `agent/files.ts`, `agent/posts.ts` | (send_file, send_message, create_thread) | Files and voice messages, replies, silent messages, threads and forum posts (see **Posts, pins and events**) |
 | `agent/pins.ts`, `agent/events.ts` | pin_message, create_event | Pins and the server's scheduled events |
-| `agent/questions.ts` | ask_user question registry | Creates pending questions, blocks the agent turn until a button/select/free-text answer arrives or it times out (max 300s). Pending questions are expired at boot, and cancelled when the session that asked is interrupted, stopped or crashes. With `multiple` the options are one menu that takes several. |
+| `agent/questions.ts` | ask_user question registry | Creates pending questions, blocks the agent turn until a button/select/free-text answer arrives or it times out (max 300s). Pending questions are expired at boot, and cancelled when the session that asked is interrupted, stopped or crashes. With `multiple` the options are one menu that takes several. Whom the model names with `user_id` has to be let in there (`mayWriteIn()`): only they can type the answer. |
 | `agent/forms.ts`, `agent/ask-form.ts` | ask_form | Up to five questions in one Discord pop-up: text, choices, checkboxes, uploads, and pickers for people, roles, channels and colors (see **Question forms**) |
 | `agent/cards.ts` | send_card | A message with a layout (see **Cards**) |
 | `agent/polls.ts` | create_poll, poll_results | Discord's own polls (see **Polls**) |

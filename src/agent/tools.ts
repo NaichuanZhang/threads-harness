@@ -33,7 +33,7 @@ import { openThread, sendText } from "./posts.js";
 import { historyText } from "../shared/message-text.js";
 import { channelRefusal, resolveScope, type ConversationPlace } from "../shared/conversation-history.js";
 import { findPosted } from "../interface/message-store.js";
-import { guestServerFor, isUserAllowed } from "../shared/access.js";
+import { guestServerFor, isUserAllowed, mayWriteIn } from "../shared/access.js";
 import { shortRead } from "../shared/short-read.js";
 import type { CronService } from "../cron/service.js";
 
@@ -294,6 +294,12 @@ export async function handleDiscordTool(
         if (!channel || !channel.send) {
           return JSON.stringify({
             error: `Channel ${channelId} not found or not a text channel`,
+          });
+        }
+        // Only the person who was asked can type the answer, so this one could never come.
+        if (input.is_named && userId && !mayWriteIn(userId, channelId, channel.isThread?.() ? channel.parentId : null)) {
+          return JSON.stringify({
+            error: `${userId} cannot answer: the bot does not listen to them here. Leave out user_id to ask the person you are working for.`,
           });
         }
 
