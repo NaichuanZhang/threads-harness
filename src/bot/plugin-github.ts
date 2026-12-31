@@ -9,46 +9,51 @@ import { ButtonStyle } from "discord.js";
 import { lookForUpdate } from "../plugins/github.js";
 import { commandLine, readPlugin, type Plugin } from "../plugins/manifest.js";
 import { forgetRuns, missingPrograms, type Found } from "../plugins/service.js";
-import { isGiven, missingSettings, valueOf } from "../plugins/settings.js";
-import { dropNext, filesDir, useKept, useNext, type Version, type Versions } from "../plugins/versions.js";
+import { isGiven, missingSettings } from "../plugins/settings.js";
+import { dropNext, filesDir, offerKept, OLD_BUTTON, useNext, type Version, type Versions } from "../plugins/versions.js";
+import type { MakeButton } from "./plugin-check.js";
 import { code, few, plain } from "./plugin-text.js";
 
 const MOST_LINK = 250;
-const MOST_FOLDER = 60;
+/** Of the name of a repository, a folder and a branch. The link has the whole name. */
+const MOST_NAME = 60;
 
 const date = (committedAt: string): string => `<t:${Math.floor(Date.parse(committedAt) / 1000)}:D>`;
+const short = (commit: string): string => code(commit.slice(0, 7));
+const start = (name: string): string => (name.length > MOST_NAME ? `${name.slice(0, MOST_NAME)}…` : name);
+const end = (name: string): string => (name.length > MOST_NAME ? `…${name.slice(-MOST_NAME)}` : name);
 
 /** Leads to the commit, not to a branch: that can say something else by the time somebody reads it. */
 function commitText({ repository, commit, committedAt }: Version, folder: string): string {
   const root = `https://github.com/${repository}/tree/${commit}`;
-  const whole = folder ? `${root}/${folder.split("/").map(encodeURIComponent).join("/")}` : root;
-  return `[${code(commit.slice(0, 7))}](<${whole.length <= MOST_LINK ? whole : root}>) of ${date(committedAt)}`;
+  const path = folder.split("/").map(encodeURIComponent).join("/").replace(/\(/g, "%28").replace(/\)/g, "%29"); // one would end the link
+  const whole = folder ? `${root}/${path}` : root;
+  return `[${short(commit)}](<${whole.length <= MOST_LINK ? whole : root}>) of ${date(committedAt)}`;
 }
 
-/** Whether the same address can lead to something else later. */
-const isFollowing = ({ ref }: Version): boolean => ref === "HEAD" || ref.startsWith("refs/heads/");
+/** Whether there is anything to look for. Who names a tag or a commit wants that one. */
+const isFollowing = (ref: string): boolean => ref === "HEAD" || ref.startsWith("refs/heads/");
 
 function refText({ ref }: Version): string {
-  if (ref === "HEAD") return "It follows the default branch.";
-  if (ref.startsWith("refs/heads/")) return `It follows the branch ${code(ref.slice("refs/heads/".length))}.`;
-  const what = ref.startsWith("refs/tags/") ? `the tag ${code(ref.slice("refs/tags/".length))}` : "this commit";
+  if (isFollowing(ref)) return `Updates come from ${ref === "HEAD" ? "the default branch" : `the branch ${code(end(ref.slice("refs/heads/".length)))}`}, and only when you take them.`;
+  const what = ref.startsWith("refs/tags/") ? `the tag ${code(end(ref.slice("refs/tags/".length)))}` : "this commit";
   return `It stays at ${what}. For another version give \`/plugins add\` its address.`;
 }
 
-const FROM_ANYBODY = "⚠️ **This commit can be from anybody.** It is not the newest one of a branch, and GitHub shows commits of other people's copies under the same address. Its page says when it belongs to no branch.";
+const FROM_ANYBODY = "⚠️ **This commit can be from anybody.** It is not the newest one of a branch, and GitHub shows commits of other people's copies under this address too.";
 export const NOT_REVIEWED = "⚠️ **Nobody has reviewed it.** Its programs run as the bot's user and can read every key of the bot, and agents do what its skills say.";
 
-/** Every program it can start, each in full. Empty when there is none. */
+/** The command line of each tool and of the check, in full. What a skill tells agents to run is only in the skill. */
 export function runsText(title: string, { tools, check }: Plugin): string {
   const all = [...tools.map(({ name, command }) => `${code(name)} ${code(commandLine(command))}`), ...(check ? [`the check ${code(commandLine(check.command))}`] : [])];
-  return all.length > 0 ? `**${title}:** ${all.join(" · ")}` : "";
+  return `**${title}:** ${all.join(" · ") || "no program by itself"}`;
 }
 
 export function originLines({ versions, entry }: Found): string[] {
   if (!versions) return [NOT_REVIEWED];
   const { used, folder } = versions;
   return [
-    `From **${plain(used.repository)}**${folder ? `, folder ${code(folder.length > MOST_FOLDER ? `…${folder.slice(-MOST_FOLDER)}` : folder)}` : ""}, commit ${commitText(used, folder)}. ${refText(used)}`,
+    `From **${plain(start(used.repository))}**${folder ? `, folder ${code(end(folder))}` : ""}, commit ${commitText(used, folder)}. ${refText(used)}`,
     ...(used.isOnlyNumber ? [FROM_ANYBODY] : []),
     `${NOT_REVIEWED}${entry.on ? "" : " Read its files before you turn it on."}`,
   ];
@@ -60,31 +65,42 @@ export const keptLines = ({ versions }: Found): string[] => (versions?.kept ? [`
 // A version that waits
 // ---------------------------------------------------------------------------
 
+/** What costs the operator something first: only the first few are named. */
 const partsOf = ({ tools, skills, check, settings }: Plugin): string[] => [
-  ...tools.map(({ name }) => `tool ${code(name)}`),
-  ...skills.map(({ name }) => `skill ${code(name)}`),
-  ...(check ? ["a check"] : []),
   ...Object.values(settings).map(({ title }) => `setting ${plain(title)}`),
+  ...(check ? ["a check"] : []),
+  ...skills.map(({ name }) => `skill ${code(name)}`),
+  ...tools.map(({ name }) => `tool ${code(name)}`),
 ];
 
 function comparison(before: Plugin | undefined, after: Plugin): string[] {
   if (!before) return [];
   const [old, now] = [partsOf(before), partsOf(after)];
-  const added = now.filter((part) => !old.includes(part)), gone = old.filter((part) => !now.includes(part));
-  return [...(added.length > 0 ? [`**New:** ${few(added)}`] : []), ...(gone.length > 0 ? [`**Gone:** ${few(gone)}`] : [])];
+  const lines = {
+    New: now.filter((part) => !old.includes(part)),
+    Gone: old.filter((part) => !now.includes(part)),
+    "Runs something else": after.tools.filter(({ name, command }) => before.tools.some((one) => one.name === name && commandLine(one.command) !== commandLine(command))).map(({ name }) => code(name)),
+  };
+  return Object.entries(lines).flatMap(([title, parts]) => (parts.length > 0 ? [`**${title}:** ${few(parts)}`] : []));
 }
 
-/** What it lacks here, and saved values that do not count for it. */
-function consequences(after: Plugin, given: Found["entry"]["settings"], keys: Record<string, string>): string[] {
-  const programs = missingPrograms(after), settings = missingSettings(after, given, keys);
-  const lost = Object.entries(after.settings).filter(([name, setting]) => Object.hasOwn(setting.sensitive ? keys : given, name) && !isGiven(name, setting, given, keys));
+/** Values that count now, and do not for the new version: its setting is of another kind, has another name, or is gone. */
+function lostValues(before: Plugin | undefined, after: Plugin, given: Found["entry"]["settings"], keys: Record<string, string>): string[] {
+  return Object.entries(before?.settings ?? {}).flatMap(([name, old]) => {
+    const now = after.settings[name];
+    return isGiven(name, old, given, keys) && !(now && isGiven(name, now, given, keys)) ? [plain(old.title)] : [];
+  });
+}
+
+/** What will not work as before. */
+function consequences({ plugin: before, entry }: Found, after: Plugin, keys: Record<string, string>): string[] {
+  const programs = missingPrograms(after), settings = missingSettings(after, entry.settings, keys);
+  const lost = lostValues(before, after, entry.settings, keys);
   return [
-    ...(programs.length > 0 ? [`⚠️ **After this it does nothing:** this machine does not have ${programs.join(", ")}.`] : []),
+    ...(programs.length > 0 ? [`⚠️ **After this it does nothing:** this machine does not have ${few(programs)}.`] : []),
     ...(settings.length > 0 ? [`⚠️ **After this it does nothing until it has a value for** ${few(settings.map(plain))}.`] : []),
-    ...(lost.length > 0 ? [`⚠️ What you gave for ${few(lost.map(([name, setting]) => {
-      const usual = valueOf(name, setting, given, keys);
-      return `${plain(setting.title)}${usual === undefined ? "" : ` (then ${plain(String(usual).slice(0, 40))})`}`;
-    }))} does not fit any more.`] : []),
+    ...(lost.length > 0 ? [`⚠️ It does not take over what you gave for ${few(lost)}.`] : []),
+    ...(after.check && entry.wakesIn ? [`⚠️ **Its check wakes agents** in <#${entry.wakesIn}>, and runs every ${after.check.every}.`] : []),
   ];
 }
 
@@ -98,57 +114,69 @@ function nextPlugin(id: string, { next }: Versions): { plugin?: Plugin; problem?
   }
 }
 
-/** What the operator says yes or no to. `runs`: the line that has to be there, whatever else there is no room for. */
-export function updateLines({ id, plugin: before, versions, entry }: Found & { versions: Versions }, keys: Record<string, string>): { lines: string[]; runs?: string } {
+const isWayBack = ({ next, kept }: Versions): boolean => next !== undefined && next.files === kept?.files;
+
+function question(versions: Versions): string {
+  const { used, next } = versions;
+  if (isWayBack(versions)) return `**Go back to ${plain(next!.version)}?**`;
+  return next!.version === used.version ? "**Update?** The author did not change the version number." : `**Update to ${plain(next!.version)}?**`;
+}
+
+/** What the operator says yes or no to. */
+export function updateLines(one: Found & { versions: Versions }, keys: Record<string, string>): string[] {
+  const { id, plugin: before, versions } = one;
   const { used, folder } = versions, next = versions.next!;
   const { plugin: after, problem } = nextPlugin(id, versions);
   const isMoved = next.repository.toLowerCase() !== used.repository.toLowerCase();
-  const runs = after && runsText("Will run", after);
-  const lines = [
-    next.version === used.version ? `**Update?** The author did not change the version number.` : `**Update to ${plain(next.version)}?**`,
-    `It is commit ${commitText(next, folder)}. You have ${commitText(used, folder)}. [What is different](<https://github.com/${next.repository}/compare/${used.commit}..${next.commit}>)`,
-    ...(Date.parse(next.committedAt) < Date.parse(used.committedAt) ? ["⚠️ **It is older** than the one you have."] : []),
-    ...(isMoved ? [`⚠️ **The repository is ${plain(next.repository)} now.** Before it was ${plain(used.repository)}.`] : []),
+  const isOlder = !isWayBack(versions) && Date.parse(next.committedAt) < Date.parse(used.committedAt);
+  return [
+    question(versions),
+    `It is commit ${commitText(next, folder)}. You have ${short(used.commit)} of ${date(used.committedAt)}.`,
+    `[What is different](<https://github.com/${next.repository}/compare/${used.commit}..${next.commit}>)`,
+    ...(isOlder ? ["⚠️ **It is older** than the one you have."] : []),
+    ...(isMoved ? [`⚠️ **The repository is ${plain(start(next.repository))} now.** Before it was ${plain(start(used.repository))}.`] : []),
+    ...(next.name !== used.name ? [`⚠️ **It is called ${plain(next.name)} then.** Agents get its tools and skills under that name.`] : []),
     ...(next.isOnlyNumber ? [FROM_ANYBODY] : []),
     ...(problem ? [`❌ It cannot be used: ${plain(problem.slice(0, 200))}`] : []),
-    ...(after ? [NOT_REVIEWED, ...(runs ? [runs] : []), ...consequences(after, entry.settings, keys), ...comparison(before, after)] : []),
-    "Settings, keys and places stay. The one you have is kept too, so that you can go back.",
+    ...(after ? [NOT_REVIEWED, runsText("Will run", after), ...consequences(one, after, keys), ...comparison(before, after)] : []),
+    ...(next.ref !== used.ref ? [`After this: ${refText(next)}`] : []),
+    "Settings, keys and places stay, and so does the version you have, so that you can go back. **Not now** brings back the other buttons.",
   ];
-  return { lines, ...(runs ? { runs } : {}) };
 }
 
 // ---------------------------------------------------------------------------
 // The buttons
 // ---------------------------------------------------------------------------
 
-type MakeButton<T> = (what: string, label: string, style?: ButtonStyle.Primary | ButtonStyle.Secondary) => T;
-
 export function versionButtons<T>({ id, versions }: Found, button: MakeButton<T>): T[] {
   if (!versions) return [];
   const { used, kept, next } = versions;
-  if (next) return [button(`skip-${next.files}`, "Not now"), ...(nextPlugin(id, versions).plugin ? [button(`update-${next.files}`, "Update", ButtonStyle.Primary)] : [])];
+  if (next) return [button(`skip-${next.files}`, "Not now"), ...(nextPlugin(id, versions).plugin ? [button(`update-${next.files}`, isWayBack(versions) ? "Go back" : "Update", ButtonStyle.Primary)] : [])];
   return [
-    ...(isFollowing(used) ? [button("look", "Look for an update")] : []),
+    ...(isFollowing(used.ref) ? [button("look", "Look for an update")] : []),
     ...(kept ? [button(`kept-${kept.files}`, `Use ${kept.version === used.version ? kept.commit.slice(0, 7) : kept.version}`)] : []),
   ];
 }
 
 export const isVersionButton = (what: string): boolean => /^(?:look$|skip-|update-|kept-)/.test(what);
 
-/** What the card says next. Throws with a reason for the operator. */
+/** What the card says next. Empty when it asks something. Throws with a reason for the operator. */
 export async function versionClick({ id, versions }: Found, what: string): Promise<string> {
   if (what === "look") {
-    const { what: found } = await lookForUpdate(id);
-    return found === "next" ? "" : "Nothing is newer. Its files are as they are in that commit.";
+    if (versions && !isFollowing(versions.used.ref)) throw new Error(OLD_BUTTON);
+    return (await lookForUpdate(id)).what === "next" ? "" : "Nothing is newer.";
   }
-  const [act = "", ...rest] = what.split("-");
-  const files = rest.join("-");
+  const act = what.slice(0, what.indexOf("-")), files = what.slice(what.indexOf("-") + 1);
+  if (act === "kept") {
+    offerKept(id, files);
+    return "";
+  }
   if (act === "skip") {
     dropNext(id, files);
-    return "Not updated.";
+    return "Nothing was changed.";
   }
-  if (act === "update" && versions?.next) readPlugin(filesDir(id, versions.next)); // or it would take the place of one that works
-  const { used } = act === "update" ? useNext(id, files) : useKept(id, files);
+  if (versions?.next) readPlugin(filesDir(id, versions.next)); // or it would take the place of one that works
+  const { used } = useNext(id, files);
   forgetRuns(id);
-  return `It is ${plain(used.version)} now, commit ${code(used.commit.slice(0, 7))}.`;
+  return `It is ${plain(used.version)} now, commit ${short(used.commit)}.`;
 }

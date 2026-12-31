@@ -39,22 +39,27 @@ build of it fails that a push or a schedule started.
 ```
 
 The address of a repository is enough when there is one plugin in it. For one of several give the folder, as in
-`https://github.com/owner/name/tree/main/plugins/weather`.
+`https://github.com/owner/name/tree/main/plugins/weather`. Authors mark theirs with the topic
+[`threads-harness-plugin`](https://github.com/topics/threads-harness-plugin).
 
-- **It is off at first.** The card shows who it is from, a link to the very commit the bot has, and every program it can
-  start. Read its files, then press **Turn on**. If you do not want it: `/plugins remove`.
+- **It is off at first.** The card shows who it is from, a link to the very commit the bot has, and the command line of each
+  of its tools and of its check. A skill can tell agents to run anything else, so read its files. Then press **Turn on**:
+  it is on in this channel and its threads. If you do not want it: `/plugins remove`.
 - **Nobody has reviewed it,** whatever its page says. You trust its author with everything your bot can reach. Only the
   ones marked `official` are from this project.
 - **Look for an update** asks GitHub when you press it, and never by itself. When there is a newer version, the card shows what is new and
   what is gone, a link to all changes, and what will be missing until you give it a value. Nothing changes before
   you press **Update**. Settings, keys and places stay.
-- **To go back,** press **Use 1.0.0**. The version before is kept on the machine.
+- **To go back,** press **Use 1.0.0**. The version before is kept on the machine, and you see again what it runs.
 - **From a tag or a commit** it stays at that one. `/plugins add` with another address of the same repository leads to
   another version.
-- **Its files are replaced** with each update, also when there is nothing newer. So a change that you or an agent made in there is lost.
-- **A repository that somebody made again under the old name** is noticed: the bot remembers GitHub's number for it.
-- **A private one** works when `git` on the bot's machine can read it, for example after `gh auth setup-git`. With a token in
-  `GH_TOKEN` the bot can also check whose it is.
+- **Do not change its files.** Each look for an update puts them back as they were fetched.
+- **A repository that somebody made again under the old name** is noticed, because the bot remembers GitHub's number for it. It
+  does not know the number when GitHub gave no answer, as for a private one without a token, or after too many questions in
+  an hour. Then it asks again at the next look for an update.
+- **A private one** works when `git` can read it as the user the bot runs as, for example after `gh auth setup-git`. On a Mac
+  started with `start:mac` the bot has [a home folder of its own](mac.md#a-home-folder-of-its-own). With a token in
+  `GH_TOKEN` it can also ask for the number.
 
 A plugin for Claude Code is something else, even if it has the same file name. Of those you can use
 the skills: `/skills add-github`.
@@ -158,7 +163,8 @@ console.log(day ? `${city}, ${day.date}: ${day.mintempC} to ${day.maxtempC} °C`
 ```
 
 Try it without Discord and without a model. This runs the tool exactly as the bot will, and prints what the
-agent would get:
+agent would get. Type it in the bot's folder. If you do not run the bot, a clone of its repository after `npm install`
+is enough:
 
 ```bash
 npm run plugin:try -- /home/bot/weather
@@ -223,6 +229,7 @@ fi
 ```
 
 ```bash
+chmod +x /home/bot/disk/disk.sh
 npm run plugin:try -- /home/bot/disk --check --set limit=10
 ```
 
@@ -299,7 +306,8 @@ Put the folder in a public repository on GitHub. That is all: there is no store 
 
 1. **Everything it needs is in the repository.** The bot installs and builds nothing. If you use packages from npm, bundle
    them into one file, and commit what your build makes.
-2. **Try what others will get.** Your own folder can have files that git leaves out:
+2. **Try what others will get.** Your own folder can have files that git leaves out. This runs the code of that address at
+   once, as you:
    ```bash
    npm run plugin:try -- https://github.com/owner/weather forecast '{"days": 1}' --set city=Utrecht
    ```
@@ -309,9 +317,10 @@ Put the folder in a public repository on GitHub. That is all: there is no store 
 5. **Add the topic [`threads-harness-plugin`](https://github.com/topics/threads-harness-plugin)** to the repository, so
    that others can find it.
 
-**What is on the default branch is your release.** Raise `version` with each one. Before people update, they see which
+**What is on the default branch is your release.** Raise `version` with each one. It is a number such as `1.2.0`. Before people update, they see which
 tools, skills and settings are new or gone, and GitHub's page with all changes. A new setting that is `required`
-switches the plugin off until it has a value, so give it a `default` if you can.
+switches the plugin off until it has a value, so give it a `default` if you can. Do not rename a setting, or people lose
+what they gave for it, and do not move the plugin to another folder, or the bot does not find it any more.
 
 An agent that is at work keeps the version it began with, so for a while an old and a new one can use `TH_DATA` at the same
 time. And people can go back: what an older version finds in there has to be readable for it.

@@ -13,7 +13,7 @@ import { parseGitHubAddress, type GitHubAddress } from "../skills/github-address
 import { fetchFolder, folderWith, type FetchedFolder, type Tree } from "../skills/github.js";
 import { MANIFEST, readPlugin, type Plugin } from "./manifest.js";
 import { allPlaced, change, isFromGitHub, type PluginId } from "./store.js";
-import { keepFiles, readVersions, writeVersions, type Version, type Versions } from "./versions.js";
+import { isIntact, keepFiles, readVersions, writeVersions, type Version, type Versions } from "./versions.js";
 
 const log = createLogger("plugins");
 
@@ -91,7 +91,8 @@ export async function addFromGitHub(url: string): Promise<Brought> {
   });
   return withFetched(address, (found) => {
     const id = idOf(address, found.folder, known);
-    const before = readVersions(id);
+    // Without an entry it is a new one, whatever is left of it on the disk.
+    const before = allPlaced().some((one) => one.id === id) ? readVersions(id) : undefined;
     if (before?.number !== undefined && before.number !== known?.number) {
       throw new Error(known ? `${known.name} is another repository now than the one this plugin is from. If you trust it, remove the plugin first` : "GitHub does not say whether this is still the same repository. Try again later");
     }
@@ -108,13 +109,18 @@ export async function lookForUpdate(id: PluginId): Promise<Brought> {
     : askGitHub(`repositories/${before.number}`).catch((err: Error) => { throw new Error(`GitHub says nothing about its repository: ${err.message}`); }));
   const name = known?.name ?? before.used.repository;
   const [owner = "", repo = ""] = name.split("/");
-  return withFetched({ owner, repo, ref: before.used.ref, rest: before.folder.split("/").filter(Boolean) }, (found) => {
-    if (found.folder !== before.folder) throw new Error(`It is somewhere else in the repository now: ${found.folder}. Add it from there`);
+  const address = { owner, repo, ref: before.used.ref, rest: before.folder.split("/").filter(Boolean) };
+  return withFetched(address, (found) => {
+    if (found.folder !== before.folder) throw new Error(`It is in the folder ${found.folder} now. ${MOVED}`);
     const now = readVersions(id);
     if (!now) throw new Error("It was removed meanwhile");
     return put(id, now, found, known, name);
+  }).catch((err: Error) => {
+    throw /^There is no (?:folder|plugin\.json)/.test(err.message) ? new Error(`${err.message}. If its author moved it: ${MOVED}`) : err;
   });
 }
+
+const MOVED = "Remove this one, add it from its new folder, and give it its settings again";
 
 async function withFetched(address: GitHubAddress, use: (found: FetchedPlugin) => Brought): Promise<Brought> {
   const found = await fetchPlugin(address);
@@ -145,22 +151,20 @@ function readable(id: PluginId): Versions | undefined {
 function put(id: PluginId, before: Versions | undefined, found: FetchedPlugin, known: Repository | undefined, typed: string): Brought {
   const { dir, folder, ref, commit, committedAt, isOnlyNumber, plugin } = found;
   const hash = fingerprintOf(dir);
-  const version: Version = {
-    repository: known?.name ?? typed, ref, commit, committedAt: committedAt.toISOString(), isOnlyNumber,
-    hash, name: plugin.name, version: plugin.version, files: keepFiles(id, dir, { commit, hash }),
-  };
+  const isSame = hash === before?.used.hash;
+  // The files are the ones that were shown before, so they can take the place of what is there
+  // when something was changed in that folder.
+  const files = isSame && isIntact(id, before.used) ? before.used.files : keepFiles(id, dir, { commit, hash });
+  const version: Version = { repository: known?.name ?? typed, ref, commit, committedAt: committedAt.toISOString(), isOnlyNumber, hash, name: plugin.name, version: plugin.version, files };
   const number = before?.number ?? known?.number;
-  const shared = { folder, ...(number === undefined ? {} : { number }) };
+  const shared = { folder, ...(number === undefined ? {} : { number }), ...(before?.kept ? { kept: before.kept } : {}) };
   log.info("Plugin fetched", { id, commit });
   if (!before) {
     writeVersions(id, { ...shared, used: version });
     change(id, { on: false }); // also when somebody deleted its folder while it was on
     return { id, what: "new" };
   }
-  const kept = before.kept ? { kept: before.kept } : {};
-  // The files are the ones that were shown before, so they can take the place of what is there:
-  // somebody can have changed something in that folder.
-  const isSame = hash === before.used.hash;
-  writeVersions(id, isSame ? { ...shared, ...kept, used: version } : { ...shared, ...kept, used: before.used, next: version });
+  // A new name of the repository is only noted with new files: then the card tells it, and asks.
+  writeVersions(id, isSame ? { ...shared, used: { ...version, repository: before.used.repository } } : { ...shared, used: before.used, next: version });
   return { id, what: isSame ? "same" : "next" };
 }

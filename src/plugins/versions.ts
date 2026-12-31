@@ -10,7 +10,7 @@
 // ---------------------------------------------------------------------------
 
 import { randomBytes } from "node:crypto";
-import { cpSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { fingerprintOf } from "../skills/folder.js";
@@ -52,11 +52,26 @@ export const filesDir = (id: PluginId, { files }: Version): string => path.join(
 /** Undefined when it was never installed. Throws when the file cannot be read. */
 export const readVersions = (id: PluginId): Versions | undefined => readJson<Versions | undefined>(fileOf(id), versions, undefined);
 
-/** From here on it counts. The folders of versions that are no longer named go. */
+/** From here on it counts. What it replaces stays on the disk, because an agent can be at work with it. */
 export function writeVersions(id: PluginId, all: Versions): void {
   writeJson(fileOf(id), all);
+}
+
+/** At the start of the bot, when no agent has any. Throws when nobody can say which versions are named. */
+export function clearOldFiles(id: PluginId): void {
+  const all = readVersions(id);
+  if (!all || !existsSync(versionsDir(id))) return;
   const named = [all.used, all.kept, all.next].map((one) => one?.files);
   for (const folder of readdirSync(versionsDir(id))) if (!named.includes(folder)) rmSync(path.join(versionsDir(id), folder), { recursive: true, force: true });
+}
+
+/** Whether its folder is as it was fetched. A program can have written into it. */
+export function isIntact(id: PluginId, version: Version): boolean {
+  try {
+    return fingerprintOf(filesDir(id, version)) === version.hash;
+  } catch {
+    return false;
+  }
 }
 
 /** Copies what was fetched. It is used once writeVersions() names it. */
@@ -74,28 +89,28 @@ export function keepFiles(id: PluginId, source: string, { commit, hash }: Pick<V
   return files;
 }
 
-const GONE = "This button is from another version. Use the ones here";
+export const OLD_BUTTON = "This button is from another version. Use the ones here";
 
 /** `files`: of the version that the operator was shown. */
 export function useNext(id: PluginId, files: string): Versions {
   const all = readVersions(id);
-  if (all?.next?.files !== files) throw new Error(GONE);
+  if (all?.next?.files !== files) throw new Error(OLD_BUTTON);
   const { next, kept: _older, ...rest } = all;
   return saved(id, { ...rest, used: next, kept: all.used });
 }
 
 export function dropNext(id: PluginId, files: string): Versions {
   const all = readVersions(id);
-  if (all?.next?.files !== files) throw new Error(GONE);
+  if (all?.next?.files !== files) throw new Error(OLD_BUTTON);
   const { next: _next, ...rest } = all;
   return saved(id, rest);
 }
 
-/** The one before the last update, or back again. */
-export function useKept(id: PluginId, files: string): Versions {
+/** The one before the last update waits for a yes like any other: the operator sees again what it runs. */
+export function offerKept(id: PluginId, files: string): Versions {
   const all = readVersions(id);
-  if (all?.kept?.files !== files) throw new Error(GONE);
-  return saved(id, { ...all, used: all.kept, kept: all.used });
+  if (all?.kept?.files !== files) throw new Error(OLD_BUTTON);
+  return saved(id, { ...all, next: all.kept });
 }
 
 function saved(id: PluginId, all: Versions): Versions {

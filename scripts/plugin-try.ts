@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { runCheck } from "../src/plugins/check.js";
 import { fetchPlugin } from "../src/plugins/github.js";
-import { MANIFEST, readPlugin, type Plugin } from "../src/plugins/manifest.js";
+import { commandLine, MANIFEST, readPlugin, type Plugin } from "../src/plugins/manifest.js";
 import { envOf, missingPrograms } from "../src/plugins/service.js";
 import { missingSettings, valueFrom } from "../src/plugins/settings.js";
 import type { Value } from "../src/plugins/store.js";
@@ -37,9 +37,9 @@ function summary({ name, version, description, tools, skills, settings, check }:
   const list = (title: string, lines: string[]) => (lines.length === 0 ? [] : [title, ...lines.map((line) => `  ${line}`)]);
   return [
     `✓ ${name} ${version}: ${description}`,
-    ...list("Tools", tools.map((tool) => `${tool.name}(${Object.keys(tool.input).join(", ")}): ${tool.description}`)),
+    ...list("Tools", tools.flatMap((tool) => [`${tool.name}(${Object.keys(tool.input).join(", ")}): ${tool.description}`, `  runs ${commandLine(tool.command)}`])),
     ...list("Skills", skills.map((skill) => `${name}:${skill.name}: ${skill.description}`)),
-    ...(check ? [`Check, every ${check.every}. --check runs it`] : []),
+    ...(check ? [`Check, every ${check.every}: ${commandLine(check.command)}. --check runs it`] : []),
     ...list("Settings", Object.entries(settings).map(([key, { title, required, sensitive }]) => `${key}: ${title}${required ? ", required" : ""}${sensitive ? ", a key" : ""}`)),
   ].join("\n");
 }

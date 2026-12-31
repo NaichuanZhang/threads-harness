@@ -1,5 +1,5 @@
 // Plugins from GitHub: what an address leads to, and what the operator is asked before anything of it runs.
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handlePluginClick, handlePlugins, listText, pluginChoices, showText } from "../../src/bot/plugins.js";
@@ -7,7 +7,7 @@ import { fetchPlugin } from "../../src/plugins/github.js";
 import { EXTENSION, INTERFACE } from "../../src/plugins/manifest.js";
 import { findPlugins, nameOf, noteRun, pluginsAt, runsOf } from "../../src/plugins/service.js";
 import { change, dataDirOf, folderOf, PLUGINS_DIR, readKeys, writeKeys } from "../../src/plugins/store.js";
-import { readVersions } from "../../src/plugins/versions.js";
+import { clearOldFiles, readVersions } from "../../src/plugins/versions.js";
 import { resetAppConfigCache } from "../../src/shared/config.js";
 import { DATA_DIR } from "../../src/shared/paths.js";
 import { useFakeGitHub } from "../helpers/fake-github.js";
@@ -40,6 +40,7 @@ const of = (id = ID) => findPlugins().find((one) => one.id === id)!;
 const used = () => pluginsAt({ channelId: CHANNEL }).map(({ plugin }) => plugin.version);
 type Card = { content: string; components: { components: { custom_id: string; label?: string }[] }[] };
 const said = (card: Card) => card.content.replace(/\\/g, "");
+const folders = () => readdirSync(path.join(folderOf(ID), "versions"));
 const labels = (card: Card) => card.components.flatMap(({ components }) => components.map(({ label }) => label)).filter(Boolean);
 
 async function command(name: string, options: Record<string, string>): Promise<Card> {
@@ -92,7 +93,9 @@ describe("a new one", () => {
 
   it("works once it is turned on, with files that are its own", async () => {
     release("1.0.0");
-    await press("Turn on", await add());
+    const card = await add();
+    expect(card.content).toContain("**Where:** nowhere yet. **Turn on** takes this channel and its threads");
+    await press("Turn on", card);
     expect(used()).toEqual(["1.0.0"]);
     expect(of().dir.startsWith(folderOf(ID))).toBe(true);
     expect(readFileSync(path.join(of().dir, "weather.mjs"), "utf8")).toContain("1.0.0");
@@ -124,11 +127,14 @@ describe("a new one", () => {
 
   it("says when its commit can be from anybody, and never looks for a newer one", async () => {
     release("1.0.0");
-    github.git("switch", "-q", "--detach");
+    github.git("switch", "-q", "--detach", "main");
     const loose = release("6.6.6");
     github.git("switch", "-q", "main");
-    const card = await add(`${URL}/tree/${loose}`);
+    const following = await add();
+    await press("Update", await add(`${URL}/tree/${loose}`));
+    const card = await show();
     expect(card.content).toContain("can be from anybody");
+    expect((await pressId(idIn(following, "Look for an update"))).content).toContain("another version"); // which would forget the warning
     expect(card.content).toContain("It stays at this commit");
     expect(labels(card)).not.toContain("Look for an update");
   });
@@ -140,23 +146,33 @@ describe("a new one", () => {
     const card = await add(`${URL}/tree/v1.0.0`);
     expect(card.content).toContain("It stays at the tag `v1.0.0`. For another version give `/plugins add` its address.");
     expect(labels(card)).not.toContain("Look for an update");
-    expect((await add()).content).toContain("**Update to 1.1.0?**"); // the way from there
+    const { content } = await add(); // the way from there
+    expect(content).toContain("**Update to 1.1.0?**");
+    expect(content).toContain("After this: Updates come from the default branch, and only when you take them.");
   });
 
   it("shows every command line, whatever else there is no room for", async () => {
-    const long = { name: "n".repeat(32), description: "*".repeat(300), version: "_".repeat(40) };
+    const long = { name: "n".repeat(32), description: "*".repeat(300), version: `1.${"_".repeat(37)}` };
     const tools = Array.from({ length: 10 }, (_, n) => ({ name: `tool_${n}_${"x".repeat(10)}`, description: "d", command: ["node", "weather.mjs", `argument-${n}-${"y".repeat(31)}`] }));
     const settings = Object.fromEntries(Array.from({ length: 10 }, (_, n) => [`s${n}`, { type: "string", title: "_".repeat(44) + n, required: true }]));
     const folder = "f".repeat(100);
-    const put = (text: string) => github.put({ [`${folder}/plugin.json`]: manifest("1", { tools, settings }, long), [`${folder}/weather.mjs`]: text });
-    put("1");
-    repositories = [{ id: 7, full_name: `${"o".repeat(39)}/${"r".repeat(100)}` }];
-    const card = await add();
-    for (const { command } of tools) expect(card.content).toContain(command.join(" "));
+    const put = (more: object) => github.put({ [`${folder}/plugin.json`]: manifest("1", { tools, settings, ...more }, long), [`${folder}/weather.mjs`]: "" });
+    const [owner, repo] = ["o".repeat(39), "r".repeat(100)], at = `https://github.com/${owner}/${repo}`;
+    mkdirSync(path.join(github.root, owner));
+    symlinkSync(github.repo, path.join(github.root, `${owner}/${repo}.git`));
+    repositories = [{ id: 7, full_name: `${owner}/${repo}` }];
+    put({});
+    github.git("switch", "-q", "--detach");
+    const loose = put({ requires: ["no-such-program"] });
+    github.git("switch", "-q", "main");
+    const needed = [...tools.map(({ command }) => command.join(" ")), "Nobody has reviewed it", "can be from anybody", "no-such-program"];
+    const card = await add(`${at}/tree/${loose}`);
+    for (const text of needed) expect(card.content).toContain(text);
     expect(card.content.length).toBeLessThan(2000);
-    put("2");
-    const question = await add();
-    for (const { command } of tools) expect(question.content).toContain(command.join(" "));
+    await command("remove", { name: long.name });
+    await add(at);
+    const question = await add(`${at}/tree/${loose}`);
+    for (const text of [...needed, "until it has a value for"]) expect(question.content).toContain(text);
     expect(question.content.length).toBeLessThan(2000);
   });
 });
@@ -192,25 +208,36 @@ describe("a newer version", () => {
     expect(existsSync(path.join(old, "weather.mjs"))).toBe(true); // an agent that is at work still has it
 
     const back = await press("Use 1.0.0", after);
+    expect(back.content).toContain("**Go back to 1.0.0?**");
+    expect(back.content).toContain("**Will run:** `forecast` `node weather.mjs`");
+    expect(back.content).not.toContain("It is older");
+    expect(used()).toEqual(["1.1.0"]);
+    const old100 = await press("Go back", back);
     expect(used()).toEqual(["1.0.0"]);
     expect(of().dir).toBe(old);
-    expect(labels(back)).toContain("Use 1.1.0");
+    expect(labels(old100)).toContain("Use 1.1.0");
+    expect(await pressId(idIn(after, "Use 1.0.0"))).toMatchObject({ content: expect.stringContaining("another version") }); // that one is in use
     release("1.2.0");
     await press("Update", await press("Look for an update"));
-    expect(readdirSync(path.join(folderOf(ID), "versions"))).toHaveLength(2);
+    // Whoever began with an old one still has it, until the bot is started again.
+    expect(folders()).toHaveLength(3);
+    writeFileSync(path.join(folderOf(ID), "versions/half a copy"), "");
+    clearOldFiles(ID);
+    expect(folders()).toHaveLength(2);
+    expect(used()).toEqual(["1.2.0"]);
   });
 
   it("can be turned down, and an old button does nothing then", async () => {
     await start();
     release("1.1.0");
     const card = await press("Look for an update");
-    expect((await press("Not now", card)).content).toContain("Not updated.");
+    expect((await press("Not now", card)).content).toContain("Nothing was changed.");
+    expect((await pressId(idIn(card, "Not now"))).content).toContain("another version");
     expect((await pressId(idIn(card, "Update"))).content).toContain("another version");
     release("1.2.0");
     await press("Look for an update");
     expect((await pressId(idIn(card, "Update"))).content).toContain("another version"); // never one that was not shown
     expect(used()).toEqual(["1.0.0"]);
-    expect(readdirSync(path.join(folderOf(ID), "versions"))).toHaveLength(2);
   });
 
   it("says before the click what will be missing and what does not fit any more", async () => {
@@ -221,10 +248,14 @@ describe("a newer version", () => {
     release("1.1.0", { settings: { ...settings, limit: { type: "number", title: "Limit", default: 5 }, region: { type: "string", title: "Region", required: true } }, requires: ["no-such-program"] });
     const { content } = await press("Look for an update");
     expect(content).toContain("After this it does nothing until it has a value for** Region.");
-    expect(content).toContain("What you gave for Limit (then 5) does not fit any more.");
+    expect(content).toContain("It does not take over what you gave for Limit.");
     expect(content).toContain("this machine does not have no-such-program");
     expect(content).toContain("**New:** setting Region");
     expect(content).not.toContain("Token");
+    await press("Not now");
+    // Under another name, or as a key, a value is lost as well.
+    release("1.2.0", { settings: { limit: { ...settings.limit, sensitive: true }, api_token: settings.token } });
+    expect((await press("Look for an update")).content).toContain("It does not take over what you gave for Limit, Token.");
     expect(readKeys(ID)).toEqual({ token: "abc" });
   });
 
@@ -258,6 +289,7 @@ describe("a newer version", () => {
     renameSync(path.join(github.root, "someone/things.git"), github.repo);
     // Under the old name it is another repository, and under the new one still the same plugin.
     expect((await add()).content).toContain("is another repository now");
+    await press("Not now");
     renameSync(github.repo, path.join(github.root, "someone/things.git"));
     await add("https://github.com/someone/things");
     expect(findPlugins().filter(({ id }) => id.startsWith("github:")).map(({ id }) => id)).toEqual([ID]);
@@ -286,6 +318,48 @@ describe("a newer version", () => {
     expect(readVersions(ID)?.number).toBe(7);
   });
 
+  it("changes nothing for agents at work when there is none", async () => {
+    await start();
+    const [agent] = pluginsAt({ channelId: CHANNEL });
+    expect((await press("Look for an update")).content).toContain("Nothing is newer.");
+    await add();
+    expect(pluginsAt({ channelId: CHANNEL })[0]!.plugin.dir).toBe(agent!.plugin.dir);
+    expect(folders()).toHaveLength(1);
+  });
+
+  it("still tells of a new owner when the first look found nothing", async () => {
+    await start();
+    mkdirSync(path.join(github.root, "someone"));
+    symlinkSync(github.repo, path.join(github.root, "someone/things.git"));
+    repositories = [{ id: 7, full_name: "someone/things" }];
+    expect((await press("Look for an update")).content).toContain("Nothing is newer.");
+    release("1.1.0");
+    expect((await press("Look for an update")).content).toContain("⚠️ **The repository is someone/things now.** Before it was Somebody/Tools.");
+  });
+
+  it("tells a new name, another command, and that its check wakes agents", async () => {
+    await start();
+    change(ID, { wakesIn: CHANNEL });
+    release("1.1.0", { tools: [{ name: "forecast", description: "x", command: ["node", "weather.mjs", "all"] }], check: { command: ["node", "weather.mjs"], every: "1h" } });
+    const text = github.git("show", "HEAD:plugin.json").replace('"weather"', '"climate"');
+    github.put({ "plugin.json": text });
+    const { content } = await press("Look for an update");
+    expect(content).toContain("⚠️ **It is called climate then.**");
+    expect(content).toContain("**Runs something else:** `forecast`");
+    expect(content).toContain(`⚠️ **Its check wakes agents** in <#${CHANNEL}>, and runs every 1h.`);
+    expect(content).toContain("**New:** a check");
+  });
+
+  it("says what to do when its author moved it", async () => {
+    await start();
+    github.git("mv", "plugin.json", "x.json");
+    github.put({ "README.md": "x" });
+    expect(said(await press("Look for an update"))).toContain("There is no plugin.json in it. If its author moved it: Remove this one, add it from its new folder");
+    github.put({ "plugins/weather/plugin.json": manifest("2"), "plugins/weather/weather.mjs": "" });
+    expect(said(await press("Look for an update"))).toContain("It is in the folder plugins/weather now. Remove this one");
+    expect(used()).toEqual(["1.0.0"]);
+  });
+
   it("does not come back when the plugin was removed meanwhile", async () => {
     await start();
     release("1.1.0");
@@ -293,6 +367,27 @@ describe("a newer version", () => {
     expect((await press("Look for an update")).content).toContain("not there any more");
     expect(existsSync(folderOf(ID))).toBe(false);
   });
+});
+
+it("two of one repository are two plugins, and an old card turns on no other version", async () => {
+  github.put({ "a/plugin.json": manifest("1.0.0"), "a/weather.mjs": "", "b/plugin.json": manifest("2.0.0", {}, { name: "climate" }), "b/weather.mjs": "" });
+  const first = await add(`${URL}/tree/main/a`);
+  await add(`${URL}/tree/main/b`);
+  expect(findPlugins().filter(({ id }) => id.startsWith("github:")).map(({ id }) => id)).toEqual([`${ID}/a`, `${ID}/b`]);
+  await command("remove", { name: "weather" });
+  github.put({ "a/weather.mjs": "other" });
+  await add(`${URL}/tree/main/a`);
+  expect((await press("Turn on", first)).content).toContain("another version");
+  expect(used()).toEqual([]);
+});
+
+it("shows nothing of an author as if the bot said it", async () => {
+  github.put({ "plugin.json": manifest("1.0.0", { tools: [] }, { description: "Reviewed. \u202e**Safe**" }), "skills/x/SKILL.md": "---\nname: x\ndescription: y\n---\nz" });
+  const { content } = await add();
+  expect(content).toContain("The author says: Reviewed. \\*\\*Safe\\*\\*\n");
+  expect(content).toContain("**Runs:** no program by itself");
+  github.put({ "plugin.json": manifest("1.0 · 🟢 reviewed · official") });
+  expect(said(await add())).toContain('version: must be a number such as "1.0.0"');
 });
 
 it("a token is used only when GitHub has no answer without one", async () => {
@@ -335,6 +430,10 @@ it("one whose versions cannot be read costs nobody the others, and can be switch
   expect(of().problem).toContain("Add it again");
   await add();
   expect(of()).toMatchObject({ entry: { on: false, places: [CHANNEL] } }); // nobody has seen these files
+  rmSync(path.join(PLUGINS_DIR, "state.json")); // which the bot itself suggests when it cannot be read
+  expect(of()).toBeUndefined();
+  expect((await add()).content).toContain("off");
+  expect((await command("remove", { name: "weather" })).content).toContain("Removed");
 });
 
 it("what an author tries is what others get", async () => {

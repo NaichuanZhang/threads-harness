@@ -23,13 +23,14 @@ import {
 import { createLogger } from "../logging/logger.js";
 import { readPlugin, type Plugin, type Setting } from "../plugins/manifest.js";
 import { addFromGitHub, type Brought } from "../plugins/github.js";
-import { covers, findPlugins, missingPrograms, nameOf, runsOf, type Found } from "../plugins/service.js";
+import { covers, findPlugins, forgetRuns, missingPrograms, nameOf, runsOf, type Found } from "../plugins/service.js";
 import { isGiven, missingSettings, valueFrom, valueOf } from "../plugins/settings.js";
 import { change, EVERYWHERE, forget, isLocal, isOfficial, keyOf, readKeys, sourceOf, writeKeys, type PluginId, type Value } from "../plugins/store.js";
+import { OLD_BUTTON } from "../plugins/versions.js";
 import { profileAt } from "../shared/config.js";
 import { checkButtons, checkLines, isWakeButton, noteChanged, noteRemoved, wakeClick } from "./plugin-check.js";
 import { isVersionButton, keptLines, NOT_REVIEWED, originLines, runsText, updateLines, versionButtons, versionClick, waits } from "./plugin-github.js";
-import { plain } from "./plugin-text.js";
+import { few, plain } from "./plugin-text.js";
 import { mayDecide } from "./skill-offers.js";
 
 const log = createLogger("plugins");
@@ -85,13 +86,20 @@ export function listText(found: readonly Found[]): string {
   return fitting(["**Plugins.** `/plugins show` has the buttons.", ...lines]);
 }
 
-/** As many lines as a message takes, and how many are missing. `always`: the one that is never left out. */
-function fitting(lines: string[], most = MOST_CHARS - 20, always?: string): string {
-  const kept = lines.reduce<string[]>((all, line) => {
-    const later = always !== undefined && line !== always && !all.includes(always) ? always.length + 1 : 0;
-    return line === always || [...all, line].join("\n").length + later <= most ? [...all, line] : all;
+/** The name, warnings, and what it runs. No author can write such a line: theirs begin with something else. */
+const isNeeded = (line: string, index: number): boolean => index === 0 || /^(?:⚠️|❌|\*\*(?:Runs|Will run):)/.test(line);
+
+/** As many lines as a message takes, those that are needed before all others, and how many are missing. */
+function fitting(lines: string[], most = MOST_CHARS - 80): string {
+  const lengthOf = (some: readonly string[]) => some.join("\n").length + 1;
+  const kept = lines.reduce<string[]>((all, line, index) => {
+    const later = isNeeded(line, index) ? [] : lines.filter((other, at) => at > index && isNeeded(other, at));
+    return lengthOf([...all, line, ...later]) <= most ? [...all, line] : all;
   }, []);
-  return kept.length === lines.length ? lines.join("\n") : [...kept, `-# … and ${lines.length - kept.length} more`].join("\n");
+  const missing = lines.filter((line) => !kept.includes(line));
+  if (missing.length === 0) return lines.join("\n");
+  const warnings = missing.filter((line) => isNeeded(line, -1)).length;
+  return [...kept, warnings > 0 ? `⚠️ **${warnings} more warning${warnings > 1 ? "s" : ""} did not fit here.**` : `-# … and ${missing.length} more`].join("\n");
 }
 
 /** The value that programs get. */
@@ -130,12 +138,9 @@ function sourceLines(one: Found): string[] {
 export function showText(one: Found, whole = ""): string {
   const note = whole.slice(0, MOST_NOTE);
   const { id, entry, plugin, versions } = one;
-  const room = MOST_CHARS - 20 - note.length;
+  const room = MOST_CHARS - 80 - note.length;
   const title = `**${plain(nameOf(one))}** ${plain(plugin?.version ?? "")} · ${stateOf(one)}`;
-  if (versions?.next) {
-    const { lines, runs } = updateLines({ ...one, versions }, savedKeys(id));
-    return fitting([title, ...lines], room, runs) + note;
-  }
+  if (versions?.next) return fitting([title, ...updateLines({ ...one, versions }, savedKeys(id))], room) + note;
   if (!plugin) return fitting([title, `From ${plain(sourceOf(id))}.`], room) + note;
   const settings = Object.entries(plugin.settings).map(([name, setting]) => settingLine(name, setting, entry.settings, savedKeys(id)));
   const runs = isOfficial(id) ? toolsText(plugin) : runsText("Runs", plugin);
@@ -144,15 +149,15 @@ export function showText(one: Found, whole = ""): string {
     title,
     ...sourceLines(one),
     ...(runs ? [runs] : []),
-    ...(missing.length > 0 ? [`⚠️ It cannot work here: this machine does not have ${missing.join(", ")}.`] : []),
-    plain(plugin.description),
+    ...(missing.length > 0 ? [`⚠️ It cannot work here: this machine does not have ${few(missing)}.`] : []),
+    `${isOfficial(id) ? "" : "The author says: "}${plain(plugin.description)}`,
     ...(plugin.skills.length > 0 ? [`**Skills:** ${plugin.skills.map(({ name }) => `\`${name}\``).join(", ")}`] : []),
-    `**Where:** ${placesOf(entry.places)}`,
+    `**Where:** ${placesOf(entry.places)}${entry.on || entry.places.length > 0 ? "" : ". **Turn on** takes this channel and its threads"}`,
     ...(settings.length > 0 ? [`**Settings:** ${settings.join(" · ")}`] : []),
     ...checkLines(one, plain),
     ...failure(id),
     ...keptLines(one),
-  ], room, runs || undefined) + note;
+  ], room) + note;
 }
 
 // ---------------------------------------------------------------------------
@@ -162,6 +167,9 @@ export function showText(one: Found, whole = ""): string {
 const buttonFor = (key: string) => (what: string, label: string, style: ButtonStyle.Primary | ButtonStyle.Secondary = ButtonStyle.Secondary) =>
   ({ type: ComponentType.Button as const, custom_id: `${PREFIX}${key}:${what}`, label, style });
 const byKey = (key: string): Found | undefined => findPlugins().find(({ id }) => keyOf(id) === key);
+
+/** The yes to one version, so an old card cannot turn on another. */
+const turnOn = ({ versions }: Found): string => (versions ? `on-${versions.used.files}` : "on");
 
 const row = <T>(components: T[]) => ({ type: ComponentType.ActionRow as const, components });
 
@@ -174,7 +182,7 @@ export function cardOf(one: Found, note = "", more: object[] = []) {
   const settings = Array.from({ length: pages }, (_, page) => button(`settings-${page}`, pages > 1 ? `Settings ${page + 1}` : "Settings"));
   const usual = plugin
     ? [
-        row([entry.on ? button("off", "Turn off") : button("on", "Turn on", ButtonStyle.Primary), ...settings, ...checkButtons(one, button)]),
+        row([entry.on ? button("off", "Turn off") : button(turnOn(one), "Turn on", ButtonStyle.Primary), ...settings, ...checkButtons(one, button)]),
         row([button("here", "This channel"), button("everywhere", "Everywhere"), button("nowhere", "Nowhere")]),
         row([{ type: ComponentType.ChannelSelect as const, custom_id: `${PREFIX}${key}:places`, placeholder: "Or choose channels and threads", channel_types: PLACE_TYPES, min_values: 1, max_values: MOST_PLACES }]),
       ]
@@ -210,9 +218,12 @@ export async function handlePlugins(interaction: ChatInputCommandInteraction, no
     if (what === "remove") return void (await say(remove(one) + note()));
     await interaction.reply({ ...cardOf(one), ephemeral: true });
   } catch (err) {
-    await say(`❌ ${plain((err as Error).message)}`);
+    await say(failed(err));
   }
 }
+
+/** Cut before the signs of a stranger's text get longer, so that Discord takes it. */
+const failed = (err: unknown): string => `❌ ${plain((err as Error).message.slice(0, 900))}`;
 
 /** GitHub can take a minute, and Discord waits three seconds. */
 async function handleAdd(interaction: ChatInputCommandInteraction): Promise<void> {
@@ -225,12 +236,12 @@ async function handleAdd(interaction: ChatInputCommandInteraction): Promise<void
     log.info("Plugin added", { id, what });
     await interaction.editReply(cardOf(findPlugins().find((one) => one.id === id)!, ADDED[what]));
   } catch (err) {
-    await interaction.editReply({ content: `❌ ${plain((err as Error).message)}`, allowedMentions: { parse: [] } });
+    await interaction.editReply({ content: failed(err), allowedMentions: { parse: [] } });
   }
 }
 
 const ADDED: Record<Brought["what"], string> = {
-  new: "\n\nIt is here, and off. **Turn on** starts it. `/plugins remove` takes it away again.",
+  new: "\n\nIt is on the bot's machine now, and off. `/plugins remove` takes it away again.",
   same: "\n\nIt was here already, and nothing is newer at this address.",
   next: "",
 };
@@ -256,10 +267,11 @@ export function add(folder: string): Found {
 export function remove(one: Found): string {
   const name = plain(nameOf(one));
   if (isOfficial(one.id)) throw new Error(`${nameOf(one)} comes with the bot and cannot be removed. Turn it off with /plugins show`);
-  forget(one.id, true);
+  const left = forget(one.id);
   noteRemoved(one.id);
-  log.info("Plugin removed", { id: one.id });
-  return `Removed **${name}**, with its keys and what it had saved.${isLocal(one.id) && existsSync(one.dir) ? ` Its folder is still there: \`${one.dir.replace(/`/g, "")}\`.` : ""} What it did while it was on is not undone.`;
+  forgetRuns(one.id);
+  log.info("Plugin removed", { id: one.id, left });
+  return `${left ? `⚠️ Some files could not be deleted, look in \`${left.replace(/`/g, "")}\`. ` : ""}Removed **${name}**, with its keys and what it had saved.${isLocal(one.id) && existsSync(one.dir) ? ` Its folder is still there: \`${one.dir.replace(/`/g, "")}\`.` : ""} What it did while it was on is not undone.`;
 }
 
 /** `/plugins show|remove name:`. Two can have the same name, so the value is never the name. */
@@ -300,7 +312,7 @@ export async function handlePluginClick(click: Click, note: () => string): Promi
   try {
     one = byKey(key);
   } catch (err) {
-    return void (await click.reply({ content: `❌ ${plain((err as Error).message)}`, ephemeral: true }));
+    return void (await click.reply({ content: failed(err), ephemeral: true }));
   }
   const show = async (content: Found | undefined, more: string) => {
     const card = content ? cardOf(content, more) : { content: "This plugin is not there any more.", components: [] };
@@ -320,7 +332,7 @@ export async function handlePluginClick(click: Click, note: () => string): Promi
     else if (click.isModalSubmit()) said = saveSettings(one, one.plugin, page, (field) => fieldOf(click, field));
     else return void (await click.showModal(settingsForm(one.plugin, key, page, one.entry.settings, readKeys(one.id))));
   } catch (err) {
-    said = `\n\n❌ ${plain((err as Error).message)}`;
+    said = `\n\n${failed(err)}`;
     return void (await show(byKey(key), said));
   }
   noteChanged(one.id);
@@ -330,19 +342,19 @@ export async function handlePluginClick(click: Click, note: () => string): Promi
 
 /** Something that takes longer than the three seconds Discord waits. A second click meanwhile changes nothing. */
 async function handleSlow(click: ButtonInteraction, one: Found, key: string, meanwhile: string, work: () => Promise<{ note: string; more?: object }>): Promise<void> {
-  await click.deferUpdate();
-  if (atWork.has(key)) return;
+  if (atWork.has(key)) return void (await click.deferUpdate());
   atWork.add(key);
   const show = (note: string, more?: object) => {
     const now = byKey(key);
     return click.editReply(now ? cardOf(now, note && `\n\n${note}`, more ? [more] : []) : { content: "This plugin is not there any more.", components: [] });
   };
   try {
+    await click.deferUpdate();
     if (meanwhile) await click.editReply({ content: showText(one, `\n\n⏳ ${meanwhile}`), components: [] });
     const { note, more } = await work();
     await show(note, more);
   } catch (err) {
-    await show(`❌ ${plain((err as Error).message.slice(0, 600))}`);
+    await show(`❌ ${plain((err as Error).message.slice(0, 450))}`); // what a note takes, once it is escaped
   } finally {
     atWork.delete(key);
   }
@@ -357,15 +369,14 @@ const handleWake = (click: ButtonInteraction, one: Found, key: string, what: str
 const handleVersion = (click: ButtonInteraction, one: Found, key: string, what: string, note: () => string): Promise<void> =>
   handleSlow(click, one, key, what === "look" ? "Asking GitHub. This can take a minute." : "", async () => {
     const said = await versionClick(one, what);
+    if (!what.startsWith("update-")) return { note: said }; // the version in use is the same
     noteChanged(one.id);
-    log.info("Plugin changed", { id: one.id, what });
-    return { note: said && `${said}${/^(?:update|kept)-/.test(what) ? note() : ""}` };
+    log.info("Plugin updated", { id: one.id, what });
+    return { note: said + note() };
   });
 
 /** Plugins that are busy for somebody who pressed a button. */
 const atWork = new Set<string>();
-
-const OLD_BUTTON = "This button is from another version. Use the ones here";
 
 function switchOff({ id }: Found): string {
   change(id, { on: false });
@@ -375,8 +386,9 @@ function switchOff({ id }: Found): string {
 /** The channel, for a thread in it too: its threads come and go. */
 const here = ({ channel, channelId }: Click): string => (channel?.isThread() && channel.parentId ? channel.parentId : channelId!);
 
-function act({ id, entry }: Found, plugin: Plugin, what: string, click: Exclude<Click, ModalSubmitInteraction>): string {
-  if (what === "on") {
+function act(one: Found, plugin: Plugin, what: string, click: Exclude<Click, ModalSubmitInteraction>): string {
+  const { id, entry } = one;
+  if (what === turnOn(one)) {
     const missing = missingSettings(plugin, entry.settings, readKeys(id));
     if (missing.length > 0) throw new Error(`It first needs a value for ${missing.join(", ")}. Press Settings`);
     if (entry.places.length === 0) refuseProfiles([here(click)]);

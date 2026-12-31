@@ -105,11 +105,17 @@ export function change(id: PluginId, what: Partial<Entry>): void {
   writeJson(STATE, { ...known, [id]: { ...(known[id] ?? entry.parse({})), ...what } });
 }
 
-/** Its keys go at once. What it kept itself goes only when somebody says so. */
-export function forget(id: PluginId, withData: boolean): void {
+/** Its keys go first, then everything else. Returns the folder when something in it cannot be deleted. */
+export function forget(id: PluginId): string | undefined {
   const { [id]: _gone, ...others } = readState();
+  rmSync(keyFile(id), { force: true });
   writeJson(STATE, others);
-  rmSync(withData ? folderOf(id) : keyFile(id), { recursive: true, force: true });
+  try {
+    rmSync(folderOf(id), { recursive: true, force: true });
+    return undefined;
+  } catch {
+    return folderOf(id); // a tool can have left something there that belongs to somebody else
+  }
 }
 
 const keyFile = (id: PluginId): string => path.join(folderOf(id), "keys.json");

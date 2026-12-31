@@ -23,7 +23,8 @@ import { getModelServer } from "../shared/local-model.js";
 import { runCheck } from "./check.js";
 import { everyMs } from "./manifest.js";
 import { envOf, findPlugins, nameOf, rivalIn, usedAt, type Found } from "./service.js";
-import { change, dataDirOf, keyOf, readKeys, sourceOf, type PluginId } from "./store.js";
+import { change, dataDirOf, isFromGitHub, keyOf, readKeys, sourceOf, type PluginId } from "./store.js";
+import { clearOldFiles } from "./versions.js";
 
 const log = createLogger("plugins");
 
@@ -73,7 +74,9 @@ export class CheckService implements PluginChecks {
   start(): void {
     this.isStarted = true;
     try {
-      const keys = new Set(findPlugins().map(({ id }) => keyOf(id)));
+      const all = findPlugins();
+      all.filter(({ id }) => isFromGitHub(id)).forEach(tidy);
+      const keys = new Set(all.map(({ id }) => keyOf(id)));
       for (const key of allLists().map(({ app }) => pluginKeyOf(app))) if (key !== undefined && !keys.has(key)) this.wakes.forget(key);
     } catch (err) {
       log.error("No check runs", err);
@@ -287,6 +290,15 @@ export class CheckService implements PluginChecks {
 
   private keep(key: string, past: Past): void {
     setConfig(rowOf(key), JSON.stringify(past));
+  }
+}
+
+/** Versions that agents had before the bot was started again. What cannot be deleted harms nobody. */
+function tidy({ id }: Found): void {
+  try {
+    clearOldFiles(id);
+  } catch (err) {
+    log.warn(`Old files of ${id} are still there: ${(err as Error).message}`);
   }
 }
 

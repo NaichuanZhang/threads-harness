@@ -118,7 +118,7 @@ export async function fetchFolder(address: GitHubAddress, choose: (tree: Tree, s
     const { commit, committedAt } = await git.fetchCommit(ref);
     const tree = await git.list(commit);
     const start = await follow(git, tree, wanted);
-    if (!tree.hasFolder(start)) throw new Error(tree.file(start) ? `${start} is a file, not a folder` : `There is no folder ${wanted} in it`);
+    if (!tree.hasFolder(start)) throw new Error(tree.file(start) ? `${start} is a file, not a folder` : `There is no folder ${wanted} in ${owner}/${repo}`);
     const folder = choose(tree, start);
     await writeFiles(git, tree.filesIn(folder).filter((entry) => !without(entry.path)), dir);
     return { dir, folder, ref, commit, committedAt, isOnlyNumber };

@@ -115,6 +115,7 @@ beforeEach(() => {
   root = mkdtempSync(path.join(tmpdir(), "th-check-"));
   mkdirSync(path.join(root, "disk"));
   writeFileSync(path.join(root, "disk/plugin.json"), JSON.stringify({ name: "disk", description: "Looks at disks.", extensions: { "dev.threads-harness": { interface: 2, settings: { limit: { type: "string", title: "Limit" } }, check: { command: ["node", "check.mjs"], every: "5m" } } } }));
+  writeFileSync(path.join(root, "disk/check.mjs"), "");
   discord = new FakeDiscord();
   channel = discord.channel(ChannelType.GuildText);
   ({ id } = add(path.join(root, "disk")));
@@ -511,6 +512,7 @@ describe("the operator", () => {
     const dir = path.join(root, "first");
     mkdirSync(dir);
     writeFileSync(path.join(dir, "plugin.json"), readFileSync(path.join(root, "disk/plugin.json")));
+    writeFileSync(path.join(dir, "check.mjs"), "");
     const mine = id;
     const other = add(dir).id;
     change(other, { on: true, places: ["everywhere"] });

@@ -52,7 +52,7 @@ export function checkLines({ id, entry, plugin }: Found, plain: (text: string) =
   return [`**Check:** every ${every}, ${last}`, `**Wakes an agent in:** <#${entry.wakesIn}>${but}`];
 }
 
-type MakeButton<T> = (what: string, label: string, style?: ButtonStyle.Primary | ButtonStyle.Secondary) => T;
+export type MakeButton<T> = (what: string, label: string, style?: ButtonStyle.Primary | ButtonStyle.Secondary) => T;
 
 export const checkButtons = <T>({ entry, plugin }: Found, button: MakeButton<T>): T[] =>
   plugin?.check && entry.on ? [entry.wakesIn ? button("wake-nobody", "Wake nobody") : button("wake-here", "Wake an agent here")] : [];

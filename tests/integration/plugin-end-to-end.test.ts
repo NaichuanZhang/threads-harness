@@ -32,6 +32,7 @@ it("is there where the operator switched it on, and nowhere else", async () => {
   server = await openServer(({ messages }) => {
     const all = JSON.stringify(messages);
     const result = /looked at 7 for [^"\\]+/.exec(all)?.[0];
+    if (result && !all.includes("Take your time")) return { tool: "mcp__discordclaw__read_skill", input: { skill_name: "watch:closely" } };
     if (result) return { text: `It says: ${result}` };
     return all.includes("look at 7") ? { tool: "mcp__watch__look", input: { id: "7" } } : { text: "Hello." };
   });
@@ -43,7 +44,7 @@ it("is there where the operator switched it on, and nowhere else", async () => {
   const folder = writePlugin(path.join(server.data, "my-plugin"));
   const channel = discord.channel(CHANNEL);
   const operator = channel.user(OPERATOR);
-  const add = { name: "plugins", options: [{ name: "add", type: 1, options: [{ name: "folder", type: 3, value: folder }] }] };
+  const add = { name: "plugins", options: [{ name: "add", type: 1, options: [{ name: "from", type: 3, value: folder }] }] };
 
   await operator.runSlashCommand(add);
   const card = await channel.waitForMessage({ timeout: 10_000, predicate: ({ content }) => content.includes("Watches things") });
@@ -89,7 +90,7 @@ it("wakes an agent by itself, in a thread of its own, once the operator has seen
   writeFileSync(path.join(folder, "plugin.json"), JSON.stringify(manifest));
   writeFileSync(path.join(folder, "check.mjs"), `console.log(JSON.stringify({ text: "Look at each.", items: [{ id: "7", text: "is open" }] }))`);
   const channel = discord.channel(CHANNEL), operator = channel.user(OPERATOR);
-  await operator.runSlashCommand({ name: "plugins", options: [{ name: "add", type: 1, options: [{ name: "folder", type: 3, value: folder }] }] });
+  await operator.runSlashCommand({ name: "plugins", options: [{ name: "add", type: 1, options: [{ name: "from", type: 3, value: folder }] }] });
   const card = await channel.waitForMessage({ timeout: 10_000, predicate: ({ content }) => content.includes("Watches things") });
   const key = /plugin:([0-9a-f]+):on/.exec(JSON.stringify(card.components))![1];
   const press = (what: string) => operator.clickButton({ messageId: card.id, customId: `plugin:${key}:${what}` });
