@@ -243,7 +243,7 @@ describe("its programs", () => {
     const { text, isError } = await run({ id: "1" });
     expect(isError).toBe(true);
     expect(text).toMatch(/^Traceback[\s\S]+ConnectionError: refused$/);
-    expect(runsOf(id).failed).toMatchObject({ tool: "look", ok: false });
+    expect(runsOf(dir).failed).toMatchObject({ tool: "look", ok: false });
     expect(showText(local()[0]!).replace(/\\/g, "")).toContain("ConnectionError: refused");
   });
 

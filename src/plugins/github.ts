@@ -12,7 +12,7 @@ import { fingerprintOf } from "../skills/folder.js";
 import { parseGitHubAddress, type GitHubAddress } from "../skills/github-address.js";
 import { fetchFolder, folderWith, type FetchedFolder, type Tree } from "../skills/github.js";
 import { MANIFEST, readPlugin, type Plugin } from "./manifest.js";
-import { allPlaced, change, isFromGitHub, type PluginId } from "./store.js";
+import { allPlaced, change, forget, isFromGitHub, type PluginId } from "./store.js";
 import { isIntact, keepFiles, readVersions, writeVersions, type Version, type Versions } from "./versions.js";
 
 const log = createLogger("plugins");
@@ -82,7 +82,7 @@ export interface Brought {
   what: "new" | "same" | "next";
 }
 
-/** From an address that somebody typed. One that is there already gets the version it leads to. */
+/** From an address that somebody typed. One that is there already is offered the version it leads to. */
 export async function addFromGitHub(url: string): Promise<Brought> {
   const address = parseGitHubAddress(url, MANIFEST);
   const known = await askGitHub(`repos/${address.owner}/${address.repo}`).catch((err: Error) => {
@@ -91,12 +91,14 @@ export async function addFromGitHub(url: string): Promise<Brought> {
   });
   return withFetched(address, (found) => {
     const id = idOf(address, found.folder, known);
-    // Without an entry it is a new one, whatever is left of it on the disk.
-    const before = allPlaced().some((one) => one.id === id) ? readVersions(id) : undefined;
-    if (before?.number !== undefined && before.number !== known?.number) {
-      throw new Error(known ? `${known.name} is another repository now than the one this plugin is from. If you trust it, remove the plugin first` : "GitHub does not say whether this is still the same repository. Try again later");
+    const isPlaced = allPlaced().some((one) => one.id === id), left = readVersions(id);
+    if (left?.number !== undefined && left.number !== known?.number) {
+      if (!known) throw new Error("GitHub does not say whether this is still the same repository. Try again later");
+      if (isPlaced) throw new Error(`${known.name} is another repository now than the one this plugin is from. If you trust it, remove the plugin first`);
+      forget(id); // the keys that are left were not for this one
     }
-    return put(id, before, found, known, `${address.owner}/${address.repo}`);
+    // Without an entry it is a new one, whatever is left of it on the disk.
+    return put(id, isPlaced ? left : undefined, found, known, `${address.owner}/${address.repo}`);
   });
 }
 
@@ -116,7 +118,7 @@ export async function lookForUpdate(id: PluginId): Promise<Brought> {
     if (!now) throw new Error("It was removed meanwhile");
     return put(id, now, found, known, name);
   }).catch((err: Error) => {
-    throw /^There is no (?:folder|plugin\.json)/.test(err.message) ? new Error(`${err.message}. If its author moved it: ${MOVED}`) : err;
+    throw /^There (?:is no (?:folder|plugin\.json)|are several)/.test(err.message) ? new Error(`${err.message}. If its author moved it: ${MOVED}`) : err;
   });
 }
 

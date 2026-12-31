@@ -45,7 +45,7 @@ type State = z.infer<typeof state>;
 
 /**
  * `official:<name>`, `local:<path of the folder>` or `github:<owner>/<repository>[/<folder>]`.
- * What people are told about its source comes from here, never from the manifest.
+ * Whether it is official is decided here, never by the manifest.
  */
 export type PluginId = string;
 export const isOfficial = (id: PluginId): boolean => id.startsWith("official:");

@@ -1,6 +1,6 @@
 // A plugin's check: when it runs, what becomes of what it finds, and what the operator can do.
 // The programs and the sessions are stand-ins. With both real: plugin-end-to-end.test.ts.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ChannelType } from "discord.js";
@@ -39,6 +39,7 @@ const { allLists, getList } = await import("../../src/interface/store.js");
 const { change, keyOf, PLUGINS_DIR } = await import("../../src/plugins/store.js");
 const { findPlugins } = await import("../../src/plugins/service.js");
 const { add, handlePluginClick, remove } = await import("../../src/bot/plugins.js");
+const { checkLines, noteUpdated } = await import("../../src/bot/plugin-check.js");
 const wakes = await import("../../src/bot/wakes.js");
 
 vi.stubEnv("DISCORDCLAW_CONFIG", path.join(DATA_DIR, "config.json"));
@@ -381,6 +382,25 @@ describe("a check that fails", () => {
     const { runs } = program;
     await pass(10 * MIN);
     expect(program.runs).toBeGreaterThan(runs);
+  });
+
+  it("does not count when another version is in use by the time it ends, and says nothing about that one", async () => {
+    await wakesHere();
+    fails();
+    await pass(5 * MIN);
+    expect((await press("here")).content).toContain("failing since");
+    let answer: (ids: string[]) => void = () => {};
+    program.says = () => new Promise((resolve) => (answer = resolve));
+    await pass(10 * MIN);
+    cpSync(path.join(root, "disk"), path.join(root, "newer"), { recursive: true });
+    change(id, { dir: path.join(root, "newer") });
+    noteUpdated(id);
+    expect(checkLines(plugin()).join()).not.toContain("failing"); // which would send the operator back
+    finds();
+    answer(["home"]);
+    await pass(MIN);
+    expect(states()).toEqual({});
+    expect(agent.asked).toEqual([]);
   });
 
   it("does not count when its settings were changed while it ran, and is asked again with the new ones", async () => {

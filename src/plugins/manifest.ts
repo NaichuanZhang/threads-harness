@@ -73,7 +73,7 @@ const extension = z.strictObject({
 const manifest = z.object({
   name: z.string().regex(NAME, "must be lowercase letters, digits and -, at most 32"),
   /** It is in the first line of the card, where words would pass for the bot's. */
-  version: z.string().regex(/^v?\d[0-9A-Za-z.+_-]{0,38}$/, 'must be a number such as "1.0.0"').default("0"),
+  version: z.string().trim().regex(/^v?\d[0-9A-Za-z.+_-]{0,38}$/, 'must be a number such as "1.0.0"').default("0"),
   description: short,
   extensions: z.record(z.string(), z.unknown()).default({}),
 });

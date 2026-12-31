@@ -22,8 +22,8 @@ import { profileAt } from "../shared/config.js";
 import { getModelServer } from "../shared/local-model.js";
 import { runCheck } from "./check.js";
 import { everyMs } from "./manifest.js";
-import { envOf, findPlugins, nameOf, rivalIn, usedAt, type Found } from "./service.js";
-import { change, dataDirOf, isFromGitHub, keyOf, readKeys, sourceOf, type PluginId } from "./store.js";
+import { envOf, findPlugins, nameOf, originOf, rivalIn, usedAt, type Found } from "./service.js";
+import { change, dataDirOf, isFromGitHub, keyOf, readKeys, type PluginId } from "./store.js";
 import { clearOldFiles } from "./versions.js";
 
 const log = createLogger("plugins");
@@ -99,6 +99,12 @@ export class CheckService implements PluginChecks {
     this.plan();
   }
 
+  /** Another version is in use: how the check of the one before did says nothing about it. */
+  updated(id: PluginId): void {
+    deleteConfig(rowOf(keyOf(id)));
+    this.changed(id);
+  }
+
   removed(id: PluginId): void {
     this.remembered = undefined;
     this.due.delete(keyOf(id));
@@ -124,7 +130,7 @@ export class CheckService implements PluginChecks {
     const { places } = this.find(keyOf(id))!.entry;
     const isOnThere = usedAt(this.all(), { channelId }).some((one) => one.id === id);
     const rival = isOnThere ? undefined : rivalIn(this.all(), id, channelId);
-    if (rival) throw new Error(`Not in this channel: the ${sourceOf(rival.id)} plugin ${before.plugin.name} is used there`);
+    if (rival) throw new Error(`Not in this channel: the ${originOf(rival)} plugin ${before.plugin.name} is used there`);
     change(id, { wakesIn: channelId, ...(isOnThere ? {} : { places: [...places, channelId] }) });
     this.remembered = undefined;
     this.due.set(keyOf(id), Date.now() + everyMs(before.plugin));

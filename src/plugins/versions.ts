@@ -96,7 +96,8 @@ export function useNext(id: PluginId, files: string): Versions {
   const all = readVersions(id);
   if (all?.next?.files !== files) throw new Error(OLD_BUTTON);
   const { next, kept: _older, ...rest } = all;
-  return saved(id, { ...rest, used: next, kept: all.used });
+  // Both are from the same repository, whatever it was called before.
+  return saved(id, { ...rest, used: next, kept: { ...all.used, repository: next.repository } });
 }
 
 export function dropNext(id: PluginId, files: string): Versions {

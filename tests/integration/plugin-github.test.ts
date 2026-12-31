@@ -3,11 +3,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handlePluginClick, handlePlugins, listText, pluginChoices, showText } from "../../src/bot/plugins.js";
+import { CheckService } from "../../src/plugins/check-service.js";
 import { fetchPlugin } from "../../src/plugins/github.js";
 import { EXTENSION, INTERFACE } from "../../src/plugins/manifest.js";
 import { findPlugins, nameOf, noteRun, pluginsAt, runsOf } from "../../src/plugins/service.js";
 import { change, dataDirOf, folderOf, PLUGINS_DIR, readKeys, writeKeys } from "../../src/plugins/store.js";
-import { clearOldFiles, readVersions } from "../../src/plugins/versions.js";
+import { readVersions } from "../../src/plugins/versions.js";
 import { resetAppConfigCache } from "../../src/shared/config.js";
 import { DATA_DIR } from "../../src/shared/paths.js";
 import type { GitHubAddress } from "../../src/skills/github-address.js";
@@ -84,14 +85,15 @@ describe("a new one", () => {
     expect(now).not.toBe(commit);
     const card = await add();
     expect(card.content).toContain("**weather** 1.0.0 · ⚪ off");
-    expect(card.content).toContain(`From **Somebody/Tools**, commit [\`${now.slice(0, 7)}\`](<https://github.com/Somebody/Tools/tree/${now}>)`);
+    expect(card.content).toContain(`From **Somebody/Tools**, commit \`${now.slice(0, 7)}\` of <t:`);
+    expect(card.content).toContain(`[Its files](<https://github.com/Somebody/Tools/tree/${now}>)`);
     expect(card.content).toMatch(/Nobody has reviewed it[^]+Read its files before you turn it on/);
-    expect(card.content).toContain('**Runs:** `forecast` `node weather.mjs` · the check `./look.sh "a b"`');
+    expect(card.content).toContain('**Runs:** the check `./look.sh "a b"` · `forecast` `node weather.mjs`');
     expect(card.content).toContain("this machine does not have no-such-program");
     expect(labels(card)).toEqual(["Turn on", "This channel", "Everywhere", "Nowhere", "Look for an update"]);
     expect(used()).toEqual([]);
-    expect(listText(findPlugins())).toContain("**weather** (somebody/tools) ⚪ off");
-    expect(pluginChoices("wea")).toMatchObject([{ name: "weather (somebody/tools, off)" }]);
+    expect(listText(findPlugins())).toContain("**weather** (Somebody/Tools) ⚪ off");
+    expect(pluginChoices("wea")).toMatchObject([{ name: "weather (Somebody/Tools, off)" }]);
   });
 
   it("works once it is turned on, with files that are its own", async () => {
@@ -168,7 +170,7 @@ describe("a new one", () => {
     github.git("switch", "-q", "--detach");
     const loose = put({ requires: ["no-such-program"] });
     github.git("switch", "-q", "main");
-    const needed = [...tools.map(({ command }) => command.join(" ")), "Nobody has reviewed it", "can be from anybody", "no-such-program"];
+    const needed = [...tools.map(({ command }) => command.join(" ")), "Nobody has reviewed it", "can be from anybody", "no-such-program", "o".repeat(39), loose.slice(0, 7)];
     const card = await add(`${at}/tree/${loose}`);
     for (const text of needed) expect(card.content).toContain(text);
     expect(pluginChoices(long.name)[0]!.name).toMatch(/^n{32} \(….{50,}, off\)$/);
@@ -177,7 +179,7 @@ describe("a new one", () => {
     await command("remove", { name: long.name });
     await add(at);
     const question = await add(`${at}/tree/${loose}`);
-    for (const text of [...needed, "until it has a value for"]) expect(question.content).toContain(text);
+    for (const text of ["**Update?**", loose.slice(0, 7), ...needed.slice(0, -2), "until it has a value for"]) expect(question.content).toContain(text);
     expect(question.content.length).toBeLessThan(2000);
   });
 });
@@ -192,7 +194,7 @@ describe("a newer version", () => {
   it("waits until the operator takes it, also after a restart, and the one before stays", async () => {
     const first = await start();
     const old = of().dir;
-    noteRun(ID, { at: 1, tool: "forecast", ok: false, text: "Broken" });
+    noteRun(old, { at: 1, tool: "forecast", ok: false, text: "Broken" });
     const second = release("1.1.0", { tools: [{ name: "alerts", description: "x", command: ["node", "weather.mjs", "alerts"] }] });
     const card = await press("Look for an update");
     expect(card.content).toContain("**Update to 1.1.0?**");
@@ -201,7 +203,7 @@ describe("a newer version", () => {
     expect(card.content).toMatch(/New:\*\* tool `alerts`[^]+Gone:\*\* tool `forecast`/);
     expect(labels(card)).toEqual(["Not now", "Update"]); // the harmless one first, and nothing else to decide
     expect(used()).toEqual(["1.0.0"]);
-    expect(listText(findPlugins())).toContain("an update waits for you");
+    expect(listText(findPlugins())).toContain("a version waits for your answer");
     expect(labels(await show())).toEqual(["Not now", "Update"]); // it is on the disk
 
     const after = await press("Update", card);
@@ -209,15 +211,17 @@ describe("a newer version", () => {
     expect(after.content).toContain("-# note");
     expect(used()).toEqual(["1.1.0"]);
     expect(of().entry).toMatchObject({ on: true, places: [CHANNEL] });
-    expect(runsOf(ID)).toEqual({});
+    expect(runsOf(of().dir)).toEqual({});
+    expect(after.content).not.toContain("Broken"); // what an agent with the old version says goes there too
     expect(existsSync(path.join(old, "weather.mjs"))).toBe(true); // an agent that is at work still has it
 
+    expect(labels(await press("Look for an update"))).toContain("Use 1.0.0");
     const back = await press("Use 1.0.0", after);
-    expect(back.content).toContain("**Go back to 1.0.0?**");
+    expect(back.content).toContain("**Use 1.0.0?**");
     expect(back.content).toContain("**Will run:** `forecast` `node weather.mjs`");
     expect(back.content).not.toContain("It is older");
     expect(used()).toEqual(["1.1.0"]);
-    const old100 = await press("Go back", back);
+    const old100 = await press("Use it", back);
     expect(used()).toEqual(["1.0.0"]);
     expect(of().dir).toBe(old);
     expect(labels(old100)).toContain("Use 1.1.0");
@@ -227,7 +231,7 @@ describe("a newer version", () => {
     // Whoever began with an old one still has it, until the bot is started again.
     expect(folders()).toHaveLength(3);
     writeFileSync(path.join(folderOf(ID), "versions/half a copy"), "");
-    clearOldFiles(ID);
+    new CheckService({} as never, { forget: vi.fn() } as never).start(); // as the bot does it
     expect(folders()).toHaveLength(2);
     expect(used()).toEqual(["1.2.0"]);
   });
@@ -340,6 +344,11 @@ describe("a newer version", () => {
     expect((await press("Look for an update")).content).toContain("Nothing is newer.");
     release("1.1.0");
     expect((await press("Look for an update")).content).toContain("⚠️ **The repository is someone/things now.** Before it was Somebody/Tools.");
+    await press("Update");
+    expect(listText(findPlugins())).toContain("**weather** (someone/things)");
+    const { content } = await press("Use 1.0.0");
+    expect(content).toContain("https://github.com/someone/things/compare/");
+    expect(content).not.toContain("The repository is"); // it still belongs to the new one
   });
 
   it("tells a new name, another command, and that its check wakes agents", async () => {
@@ -348,9 +357,12 @@ describe("a newer version", () => {
     release("1.1.0", { tools: [{ name: "forecast", description: "x", command: ["node", "weather.mjs", "all"] }], check: { command: ["node", "weather.mjs"], every: "1h" } });
     const text = github.git("show", "HEAD:plugin.json").replace('"weather"', '"climate"');
     github.put({ "plugin.json": text });
-    const { content } = await press("Look for an update");
+    const card = await press("Look for an update"), { content } = card;
     expect(content).toContain("⚠️ **It is called climate then.**");
     expect(content).toContain("**Runs something else:** `forecast`");
+    const updated = await press("Update", card);
+    release("1.2.0", { tools: [], check: { command: ["node", "weather.mjs", "more"], every: "1h" } });
+    expect((await press("Look for an update", updated)).content).toContain("**Runs something else:** the check");
     expect(content).toContain(`⚠️ **Its check wakes agents** in <#${CHANNEL}>, and runs every 1h.`);
     expect(content).toContain("**New:** a check");
   });
@@ -362,6 +374,8 @@ describe("a newer version", () => {
     expect(said(await press("Look for an update"))).toContain("There is no plugin.json in it. If its author moved it: Remove this one, add it from its new folder");
     github.put({ "plugins/weather/plugin.json": manifest("2"), "plugins/weather/weather.mjs": "" });
     expect(said(await press("Look for an update"))).toContain("It is in the folder plugins/weather now. Remove this one");
+    github.put({ "plugins/climate/plugin.json": "{}" });
+    expect(said(await press("Look for an update"))).toMatch(/several plugins in it[^]+If its author moved it: Remove this one/);
     expect(used()).toEqual(["1.0.0"]);
   });
 
@@ -438,6 +452,12 @@ it("one whose versions cannot be read costs nobody the others, and can be switch
   rmSync(path.join(PLUGINS_DIR, "state.json")); // which the bot itself suggests when it cannot be read
   expect(of()).toBeUndefined();
   expect((await add()).content).toContain("off");
+  // What is left of it is not for whoever has the name by then.
+  writeKeys(ID, { token: "abc" });
+  rmSync(path.join(PLUGINS_DIR, "state.json"));
+  repositories = [{ id: 666, full_name: "somebody/tools" }];
+  await add();
+  expect(readKeys(ID)).toEqual({});
   expect((await command("remove", { name: "weather" })).content).toContain("Removed");
 });
 

@@ -79,7 +79,7 @@ export function findPlugins(): Found[] {
     const yields = one.entry.places.filter(ownerOf);
     if (yields.length === 0) return [...before, one];
     const isLeftOut = yields.length === one.entry.places.length;
-    return [...before, { ...one, yields, ...(isLeftOut ? { problem: `the ${sourceOf(ownerOf(yields[0]!)!.id)} plugin ${one.plugin!.name} is on in the same place` } : {}) }];
+    return [...before, { ...one, yields, ...(isLeftOut ? { problem: `the ${originOf(ownerOf(yields[0]!)!)} plugin ${one.plugin!.name} is on in the same place` } : {}) }];
   }, []);
 }
 
@@ -109,6 +109,9 @@ function lookIn(one: Found): Found {
 
 /** Also of one that cannot be read. */
 export const nameOf = ({ dir, plugin, versions }: Found): string => plugin?.name ?? versions?.used.name ?? path.basename(dir);
+
+/** Whose it is, for people. A repository can have another name and owner by now than in the id. */
+export const originOf = ({ id, versions }: Found): string => (versions ? [versions.used.repository, versions.folder].filter(Boolean).join("/") : sourceOf(id));
 
 export const covers = ({ places }: Entry, { channelId, parentId }: Place): boolean => [EVERYWHERE, channelId, parentId].some((one) => one && places.includes(one));
 
@@ -167,13 +170,13 @@ export interface LastRun {
   text: string;
 }
 
-const lastRuns = new Map<PluginId, { last: LastRun; failed?: LastRun }>();
+/** By the folder: each version from GitHub has its own, and an agent can still run the one before. */
+const lastRuns = new Map<string, { last: LastRun; failed?: LastRun }>();
 
-export function noteRun(id: PluginId, run: LastRun): void {
-  lastRuns.set(id, { last: run, failed: run.ok ? lastRuns.get(id)?.failed : run });
+export function noteRun(dir: string, run: LastRun): void {
+  lastRuns.set(dir, { last: run, failed: run.ok ? lastRuns.get(dir)?.failed : run });
 }
 
-/** Another version has not run yet. */
-export const forgetRuns = (id: PluginId): void => void lastRuns.delete(id);
+export const forgetRuns = (dir: string): void => void lastRuns.delete(dir);
 
-export const runsOf = (id: PluginId): { last?: LastRun; failed?: LastRun } => lastRuns.get(id) ?? {};
+export const runsOf = (dir: string): { last?: LastRun; failed?: LastRun } => lastRuns.get(dir) ?? {};

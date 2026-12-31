@@ -9,6 +9,7 @@ import { createLogger } from "../logging/logger.js";
 import type { Begin, CheckService } from "../plugins/check-service.js";
 import type { Found } from "../plugins/service.js";
 import { change, type PluginId } from "../plugins/store.js";
+import { plain } from "./plugin-text.js";
 
 const log = createLogger("plugins");
 
@@ -25,6 +26,7 @@ export function setCheckService(checks: CheckService | undefined): void {
 
 /** After every change of a plugin. */
 export const noteChanged = (id: PluginId): void => service?.changed(id);
+export const noteUpdated = (id: PluginId): void => service?.updated(id);
 export const noteRemoved = (id: PluginId): void => service?.removed(id);
 
 // ---------------------------------------------------------------------------
@@ -41,8 +43,7 @@ function openText(list: OpenList | undefined): string {
   return `: ${count(openItems(list))}${parts.length > 0 ? ` (${parts.join(", ")})` : ""}`;
 }
 
-/** `plain`: a stranger's text without formatting. */
-export function checkLines({ id, entry, plugin }: Found, plain: (text: string) => string): string[] {
+export function checkLines({ id, entry, plugin }: Found): string[] {
   if (!plugin?.check) return [];
   const { every } = plugin.check;
   if (!entry.wakesIn) return [`**Check:** every ${every}, once it wakes somebody. **Wake an agent here** shows first what it finds.`];

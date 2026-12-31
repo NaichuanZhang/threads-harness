@@ -42,7 +42,7 @@ The address of a repository is enough when there is one plugin in it. For one of
 `https://github.com/owner/name/tree/main/plugins/weather`. Authors mark theirs with the topic
 [`threads-harness-plugin`](https://github.com/topics/threads-harness-plugin).
 
-- **It is off at first.** The card shows who it is from, a link to the very commit the bot has, and the command line of each
+- **It is off at first.** The card shows who it is from, the very commit the bot has with a link to its files, and the command line of each
   of its tools and of its check. A skill can tell agents to run anything else, so read its files. Then press **Turn on**:
   it is on in this channel and its threads. If you do not want it: `/plugins remove`.
 - **Nobody has reviewed it,** whatever its page says. You trust its author with everything your bot can reach. Only the
@@ -53,10 +53,10 @@ The address of a repository is enough when there is one plugin in it. For one of
 - **To go back,** press **Use 1.0.0**. The version before is kept on the machine, and you see again what it runs.
 - **From a tag or a commit** it stays at that one. `/plugins add` with another address of the same repository leads to
   another version.
-- **Do not change its files.** Each look for an update puts them back as they were fetched.
+- **Do not change its files.** A look for an update puts them back as they were fetched, but only when nothing is newer.
 - **A repository that somebody made again under the old name** is noticed, because the bot remembers GitHub's number for it. It
   does not know the number when GitHub gave no answer, as for a private one without a token, or after too many questions in
-  an hour. Then it asks again at the next look for an update.
+  an hour. Then it asks again at the next look for an update. Until it knows the number, it cannot notice this.
 - **A private one** works when `git` can read it as the user the bot runs as, for example after `gh auth setup-git`. On a Mac
   started with `start:mac` the bot has [a home folder of its own](mac.md#a-home-folder-of-its-own). With a token in
   `GH_TOKEN` it can also ask for the number.
@@ -311,8 +311,9 @@ Put the folder in a public repository on GitHub. That is all: there is no store 
    ```bash
    npm run plugin:try -- https://github.com/owner/weather forecast '{"days": 1}' --set city=Utrecht
    ```
-3. **Put the address into your README,** without a branch or a tag, so that people find your updates:
-   `/plugins add from:https://github.com/owner/weather`
+3. **Put the address into your README,** not that of a tag or a commit, so that people find your updates:
+   `/plugins add from:https://github.com/owner/weather`. For one of several in a repository it is that of its folder,
+   `…/tree/main/plugins/weather`.
 4. **Say what it does with keys and where it sends things.** People read that before they turn it on.
 5. **Add the topic [`threads-harness-plugin`](https://github.com/topics/threads-harness-plugin)** to the repository, so
    that others can find it.
