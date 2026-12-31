@@ -5,12 +5,18 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isInsideDir } from "../sdk/session-dirs.js";
-import { skillDir as pluginSkillDir, type Place } from "../plugins/service.js";
+import { pluginSkill, type Place } from "../plugins/service.js";
 import { SKILLS_DIR } from "../shared/paths.js";
 import { getSkillService } from "./service.js";
 
-/** The service knows which one is used when a skill is both bundled and installed. */
-const skillDirOf = (name: string, place?: Place): string => (place && pluginSkillDir(name, place)) ?? getSkillService()?.getByName(name)?.dirPath ?? path.join(SKILLS_DIR, name);
+/** `within`: what no link in it may lead out of. */
+function findSkill(name: string, place?: Place): { dir: string; within: string } {
+  const ofPlugin = place && pluginSkill(name, place);
+  if (ofPlugin) return ofPlugin;
+  // The service knows which one is used when a skill is both bundled and installed.
+  const dir = getSkillService()?.getByName(name)?.dirPath ?? path.join(SKILLS_DIR, name);
+  return { dir, within: dir };
+}
 
 /**
  * A disabled skill is absent from the prompt listing, so a model only reaches
@@ -44,7 +50,7 @@ export function handleSkillTool(
         const file = (input.file as string) || "SKILL.md";
 
         // Validate skill directory exists
-        const skillDir = skillDirOf(skillName, place);
+        const { dir: skillDir, within } = findSkill(skillName, place);
         if (!fs.existsSync(skillDir)) {
           return JSON.stringify({ error: `Skill "${skillName}" not found` });
         }
@@ -64,7 +70,7 @@ export function handleSkillTool(
         }
 
         // A link in a skill, such as one from GitHub, must not lead to a file outside of it.
-        if (!isInsideDir(fs.realpathSync.native(skillDir), fs.realpathSync.native(resolved))) {
+        if (!isInsideDir(fs.realpathSync.native(within), fs.realpathSync.native(resolved))) {
           return JSON.stringify({ error: `"${file}" is a link out of the skill's folder` });
         }
 
@@ -91,7 +97,7 @@ export function handleSkillTool(
 
       case "list_skill_files": {
         const skillName = input.skill_name as string;
-        const skillDir = skillDirOf(skillName, place);
+        const { dir: skillDir } = findSkill(skillName, place);
 
         if (!fs.existsSync(skillDir)) {
           return JSON.stringify({ error: `Skill "${skillName}" not found` });

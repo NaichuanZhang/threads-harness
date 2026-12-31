@@ -22,6 +22,8 @@ export interface Found {
   plugin?: Plugin;
   /** Why it does nothing although it is on, in words for the operator. */
   problem?: string;
+  /** Places of its where another plugin of the same name is used. */
+  yields?: string[];
 }
 
 /** One that works, with what its programs get. */
@@ -66,12 +68,18 @@ function problemOf(id: PluginId, plugin: Plugin, entry: Entry): string | undefin
 
 /** All there are. One that is broken costs nobody the others. Throws when nobody can say which are on. */
 export function findPlugins(): Found[] {
-  const found = allPlaced().map(look);
-  return found.map((one) => {
-    const other = found.find((earlier) => found.indexOf(earlier) < found.indexOf(one) && collide(earlier, one));
-    return other && !one.problem ? { ...one, problem: `the ${labelOf(other.id)} plugin ${one.plugin!.name} is on in the same place` } : one;
-  });
+  return allPlaced().map(look).reduce<Found[]>((before, one) => {
+    if (!isUsed(one)) return [...before, one];
+    const rivals = before.filter((other) => isUsed(other) && other.plugin?.name === one.plugin?.name);
+    const ownerOf = (place: string) => rivals.find(({ entry, yields }) => entry.places.includes(place) && !yields?.includes(place));
+    const yields = one.entry.places.filter(ownerOf);
+    if (yields.length === 0) return [...before, one];
+    const isLeftOut = yields.length === one.entry.places.length;
+    return [...before, { ...one, yields, ...(isLeftOut ? { problem: `the ${labelOf(ownerOf(yields[0]!)!.id)} plugin ${one.plugin!.name} is on in the same place` } : {}) }];
+  }, []);
 }
+
+const isUsed = ({ entry, problem }: Found): boolean => entry.on && !problem;
 
 function look({ id, dir, entry }: Placed): Found {
   let plugin: Plugin | undefined;
@@ -84,16 +92,12 @@ function look({ id, dir, entry }: Placed): Found {
   }
 }
 
-/** Their tools would have the same names. A thread and its channel are not seen as one place here, see pluginsAt(). */
-function collide(a: Found, b: Found): boolean {
-  if (!a.entry.on || !b.entry.on || a.problem || a.plugin?.name !== b.plugin?.name) return false;
-  const [mine, others] = [a.entry.places, b.entry.places];
-  return mine.length > 0 && others.length > 0 && (mine.includes(EVERYWHERE) || others.includes(EVERYWHERE) || mine.some((place) => others.includes(place)));
-}
+export const covers = ({ places }: Entry, { channelId, parentId }: Place): boolean => [EVERYWHERE, channelId, parentId].some((one) => one && places.includes(one));
 
-const covers = ({ places }: Entry, { channelId, parentId }: Place): boolean => [EVERYWHERE, channelId, parentId].some((one) => one && places.includes(one));
-
-/** The ones that are on here and work. The others are in /logs and in `/plugins list`. */
+/**
+ * The ones that are on here and work. The others are in /logs and in `/plugins list`. Of two
+ * with one name it is the one that is set closest: for the thread, its channel, or everywhere.
+ */
 export function pluginsAt(place: Place): Ready[] {
   let all: Found[];
   try {
@@ -102,24 +106,25 @@ export function pluginsAt(place: Place): Ready[] {
     log.error("No plugin is used", err, { channelId: place.channelId });
     return [];
   }
-  return all.reduce<Ready[]>((ready, { id, entry, plugin, problem }) => {
-    if (!entry.on || !covers(entry, place)) return ready;
-    // One in the thread and one in its channel.
-    const why = problem ?? (ready.some((one) => one.plugin.name === plugin?.name) ? "another one of its name is on here" : undefined);
-    if (plugin && !why) return [...ready, { id, plugin, env: envOf(plugin, dataDirOf(id), entry.settings, readKeys(id)) }];
-    log.warn(`The plugin ${id} is on but not used: ${why}`, { channelId: place.channelId });
-    return ready;
+  const here = all.filter(({ entry }) => entry.on && covers(entry, place));
+  for (const { id, problem } of here) if (problem) log.warn(`The plugin ${id} is on but not used: ${problem}`, { channelId: place.channelId });
+  const closest = [place.channelId, place.parentId, EVERYWHERE].flatMap((where) => here.filter((one) => isUsed(one) && where && one.entry.places.includes(where) && !one.yields?.includes(where)));
+  return closest.reduce<Ready[]>((ready, { id, entry, plugin }) => {
+    if (!plugin || ready.some((one) => one.plugin.name === plugin.name)) return ready;
+    return [...ready, { id, plugin, env: envOf(plugin, dataDirOf(id), entry.settings, readKeys(id)) }];
   }, []);
 }
 
 /** As agents see it, so that two plugins can have a skill of the same name. */
 export const skillName = (plugin: Plugin, skill: PluginSkill): string => `${plugin.name}:${skill.name}`;
 
-/** The folder of a skill of a plugin that is on in this place. */
-export function skillDir(name: string, place: Place): string | undefined {
+/** A skill of a plugin that is on in this place. Its files can be links to others of the plugin. */
+export function pluginSkill(name: string, place: Place): { dir: string; within: string } | undefined {
   const [pluginName, own] = name.split(":");
   if (own === undefined) return undefined;
-  return pluginsAt(place).find(({ plugin }) => plugin.name === pluginName)?.plugin.skills.find((skill) => skill.name === own)?.dir;
+  const plugin = pluginsAt(place).find((one) => one.plugin.name === pluginName)?.plugin;
+  const skill = plugin?.skills.find((one) => one.name === own);
+  return plugin && skill && { dir: skill.dir, within: plugin.dir };
 }
 
 // ---------------------------------------------------------------------------

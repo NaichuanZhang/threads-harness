@@ -17,6 +17,7 @@ const run = (id: number, conclusion: string | null, more: object = {}) => ({
 });
 const answers: Record<string, unknown> = {
   "/repos/someone/tools/actions/runs?per_page=50": { workflow_runs: [run(14, null), run(13, "failure", { head_branch: "next" }), run(12, "success"), run(11, "failure")] },
+  "/repos/someone/tools/actions/runs?per_page=50&branch=forked": { workflow_runs: [run(22, "success", { head_repository: { full_name: "other/tools" } }), run(21, "failure", { head_repository: { full_name: "someone/tools" } })] },
   "/repos/someone/tools/actions/runs?per_page=50&branch=main": { workflow_runs: [run(12, "success")] },
   "/repos/someone/tools/actions/runs/13/jobs?per_page=100": {
     jobs: [
@@ -64,6 +65,8 @@ describe("ci-watch", () => {
     expect(out).toMatch(/^Still failing:\n13: CI on next .*\nFailed, and a later build of the same branch passed:\n11: CI on main .*$/);
     expect(asked.at(-1)?.token).toBeUndefined();
     expect((await call("failed", {}, { repository, branch: "main" })).out).toBe("None of the last 1 builds of main failed.");
+    // A fork's branch of the same name says nothing about this one.
+    expect((await call("failed", {}, { repository, branch: "forked" })).out).toMatch(/^Still failing:\n21: /);
     expect((await call("failed", {}, { repository, branch: "mian" })).out).toBe("someone/tools has no finished builds of the branch mian. Is that its name?");
   });
 

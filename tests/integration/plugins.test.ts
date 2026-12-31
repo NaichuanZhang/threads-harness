@@ -131,8 +131,15 @@ describe("where it is on", () => {
     change(first.id, { places: [CHANNEL] });
     change(second.id, { places: [OTHER] });
     expect([at(CHANNEL), at(OTHER), local()[1]!.problem]).toEqual([["watch"], ["watch"], undefined]);
+    change(second.id, { places: [CHANNEL, OTHER] });
+    expect(local().map(({ problem, yields }) => [problem, yields])).toEqual([[undefined, undefined], [undefined, [CHANNEL]]]);
+    expect(listText(findPlugins())).toContain(`on, but not for <#${CHANNEL}>, where another watch is`);
+    // The one that is set closest, whichever comes first in the list.
+    const used = (channelId: string, parentId?: string) => pluginsAt({ channelId, parentId }).map(({ id }) => id);
     change(second.id, { places: [THREAD] });
-    expect(at(THREAD, CHANNEL)).toEqual(["watch"]); // one of them, not both
+    expect([used(THREAD, CHANNEL), used(CHANNEL)]).toEqual([[second.id], [first.id]]);
+    change(first.id, { places: [EVERYWHERE] });
+    expect([used(THREAD, CHANNEL), used(OTHER)]).toEqual([[second.id], [first.id]]);
     configure({ mcpServers: { watch: { command: "x" } } });
     expect(at(CHANNEL)).toEqual([]);
     expect(local()[0]!.problem).toMatch(/has something of the name watch already/);
@@ -193,6 +200,14 @@ describe("its programs", () => {
     expect(text).toMatch(/^Traceback[\s\S]+ConnectionError: refused$/);
     expect(runsOf(id).failed).toMatchObject({ tool: "look", ok: false });
     expect(showText(local()[0]!).replace(/\\/g, "")).toContain("ConnectionError: refused");
+  });
+
+  it("can have a skill that is a link to another file of the plugin", () => {
+    const dir = make(own, {}, { "shared/how.md": skillFile() });
+    mkdirSync(path.join(dir, "skills/look"), { recursive: true });
+    symlinkSync("../../shared/how.md", path.join(dir, "skills/look/SKILL.md"));
+    change(add(dir).id, { on: true, places: [CHANNEL] });
+    expect(JSON.parse(handleSkillTool("read_skill", { skill_name: "watch:look" }, { channelId: CHANNEL })).content).toContain("Look closely.");
   });
 
   it("have skills under the plugin's name, which can be read while it is on", () => {
@@ -292,6 +307,7 @@ describe("/plugins", () => {
     change(id, { on: true, places: [CHANNEL], settings: { kind: "gone" } });
     expect(local()[0]!.problem).toBe("it needs a value for Name");
     change(id, { settings: { kind: "gone", constructor: "x" } });
+    expect(showText(local()[0]!)).toContain("Kind: a (usual) · Name: x"); // what programs get
     expect(pluginsAt({ channelId: CHANNEL })[0]!.env).toMatchObject({ TH_SETTING_KIND: "a", TH_SETTING_CONSTRUCTOR: "x" });
   });
 
@@ -315,11 +331,43 @@ describe("/plugins", () => {
     const [one, two] = pluginChoices("WATCH").filter(({ name }) => name.includes("local"));
     expect(one!.name).toMatch(/^watch \(local, off\) ….+\/one$/);
     expect([one!.name.length, two!.name.length].every((length) => length <= 100)).toBe(true);
-    await say("remove", { name: two!.value });
+    expect((await say("remove", { name: "watch" })).content).toContain("There are 2 with this name");
+    expect(local()).toHaveLength(2);
+    expect((await say("remove", { name: two!.value })).content).toContain("/two`");
     expect(local().map(({ dir }) => path.basename(dir))).toEqual(["one"]);
     writeFileSync(path.join(PLUGINS_DIR, "state.json"), "{");
     expect((await say("list")).content).toMatch(/state\\\.json in the data folder cannot be read|state\.json in the data folder cannot be read/);
     expect(pluginChoices("")).toEqual([]);
+  });
+
+  it("still has suggestions for all when one is broken in a folder with a long name", () => {
+    const dir = make(own, {}, {}, "f".repeat(120));
+    add(dir);
+    writeFileSync(path.join(dir, "plugin.json"), "{");
+    expect(pluginChoices("").every(({ name, value }) => name.length <= 100 && value.length <= 100)).toBe(true);
+    expect(pluginChoices("fff")).toHaveLength(1);
+  });
+
+  it("is on where its button was pressed, or says that it is not", async () => {
+    const card = await say("add", { folder: make() });
+    await press(idOf(card, "on"));
+    await press(idOf(card, "on").replace(":on", ":off"));
+    const elsewhere = { channelId: OTHER, channel: { isThread: () => false } };
+    expect((await press(idOf(card, "on"), elsewhere)).content).toContain("on, but not in this channel");
+    // Its first channel has a profile by now. That is no reason against this one.
+    configure({ profiles: { helper: { instructions: "helper.md", shell: "none", places: [`discord:${CHANNEL}`] } } });
+    expect((await press(idOf(card, "here"), elsewhere)).content).toContain("Saved where it works");
+    expect(local()[0]!.entry.places).toEqual([CHANNEL, OTHER]);
+  });
+
+  it("takes a default that was sent back as it was for no choice", () => {
+    add(make({ ...own, settings: { site: { type: "string", title: "Site", default: "v1" }, last: { type: "string", title: "Last" } } }));
+    const save = (site: string) => saveSettings(local()[0]!, local()[0]!.plugin!, 0, (name) => ({ site, last: "x" })[name] ?? "");
+    save("v1");
+    expect(local()[0]!.entry.settings).toEqual({ last: "x" });
+    save("mine");
+    save("v1"); // now it is one
+    expect(local()[0]!.entry.settings).toEqual({ site: "v1", last: "x" });
   });
 
   it("does not open an empty pop-up from an old card", async () => {

@@ -34,8 +34,9 @@ async function failed() {
   if (done.length === 0) return `${repository} has no finished builds${branch ? ` of the branch ${branch}. Is that its name?` : "."}`;
   const red = done.filter(({ conclusion }) => ["failure", "timed_out", "startup_failure"].includes(conclusion));
   if (red.length === 0) return `None of the last ${done.length} builds${branch ? ` of ${branch}` : ""} failed.`;
-  // Red, and nothing newer of the same workflow and branch is green.
-  const isOpen = (run) => !done.some((other) => other.workflow_id === run.workflow_id && other.head_branch === run.head_branch && other.conclusion === "success" && other.run_number > run.run_number);
+  // Red, and nothing newer of the same workflow and branch is green. A fork can have a branch of the same name.
+  const placeOf = ({ head_repository, head_branch }) => `${head_repository?.full_name}:${head_branch}`;
+  const isOpen = (run) => !done.some((other) => other.workflow_id === run.workflow_id && placeOf(other) === placeOf(run) && other.conclusion === "success" && other.run_number > run.run_number);
   const open = red.filter(isOpen), over = red.filter((run) => !isOpen(run));
   const list = (title, some) => (some.length === 0 ? [] : [title, ...some.slice(0, SHOWN).map(lineOf), ...(some.length > SHOWN ? [`… and ${some.length - SHOWN} more`] : [])]);
   return [...list("Still failing:", open), ...list("Failed, and a later build of the same branch passed:", over)].join("\n");

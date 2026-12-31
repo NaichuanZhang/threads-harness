@@ -23,8 +23,8 @@ import {
 } from "discord.js";
 import { createLogger } from "../logging/logger.js";
 import { readPlugin, type Plugin, type Setting } from "../plugins/manifest.js";
-import { findPlugins, runsOf, type Found } from "../plugins/service.js";
-import { missingSettings, valueFrom } from "../plugins/settings.js";
+import { covers, findPlugins, runsOf, type Found } from "../plugins/service.js";
+import { isGiven, missingSettings, valueFrom, valueOf } from "../plugins/settings.js";
 import { change, EVERYWHERE, forget, labelOf, readKeys, writeKeys, type PluginId, type Value } from "../plugins/store.js";
 import { profileAt } from "../shared/config.js";
 import { mayDecide } from "./skill-offers.js";
@@ -38,6 +38,7 @@ const MOST_PLACES = 25;
 const NAMED_PLACES = 5;
 /** What Discord takes, with some room. */
 const MOST_CHARS = 1950;
+const MOST_NOTE = 1000;
 const PLACE_TYPES = [ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.GuildForum, ChannelType.GuildVoice, ChannelType.PublicThread, ChannelType.PrivateThread];
 
 const nameOption = { name: "name", description: "Which one", type: ApplicationCommandOptionType.String, required: true, autocomplete: true } as const;
@@ -68,9 +69,10 @@ const plain = (text: string): string => text.replace(/\s+/g, " ").replace(/[\\*_
 /** A broken one goes by the name of its folder. */
 export const nameOf = ({ dir, plugin }: Found): string => plugin?.name ?? path.basename(dir);
 
-function stateOf({ entry, plugin, problem }: Found): string {
+function stateOf({ entry, plugin, problem, yields }: Found): string {
   if (!entry.on) return plugin ? "⚪ off" : `⚪ off, and cannot be used: ${plain(problem ?? "")}`;
-  return problem ? `⚠️ on, but not used: ${plain(problem)}` : "🟢 on";
+  if (problem) return `⚠️ on, but not used: ${plain(problem)}`;
+  return yields ? `🟢 on, but not for ${placesOf(yields)}, where another ${plain(plugin?.name ?? "")} is` : "🟢 on";
 }
 
 function placesOf(places: readonly string[]): string {
@@ -92,10 +94,11 @@ function fitting(lines: string[], most = MOST_CHARS - 20): string {
   return kept.length === lines.length ? lines.join("\n") : [...kept, `-# … and ${lines.length - kept.length} more`].join("\n");
 }
 
+/** The value that programs get. */
 function settingLine(name: string, setting: Setting, given: Record<string, Value>, keys: Record<string, string>): string {
-  const missing = setting.required ? "**missing**" : "not set";
-  const value = setting.sensitive ? (keys[name] ? "saved" : missing) : given[name] !== undefined ? plain(String(given[name]).slice(0, 80)) : setting.default !== undefined ? `${plain(String(setting.default).slice(0, 80))} (usual)` : missing;
-  return `${plain(setting.title)}: ${value}`;
+  const value = valueOf(name, setting, given, keys);
+  const text = value === undefined ? (setting.required ? "**missing**" : "not set") : setting.sensitive ? "saved" : plain(String(value).slice(0, 80));
+  return `${plain(setting.title)}: ${text}${value === undefined || isGiven(name, setting, given, keys) ? "" : " (usual)"}`;
 }
 
 function failure(id: PluginId): string[] {
@@ -116,8 +119,9 @@ function savedKeys(id: PluginId): Record<string, string> {
   }
 }
 
-/** `note`: what just happened. It is there whatever else there is no room for. */
-export function showText(one: Found, note = ""): string {
+/** `whole`: what just happened. It is there whatever else there is no room for. */
+export function showText(one: Found, whole = ""): string {
+  const note = whole.slice(0, MOST_NOTE);
   const { id, dir, entry, plugin } = one;
   const from = labelOf(id) === "official" ? "Comes with Threads Harness." : `From \`${dir.replace(/`/g, "")}\` on the bot's machine. **Nobody has reviewed it.** It runs as the bot's user and can read every key of the bot.`;
   const room = MOST_CHARS - 20 - note.length;
@@ -184,7 +188,9 @@ export async function handlePlugins(interaction: ChatInputCommandInteraction, no
       return void (await interaction.reply({ ...cardOf(one), ephemeral: true }));
     }
     const name = interaction.options.getString("name", true);
-    const one = byKey(name) ?? findPlugins().find((found) => nameOf(found).toLowerCase() === name.trim().toLowerCase());
+    const named = findPlugins().filter((found) => nameOf(found).toLowerCase() === name.trim().toLowerCase());
+    const one = byKey(name) ?? named[0];
+    if (!byKey(name) && named.length > 1) return void (await say(`There are ${named.length} with this name. Pick one of the suggestions, which say where each is.`));
     if (!one) return void (await say(`There is no plugin ${plain(name)}. \`/plugins list\` has them all.`));
     if (what === "remove") return void (await say(remove(one) + note()));
     await interaction.reply({ ...cardOf(one), ephemeral: true });
@@ -216,7 +222,7 @@ export function remove(one: Found): string {
   if (labelOf(one.id) === "official") throw new Error(`${nameOf(one)} comes with the bot and cannot be removed. Turn it off with /plugins show`);
   forget(one.id, true);
   log.info("Plugin removed", { id: one.id });
-  return `Removed **${name}**, with its keys and what it had saved.${existsSync(one.dir) ? " Its folder is still there." : ""} What it did while it was on is not undone.`;
+  return `Removed **${name}**, with its keys and what it had saved.${existsSync(one.dir) ? ` Its folder is still there: \`${one.dir.replace(/`/g, "")}\`.` : ""} What it did while it was on is not undone.`;
 }
 
 /** `/plugins show|remove name:`. Two can have the same name, so the value is never the name. */
@@ -231,7 +237,7 @@ export function pluginChoices(typed: string): { name: string; value: string }[] 
     .filter((one) => nameOf(one).toLowerCase().includes(typed.trim().toLowerCase()))
     .slice(0, 25)
     .map((one) => {
-      const label = `${nameOf(one)} (${labelOf(one.id)}, ${one.entry.on ? "on" : "off"})`;
+      const label = `${nameOf(one).slice(0, 60)} (${labelOf(one.id)}, ${one.entry.on ? "on" : "off"})`;
       const isTwice = all.some((other) => other !== one && nameOf(other) === nameOf(one));
       return { name: isTwice ? `${label} …${one.dir.slice(-(100 - label.length - 2))}` : label, value: keyOf(one.id) };
     });
@@ -296,14 +302,17 @@ function act({ id, entry }: Found, plugin: Plugin, what: string, click: Exclude<
   if (what === "on") {
     const missing = missingSettings(plugin, entry.settings, readKeys(id));
     if (missing.length > 0) throw new Error(`It first needs a value for ${missing.join(", ")}. Press Settings`);
-    const places = entry.places.length > 0 ? entry.places : allowed([here(click)]);
+    if (entry.places.length === 0) refuseProfiles([here(click)]);
+    const places = entry.places.length > 0 ? entry.places : [here(click)];
     change(id, { on: true, places });
-    return "It is on.";
+    return covers({ ...entry, places }, { channelId: click.channelId!, parentId: here(click) }) ? "It is on." : "It is on, but not in this channel. **This channel** adds it.";
   }
   const places = what === "here" ? [...new Set([...entry.places.filter((place) => place !== EVERYWHERE), here(click)])] : what === "everywhere" ? [EVERYWHERE] : what === "nowhere" ? [] : click.isAnySelectMenu() ? [...click.values] : undefined;
   if (!places) throw new Error(OLD_BUTTON);
   const parents = "channels" in click ? click.channels : undefined;
-  change(id, { places: allowed(places, (place) => parentOf(parents?.get(place))) });
+  // One that got a profile since then does no harm: an agent there has no plugins.
+  refuseProfiles(places.filter((place) => !entry.places.includes(place)), (place) => parentOf(parents?.get(place)));
+  change(id, { places });
   return `Saved where it works.${entry.on ? "" : " It is still off."}`;
 }
 
@@ -314,10 +323,9 @@ function parentOf(channel: object | undefined | null): string | undefined {
 }
 
 /** An agent with a profile has what is listed there and nothing else. */
-function allowed(places: string[], parentIn: (place: string) => string | undefined = () => undefined): string[] {
+function refuseProfiles(places: string[], parentIn: (place: string) => string | undefined = () => undefined): void {
   const limited = places.find((place) => place !== EVERYWHERE && profileAt(place, parentIn(place)));
   if (limited) throw new Error("The agent there has a profile, and gets nothing that is not listed in it");
-  return places;
 }
 
 // ---------------------------------------------------------------------------
@@ -367,7 +375,9 @@ function checkedValue(setting: Setting, text: string): Value {
 export function saveSettings({ id, entry }: Found, plugin: Plugin, page: number, read: (name: string) => string): string {
   const fields = onPage(plugin, page);
   const typed = fields.map(([name, setting]) => ({ name, setting, text: read(name) }));
-  const values = typed.filter(({ setting }) => !setting.sensitive).map(({ name, setting, text }) => [name, text === "" ? undefined : checkedValue(setting, text)] as const);
+  const values = typed.filter(({ setting }) => !setting.sensitive).map(({ name, setting, text }) => [name, text === "" ? undefined : checkedValue(setting, text)] as const)
+    // The pop-up shows the default. Sent back as it was, it is not a choice: a new version can have another one.
+    .map(([name, value]) => [name, value === plugin.settings[name]!.default && !Object.hasOwn(entry.settings, name) ? undefined : value] as const);
   const secrets = typed.filter(({ setting, text }) => setting.sensitive && text !== "");
   const without = Object.fromEntries(Object.entries(entry.settings).filter(([name]) => !values.some(([changed]) => changed === name)));
   const settings = { ...without, ...Object.fromEntries(values.flatMap(([name, value]) => (value === undefined ? [] : [[name, value]]))) };

@@ -30,6 +30,12 @@ export function valueOf(name: string, setting: Setting, given: Given, keys: Keys
   return value !== undefined && fits(setting, value) ? value : setting.default;
 }
 
+/** Whether what was saved is what counts. */
+export const isGiven = (name: string, setting: Setting, given: Given, keys: Keys): boolean => {
+  const value = valueOf(name, setting, given, keys);
+  return value !== undefined && value === (setting.sensitive ? keys : given)[name];
+};
+
 /** The titles of those that are required and have none. */
 export const missingSettings = ({ settings }: Pick<Plugin, "settings">, given: Given, keys: Keys): string[] =>
   Object.entries(settings).filter(([name, setting]) => setting.required && valueOf(name, setting, given, keys) === undefined).map(([, { title }]) => title);

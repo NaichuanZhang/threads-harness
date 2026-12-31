@@ -19,8 +19,8 @@ Which one do I need?
 `/plugins` is for the operator of the bot only.
 
 1. `/plugins list` shows what there is. The ones that come with the bot are in `plugins/` and are off.
-2. `/plugins show name:ci-watch` has the buttons. Give it its **Settings**, then press **Turn on**. It is then on
-   in the channel you are in and in its threads. **Everywhere**, **Nowhere** and the menu change that.
+2. `/plugins show name:ci-watch` has the buttons. Give it its **Settings**, then press **Turn on**. The first time it is
+   then on in the channel you are in and in its threads. **Everywhere**, **Nowhere** and the menu change that.
 3. Agents that start after that have it. One that is running keeps what it started with: `/stop` ends it, and
    your next message starts it again with everything it knew.
 
@@ -37,7 +37,8 @@ GitHub Actions and why, and how to go about fixing one.
   user can read. They are never shown again, but an agent with a shell can read that file, like `.env`.
 - **Where an agent has a [profile](profiles.md) there are no plugins**, also with *Everywhere*. A profile lists
   what is there. Neither do small sessions on a [local model](configuration.md#other-model-servers-modelservers) get any.
-- **Two plugins of one name** cannot be on in the same channel. You can have a copy of your own on in another one.
+- **Of two plugins with one name** an agent gets the one that is set closest: for its thread, then for its channel, then
+  everywhere. So you can have a copy of your own on in one channel.
 - **A plugin that cannot work is left out**, and the conversation goes on without it. `/plugins list` says why:
   a setting is missing, a program is not installed, or its `plugin.json` has a mistake.
 - **`/plugins remove`** takes away one you added, its keys and what it saved. Your folder stays.
@@ -116,8 +117,9 @@ The bot reads your folder where it is. When you change it, the next agent that s
   one the bot runs with. A program that starts with `./` is in your folder: it needs a first line such as
   `#!/bin/sh`, and `chmod +x`. Name any other in `requires`, for example
   `"requires": ["python3"]`, so that people are told when they do not have it.
-- **`input`** is what the agent fills in: a `string` (`maxLength`, `enum`) or an `integer` (`min`, `max`), each with a
-  `description`, and `"optional": true` if it can be left out. The bot checks it. It arrives as JSON on stdin.
+- **`input`** is what the agent fills in, each with a `description`, and `"optional": true` if it can be left out. A
+  `string` can have an `enum`, and takes 500 characters unless `maxLength` says otherwise (at most 4,000). An `integer`
+  goes from 0 to 1,000,000 unless `min` and `max` say otherwise. The bot checks it. It arrives as JSON on stdin.
 - **What the program prints** goes to the agent. After 20,000 characters it is cut, and the agent is told. Write it for somebody who reads: short,
   and with the ids that the next tool needs.
 - **When it cannot do its work**, print the reason to stderr and end with an exit code other than 0. The agent gets

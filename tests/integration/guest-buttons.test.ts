@@ -55,6 +55,17 @@ describe("guest buttons", () => {
     expect(i.followUp).toHaveBeenCalledWith({ content: "Got it", allowedMentions: { parse: [] } });
   });
 
+  it("posts an answer that Discord takes, however much the command prints", async () => {
+    for (const [printed, shown] of [["x".repeat(3000), /^x+\n… cut after 2,000 characters$/], [`${"x".repeat(2000)}\\n`, /^x{2000}$/]] as const) {
+      config.current = withThread({ buttonCommand: [process.execPath, "-e", `process.stdout.write("${printed}")`] });
+      const i = press(GUEST);
+      await handleInteraction(i as never);
+      const { content } = i.followUp.mock.calls[0]![0];
+      expect(content).toMatch(shown);
+      expect(content.length).toBeLessThanOrEqual(2000);
+    }
+  });
+
   it("does not take the operator's or a stranger's click for the guest's answer", async () => {
     for (const id of [OPERATOR, "100000000000000009"]) {
       const run = vi.fn();
