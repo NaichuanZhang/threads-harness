@@ -52,7 +52,7 @@ export function findFileEditors(opts: { path: string; scope: ConversationScope; 
        WHERE e.path = @path
          AND (e.channel_id = @self OR (
            (@all = 1 OR e.guild_id = @guildId OR e.channel_id = @channelId
-            OR ${inContext("e.channel_id", "COALESCE(own.parent_id, e.parent_id)")})
+            OR ${inContext("e.channel_id", "COALESCE(own.parent_id, e.parent_id)", "e.guild_id")})
            AND (@parentId IS NULL OR COALESCE(own.parent_id, e.parent_id) = @parentId)))
          AND e.edited_at > MAX(COALESCE(own.cleared_at, 0), COALESCE(parent.cleared_at, 0))
        GROUP BY e.channel_id ORDER BY lastEdit DESC, MAX(e.id) DESC`,

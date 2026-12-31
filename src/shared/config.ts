@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { appsSchema } from "./apps.js";
 import { commandToolSchema } from "./command-tool.js";
-import { contextProblems, contextsSchema, findContext, type Context } from "./contexts.js";
+import { contextProblems, contextsSchema, findContext, type Context, type Spot } from "./contexts.js";
 import { mcpServersSchema } from "./mcp-servers.js";
 import { modelServersSchema } from "./model-servers.js";
 import { DATA_DIR } from "./paths.js";
@@ -226,8 +226,8 @@ export function getAppConfig(): AppConfig {
 /** The profile of a place. For a thread always with its channel, see `findProfile`. */
 export const profileAt = (channelId: string, parentId?: string | null): Profile | undefined => findProfile(getAppConfig(), channelId, parentId);
 
-/** The context of a place. For a thread always with its channel. */
-export const contextAt = (channelId: string, parentId?: string | null): Context | undefined => findContext(getAppConfig(), channelId, parentId);
+/** The context of a place by the config alone, see sdk/context.ts. For a thread always with its channel. */
+export const contextAt = (spot: Spot): Context | undefined => findContext(getAppConfig(), spot);
 
 /** Test hook: forget the cached file. */
 export function resetAppConfigCache(): void {

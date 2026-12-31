@@ -58,7 +58,7 @@ function describeScope(scope: ConversationScope): string {
  */
 export function channelRefusal(scope: ConversationScope, channel: { id: string; guildId?: string | null; parentId?: string | null }): string | null {
   if (scope === "all") return null;
-  if ("within" in scope) return isInContext(scope, channel) ? null : `Channel ${channel.id} is not one of ${describeScope(scope)}, so it cannot be read from here.`;
+  if ("within" in scope) return isInContext(scope, { ...channel, channelId: channel.id }) ? null : `Channel ${channel.id} is not one of ${describeScope(scope)}, so it cannot be read from here.`;
   if ("guildId" in scope ? channel.guildId === scope.guildId : channel.id === scope.channelId) return null;
   return `Channel ${channel.id} is outside ${describeScope(scope)}, so it cannot be read from here. ` +
     "Only the operator can read it, with scope 'all' in their own direct message with the bot.";

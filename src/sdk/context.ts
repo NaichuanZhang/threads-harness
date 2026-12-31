@@ -1,23 +1,48 @@
-// Which context an agent is in (shared/contexts.ts), and which notes that leaves out.
+// Which context an agent is in (shared/contexts.ts), and what follows from it.
 
-import { getChannelConfig } from "../db/index.js";
+import { getChannelConfig, setChannelConfig } from "../db/index.js";
 import { contextAt } from "../shared/config.js";
-import { isInContext, type Context } from "../shared/contexts.js";
-import type { Place } from "./conversation-store.js";
-import { readForkOrigin } from "./fork.js";
+import { isInContext, type Context, type Spot } from "../shared/contexts.js";
 import { SDK_WORKSPACE_DIR, sdkSessionDir } from "./session-dirs.js";
 
-/** A fork that the config does not name itself stays in the context of its original: it knows what was said there. */
-export function contextOf({ channelId, parentId }: Place): Context | undefined {
-  const own = contextAt(channelId);
+type Settings = Record<string, unknown>;
+
+/**
+ * On the row of a thread that came out of one in a context, as a fork or because its agent
+ * opened it: that one. It stays when the conversation there is dropped or put aside.
+ */
+const KEPT_WITH = "keptWith";
+
+function keptWith(settings: Settings | undefined): Spot | undefined {
+  const { channelId, parentId, guildId } = (settings?.[KEPT_WITH] ?? {}) as Partial<Spot>;
+  return typeof channelId === "string" ? { channelId, parentId, guildId } : undefined;
+}
+
+/** The settings of a thread that comes out of this one. */
+export const settingsKeptWith = ({ channelId, parentId, guildId }: Spot): Settings =>
+  contextOf({ channelId, parentId, guildId }) ? { [KEPT_WITH]: { channelId, parentId, guildId } satisfies Spot } : {};
+
+/** What the config says about a thread itself counts first, then where it came from, then its channel and server. */
+export function contextOf(spot: Spot): Context | undefined {
+  const own = contextAt({ channelId: spot.channelId });
   if (own) return own;
-  const origin = readForkOrigin(getChannelConfig(channelId)?.settings);
-  const copied = origin && origin.channelId !== channelId ? contextOf(origin) : undefined;
-  return copied ?? contextAt(channelId, parentId);
+  const origin = keptWith(getChannelConfig(spot.channelId)?.settings);
+  const kept = origin && origin.channelId !== spot.channelId ? contextOf(origin) : undefined;
+  return kept ?? contextAt(spot);
+}
+
+/** An agent has opened this thread. One that was there before stays what it was. */
+export function keepThread(threadId: string, parentId: string | undefined, opener: Spot): void {
+  const settings = settingsKeptWith(opener);
+  if (Object.keys(settings).length === 0 || getChannelConfig(threadId)) return;
+  setChannelConfig(threadId, { guildId: opener.guildId ?? undefined, parentId, settings });
 }
 
 /** The folders above a session's own whose notes are for others too. */
-export function foreignNotes({ parentId }: Pick<Place, "parentId">, context: Context): string[] {
-  const isShared = parentId && !isInContext(context, { id: parentId });
+export function foreignNotes({ parentId, guildId }: Omit<Spot, "channelId">, context: Context): string[] {
+  const isShared = parentId && !isInContext(context, { channelId: parentId, guildId });
   return [SDK_WORKSPACE_DIR, ...(isShared ? [sdkSessionDir(parentId)] : [])];
 }
+
+/** For the programs that an agent runs, so that they can keep to it too. */
+export const contextEnv = ({ channelId }: Pick<Spot, "channelId">, { name }: Context): Record<string, string> => ({ TH_CONTEXT: name, TH_PLACE: `discord:${channelId}` });

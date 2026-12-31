@@ -1132,8 +1132,8 @@ function settingsChannelId(interaction: import("discord.js").ChatInputCommandInt
 }
 
 /** Only where it shares what it knows with some places alone. */
-function describeContext(channelId: string, parentId: string): { name: string; value: string; inline: true }[] {
-  const context = contextOf({ channelId, parentId: parentId === channelId ? null : parentId });
+function describeContext({ channelId, guildId }: Pick<import("discord.js").ChatInputCommandInteraction, "channelId" | "guildId">, parentId: string): { name: string; value: string; inline: true }[] {
+  const context = contextOf({ channelId, guildId, parentId: parentId === channelId ? null : parentId });
   return context ? [{ name: "Kept apart", value: `Shares memory and threads only within "${context.name}"`, inline: true }] : [];
 }
 
@@ -1182,7 +1182,7 @@ async function handleConfig(
             value: describeAnswers(interaction),
             inline: true,
           },
-          ...describeContext(channelId, settingsChannelId(interaction)),
+          ...describeContext(interaction, settingsChannelId(interaction)),
           {
             name: "Project",
             value: fitEmbedField(describeProject(channelId, settingsChannelId(interaction))),

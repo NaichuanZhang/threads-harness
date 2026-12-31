@@ -22,6 +22,8 @@ import { handleSkillTool } from "../skills/tools.js";
 import { handleConversationHistoryTool, type ConversationPlace } from "../shared/conversation-history.js";
 import { handleBrowserTool } from "../browser/tools.js";
 import { browserFeatureEnabled } from "../browser/launch.js";
+import { getDiscordClient } from "../agent/tools.js";
+import { keepThread } from "./context.js";
 import { handleThreadTool, type AskingSession } from "./find-threads.js";
 import { discordBridgeTools } from "./bridge-discord.js";
 import type { EditableHandle } from "./relay-queue.js";
@@ -282,6 +284,29 @@ function postedMessage(result: string | undefined): string | undefined {
   }
 }
 
+/** For an agent in a context: a thread that it opens is in the same one. Not on another server, where others read along. */
+function keepingThreads(options: SdkBridgeOptions, run: typeof runDiscordTool): typeof runDiscordTool {
+  if (!options.context) return run;
+  return async (name, input, place) => {
+    const result = await run(name, input, place);
+    const threadId = openedThread(result.content[0]?.text);
+    if (threadId) {
+      const thread = await getDiscordClient()?.channels.fetch(threadId).catch(() => null);
+      if (thread?.isThread() && thread.guildId === options.guildId) keepThread(threadId, thread.parentId ?? undefined, options);
+    }
+    return result;
+  };
+}
+
+function openedThread(result: string | undefined): string | undefined {
+  try {
+    const { success, thread_id } = JSON.parse(result ?? "") as { success?: unknown; thread_id?: unknown };
+    return success === true && typeof thread_id === "string" ? thread_id : undefined;
+  } catch {
+    return undefined; // words, for a tool that opens nothing
+  }
+}
+
 /** Agentic browser tools, only when enabled and a Chromium binary exists. */
 function browserBridgeTools(options: SdkBridgeOptions) {
   if (!browserFeatureEnabled()) return [];
@@ -378,7 +403,7 @@ function browserBridgeTools(options: SdkBridgeOptions) {
  */
 export function createBridgeMcpServer(options: SdkBridgeOptions) {
   const { channelId, side } = options;
-  const runTool = side ? notingPosts(side) : runDiscordTool;
+  const runTool = keepingThreads(options, side ? notingPosts(side) : runDiscordTool);
   /** What a question needs to know that the model does not say. */
   const asking = (askedIn: string) => ({ asked_from: side?.key ?? channelId, aside: askedIn === channelId ? side : undefined });
 

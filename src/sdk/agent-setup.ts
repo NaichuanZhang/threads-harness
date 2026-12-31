@@ -12,7 +12,7 @@ import { getChannelConfig, type ChannelConfig } from "../db/index.js";
 import { createLogger } from "../logging/logger.js";
 import type { AgentProvider, StartOptions, ToolServer } from "../providers/types.js";
 import type { Role } from "../shared/access.js";
-import { contextAround } from "../shared/contexts.js";
+import { contextOfCategory, type Spot } from "../shared/contexts.js";
 import { getAppConfig, unreadConfig } from "../shared/config.js";
 import { LOCAL_BRIDGE_TOOLS, type ModelServer } from "../shared/local-model.js";
 import { findProfile, profileForAll, type Profile } from "../shared/profiles.js";
@@ -22,7 +22,7 @@ import { pluginsAt } from "../plugins/service.js";
 import { pluginServers, pluginSkills } from "../plugins/tools.js";
 import { BRIDGE_MCP_SERVER_NAME, createBridgeMcpServer, type SdkBridgeOptions } from "./bridge.js";
 import type { SdkChannelTarget } from "./channel-target.js";
-import { contextOf, foreignNotes } from "./context.js";
+import { contextEnv, contextOf, foreignNotes } from "./context.js";
 import { hadProfiles, type Place } from "./conversation-store.js";
 import { refusedProvider } from "./destination.js";
 import { pickSdkEnv } from "./env.js";
@@ -103,7 +103,7 @@ function bridgeTools({ channelId, parentId, target, local }: Seat, hooks: ToolHo
         guildId: target.guildId,
         dmUserId: target.recipientId,
         parentId,
-        context: contextOf({ channelId, parentId }),
+        context: contextOf({ channelId, parentId, guildId: target.guildId }),
         server: local?.name,
         sessionDir: sdkSessionDir(channelId, parentId),
         mayRunIn: (id) => !refusedProvider(hooks.getUserId() ?? "", id, getChannelConfig(id)?.parentId),
@@ -135,8 +135,8 @@ function profileOf({ channelId, parentId, target }: Seat): Profile | undefined {
   const category = target.isThread?.() ? target.parent?.parentId : undefined;
   const tooWide = profileForAll(config, [target.guildId, category]);
   if (tooWide) throw new ProfileProblem(tooWide, "its places have a whole server or category. List the channels instead");
-  const around = contextAround(config, [target.guildId, category]);
-  if (around) throw new Error(`The context "${around}" in data/config.json has a whole server or category. List the channels instead`);
+  const ofCategory = contextOfCategory(config, category);
+  if (ofCategory) throw new Error(`The context "${ofCategory}" in data/config.json has a category. List its channels instead`);
   if (!parentId && target.isThread?.() && Object.keys({ ...config.profiles, ...config.contexts }).length > 0) throw new Error("Discord did not say which channel this thread is in");
   return findProfile(config, channelId, parentId);
 }
@@ -171,14 +171,15 @@ function withProfile(profile: Profile, seat: Seat, hooks: ToolHooks): AgentSetup
 function withoutLimits(seat: Seat, hooks: ToolHooks): AgentSetup {
   const { channelId, parentId, provider, local, work } = seat;
   const plugins = local?.lean ? [] : pluginsAt(seat);
-  const context = contextOf(seat);
+  const spot: Spot = { channelId, parentId, guildId: seat.target.guildId };
+  const context = contextOf(spot);
   const instructions = buildSessionPrompt({
     agent: provider.label,
     channelId,
     dir: sdkSessionDir(channelId, parentId),
     work,
     sharesWith: context,
-    notesNotFor: context && foreignNotes(seat, context),
+    notesNotFor: context && foreignNotes(spot, context),
     channelPrompt: placeSetting(seat, (config) => config?.systemPrompt),
     pluginSkills: pluginSkills(plugins),
     settings: getChannelConfig(channelId)?.settings,
@@ -189,7 +190,7 @@ function withoutLimits(seat: Seat, hooks: ToolHooks): AgentSetup {
     options: {
       ...common(seat),
       ...leftChannel(getChannelConfig(channelId)?.settings),
-      ...(context ? { foreignNotes: foreignNotes(seat, context) } : {}),
+      ...(context ? { foreignNotes: foreignNotes(spot, context), env: contextEnv(spot, context) } : {}),
       instructions,
       tools: {
         [BRIDGE_MCP_SERVER_NAME]: bridgeTools(seat, hooks),

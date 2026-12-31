@@ -217,6 +217,7 @@ function lean(context: SessionPromptContext, server: ModelServer): string {
     "mcp__discordclaw__memory_search. Use a tool only when it is needed.",
     `Your working directory is ${context.work?.dir ?? context.dir}; write files there.`,
     "Do not edit the bot's source code.",
+    ...(context.sharesWith ? [`This conversation belongs to "${context.sharesWith.name}" only: do not look for what is about others, not with the shell either.`] : []),
   ].join("\n");
 }
 

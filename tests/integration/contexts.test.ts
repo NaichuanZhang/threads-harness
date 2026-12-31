@@ -15,7 +15,10 @@ const { addMessage, createSession, deleteSession, initDb, setChannelConfig } = a
 const { recordFileEdit } = await import("../../src/db/file-edits.js");
 const { setDiscordClient } = await import("../../src/agent/tools.js");
 const { createBridgeMcpServer } = await import("../../src/sdk/bridge.js");
-const { contextOf } = await import("../../src/sdk/context.js");
+const { contextOf, settingsKeptWith } = await import("../../src/sdk/context.js");
+const { dropConversations, lose } = await import("../../src/sdk/conversations.js");
+const { claudeOptions } = await import("../../src/providers/claude/session.js");
+const { getChannelConfig } = await import("../../src/db/index.js");
 const { setUpAgent } = await import("../../src/sdk/agent-setup.js");
 const { getProvider } = await import("../../src/providers/registry.js");
 const { unwantedNotes } = await import("../../src/providers/claude/notes.js");
@@ -23,6 +26,8 @@ const { whyNotTo } = await import("../../src/bot/fork.js");
 const { indexAllFiles } = await import("../../src/memory/memory.js");
 
 const SERVER = "100000000000000009";
+const THEIRS = "100000000000000008"; // the server of a customer
+const THEIR_CHANNEL = "100000000000000080";
 const SHARED = "100000000000000010"; // a channel that both customers have threads in
 const OWN = "100000000000000020"; // a channel of the blue one alone
 const NEW = "100000000000000030"; // each thread in here is on its own
@@ -30,7 +35,7 @@ const [RED_1, RED_2, BLUE_1, BLUE_2, MINE, NEW_1, NEW_2, RED_IN_OWN] = [11, 12, 
 const PARENTS: Record<string, string> = { [RED_1]: SHARED, [RED_2]: SHARED, [BLUE_1]: SHARED, [BLUE_2]: OWN, [MINE]: SHARED, [NEW_1]: NEW, [NEW_2]: NEW, [RED_IN_OWN]: OWN };
 const at = (...ids: string[]) => ids.map((id) => `discord:${id}`);
 
-const CONTEXTS = { red: { places: at(RED_1, RED_2, RED_IN_OWN) }, blue: { places: at(BLUE_1, OWN) }, fresh: { places: at(NEW), threadsApart: true } };
+const CONTEXTS = { red: { places: at(RED_1, RED_2, RED_IN_OWN) }, blue: { places: at(BLUE_1, OWN) }, fresh: { places: at(NEW), threadsApart: true }, outside: { places: at(THEIRS) } };
 
 const place = (channelId: string) => ({ channelId, parentId: PARENTS[channelId], guildId: SERVER });
 const session = (channelId: string) => ({ ...place(channelId), context: contextOf(place(channelId)) });
@@ -47,6 +52,13 @@ async function ask(channelId: string, tool: string, args: object = {}): Promise<
 const titles = (answer: any): string[] => answer.threads.map((one: { id: string }) => one.id).sort();
 const seat = (channelId: string) => ({ ...place(channelId), target: { guildId: SERVER, isThread: () => true }, provider: getProvider("claude")!, model: "claude-opus-5-5" });
 
+/** Discord as far as the tools ask it. */
+const discord = {
+  channels: {
+    fetch: async (id: string) => ({ id, guildId: SERVER, parentId: PARENTS[id] ?? null, type: PARENTS[id] ? 11 : 0, name: id, isThread: () => id in PARENTS, messages: { fetch: async () => new Map() } }),
+  },
+} as never;
+
 beforeAll(async () => {
   writeFileSync(configFile, JSON.stringify({ contexts: CONTEXTS }));
   resetAppConfigCache();
@@ -58,11 +70,7 @@ beforeAll(async () => {
     recordFileEdit({ channelId: id, parentId, guildId: SERVER, paths: ["/srv/prices.md"] });
   }
   deleteSession(`ctx:${BLUE_2}`); // archived
-  setDiscordClient({
-    channels: {
-      fetch: async (id: string) => ({ id, guildId: SERVER, parentId: PARENTS[id] ?? null, type: PARENTS[id] ? 11 : 0, name: id, isThread: () => id in PARENTS, messages: { fetch: async () => new Map() } }),
-    },
-  } as never);
+  setDiscordClient(discord);
   const memory = path.join(dataDir, "memory");
   for (const folder of ["", "contexts/red", "contexts/blue"]) mkdirSync(path.join(memory, folder), { recursive: true });
   writeFileSync(path.join(memory, "everybody.md"), "The invoice address of the operator");
@@ -78,7 +86,7 @@ afterAll(() => {
 
 describe("which context a place is in", () => {
   const contexts = parseAppConfig({ contexts: CONTEXTS }).contexts;
-  const name = (id: string, parentId?: string) => findContext({ contexts }, id, parentId)?.name;
+  const name = (channelId: string, parentId?: string, guildId?: string) => findContext({ contexts }, { channelId, parentId, guildId })?.name;
 
   it("takes the thread's own before that of its channel", () => {
     expect(name(RED_1, SHARED)).toBe("red");
@@ -97,18 +105,31 @@ describe("which context a place is in", () => {
     expect(() => parseAppConfig({ contexts: { "../a": { places: [] } } })).toThrow(/lowercase/);
   });
 
-  it("keeps a fork with its original, unless the config names it", () => {
-    const fork = "100000000000000015";
-    setChannelConfig(fork, { parentId: SHARED, settings: { forkedFrom: { channelId: RED_1, parentId: SHARED, midTurn: false } } });
-    expect(contextOf({ channelId: fork, parentId: SHARED })?.name).toBe("red");
-    expect(contextOf({ channelId: fork, parentId: OWN })?.name).toBe("red");
+  it("takes a whole server, but for places that have their own", () => {
+    expect(name(THEIR_CHANNEL, undefined, THEIRS)).toBe("outside");
+    expect(name("100000000000000081", THEIR_CHANNEL, THEIRS)).toBe("outside");
+    expect(name(RED_1, THEIR_CHANNEL, THEIRS)).toBe("red");
+    expect(name(MINE, SHARED, SERVER)).toBeUndefined();
   });
 
-  it("starts nobody when a context lists a whole server, which would not count", () => {
-    writeFileSync(configFile, JSON.stringify({ contexts: { red: { places: at(SERVER) } } }));
+  it("keeps a fork with its original, also when the conversation there is lost or dropped", () => {
+    const fork = "100000000000000015";
+    const settings = { ...settingsKeptWith(place(RED_1)), sdkSessionId: "a", provider: "claude", server: false };
+    for (const now of [settings, lose(settings, false), dropConversations(settings)]) {
+      setChannelConfig(fork, { parentId: SHARED, settings: now });
+      expect(contextOf({ channelId: fork, parentId: SHARED })?.name).toBe("red");
+      expect(contextOf({ channelId: fork, parentId: OWN })?.name).toBe("red");
+    }
+    expect(settingsKeptWith(place(MINE))).toEqual({});
+  });
+
+  it("starts nobody when a context lists a category, which would not count", () => {
+    const category = "100000000000000007";
+    writeFileSync(configFile, JSON.stringify({ contexts: { red: { places: at(category) } } }));
     resetAppConfigCache();
+    const below = seat(RED_1);
     try {
-      expect(() => setUpAgent(seat(RED_1), { getUserId: () => "u" })).toThrow(/whole server or category/);
+      expect(() => setUpAgent({ ...below, target: { ...below.target, parent: { parentId: category } } }, { getUserId: () => "u" })).toThrow(/has a category/);
     } finally {
       writeFileSync(configFile, JSON.stringify({ contexts: CONTEXTS }));
       resetAppConfigCache();
@@ -157,6 +178,25 @@ describe("what the tools give an agent in a context", () => {
     }
   });
 
+  it("keeps a thread that its agent opens, but none that was there or is on another server", async () => {
+    const opened = async (id: string, guildId: string) => {
+      const thread = { id, guildId, parentId: SHARED, name: "n", isThread: () => true, send: async () => ({ id: "1" }) };
+      const channels = { fetch: async (one: string) => (one === id ? thread : { id: one, guildId, type: 0, isThread: () => false, threads: { create: async () => thread } }) };
+      setDiscordClient({ channels } as never);
+      expect(await ask(RED_1, "create_thread", { channel_id: SHARED, name: "n" })).toMatchObject({ success: true });
+      return contextOf({ channelId: id, parentId: SHARED })?.name;
+    };
+    setChannelConfig("100000000000000018", { parentId: SHARED });
+    try {
+      expect(await opened("100000000000000016", SERVER)).toBe("red");
+      expect(getChannelConfig("100000000000000016")).toMatchObject({ parentId: SHARED, guildId: SERVER });
+      expect(await opened("100000000000000017", THEIRS)).toBeUndefined();
+      expect(await opened("100000000000000018", SERVER)).toBeUndefined();
+    } finally {
+      setDiscordClient(discord);
+    }
+  });
+
   it("changes nothing for everybody else", async () => {
     expect(titles(await ask(MINE, "list_threads"))).toEqual([RED_1, RED_2, BLUE_1].sort());
     expect((await ask(MINE, "memory_search", { query: "invoice", max_results: 10 })).local.map((one: { path: string }) => path.basename(one.path))).toEqual(expect.arrayContaining(["everybody.md", "red.md", "blue.md"]));
@@ -175,6 +215,12 @@ describe("what an agent in a context is told", () => {
     expect(setup(NEW_1).foreignNotes).toEqual([workspace, folder(NEW)]);
     expect(setup(MINE)).not.toHaveProperty("foreignNotes");
     expect(unwantedNotes(setup(RED_1))).toHaveLength(5);
+  });
+
+  it("lets the programs it runs know", () => {
+    expect(setup(RED_1).env).toEqual({ TH_CONTEXT: "red", TH_PLACE: `discord:${RED_1}` });
+    expect(claudeOptions({ ...setup(RED_1), messages: [] as never, abort: new AbortController() }).env).toMatchObject({ TH_CONTEXT: "red" });
+    expect(setup(MINE)).not.toHaveProperty("env");
   });
 
   it("is told where its memory is and that others are none of its business", () => {

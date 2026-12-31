@@ -622,16 +622,17 @@ you work for several customers, put the threads of each in a context:
 }
 ```
 
-`places` are channels with their threads, single threads and DMs, each in one context
-only. A thread's own entry counts before that of its channel. With `threadsApart`, every
-thread of the channel is on its own.
+`places` are whole servers, channels with their threads, single threads and DMs, each in
+one context only. A thread's own entry counts before that of its channel, and that before
+the server's. With `threadsApart`, every thread in there is on its own.
 
 | An agent in a context | |
 |---|---|
 | Memory | Has its own, in `data/memory/contexts/<name>/`. It gets neither the shared one nor mem9 |
 | Other threads and history | Finds and reads those of its context, in whatever channels, and no others |
 | Notes | Is not given `data/sdk/workspace/CLAUDE.md`, nor the notes of a channel that is not all in its context. Codex gets only those of the thread itself |
-| Forks | Stay in the context. A thread cannot be forked into a channel of another one |
+| Forks and threads that it opens | Stay in the context. A thread cannot be forked into a channel of another one |
+| Programs it runs | Find the context in `TH_CONTEXT` and the thread in `TH_PLACE`, as `discord:<id>`, so that a script of yours can keep to it |
 
 - **You still see everything.** Threads outside of any context work as before, and find
   those in one.

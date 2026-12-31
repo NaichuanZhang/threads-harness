@@ -547,10 +547,11 @@ export function messageLoggedAt(sessionId: string, discordMessageId: string): nu
 // Cross-session message queries (for the history tools)
 // ---------------------------------------------------------------------------
 
-/** SQL for `isInContext()`, over the places in `scopeParams()`. */
-export const inContext = (place: string, parent: string): string =>
-  `(${place} IN (SELECT value FROM json_each(@within))
-    OR (${parent} IN (SELECT value FROM json_each(@within)) AND ${place} NOT IN (SELECT value FROM json_each(@except))))`;
+/** SQL for `isInContext()`, over the places in `scopeParams()`: the first of the three that is in a context decides. */
+export function inContext(place: string, parent: string, guild: string): string {
+  const isIn = (id: string, list: "within" | "except") => `${id} IN (SELECT value FROM json_each(@${list}))`;
+  return `CASE ${[place, parent, guild].map((id) => `WHEN ${isIn(id, "within")} THEN 1 WHEN ${isIn(id, "except")} THEN 0`).join(" ")} ELSE 0 END`;
+}
 
 /**
  * `readable`: every logged message, live or archived, that is newer than @since,
@@ -585,7 +586,7 @@ export const READABLE_MESSAGES = `
     LEFT JOIN channel_configs own ON own.channel_id = placed.place_id
     LEFT JOIN channel_configs parent ON parent.channel_id = COALESCE(own.parent_id, placed.channel_id)
     WHERE (@all = 1 OR placed.guild_id = @guildId OR placed.place_id = @channelId
-           OR ${inContext("placed.place_id", "COALESCE(own.parent_id, NULLIF(placed.channel_id, placed.place_id))")})
+           OR ${inContext("placed.place_id", "COALESCE(own.parent_id, NULLIF(placed.channel_id, placed.place_id))", "placed.guild_id")})
       AND placed.created_at > MAX(COALESCE(own.cleared_at, 0), COALESCE(parent.cleared_at, 0))
       -- A turn that only used tools is logged for its usage, with nothing to read.
       AND placed.content <> ''
