@@ -27,7 +27,8 @@ import {
 } from "../sdk/index.js";
 import { checkProject, readProject } from "../sdk/project.js";
 import { describeWorkDir, forkWorkDir, readWorkDir, withoutPaths, withWorkDir } from "../sdk/work-dir.js";
-import { profileAt } from "../shared/config.js";
+import { contextOf } from "../sdk/context.js";
+import { contextAt, profileAt } from "../shared/config.js";
 import { getModelServer, hideAddress } from "../shared/local-model.js";
 import { markThreadForTitle } from "../shared/thread-title.js";
 import { dispatchToSdkSession, generateThreadName, registerBotThread } from "./messages.js";
@@ -59,6 +60,8 @@ export function whyNotTo(
   // Whoever is on the other server could then ask for what was said on this one.
   if (to.guildId !== source.guildId) return "A thread can only be forked into a channel of this Discord server.";
   if (to.type !== ChannelType.GuildText) return `<#${to.id}> is no text channel, so a fork cannot go there.`;
+  const theirs = contextAt(to.id)?.name;
+  if (theirs && to.id !== source.parentId && theirs !== contextOf({ channelId: source.id, parentId: source.parentId })?.name) return `<#${to.id}> is kept apart from this thread (\`contexts\` in the config), so a fork cannot go there.`;
   const creates = source.type === ChannelType.PrivateThread ? "CreatePrivateThreads" : "CreatePublicThreads";
   return whyNoThreads(to as TextChannel, { person, me }, { person: ["SendMessagesInThreads"], bot: [creates] });
 }

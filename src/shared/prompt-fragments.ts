@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { contextMemory, type Context } from "./contexts.js";
 import { DATA_DIR } from "./paths.js";
 
 /**
@@ -6,7 +7,7 @@ import { DATA_DIR } from "./paths.js";
  * MCP bridge exposes the same tools as `mcp__discordclaw__memory_search` etc.
  * and its prompt already explains that mapping once.
  */
-export const MEMORY_RECALL_INSTRUCTIONS = `## Memory
+const memoryRecall = (folder: string): string => `## Memory
 
 You have access to a persistent memory system. Use it proactively:
 - **memory_search**: Search for prior context before answering questions about people, preferences, past decisions, or facts you may have stored. When in doubt, search.
@@ -17,4 +18,9 @@ Search memory when:
 - You need context about a user, project, or ongoing topic
 - You want to check if you've discussed something before
 
-To remember something, write it as Markdown in ${join(DATA_DIR, "memory")}/ (one file per topic). It is searchable a moment later.`;
+To remember something, write it as Markdown in ${join(DATA_DIR, folder)}/ (one file per topic). It is searchable a moment later.`;
+
+export const MEMORY_RECALL_INSTRUCTIONS = memoryRecall("memory");
+
+/** The same for a context, which has its own. */
+export const memoryRecallIn = (context: Context): string => memoryRecall(contextMemory(context));

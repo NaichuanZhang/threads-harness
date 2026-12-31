@@ -79,9 +79,9 @@ export interface ChannelConfig {
 
 /**
  * Which stored conversations a query may read: one server, one channel, thread
- * or DM, or all of them. Required everywhere, so no caller reads all by accident.
+ * or DM, the places of one context (shared/contexts.ts), or all of them. Required everywhere, so no caller reads all by accident.
  */
-export type ConversationScope = { guildId: string } | { channelId: string } | "all";
+export type ConversationScope = { guildId: string } | { channelId: string } | { within: string[]; except: string[] } | "all";
 
 // ---------------------------------------------------------------------------
 // Database path
@@ -547,6 +547,11 @@ export function messageLoggedAt(sessionId: string, discordMessageId: string): nu
 // Cross-session message queries (for the history tools)
 // ---------------------------------------------------------------------------
 
+/** SQL for `isInContext()`, over the places in `scopeParams()`. */
+export const inContext = (place: string, parent: string): string =>
+  `(${place} IN (SELECT value FROM json_each(@within))
+    OR (${parent} IN (SELECT value FROM json_each(@within)) AND ${place} NOT IN (SELECT value FROM json_each(@except))))`;
+
 /**
  * `readable`: every logged message, live or archived, that is newer than @since,
  * inside the scope, and not hidden by a /clear in its channel, thread or DM or in
@@ -579,17 +584,20 @@ export const READABLE_MESSAGES = `
     FROM placed
     LEFT JOIN channel_configs own ON own.channel_id = placed.place_id
     LEFT JOIN channel_configs parent ON parent.channel_id = COALESCE(own.parent_id, placed.channel_id)
-    WHERE (@all = 1 OR placed.guild_id = @guildId OR placed.place_id = @channelId)
+    WHERE (@all = 1 OR placed.guild_id = @guildId OR placed.place_id = @channelId
+           OR ${inContext("placed.place_id", "COALESCE(own.parent_id, NULLIF(placed.channel_id, placed.place_id))")})
       AND placed.created_at > MAX(COALESCE(own.cleared_at, 0), COALESCE(parent.cleared_at, 0))
       -- A turn that only used tools is logged for its usage, with nothing to read.
       AND placed.content <> ''
   )
 `;
 
-export function scopeParams(scope: ConversationScope): { all: number; guildId: string | null; channelId: string | null } {
-  if (scope === "all") return { all: 1, guildId: null, channelId: null };
+export function scopeParams(scope: ConversationScope): { all: number; guildId: string | null; channelId: string | null; within: string; except: string } {
+  if (scope === "all") return { all: 1, guildId: null, channelId: null, within: "[]", except: "[]" };
   return {
     all: 0,
+    within: JSON.stringify("within" in scope ? scope.within : []),
+    except: JSON.stringify("within" in scope ? scope.except : []),
     guildId: "guildId" in scope ? scope.guildId : null,
     channelId: "channelId" in scope ? scope.channelId : null,
   };

@@ -328,6 +328,7 @@ threads-harness/
 │   │   ├── paths.ts           # Project root resolution
 │   │   ├── config.ts          # Loads data/config.json: the only source of ids, hosts and repo URL
 │   │   ├── access.ts          # Who may use the bot
+│   │   ├── contexts.ts        # Places that share memory, notes and threads with each other only, from data/config.json
 │   │   ├── profiles.ts        # What an agent is and may do in a place, from data/config.json
 │   │   ├── command-tool.ts    # Tools that are a program of the operator, for agents without a shell
 │   │   ├── daily-limit.ts     # How often somebody was answered today

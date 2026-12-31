@@ -14,5 +14,6 @@
   "shareThreadsAcrossModels": false,
   "modelWindows": {},
   "apps": {},
-  "profiles": {}
+  "profiles": {},
+  "contexts": {}
 }

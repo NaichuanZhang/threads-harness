@@ -75,7 +75,8 @@ async function readLimits(input: Record<string, unknown>, session: AskingSession
   const above = here && !here.isThread?.() ? null : session.parentId;
   return {
     scope,
-    ...(everywhere ? {} : { parentId: above ?? session.channelId }),
+    // A context is what belongs together, in whatever channels.
+    ...(everywhere || session.context ? {} : { parentId: above ?? session.channelId }),
     otherServers: areThreadsShared() || input.other_servers === true,
     ...(here?.type === ChannelType.PrivateThread && here.parentId ? { privateIn: here.parentId } : {}),
   };

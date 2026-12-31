@@ -102,9 +102,10 @@ async function threadParams(options: StartOptions, sockets: ToolSocket[]): Promi
       mcp_servers: servers,
       // The session's notes file, and the ones above it up to the workspace root
       // (the folder that has `sessions` in it), but not the bot's own source docs.
-      // Elsewhere, in a channel's project, only that folder's own.
+      // Elsewhere, in a channel's project, only that folder's own. The same when
+      // some of those above are for others: Codex takes all of them or none.
       project_doc_fallback_filenames: ["CLAUDE.md"],
-      project_root_markers: isInsideDir(options.workspace, options.cwd) ? ["sessions"] : [],
+      project_root_markers: isInsideDir(options.workspace, options.cwd) && !options.foreignNotes?.length ? ["sessions"] : [],
     },
   };
 }

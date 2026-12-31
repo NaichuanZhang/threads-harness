@@ -1,6 +1,7 @@
 import { watch, existsSync, statSync, readFileSync, type FSWatcher } from "node:fs";
 import { readFile, readdir, mkdir } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
+import { contextMemory, type Context } from "../shared/contexts.js";
 import { DATA_DIR } from "../shared/paths.js";
 import { getDb } from "../db/index.js";
 import { chunkText } from "./chunk.js";
@@ -12,6 +13,8 @@ import { matchQuery, searchableText } from "./query.js";
 
 const MEMORY_FILE = join(DATA_DIR, "MEMORY.md");
 const MEMORY_DIR = join(DATA_DIR, "memory");
+/** One folder for each context, see shared/contexts.ts. */
+const CONTEXTS_DIR = join(MEMORY_DIR, "contexts");
 
 // ---------------------------------------------------------------------------
 // Types
@@ -39,23 +42,16 @@ let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 // File discovery
 // ---------------------------------------------------------------------------
 
+async function entriesOf(dir: string) {
+  return existsSync(dir) ? readdir(dir, { withFileTypes: true }) : [];
+}
+
 async function discoverMemoryFiles(): Promise<string[]> {
-  const files: string[] = [];
-
-  if (existsSync(MEMORY_FILE)) {
-    files.push(MEMORY_FILE);
-  }
-
-  if (existsSync(MEMORY_DIR)) {
-    const entries = await readdir(MEMORY_DIR, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.isFile() && entry.name.endsWith(".md")) {
-        files.push(join(MEMORY_DIR, entry.name));
-      }
-    }
-  }
-
-  return files;
+  const contexts = (await entriesOf(CONTEXTS_DIR)).filter((entry) => entry.isDirectory()).map((entry) => join(CONTEXTS_DIR, entry.name));
+  const files = await Promise.all(
+    [MEMORY_DIR, ...contexts].map(async (dir) => (await entriesOf(dir)).filter((entry) => entry.isFile() && entry.name.endsWith(".md")).map((entry) => join(dir, entry.name))),
+  );
+  return [...(existsSync(MEMORY_FILE) ? [MEMORY_FILE] : []), ...files.flat()];
 }
 
 // ---------------------------------------------------------------------------
@@ -86,7 +82,8 @@ function indexFile(absPath: string, content: string): void {
   console.log(`[memory] Indexed ${relPath} (${chunks.length} chunks)`);
 }
 
-async function indexAllFiles(): Promise<void> {
+/** Brings the index up to date with the files. */
+export async function indexAllFiles(): Promise<void> {
   const files = await discoverMemoryFiles();
 
   for (const absPath of files) {
@@ -163,22 +160,25 @@ function startWatcher(): void {
 // Search (BM25 via FTS5)
 // ---------------------------------------------------------------------------
 
+/** In a context only its own memory, elsewhere everything. */
 export function searchMemory(
   query: string,
-  maxResults: number = 5
+  maxResults: number = 5,
+  context?: Context,
 ): MemorySearchResult[] {
   const match = matchQuery(query);
   if (!match) return [];
+  const folder = context ? `${contextMemory(context)}/` : "";
 
   const rows = getDb()
     .prepare(
       `SELECT path, chunk_text, start_line, end_line, rank
        FROM memory_index
-       WHERE memory_index MATCH ?
+       WHERE memory_index MATCH ? AND substr(path, 1, length(?)) = ?
        ORDER BY rank
        LIMIT ?`
     )
-    .all(match, maxResults) as Array<{
+    .all(match, folder, folder, maxResults) as Array<{
       path: string;
       chunk_text: string;
       start_line: number;
@@ -202,7 +202,8 @@ export function searchMemory(
 export function getMemoryLines(
   filePath: string,
   from?: number,
-  lines?: number
+  lines?: number,
+  context?: Context,
 ): string {
   // filePath is relative to data/ — resolve to absolute
   const absPath = resolve(DATA_DIR, filePath);
@@ -210,6 +211,10 @@ export function getMemoryLines(
   // Path traversal protection
   if (!absPath.startsWith(DATA_DIR + "/") && absPath !== DATA_DIR) {
     return "[memory] Invalid path — access denied";
+  }
+
+  if (context && !absPath.startsWith(join(DATA_DIR, contextMemory(context)) + "/")) {
+    return `[memory] ${filePath} is not in the memory of this context, which is ${contextMemory(context)}/`;
   }
 
   if (!existsSync(absPath)) {

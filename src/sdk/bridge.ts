@@ -17,6 +17,7 @@ import { formFieldSchema, MAX_FORM_FIELDS } from "../agent/forms.js";
 import { handleDiscordTool } from "../agent/tools.js";
 import { isMem9Enabled } from "../memory/mem9.js";
 import { handleMemoryTool } from "../memory/tools.js";
+import type { Context } from "../shared/contexts.js";
 import { handleSkillTool } from "../skills/tools.js";
 import { handleConversationHistoryTool, type ConversationPlace } from "../shared/conversation-history.js";
 import { handleBrowserTool } from "../browser/tools.js";
@@ -34,6 +35,8 @@ export interface SdkBridgeOptions {
   dmUserId?: string | null;
   /** The channel its thread is in. */
   parentId?: string | null;
+  /** When it shares what it knows with some places only. */
+  context?: Context;
   /** The model server its agent runs on. Unset for a provider's own. */
   server?: string;
   /** Is this thread's session in the middle of a turn? */
@@ -98,9 +101,10 @@ async function runDiscordTool(
 async function runMemoryTool(
   name: string,
   input: Record<string, unknown>,
+  context?: Context,
 ): Promise<{ content: Array<{ type: "text"; text: string }> }> {
   try {
-    const result = await handleMemoryTool(name, input);
+    const result = await handleMemoryTool(name, input, context);
     return textResult(result);
   } catch (err) {
     return textResult(
@@ -569,7 +573,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
           runMemoryTool("memory_search", {
             query: args.query,
             max_results: args.max_results,
-          }),
+          }, options.context),
       ),
 
       tool(
@@ -585,7 +589,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             path: args.path,
             from: args.from,
             lines: args.lines,
-          }),
+          }, options.context),
       ),
 
       tool(
@@ -619,7 +623,8 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
           runSkillTool("list_skill_files", { skill_name: args.skill_name }, options),
       ),
 
-      ...(isMem9Enabled() ? mem9BridgeTools() : []),
+      // One memory for everybody, so not in a context.
+      ...(isMem9Enabled() && !options.context ? mem9BridgeTools() : []),
 
       // ---------------------------------------------------------------------
       // Read-only context tools — so a session can look past its own SDK transcript (older scrollback, other

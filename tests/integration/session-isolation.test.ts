@@ -254,6 +254,34 @@ it("a conversation from before these notes were left out is resumed without them
   expect(attached).not.toMatch(/\[note:(above|auto-memory)/);
 }, 90_000);
 
+it.each([
+  ["of a thread that shares its channel with others", THREAD, ["session"]],
+  ["of a channel that is all its own", CHANNEL, ["channel", "session"]],
+])("a context %s gets no notes that others have too, a conversation from before it neither", async (_name, listed, folders) => {
+  const dataDir = path.join(base, "data");
+  notes(path.join(dataDir, "sdk/workspace"), "workspace");
+  notes(path.join(dataDir, "sdk/workspace/sessions", CHANNEL), "channel");
+  notes(path.join(dataDir, SESSION), "session");
+  const everything = ["channel", "session", "workspace"].flatMap((folder) => OWN.map((name) => `${folder}/${name}`)).sort();
+  const wanted = folders.flatMap((folder) => OWN.map((name) => `${folder}/${name}`)).sort();
+  expect(await converse(base, dataDir)).toEqual(everything);
+  const { getChannelConfig } = await import("../../src/db/index.js");
+  const before = getChannelConfig(THREAD)?.settings?.sdkSessionId as string;
+  await sdk.stopAllSdkSessions();
+
+  write(path.join(base, "config.json"), JSON.stringify({ contexts: { blue: { places: [`discord:${listed}`] } } }));
+  vi.stubEnv("DISCORDCLAW_CONFIG", path.join(base, "config.json"));
+  for (const conversation of [before, undefined]) {
+    requests.length = 0;
+    await say(dataDir, /^done$/, conversation);
+    expect(shown()).toEqual(wanted);
+    expect(requests.join()).toContain("## Kept apart");
+    await sdk.stopAllSdkSessions();
+    const { setChannelConfig } = await import("../../src/db/index.js");
+    setChannelConfig(THREAD, { settings: {} });
+  }
+}, 120_000);
+
 it("/logs says in which conversation old private notes could not be taken out", async () => {
   const dataDir = path.join(base, "data");
   const cwd = path.join(dataDir, SESSION);

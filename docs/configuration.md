@@ -71,6 +71,7 @@ A script or monitor that called `/api/...` on the dashboard's port can use the
 | `mcpServers` | Extra tools for every session, see below |
 | `apps` | Programs on this machine that may use the bot, what for, and where. Empty = none. See [The interface for apps](interface.md) |
 | `profiles` | What an agent is and may do in a place: without a shell, or in a walled one, and also for people who may not use the bot. Empty = every agent may do everything. See [Profiles](profiles.md) |
+| `contexts` | Places that share memory, notes and other threads with each other only, for work that must not mix. Empty = everything is shared. See [Work that must not mix](#work-that-must-not-mix-contexts) |
 
 Ids are strings, in quotes. Edits apply without a restart. So do the keys in `.env` that
 `modelServers` refers to, but the bot reads everything else in `.env` only when it starts:
@@ -607,6 +608,44 @@ give each other work.
   Discord server, can still read it.
 - **Only edits made with the agent's edit tools are known**, not those made by a shell
   command, by git or by you.
+
+### Work that must not mix (`contexts`)
+
+All threads normally share one memory and one set of notes, and can find each other. When
+you work for several customers, put the threads of each in a context:
+
+```json
+"contexts": {
+  "blue-cafe": { "places": ["discord:100000000000000010", "discord:100000000000000011"] },
+  "red-shop": { "places": ["discord:100000000000000020"] },
+  "new-requests": { "places": ["discord:100000000000000030"], "threadsApart": true }
+}
+```
+
+`places` are channels with their threads, single threads and DMs, each in one context
+only. A thread's own entry counts before that of its channel. With `threadsApart`, every
+thread of the channel is on its own.
+
+| An agent in a context | |
+|---|---|
+| Memory | Has its own, in `data/memory/contexts/<name>/`. It gets neither the shared one nor mem9 |
+| Other threads and history | Finds and reads those of its context, in whatever channels, and no others |
+| Notes | Is not given `data/sdk/workspace/CLAUDE.md`, nor the notes of a channel that is not all in its context. Codex gets only those of the thread itself |
+| Forks | Stay in the context. A thread cannot be forked into a channel of another one |
+
+- **You still see everything.** Threads outside of any context work as before, and find
+  those in one.
+- **Channel prompts, `SOUL.md`, skills and their descriptions are for everybody.** Keep
+  names of customers out of them.
+- **An agent that is running keeps what it started with.** The next start goes by the new
+  setting, and takes the shared notes out of an older conversation. What was said there
+  stays: use `/clear` when it is about others.
+- **It is no wall.** It keeps out what would get in by itself, and tells the agent not to
+  look further. An agent with a shell can still open any file. For people you do not
+  trust, use a [profile](profiles.md).
+- **`/config show` names the context** of a place.
+- **Before you go back to an older version, take `contexts` out.** An older bot does not
+  know the setting and refuses the file.
 
 **When the folder is missing**, or git cannot make the worktree, the thread says so and
 does nothing. It never works in another folder instead.
