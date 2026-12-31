@@ -27,8 +27,13 @@ const MOST_SKILLS = 10;
 const MOST_SETTINGS = 10;
 /** Of every description. A skill's and a tool's go into each conversation they are in. */
 const MOST_CHARS = 300;
+/** Of all command lines with the names of their tools. The operator sees every one before they turn a plugin on. */
+const MOST_COMMANDS = 800;
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
+/** What runs a script, and its first argument when that is one. */
+const INTERPRETER = /^(?:node|python3?|ruby|perl|php|lua|bash|sh)$/;
+const SCRIPT = /^[^-].*\.(?:[cm]?[jt]s|py|sh|rb|php|pl|lua)$/;
 const PROGRAM = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 /** The bot's own tools, a server whose tools Claude's CLI drops, and what would pass for the project's or the providers'. */
 const RESERVED = /^(?:discordclaw|ide|threads-harness.*|claude.*|anthropic.*|official.*)$/;
@@ -67,7 +72,8 @@ const extension = z.strictObject({
 /** Other programs reject what the format does not know. Here it only has to have what is needed. */
 const manifest = z.object({
   name: z.string().regex(NAME, "must be lowercase letters, digits and -, at most 32"),
-  version: z.string().trim().min(1).max(40).default("0"),
+  /** It is in the first line of the card, where words would pass for the bot's. */
+  version: z.string().trim().regex(/^v?\d[0-9A-Za-z.+_-]{0,38}$/, 'must be a number such as "1.0.0"').default("0"),
   description: short,
   extensions: z.record(z.string(), z.unknown()).default({}),
 });
@@ -149,8 +155,10 @@ function problemOf({ dir, requires, settings, tools, check }: Plugin): string | 
     if (long) return `the description of ${long[0]} in ${name} has more than ${MOST_CHARS} characters`;
   }
   const programs = [...tools.map(({ name, command }) => ({ what: `the tool ${name}`, command })), ...(check ? [{ what: "the check", command: check.command }] : [])];
+  if ([...tools.map(({ name }) => name), ...programs.map(({ command }) => commandLine(command))].join("").length > MOST_COMMANDS) return `the names and command lines of its tools have more than ${MOST_COMMANDS} characters in all. Put what is long into a file`;
   for (const { what, command } of programs) {
-    const [program = ""] = command;
+    const [program = "", script = ""] = command;
+    if (command.some((part) => /[\p{Cc}\p{Cf}]/u.test(part))) return `the command of ${what} has a character that nobody can see, such as a line break. Put it into a file`;
     if (program.startsWith("./")) {
       const file = path.resolve(dir, program);
       if (!isInsideDir(dir, file) || !existsSync(file) || !statSync(file).isFile()) return `the program of ${what} is not in the folder: ${program}`;
@@ -158,9 +166,13 @@ function problemOf({ dir, requires, settings, tools, check }: Plugin): string | 
     } else if (program !== "node" && !requires.includes(program)) {
       return `${what} runs ${program}. Name it in requires, so that people are told when they do not have it`;
     }
+    if (INTERPRETER.test(program) && SCRIPT.test(script) && !existsSync(path.resolve(dir, script))) return `${what} runs ${script}, which is not in the folder. What has to be built must be in the repository too`;
   }
   return undefined;
 }
+
+/** As somebody would type it. */
+export const commandLine = (command: readonly string[]): string => command.map((part) => (/^[\w@%+=:,./-]+$/.test(part) ? part : JSON.stringify(part))).join(" ");
 
 export function isExecutable(file: string): boolean {
   try {

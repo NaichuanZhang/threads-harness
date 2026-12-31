@@ -16,10 +16,10 @@ export const programOf = ([program = "", ...args]: readonly string[]): string[] 
 export const runPluginTool = (plugin: Plugin, tool: CommandTool, input: unknown, env: Record<string, string>): Promise<ToolResult> =>
   runCommandTool({ ...tool, command: programOf(tool.command) }, input, env, { ...COMMAND_LIMITS, cwd: plugin.dir });
 
-function toolsOf({ id, plugin, env }: Ready, seat: Seat, hooks: ToolHooks): ToolServer {
+function toolsOf({ plugin, env }: Ready, seat: Seat, hooks: ToolHooks): ToolServer {
   return commandServer(plugin.name, plugin.tools, async (tool, input) => {
     const result = await runPluginTool(plugin, tool, input, { ...env, ...factsAbout(seat, hooks) });
-    noteRun(id, { at: Date.now(), tool: tool.name, ok: result.ok, text: result.ok ? "" : result.text });
+    noteRun(plugin.dir, { at: Date.now(), tool: tool.name, ok: result.ok, text: result.ok ? "" : result.text });
     return result;
   });
 }

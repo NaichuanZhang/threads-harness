@@ -4,7 +4,7 @@ import { SKILLS_DIR } from "../shared/paths.js";
 import { filesOf, fingerprintOf } from "./folder.js";
 import { parseFrontmatter } from "./frontmatter.js";
 import { parseGitHubAddress } from "./github-address.js";
-import { fetchFolder, type Tree } from "./github.js";
+import { fetchFolder, folderWith } from "./github.js";
 import { SkillStore } from "./store.js";
 import type {
   Skill,
@@ -36,26 +36,6 @@ export function getSkillService(): SkillService | null {
 
 function log(...args: unknown[]): void {
   console.log("[skills]", ...args);
-}
-
-// ---------------------------------------------------------------------------
-// Finding the skill in a repository
-// ---------------------------------------------------------------------------
-
-const MOST_NAMED = 20;
-
-/** Where repositories keep their skills: in the root, in folders, or in folders of `skills/`. With several, the address has to say which. */
-function skillFolderIn(tree: Tree, start: string): string {
-  const has = (folder: string) => tree.file(folder ? `${folder}/SKILL.md` : "SKILL.md") !== undefined;
-  if (has(start)) return start;
-  const [first, ...others] = [...tree.foldersIn(start), ...tree.foldersIn(start ? `${start}/skills` : "skills")].filter(has);
-  if (first === undefined) throw new Error("There is no SKILL.md in it");
-  if (others.length > 0) {
-    const named = [first, ...others].slice(0, MOST_NAMED);
-    const more = others.length + 1 - named.length;
-    throw new Error(`There are several skills in it: ${named.join(", ")}${more > 0 ? ` and ${more} more` : ""}. Give the address of the folder of one`);
-  }
-  return first;
 }
 
 /** The bot writes its own, with whether the skill is on and where it is from. */
@@ -145,7 +125,7 @@ export class SkillService {
    */
   async offerFromGitHub(opts: SkillInstallGitHub, from?: string): Promise<SkillOffer> {
     const address = parseGitHubAddress(opts.url);
-    const { dir, folder, commit, committedAt, isOnlyNumber } = await fetchFolder(address, skillFolderIn, isOurs, from);
+    const { dir, folder, commit, committedAt, isOnlyNumber } = await fetchFolder(address, (tree, start) => folderWith(tree, start, "SKILL.md", "skills"), isOurs, from);
     try {
       const files = filesOf(dir);
       const { frontmatter } = parseFrontmatter(fs.readFileSync(path.join(dir, "SKILL.md"), "utf-8"));

@@ -7,6 +7,7 @@
 //   state.json            on or off, places, settings that are no keys, folders of local ones
 //   <folder>/keys.json    its keys, mode 0600
 //   <folder>/data/        its own, for whatever it keeps
+//   <folder>/versions/    the files of one from GitHub, see versions.ts
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
@@ -42,16 +43,22 @@ export type Entry = z.infer<typeof entry>;
 const state = z.record(z.string(), entry);
 type State = z.infer<typeof state>;
 
-/** `official:<name>` or `local:<path of the folder>`. The label comes from here, never from the manifest. */
+/**
+ * `official:<name>`, `local:<path of the folder>` or `github:<owner>/<repository>[/<folder>]`.
+ * Whether it is official is decided here, never by the manifest.
+ */
 export type PluginId = string;
-export type Label = "official" | "local";
-export const labelOf = (id: PluginId): Label => (id.startsWith("official:") ? "official" : "local");
+export const isOfficial = (id: PluginId): boolean => id.startsWith("official:");
+export const isLocal = (id: PluginId): boolean => id.startsWith("local:");
+export const isFromGitHub = (id: PluginId): boolean => id.startsWith("github:");
+/** Of one from GitHub the repository, and its folder in there. */
+export const sourceOf = (id: PluginId): string => (isFromGitHub(id) ? id.slice(id.indexOf(":") + 1) : id.slice(0, id.indexOf(":")));
 /** Short enough for an id of a button, and never the same for two. */
 export const keyOf = (id: PluginId): string => createHash("sha256").update(id).digest("hex").slice(0, 12);
 /** Readable, and never the same for two. */
-const folderOf = (id: PluginId): string => path.join(PLUGINS_DIR, `${labelOf(id)}-${path.basename(id.slice(id.indexOf(":") + 1)).replace(/[^A-Za-z0-9-]/g, "-").slice(0, 40)}-${createHash("sha256").update(id).digest("hex").slice(0, 8)}`);
+export const folderOf = (id: PluginId): string => path.join(PLUGINS_DIR, `${id.slice(0, id.indexOf(":"))}-${path.basename(id.slice(id.indexOf(":") + 1)).replace(/[^A-Za-z0-9-]/g, "-").slice(0, 40)}-${createHash("sha256").update(id).digest("hex").slice(0, 8)}`);
 
-function readJson<T>(file: string, schema: z.ZodType<T>, empty: T): T {
+export function readJson<T>(file: string, schema: z.ZodType<T>, empty: T): T {
   if (!existsSync(file)) return empty;
   try {
     return schema.parse(JSON.parse(readFileSync(file, "utf8")));
@@ -62,7 +69,7 @@ function readJson<T>(file: string, schema: z.ZodType<T>, empty: T): T {
 }
 
 /** In one step, so that a crash never leaves half a file. */
-function writeJson(file: string, content: unknown): void {
+export function writeJson(file: string, content: unknown): void {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const temporary = `${file}.${process.pid}`;
   rmSync(temporary, { force: true }); // an old one would keep its permissions
@@ -75,6 +82,7 @@ const readState = (): State => readJson(STATE, state, {});
 
 export interface Placed {
   id: PluginId;
+  /** Of one from GitHub it is the folder that its versions are in. */
   dir: string;
   entry: Entry;
 }
@@ -87,8 +95,9 @@ function officialNames(): string[] {
 export function allPlaced(): Placed[] {
   const known = readState();
   const official = officialNames().map((name) => ({ id: `official:${name}`, dir: path.join(OFFICIAL_DIR, name) }));
-  const local = Object.entries(known).flatMap(([id, { dir }]) => (labelOf(id) === "local" && dir ? [{ id, dir }] : []));
-  return [...official, ...local].map((one) => ({ ...one, entry: known[one.id] ?? entry.parse({}) }));
+  const local = Object.entries(known).flatMap(([id, { dir }]) => (isLocal(id) && dir ? [{ id, dir }] : []));
+  const fromGitHub = Object.keys(known).filter(isFromGitHub).map((id) => ({ id, dir: folderOf(id) }));
+  return [...official, ...local, ...fromGitHub].map((one) => ({ ...one, entry: known[one.id] ?? entry.parse({}) }));
 }
 
 export function change(id: PluginId, what: Partial<Entry>): void {
@@ -96,11 +105,17 @@ export function change(id: PluginId, what: Partial<Entry>): void {
   writeJson(STATE, { ...known, [id]: { ...(known[id] ?? entry.parse({})), ...what } });
 }
 
-/** Its keys go at once. What it kept itself goes only when somebody says so. */
-export function forget(id: PluginId, withData: boolean): void {
+/** Its keys go first, then everything else. Returns the folder when something in it cannot be deleted. */
+export function forget(id: PluginId): string | undefined {
   const { [id]: _gone, ...others } = readState();
+  rmSync(keyFile(id), { force: true });
   writeJson(STATE, others);
-  rmSync(withData ? folderOf(id) : keyFile(id), { recursive: true, force: true });
+  try {
+    rmSync(folderOf(id), { recursive: true, force: true });
+    return undefined;
+  } catch {
+    return folderOf(id); // a tool can have left something there that belongs to somebody else
+  }
 }
 
 const keyFile = (id: PluginId): string => path.join(folderOf(id), "keys.json");

@@ -19,7 +19,8 @@ Which one do I need?
 
 `/plugins` is for the operator of the bot only.
 
-1. `/plugins list` shows what there is. The ones that come with the bot are in `plugins/` and are off.
+1. `/plugins list` shows what there is. The ones that come with the bot are in `plugins/` and are off. Others are
+   [on GitHub](#from-github).
 2. `/plugins show name:ci-watch` has the buttons. Give it its **Settings**, then press **Turn on**. The first time it is
    then on in the channel you are in and in its threads. **Everywhere**, **Nowhere** and the menu change that.
 3. Agents that start after that have it. One that is running keeps what it started with: `/stop` ends it, and
@@ -30,6 +31,38 @@ Which one do I need?
 **[ci-watch](../plugins/ci-watch)** comes with the bot. It tells an agent which builds of a repository failed on
 GitHub Actions and why, and how to go about fixing one. It can also watch the main branch, and wake an agent when a
 build of it fails that a push or a schedule started.
+
+### From GitHub
+
+```text
+/plugins add from:https://github.com/owner/name
+```
+
+The address of a repository is enough when there is one plugin in it. For one of several give the folder, as in
+`https://github.com/owner/name/tree/main/plugins/weather`. Authors mark theirs with the topic
+[`threads-harness-plugin`](https://github.com/topics/threads-harness-plugin).
+
+- **It is off at first.** The card shows who it is from, the very commit the bot has with a link to its files, and the command line of each
+  of its tools and of its check. A skill can tell agents to run anything else, so read its files. Then press **Turn on**:
+  it is on in this channel and its threads. If you do not want it: `/plugins remove`.
+- **Nobody has reviewed it,** whatever its page says. You trust its author with everything your bot can reach. Only the
+  ones marked `official` are from this project.
+- **Look for an update** asks GitHub when you press it, and never by itself. When there is a newer version, the card shows what is new and
+  what is gone, a link to all changes, and what will be missing until you give it a value. Nothing changes before
+  you press **Update**. Settings, keys and places stay.
+- **To go back,** press **Use 1.0.0**. The version before is kept on the machine, and you see again what it runs.
+- **From a tag or a commit** it stays at that one. `/plugins add` with another address of the same repository leads to
+  another version.
+- **Do not change its files.** A look for an update puts them back as they were fetched, but only when nothing is newer.
+- **A repository that somebody made again under the old name** is noticed, because the bot remembers GitHub's number for it. It
+  does not know the number when GitHub gave no answer, as for a private one without a token, or after too many questions in
+  an hour. Then it asks again at the next look for an update. Until it knows the number, it cannot notice this.
+- **A private one** works when `git` can read it as the user the bot runs as, for example after `gh auth setup-git`. On a Mac
+  started with `start:mac` the bot has [a home folder of its own](mac.md#a-home-folder-of-its-own). With a token in
+  `GH_TOKEN` it can also ask for the number.
+
+A plugin for Claude Code is something else, even if it has the same file name. Of those you can use
+the skills: `/skills add-github`.
 
 ### Let it wake an agent
 
@@ -68,7 +101,7 @@ Each wake is an agent at work, and costs what that costs.
   everywhere. So you can have a copy of your own on in one channel.
 - **A plugin that cannot work is left out**, and the conversation goes on without it. `/plugins list` says why:
   a setting is missing, a program is not installed, or its `plugin.json` has a mistake.
-- **`/plugins remove`** takes away one you added, its keys and what it saved. Your folder stays.
+- **`/plugins remove`** takes away one you added, its keys and what it saved. A folder of your own stays.
 
 - **Do not let strangers write what an agent is woken for.** It starts by itself, with a shell and your rights, and
   nobody is watching. A check on your builds or your disk is fine. One on mails, comments or messages from people you
@@ -130,7 +163,8 @@ console.log(day ? `${city}, ${day.date}: ${day.mintempC} to ${day.maxtempC} °C`
 ```
 
 Try it without Discord and without a model. This runs the tool exactly as the bot will, and prints what the
-agent would get:
+agent would get. Type it in the bot's folder. If you do not run the bot, a clone of its repository after `npm install`
+is enough:
 
 ```bash
 npm run plugin:try -- /home/bot/weather
@@ -139,7 +173,7 @@ npm run plugin:try -- /home/bot/weather forecast '{"days": 1}' --set city=Utrech
 
 On a Mac started with [`start:mac`](mac.md) the bot sees your folder only if it is listed in `MAC_SHARE_READONLY`.
 
-Then `/plugins add folder:/home/bot/weather` in Discord, **Settings**, **Turn on**, and ask about the weather.
+Then `/plugins add from:/home/bot/weather` in Discord, **Settings**, **Turn on**, and ask about the weather.
 The bot reads your folder where it is. When you change it, the next agent that starts has the new version.
 
 ### A tool
@@ -167,6 +201,7 @@ This whole plugin watches a disk. It has no tool and no skill, and is a shell sc
 ```json
 {
   "name": "disk",
+  "version": "1.0.0",
   "description": "Wakes an agent when the disk is nearly full.",
   "extensions": {
     "dev.threads-harness": {
@@ -194,6 +229,7 @@ fi
 ```
 
 ```bash
+chmod +x /home/bot/disk/disk.sh
 npm run plugin:try -- /home/bot/disk --check --set limit=10
 ```
 
@@ -213,6 +249,7 @@ npm run plugin:try -- /home/bot/disk --check --set limit=10
   done, not because you did not see it this time. With more than 100, print those that have been open longest.
 - **Within that hour it is the same thing** when it comes back. When you know that something new has broken, give it a
   new id: ci-watch adds the number of the build since which it is red.
+- **Keep the ids when you publish a new version.** Otherwise everything that is open wakes an agent again.
 - **When you cannot look, fail:** print why to stderr and end with an exit code other than 0. Nothing is changed then, and
   nobody is asked about anything. `"items": []` says that all is fine.
 - **The agent may be done when a person is not,** for example with a pull request that waits. Say in `text` what counts as
@@ -228,7 +265,7 @@ Say in `text` which tool to begin with, when the plugin has any. `plugins/ci-wat
 | Variable | Meaning |
 |---|---|
 | `TH_SETTING_<NAME>` | The value of the setting `name`, in capitals. A boolean is the text `true` or `false`. Missing when it has none |
-| `TH_DATA` | A folder of its own for what it wants to keep. It survives updates |
+| `TH_DATA` | A folder of its own for what it wants to keep. It survives updates. The plugin's own folder does not, so write nothing there |
 | `TH_PLUGIN` | The plugin's name |
 | `TH_PLACE`, `TH_PARENT` | `discord:` and the id of the thread or channel, and of the channel above it |
 | `TH_FOLDER` | The agent's folder, with uploaded files in `inbox/` |
@@ -257,10 +294,37 @@ Refer to your tools by their names. Leave out what the tool's description says a
 ### Limits
 
 Ten tools, ten skills, and 300 characters for each description, so that a plugin does not fill up the conversations
-it is in. The folder can have 500 files and 20 MB, and no link that leads out of it.
+it is in. The names and command lines of all tools have 800 characters together, because people read them before they
+turn it on. The folder can have 500 files and 20 MB, and no link that leads out of it.
 
 The name of the plugin and of a skill has small letters, digits and `-`. The name of a tool, an input and a setting has
 small letters, digits and `_`. A plugin's has at most 32. Names that start with `claude`, `anthropic`, `official` or `threads-harness` are reserved.
+
+### Publish it
+
+Put the folder in a public repository on GitHub. That is all: there is no store and nothing to register.
+
+1. **Everything it needs is in the repository.** The bot installs and builds nothing. If you use packages from npm, bundle
+   them into one file, and commit what your build makes.
+2. **Try what others will get.** Your own folder can have files that git leaves out. This runs the code of that address at
+   once, as you:
+   ```bash
+   npm run plugin:try -- https://github.com/owner/weather forecast '{"days": 1}' --set city=Utrecht
+   ```
+3. **Put the address into your README,** not that of a tag or a commit, so that people find your updates:
+   `/plugins add from:https://github.com/owner/weather`. For one of several in a repository it is that of its folder,
+   `…/tree/main/plugins/weather`.
+4. **Say what it does with keys and where it sends things.** People read that before they turn it on.
+5. **Add the topic [`threads-harness-plugin`](https://github.com/topics/threads-harness-plugin)** to the repository, so
+   that others can find it.
+
+**What is on the default branch is your release.** Raise `version` with each one. It is a number such as `1.2.0`. Before people update, they see which
+tools, skills and settings are new or gone, and GitHub's page with all changes. A new setting that is `required`
+switches the plugin off until it has a value, so give it a `default` if you can. Do not rename a setting, or people lose
+what they gave for it, and do not move the plugin to another folder, or the bot does not find it any more.
+
+An agent that is at work keeps the version it began with, so for a while an old and a new one can use `TH_DATA` at the same
+time. And people can go back: what an older version finds in there has to be readable for it.
 
 ### Other programs
 

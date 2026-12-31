@@ -11,14 +11,16 @@ export interface GitHubAddress {
    * the default branch.
    */
   rest: string[];
+  /** When it is known already, `refs/heads/…` for example. Then `rest` is the folder alone. */
+  ref?: string;
 }
 
 const OWNER = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const REPO = /^(?!\.{1,2}$)[A-Za-z0-9._][A-Za-z0-9._-]*$/;
 const FORM = "An address looks like https://github.com/owner/name or https://github.com/owner/name/tree/main/folder";
 
-/** Of `…/blob/…/SKILL.md` it is the folder with that file. */
-export function parseGitHubAddress(url: string): GitHubAddress {
+/** Of `…/blob/…/SKILL.md` it is the folder with that file. `file`: the one that is looked for. */
+export function parseGitHubAddress(url: string, file = "SKILL.md"): GitHubAddress {
   const wrong = (why: string) => new Error(`${why}. ${FORM}`);
   const parsed = URL.canParse(url.trim()) ? new URL(url.trim()) : undefined;
   if (!parsed) throw wrong("This is not an address");
@@ -36,7 +38,7 @@ export function parseGitHubAddress(url: string): GitHubAddress {
   const rest = named[0] === "refs" && ["heads", "tags"].includes(named[1] ?? "") ? named.slice(2) : named;
   if (!["tree", "blob", "raw", "commit"].includes(kind) || rest.length === 0 || rest.some(isUnsafe)) throw wrong("This does not lead to a repository or a folder in it");
   if (kind !== "blob" && kind !== "raw") return { owner, repo, rest };
-  if (rest.length < 2 || rest.at(-1) !== "SKILL.md") throw wrong("A file has to be a SKILL.md");
+  if (rest.length < 2 || rest.at(-1) !== file) throw wrong(`A file has to be a ${file}`);
   return { owner, repo, rest: rest.slice(0, -1) };
 }
 

@@ -5,13 +5,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isInsideDir } from "../sdk/session-dirs.js";
-import { pluginSkill, type Place } from "../plugins/service.js";
+import type { Plugin } from "../plugins/manifest.js";
+import { pluginSkill } from "../plugins/service.js";
 import { SKILLS_DIR } from "../shared/paths.js";
 import { getSkillService } from "./service.js";
 
 /** `within`: what no link in it may lead out of. */
-function findSkill(name: string, place?: Place): { dir: string; within: string } {
-  const ofPlugin = place && pluginSkill(name, place);
+function findSkill(name: string, plugins: readonly Plugin[]): { dir: string; within: string } {
+  const ofPlugin = pluginSkill(name, plugins);
   if (ofPlugin) return ofPlugin;
   // The service knows which one is used when a skill is both bundled and installed.
   const dir = getSkillService()?.getByName(name)?.dirPath ?? path.join(SKILLS_DIR, name);
@@ -40,8 +41,8 @@ function disabledSkillError(skillName: string): string | null {
 export function handleSkillTool(
   name: string,
   input: Record<string, unknown>,
-  /** Where the agent is. Skills of plugins are only there where the plugin is on. */
-  place?: Place,
+  /** The ones the agent began with: their skills go with the tools it has. */
+  plugins: readonly Plugin[] = [],
 ): string {
   try {
     switch (name) {
@@ -50,7 +51,7 @@ export function handleSkillTool(
         const file = (input.file as string) || "SKILL.md";
 
         // Validate skill directory exists
-        const { dir: skillDir, within } = findSkill(skillName, place);
+        const { dir: skillDir, within } = findSkill(skillName, plugins);
         if (!fs.existsSync(skillDir)) {
           return JSON.stringify({ error: `Skill "${skillName}" not found` });
         }
@@ -97,7 +98,7 @@ export function handleSkillTool(
 
       case "list_skill_files": {
         const skillName = input.skill_name as string;
-        const { dir: skillDir } = findSkill(skillName, place);
+        const { dir: skillDir } = findSkill(skillName, plugins);
 
         if (!fs.existsSync(skillDir)) {
           return JSON.stringify({ error: `Skill "${skillName}" not found` });

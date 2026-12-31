@@ -7,7 +7,6 @@
 // begin to count again.
 // ---------------------------------------------------------------------------
 
-import path from "node:path";
 import { deleteConfig, getChannelConfig, getConfig, setConfig } from "../db/index.js";
 import { FRESH_MS, listKeyOf, pluginKeyOf, type CheckResult } from "../interface/check-list.js";
 import type { OpenList } from "../interface/open-list.js";
@@ -23,8 +22,9 @@ import { profileAt } from "../shared/config.js";
 import { getModelServer } from "../shared/local-model.js";
 import { runCheck } from "./check.js";
 import { everyMs } from "./manifest.js";
-import { envOf, findPlugins, rivalIn, usedAt, type Found } from "./service.js";
-import { change, dataDirOf, keyOf, labelOf, readKeys, type PluginId } from "./store.js";
+import { envOf, findPlugins, nameOf, originOf, rivalIn, usedAt, type Found } from "./service.js";
+import { change, dataDirOf, isFromGitHub, keyOf, readKeys, type PluginId } from "./store.js";
+import { clearOldFiles } from "./versions.js";
 
 const log = createLogger("plugins");
 
@@ -74,7 +74,9 @@ export class CheckService implements PluginChecks {
   start(): void {
     this.isStarted = true;
     try {
-      const keys = new Set(findPlugins().map(({ id }) => keyOf(id)));
+      const all = findPlugins();
+      all.filter(({ id }) => isFromGitHub(id)).forEach(tidy);
+      const keys = new Set(all.map(({ id }) => keyOf(id)));
       for (const key of allLists().map(({ app }) => pluginKeyOf(app))) if (key !== undefined && !keys.has(key)) this.wakes.forget(key);
     } catch (err) {
       log.error("No check runs", err);
@@ -95,6 +97,12 @@ export class CheckService implements PluginChecks {
     this.remembered = undefined;
     this.due.set(keyOf(id), Date.now());
     this.plan();
+  }
+
+  /** Another version is in use: how the check of the one before did says nothing about it. */
+  updated(id: PluginId): void {
+    deleteConfig(rowOf(keyOf(id)));
+    this.changed(id);
   }
 
   removed(id: PluginId): void {
@@ -122,7 +130,7 @@ export class CheckService implements PluginChecks {
     const { places } = this.find(keyOf(id))!.entry;
     const isOnThere = usedAt(this.all(), { channelId }).some((one) => one.id === id);
     const rival = isOnThere ? undefined : rivalIn(this.all(), id, channelId);
-    if (rival) throw new Error(`Not in this channel: the ${labelOf(rival.id)} plugin ${before.plugin.name} is used there`);
+    if (rival) throw new Error(`Not in this channel: the ${originOf(rival)} plugin ${before.plugin.name} is used there`);
     change(id, { wakesIn: channelId, ...(isOnThere ? {} : { places: [...places, channelId] }) });
     this.remembered = undefined;
     this.due.set(keyOf(id), Date.now() + everyMs(before.plugin));
@@ -291,7 +299,15 @@ export class CheckService implements PluginChecks {
   }
 }
 
-const nameOf = ({ dir, plugin }: Found): string => plugin?.name ?? path.basename(dir);
+/** Versions that agents had before the bot was started again. What cannot be deleted harms nobody. */
+function tidy({ id }: Found): void {
+  try {
+    clearOldFiles(id);
+  } catch (err) {
+    log.warn(`Old files of ${id} are still there: ${(err as Error).message}`);
+  }
+}
+
 const rowOf = (key: string): string => `plugin_check:${key}`;
 const envFor = ({ id, entry, plugin }: Found): Record<string, string> => envOf(plugin!, dataDirOf(id), entry.settings, readKeys(id));
 const printOf = ({ id, dir, entry: { on, wakesIn, settings } }: Found): string => JSON.stringify([dir, on, wakesIn, settings, readKeys(id)]);

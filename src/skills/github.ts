@@ -35,6 +35,8 @@ export interface FetchedFolder {
   dir: string;
   /** Where it is in the repository. Empty: the root. */
   folder: string;
+  /** `refs/heads/…`, `refs/tags/…`, a commit or `HEAD`. The same again finds what is newer. */
+  ref: string;
   commit: string;
   committedAt: Date;
   /**
@@ -78,6 +80,26 @@ export class Tree {
   }
 }
 
+const MOST_NAMED = 20;
+
+/**
+ * The folder with this file: the one the address leads to, or else the only one of the folders
+ * in it and in its folder `inside`. With several, the address has to say which. Folders with a
+ * dot in front are for other programs. `none`: what to say when there is no such file.
+ */
+export function folderWith(tree: Tree, start: string, file: string, inside: string, { none = `There is no ${file} in it` } = {}): string {
+  const has = (folder: string) => tree.file(folder ? `${folder}/${file}` : file) !== undefined;
+  if (has(start)) return start;
+  const [first, ...others] = [...tree.foldersIn(start), ...tree.foldersIn(start ? `${start}/${inside}` : inside)].filter((folder) => has(folder) && !path.posix.basename(folder).startsWith("."));
+  if (first === undefined) throw new Error(none);
+  if (others.length > 0) {
+    const named = [first, ...others].slice(0, MOST_NAMED);
+    const more = others.length + 1 - named.length;
+    throw new Error(`There are several ${inside} in it: ${named.join(", ")}${more > 0 ? ` and ${more} more` : ""}. Give the address of the folder of one`);
+  }
+  return first;
+}
+
 const parentOf = (name: string): string => (name.includes("/") ? name.slice(0, name.lastIndexOf("/")) : "");
 const foldersAbove = (name: string): string[] => name.split("/").slice(0, -1).map((_, index, parts) => parts.slice(0, index + 1).join("/"));
 
@@ -92,14 +114,14 @@ export async function fetchFolder(address: GitHubAddress, choose: (tree: Tree, s
   try {
     const git = new Git(root, `${owner}/${repo}`);
     await git.open(`${from}/${owner}/${repo}.git`);
-    const { ref, wanted, isOnlyNumber } = await locate(git, address.rest);
+    const { ref, wanted, isOnlyNumber } = await locate(git, address);
     const { commit, committedAt } = await git.fetchCommit(ref);
     const tree = await git.list(commit);
     const start = await follow(git, tree, wanted);
-    if (!tree.hasFolder(start)) throw new Error(tree.file(start) ? `${start} is a file, not a folder` : `There is no folder ${wanted} in it`);
+    if (!tree.hasFolder(start)) throw new Error(tree.file(start) ? `${start} is a file, not a folder` : `There is no folder ${wanted} in ${owner}/${repo}`);
     const folder = choose(tree, start);
     await writeFiles(git, tree.filesIn(folder).filter((entry) => !without(entry.path)), dir);
-    return { dir, folder, commit, committedAt, isOnlyNumber };
+    return { dir, folder, ref, commit, committedAt, isOnlyNumber };
   } catch (err) {
     rmSync(dir, { recursive: true, force: true });
     throw err;
@@ -212,8 +234,8 @@ function sizeOf(dir: string): number {
 // ---------------------------------------------------------------------------
 
 /** The longest branch or tag that the address starts with, or else a commit. */
-async function locate(git: Git, rest: readonly string[]): Promise<{ ref: string; wanted: string; isOnlyNumber: boolean }> {
-  if (rest.length === 0) return { ref: "HEAD", wanted: "", isOnlyNumber: false };
+async function locate(git: Git, { rest, ref: known }: GitHubAddress): Promise<{ ref: string; wanted: string; isOnlyNumber: boolean }> {
+  if (known || rest.length === 0) return { ref: known ?? "HEAD", wanted: rest.join("/"), isOnlyNumber: false };
   const names = await git.names();
   for (let length = rest.length; length > 0; length--) {
     const name = rest.slice(0, length).join("/");

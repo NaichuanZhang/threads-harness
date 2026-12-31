@@ -18,6 +18,7 @@ import { handleDiscordTool } from "../agent/tools.js";
 import { isMem9Enabled } from "../memory/mem9.js";
 import { handleMemoryTool } from "../memory/tools.js";
 import type { Context } from "../shared/contexts.js";
+import type { Plugin } from "../plugins/manifest.js";
 import { handleSkillTool } from "../skills/tools.js";
 import { handleConversationHistoryTool, type ConversationPlace } from "../shared/conversation-history.js";
 import { handleBrowserTool } from "../browser/tools.js";
@@ -65,6 +66,8 @@ export interface SdkBridgeOptions {
    * a small context window cannot hold every schema).
    */
   onlyTools?: readonly string[];
+  /** That this agent began with, for `read_skill`. */
+  plugins?: readonly Plugin[];
   /** For an agent with a profile: this place, its folder and its skills only. */
   within?: Within;
 }
@@ -120,10 +123,10 @@ async function runMemoryTool(
 function runSkillTool(
   name: string,
   input: Record<string, unknown>,
-  place: { channelId: string; parentId?: string | null },
+  { plugins }: Pick<SdkBridgeOptions, "plugins">,
 ): { content: Array<{ type: "text"; text: string }> } {
   try {
-    return textResult(handleSkillTool(name, input, place));
+    return textResult(handleSkillTool(name, input, plugins));
   } catch (err) {
     return textResult(
       JSON.stringify({
