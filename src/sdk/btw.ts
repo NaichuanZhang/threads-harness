@@ -28,7 +28,7 @@ import { createLogger } from "../logging/logger.js";
 import { getProvider } from "../providers/registry.js";
 import { ConversationGoneError, type AgentEvent, type AgentMessage, type AgentProvider, type AgentSession, type TurnUsage } from "../providers/types.js";
 import { isRestarting } from "../restart.js";
-import { mayUse, refusalNote, roleOf } from "../shared/access.js";
+import { mayUse, refusalNote, roleOf, type Role } from "../shared/access.js";
 import { profileAt } from "../shared/config.js";
 import { splitMessage } from "../shared/discord-utils.js";
 import { getModelServer, hideAddress, type ModelServer } from "../shared/local-model.js";
@@ -74,7 +74,7 @@ export interface SideHooks {
   isBusy: (channelId: string) => boolean;
 }
 
-type Handed = AgentMessage & Pick<SideQuestion, "messageId" | "waitingId">;
+type Handed = AgentMessage & Pick<SideQuestion, "messageId" | "waitingId" | "userId">;
 
 /** The key of its questions and its browser, which a session has under its channel. */
 export const sideKey = (id: string): string => `btw:${id}`;
@@ -169,6 +169,12 @@ export class SideRun {
     return this.side.channelId === channelId || this.side.parentId === channelId;
   }
 
+  /** Whose question it is working on, when all that is open is one person's. */
+  private speaker = (): { id: string; role: Role } | undefined => {
+    const [first, ...others] = new Set([...this.open.values()].map(({ userId }) => userId));
+    return first === undefined || others.length > 0 ? undefined : { id: first, role: roleOf(first) };
+  };
+
   setTarget(target: SdkChannelTarget): void {
     this.target = target;
   }
@@ -189,6 +195,7 @@ export class SideRun {
       text: isFirst ? frameSideQuestion(said, this.hooks.isBusy(this.side.channelId)) : said,
       messageId,
       waitingId,
+      userId,
     };
     this.queue = [...this.queue, handed];
     this.open.set(handed.id, handed);
@@ -264,7 +271,7 @@ export class SideRun {
     const { instructionsHash, options } = setUpAgent(seat, {
       isBusy: this.hooks.isBusy,
       getUserId: () => this.lastUserId,
-      getSpeaker: () => (this.lastUserId ? { id: this.lastUserId, role: roleOf(this.lastUserId) } : undefined),
+      getSpeaker: this.speaker,
       openEditable: (payload) => this.outbound.pushEditable(payload),
       submitChat: (text, userId, userName) => this.submit({ text, userId, userName }),
       side: { key: this.key, onPosted: (messageId) => this.notePosted(messageId) },

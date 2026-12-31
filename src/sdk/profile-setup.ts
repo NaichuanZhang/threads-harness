@@ -6,11 +6,10 @@
 // there. Whatever is missing or cannot be kept is a ProfileProblem, and nobody answers.
 // ---------------------------------------------------------------------------
 
-import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { AgentProvider, StartOptions, ToolServer } from "../providers/types.js";
-import { inputShape, runCommandTool, type CommandTool, type ToolLimits } from "../shared/command-tool.js";
+import { runCommandTool, type CommandTool } from "../shared/command-tool.js";
 import { getAppConfig } from "../shared/config.js";
 import { serverNamed, serverProblem } from "../shared/local-model.js";
 import { parseModelFamily } from "../shared/model-id.js";
@@ -20,6 +19,7 @@ import { appTool, toolProblem, type Profile } from "../shared/profiles.js";
 import { getSkillService } from "../skills/service.js";
 import type { Seat, ToolHooks } from "./agent-setup.js";
 import { BRIDGE_MCP_SERVER_NAME, createBridgeMcpServer } from "./bridge.js";
+import { COMMAND_LIMITS, commandServer, factsAbout } from "./command-server.js";
 import { planFor } from "./destination.js";
 import { sdkSessionDir } from "./session-dirs.js";
 
@@ -30,7 +30,6 @@ export class ProfileProblem extends Error {
   }
 }
 
-const TOOL_LIMITS: ToolLimits = { timeoutMs: 60_000, outputChars: 20_000 };
 const SKILL_TOOLS = ["read_skill", "list_skill_files"];
 
 /** Read at each start, so an edit applies from the next conversation on. */
@@ -86,37 +85,9 @@ function promptOf(profile: Profile, dir: string): string {
   ].join("\n\n");
 }
 
-/** What a tool's program can rely on: where it is asked, and by whom. The model cannot set or change it. */
-function factsOf(app: string, { name }: Profile, { channelId, parentId }: Seat, { getSpeaker }: ToolHooks): Record<string, string> {
-  const speaker = getSpeaker?.();
-  return {
-    TH_APP: app,
-    TH_PROFILE: name,
-    TH_PLACE: `discord:${channelId}`,
-    TH_PARENT: parentId ? `discord:${parentId}` : "",
-    TH_FOLDER: sdkSessionDir(channelId, parentId),
-    TH_USER_ID: speaker?.id ?? "",
-    TH_USER_ROLE: speaker?.role ?? "",
-  };
-}
-
 /** The tools of one app that the profile names, as a server of that name. */
-function appServer(app: string, tools: readonly CommandTool[], facts: () => Record<string, string>): ToolServer {
-  return {
-    type: "in-process",
-    create: () =>
-      createSdkMcpServer({
-        name: app,
-        version: "1.0.0",
-        alwaysLoad: true,
-        tools: tools.map((one) =>
-          tool(one.name, one.description, inputShape(one), async (input) => {
-            const { ok, text } = await runCommandTool(one, input, facts(), TOOL_LIMITS);
-            return { content: [{ type: "text" as const, text: text || (ok ? "Done." : "It failed.") }], ...(ok ? {} : { isError: true }) };
-          })),
-      }),
-  };
-}
+const appServer = (app: string, tools: readonly CommandTool[], profile: Profile, seat: Seat, hooks: ToolHooks): ToolServer =>
+  commandServer(app, tools, (one, input) => runCommandTool(one, input, { TH_APP: app, TH_PROFILE: profile.name, ...factsAbout(seat, hooks) }, COMMAND_LIMITS));
 
 /** All that the profile names has to be there: an agent with half of it would try to do without. */
 function checkTools({ name, tools }: Profile): void {
@@ -134,7 +105,7 @@ function appServers(profile: Profile, seat: Seat, hooks: ToolHooks): Record<stri
     names.map((app) => {
       const wanted = named.filter((one) => one.app === app);
       const tools = (apps[app]?.tools ?? []).filter((one) => wanted.some(({ tool: only }) => only === undefined || only === one.name));
-      return [app, appServer(app, tools, () => factsOf(app, profile, seat, hooks))];
+      return [app, appServer(app, tools, profile, seat, hooks)];
     }),
   );
 }

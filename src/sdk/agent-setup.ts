@@ -17,6 +17,8 @@ import { LOCAL_BRIDGE_TOOLS, type ModelServer } from "../shared/local-model.js";
 import { findProfile, profileForAll, type Profile } from "../shared/profiles.js";
 import { resolveMcpServers } from "../shared/mcp-servers.js";
 import { modelWindows, resolveFallbackModel } from "../shared/models.js";
+import { pluginsAt } from "../plugins/service.js";
+import { pluginServers, pluginSkills } from "../plugins/tools.js";
 import { BRIDGE_MCP_SERVER_NAME, createBridgeMcpServer, type SdkBridgeOptions } from "./bridge.js";
 import type { SdkChannelTarget } from "./channel-target.js";
 import { hadProfiles, type Place } from "./conversation-store.js";
@@ -163,12 +165,14 @@ function withProfile(profile: Profile, seat: Seat, hooks: ToolHooks): AgentSetup
 
 function withoutLimits(seat: Seat, hooks: ToolHooks): AgentSetup {
   const { channelId, parentId, provider, local, work } = seat;
+  const plugins = local?.lean ? [] : pluginsAt(seat);
   const instructions = buildSessionPrompt({
     agent: provider.label,
     channelId,
     dir: sdkSessionDir(channelId, parentId),
     work,
     channelPrompt: placeSetting(seat, (config) => config?.systemPrompt),
+    pluginSkills: pluginSkills(plugins),
     settings: getChannelConfig(channelId)?.settings,
     local,
   });
@@ -181,6 +185,7 @@ function withoutLimits(seat: Seat, hooks: ToolHooks): AgentSetup {
       tools: {
         [BRIDGE_MCP_SERVER_NAME]: bridgeTools(seat, hooks),
         ...(local?.lean ? {} : configuredTools()),
+        ...pluginServers(plugins, seat, hooks),
       },
     },
   };

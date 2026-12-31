@@ -11,7 +11,7 @@ import path from "node:path";
 import { describeServerModel, modelServerNote, type ModelServer } from "../shared/local-model.js";
 import { DATA_DIR, PROJECT_ROOT } from "../shared/paths.js";
 import { MEMORY_RECALL_INSTRUCTIONS } from "../shared/prompt-fragments.js";
-import { getSkillService } from "../skills/service.js";
+import { getSkillService, type ListedSkill } from "../skills/service.js";
 import { getSoul } from "../soul/soul.js";
 import { buildForkPrompt } from "./fork.js";
 import { SDK_SESSIONS_DIR } from "./session-dirs.js";
@@ -27,6 +27,8 @@ export interface SessionPromptContext {
   work?: WorkDir;
   /** From `/config set-prompt`. */
   channelPrompt?: string;
+  /** Of the plugins that are on here. */
+  pluginSkills?: readonly ListedSkill[];
   /** The thread's settings row. */
   settings?: Record<string, unknown>;
   /** The model server it runs on, when that is not the cloud. */
@@ -47,8 +49,8 @@ function channelInstructions(prompt: string | undefined): string {
  * The skill library: metadata only, the full text is loaded on demand. Agents
  * see our tools under their MCP names, so the prompt points at those.
  */
-function skills(): string {
-  const section = getSkillService()?.buildSkillsPromptSection();
+function skills(ofPlugins: readonly ListedSkill[] = []): string {
+  const section = getSkillService()?.buildSkillsPromptSection(undefined, ofPlugins);
   if (!section) return "";
   return [
     "",
@@ -201,5 +203,5 @@ export function buildSessionPrompt(context: SessionPromptContext): string {
   const about = identity() + channelInstructions(context.channelPrompt) + buildForkPrompt(context.settings);
   const { local } = context;
   if (local?.lean) return lean(context, local) + about;
-  return full(context) + WORKING_WITH_PEOPLE + about + skills() + (local ? modelServerNote(local) : "");
+  return full(context) + WORKING_WITH_PEOPLE + about + skills(context.pluginSkills) + (local ? modelServerNote(local) : "");
 }

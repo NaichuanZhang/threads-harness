@@ -43,7 +43,8 @@ differ for someone else running this project, it is config.
 | Scheduled tasks and where they post | `data/cron/jobs.json` | No |
 | Per-channel settings and prompts | SQLite `channel_configs` | No |
 | Personality, memory, installed skills | `data/` | No |
-| Skills for everybody | `skills/` | Yes |
+| Settings, keys and places of plugins | `data/plugins/` | No |
+| Skills and plugins for everybody | `skills/`, `plugins/` | Yes |
 | Behaviour, limits, protocol constants | `src/` | Yes |
 
 - Read config only through `getAppConfig()` in `src/shared/config.ts`. To add a
@@ -73,6 +74,7 @@ installs. Use the new name in anything a user reads.
 - `src/providers/`: the agents behind a conversation (Claude, Codex), all with one interface. Only code in here knows how an agent works.
 - `src/shared/`: config, access control, models and other helpers.
 - `skills/`: the skills that come with the bot. They have to work for a stranger: English, no services or people of your own.
+- `plugins/`: the plugins that come with the bot, see `docs/plugins.md`. Off until the operator switches one on. The same rules as for `skills/`, and each has a test against a stand-in for the service it asks.
 - `tests/integration/`: vitest. Schema changes go in `initDb()` in `src/db/index.ts`, and must be safe to run on every boot.
 - `site/`: the homepage and blog, https://threads-harness.dev. Plain files in `site/public/`, apart from the bot. A post is a folder in `site/public/blog/`, listed by hand in `blog/index.html`. The fonts hold only basic Latin and common punctuation. `.github/workflows/site.yml` publishes them to Cloudflare when they change on `main`.
 - `data/`: all runtime state. Gitignored; never commit anything from it.
@@ -115,6 +117,7 @@ npm run dev        # run the bot
 npm run typecheck  # tsc --noEmit
 npm test           # vitest
 npm run build      # compile
+npm run plugin:try # read a plugin and run one of its tools, without Discord
 ```
 
 Typecheck and tests must pass before a PR.

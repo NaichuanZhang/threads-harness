@@ -114,9 +114,10 @@ async function runMemoryTool(
 function runSkillTool(
   name: string,
   input: Record<string, unknown>,
+  place: { channelId: string; parentId?: string | null },
 ): { content: Array<{ type: "text"; text: string }> } {
   try {
-    return textResult(handleSkillTool(name, input));
+    return textResult(handleSkillTool(name, input, place));
   } catch (err) {
     return textResult(
       JSON.stringify({
@@ -605,7 +606,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
           runSkillTool("read_skill", {
             skill_name: args.skill_name,
             file: args.file,
-          }),
+          }, options),
       ),
 
       tool(
@@ -615,7 +616,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
           skill_name: z.string().describe("Name of the skill"),
         },
         async (args) =>
-          runSkillTool("list_skill_files", { skill_name: args.skill_name }),
+          runSkillTool("list_skill_files", { skill_name: args.skill_name }, options),
       ),
 
       ...(isMem9Enabled() ? mem9BridgeTools() : []),

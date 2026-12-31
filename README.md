@@ -25,6 +25,7 @@ things and runs scheduled tasks.
 - ↩️ **Steer it mid-task.** Send another message while it works and it adapts.
 - 🧠 **Memory.** Markdown notes with full-text search, plus optional mem9 cloud memory.
 - 📦 **Skills.** Comes with a few for Discord. Drop your own `SKILL.md` folder into `data/skills/`, or install one from GitHub.
+- 🧩 **Plugins.** Tools and skills in one folder, switched on per channel with their settings. [Write your own](docs/plugins.md) in any language.
 - ⏰ **Scheduled tasks.** Cron jobs that run the agent and post the result.
 - 🌐 **Browser (optional).** Drives a headless Chromium you can watch live and take over.
 - 🎤 **Voice messages (optional).** Transcribed on your machine with whisper.cpp.
@@ -85,6 +86,7 @@ account, and answers only the operator until you
 - **Only when mentioned:** the bot answers everything you write in the channels it can see. `/config answer-all enabled:false` makes it wait for a mention in one channel, and [`mentionOnlyGuildIds`](docs/configuration.md#dataconfigjson) in a whole server.
 - **A channel per project:** `/config set-project` lets the threads of a channel [work in one folder](docs/configuration.md#project-folders-config-set-project), or each in a git worktree of it. The agents can [find the other threads](docs/configuration.md#how-threads-find-each-other), and see who edited a file.
 - **Skills:** add folders to `data/skills/`, or use `/skills add-github`, which shows you what is in one before it installs that very commit. Those in `skills/` come with the bot: `/skills disable` switches one off, and your own skill of the same name replaces it.
+- **Plugins:** `/plugins` switches on tools and skills for a channel and asks for their settings. [ci-watch](plugins/ci-watch), which reads failed builds on GitHub Actions, comes with the bot. [Your own](docs/plugins.md) is a folder with a `plugin.json` and a program in any language.
 - **More tools:** add MCP servers under `mcpServers` in `data/config.json`.
 - **Apps:** a program on the same machine can [wake an agent](docs/interface.md) and ask again until the work is done. It can also follow a thread, post there, and ask with buttons. List it under `apps` in `data/config.json`.
 - **An agent for others:** a [profile](docs/profiles.md) gives the agent in one channel only what it needs, without a shell or in a walled one. Then people who may not use the bot can talk to it.
@@ -113,6 +115,7 @@ account, and answers only the operator until you
 | `/effort` | How hard the model thinks |
 | `/autocompact` | How full a conversation gets before it is summarised, in percent of what the model takes |
 | `/skills`, `/cron` | Manage skills and scheduled tasks |
+| `/plugins` | Switch [plugins](docs/plugins.md) on, say where, and give them their settings. For the operator only |
 | `/config`, `/soul` | Channel settings (`/config show` lists every setting of the place, model and tuning included) and personality |
 | `/ping`, `/logs` | Status and recent errors |
 | `/restart` | Update and restart the bot |

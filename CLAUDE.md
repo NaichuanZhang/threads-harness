@@ -14,6 +14,7 @@ npm run typecheck    # tsc --noEmit
 npm test             # Run integration tests (vitest run)
 npm run test:watch   # Run tests in watch mode
 npx vitest run tests/integration/foo.test.ts  # Run a single test file
+npm run plugin:try -- <folder> [tool] ['{"x":1}'] [--set name=value]  # Read a plugin, run one of its tools
 npm run codex:setup  # Install the optional Codex and sign it in (-- --no-login: only install)
 npm run daemon       # Start watchdog daemon (spawns bot, health checks, crash recovery)
 ./start.sh           # Production: git pull → build → start the watchdog daemon
@@ -366,6 +367,18 @@ All logging functions are **non-blocking and never throw** — errors during log
 - **Strangers:** `mayWriteIn()` lets in who the profile names, for messages and for answers to `ask_user`, and nothing else: no commands, prefixes or endings. A question that was put to one person takes no answer from an outsider who is somebody else (`answerInProfile()`). It is put to the speaker, and to nobody when that is an app. `sdk/speaker.ts` puts `operator`, `allowed`, `outsider`, `app` or `schedule` before each message, from the id, and quotes every line of an outsider, in `messages` too, where other agents find it. A tool's program gets the person only while all unanswered messages are theirs (`SdkSession.speaker`).
 - **Quiet** (`isQuiet()`): `SdkSession.say()` drops the bot's own small print, `sayProblem()` tells people `notices.error` and the log the reason. An error that the CLI words as a reply has `isError` and is not shown there.
 
+### Plugins
+
+A folder with `plugin.json` (the open Agent Plugins format; ours is under `extensions["dev.threads-harness"]`) and `skills/`. User and author docs, whose example a test reads: `docs/plugins.md`. What a program finds in its environment is a promise to authors: add to it, never change it, and raise `INTERFACE` for what an older plugin could trip over.
+
+- **`plugins/manifest.ts`** checks everything, because it is a stranger's text: strict under our key, loose elsewhere, limits that keep the card in Discord readable and the prompt short, and `filesOf()` for size and links. It never passes a folder to the SDK's own `plugins` option: that would run its hooks, which stand outside every wall.
+- **`plugins/store.ts`**: official ones are in `plugins/` of the checkout, local ones are read where they are. State is in `data/plugins/state.json` and not in `config.json`, because an older version refuses a config with a setting it does not know. Keys are in a file per plugin, mode 0600. The label `official` comes from the id, never from the manifest.
+- **`plugins/service.ts`**: `findPlugins()` reads all folders each time, so a change needs no restart, and says for each why it cannot work. `pluginsAt()` is what an agent gets, called by `setUpAgent()`: nothing where there is a profile, nothing for a lean session. One that is broken is left out with a line in `/logs`, and never costs the conversation. Of two with one name the one that is set closest is used (`yields` says where one is not). `plugins/settings.ts` says which saved value counts: a new version can want something else.
+- **`plugins/tools.ts`** makes one in-process MCP server per plugin through `sdk/command-server.ts`, which the tools of apps for profiles use too. A tool is a program with fixed arguments, input as JSON on stdin (`shared/command-tool.ts`), run by `shared/run-program.ts`. At the limit that ends the program and everything it started, found by who started whom (`shared/process-tree.ts`), and answers only then, because whoever hears that it was stopped may start it again. It stays in the bot's process group, so the watchdog takes it along with a bot that hangs. It runs in the plugin's folder, with `PATH`, `HOME`, `LANG`, `TZ`, its settings and the facts about the place and the speaker, and nothing else of the bot's.
+- **Skills** are listed as `<plugin>:<skill>`, and `skills/tools.ts` reads them from the plugin's folder, only where the plugin is on.
+- **`bot/plugins.ts`** is `/plugins`, with everything fitted into Discord's 2,000 characters, the note about the last click first. For the operator only (`mayDecide()`), not over the control socket. A running agent keeps what it started with: Claude's CLI does not take changed inputs of a tool it knows.
+- Not there yet: installing from GitHub, a check that runs by itself, programs that stay on.
+
 ### Control Socket
 
 `src/control/server.ts` is the bot's local-only interface: plain HTTP over the unix socket `data/control.sock` (mode 0600, so only the bot's own user; no port, no token). It serves `GET /health` (200 or 503, from `control/health.ts#getHealth()`), `GET|POST /cron`, `PUT|DELETE /cron/:id`, `GET|POST /skills` (one from GitHub asks the operator, 202), `PUT|DELETE /skills/:id` and, under `/v0/`, the interface for apps (see **Apps**). Users: the watchdog daemon's health probe, and any local script or skill. A cron job, new or changed, is checked by `cron/validate.ts`; an unusable one is a 400. By hand: `curl -s --unix-socket data/control.sock http://bot/health`. A socket file left by a SIGKILLed bot is replaced; one that still answers makes the new boot fail, so two bots cannot share a data dir. `daemon/index.ts` builds the same path on its own (it imports nothing from the bot); `control-server.test.ts` keeps the two equal.
@@ -436,8 +449,9 @@ There is no separate migration step: `initDb()` in `src/db/index.ts` runs on eve
 When adding new capabilities to the bot, use this decision tree:
 
 1. **Needs new runtime plumbing?** (npm package, API client, Discord command, new tool, message pipeline change) → **Code change**, as a pull request
-2. **Teachable via existing tools?** (bash, write_file, read_file, send_message, curl) → **Skill** — create `data/skills/<name>/SKILL.md`
-3. **Personality/behavior/context change?** → **Soul/Memory** — update `data/SOUL.md` or `data/memory/`
+2. **A program of its own, but nothing new from the bot?** (asks one service, enforces a rule, has settings) → **Plugin**: a folder with `plugin.json`, in `plugins/` when it is for everybody
+3. **Teachable via existing tools?** (bash, write_file, read_file, send_message, curl) → **Skill** — create `data/skills/<name>/SKILL.md`
+4. **Personality/behavior/context change?** → **Soul/Memory** — update `data/SOUL.md` or `data/memory/`
 
 Skills are preferred over code when possible: they're cheaper, safer, instantly available, don't require a restart, and are portable.
 

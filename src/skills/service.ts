@@ -17,6 +17,9 @@ import type {
   SkillSource,
 } from "./types.js";
 
+/** What a prompt says of one. */
+export type ListedSkill = Pick<Skill, "name" | "description" | "filePath">;
+
 // ---------------------------------------------------------------------------
 // Module-level singleton accessor (for agent.ts to import)
 // ---------------------------------------------------------------------------
@@ -244,9 +247,9 @@ export class SkillService {
   // System prompt
   // ---------------------------------------------------------------------------
 
-  /** `only`: of these, and without where they are, which is nothing for strangers. */
-  buildSkillsPromptSection(only?: readonly string[]): string {
-    const enabled = this.getEnabledSkills().filter(({ name }) => !only || only.includes(name));
+  /** `only`: of these, and without where they are, which is nothing for strangers. `more`: of plugins, for this place. */
+  buildSkillsPromptSection(only?: readonly string[], more: readonly ListedSkill[] = []): string {
+    const enabled: ListedSkill[] = [...this.getEnabledSkills().filter(({ name }) => !only || only.includes(name)), ...more];
     if (enabled.length === 0) return "";
 
     // SDK pattern: metadata-only listing with on-demand loading via read_skill tool

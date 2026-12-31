@@ -19,6 +19,7 @@
     "test:live": "node tests/live/run.mjs",
     "daemon": "tsx src/daemon/index.ts",
     "start:mac": "/bin/bash scripts/mac/start.sh",
+    "plugin:try": "tsx scripts/plugin-try.ts",
     "codex:setup": "tsx scripts/setup-codex.ts"
   },
   "dependencies": {
