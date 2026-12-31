@@ -21,7 +21,7 @@ import { profileReport } from "../../src/sdk/profile-setup.js";
 import { asSaidWithProfile } from "../../src/sdk/speaker.js";
 import { copyOfOwn } from "../../src/sdk/within.js";
 import { mayWriteIn } from "../../src/shared/access.js";
-import { parseAppConfig, resetAppConfigCache } from "../../src/shared/config.js";
+import { getAppConfig, parseAppConfig, resetAppConfigCache } from "../../src/shared/config.js";
 import { countToday } from "../../src/shared/daily-limit.js";
 import { DATA_DIR } from "../../src/shared/paths.js";
 import { SkillService } from "../../src/skills/service.js";
@@ -59,9 +59,6 @@ beforeEach(() => {
 describe("the config", () => {
   it.each([
     ["a place in two profiles", { helper, other: { ...helper, people: [] } }, {}, /is in the profile .+helper.+ as well/],
-    ["an app that is not there", { helper: { ...helper, tools: ["app:library"] } }, {}, /there is no app .+library/],
-    ["an app without the need", { helper: { ...helper, tools: ["app:library"] } }, { library: { needs: ["wake"] } }, /does not have the need .+tools/],
-    ["a tool that is not there", { helper: { ...helper, tools: ["app:library/buy"] } }, { library }, /has no tool .+buy/],
     ["one of the bot's tools that reaches further", { helper: { ...helper, tools: ["send_message"] } }, {}, /must be app:<app>/],
     ["hosts without a shell", { helper: { ...helper, hosts: ["example.com"] } }, {}, /without a shell reaches no hosts/],
     ["an address for a host", { maker: { ...helper, shell: "walled", hosts: ["http://example.com/"] } }, {}, /must be a name/],
@@ -240,6 +237,18 @@ describe("the setup", () => {
     expect(await answer(own.send_file({ file_path: path.join(DATA_DIR, "helper.md") }))).toContain("in your own folder");
   });
 
+  it.each([
+    ["an app that is not there", ["app:library"], {}, /there is no app .+library/],
+    ["an app without the need", ["app:library"], { library: { needs: ["wake"] } }, /does not have the need .+tools/],
+    ["an app without tools", ["app:library"], { library: { needs: ["tools"] } }, /has no tools/],
+    ["a tool that is not there, beside one that is", ["app:library/lookup", "app:library/buy"], { library }, /has no tool .+buy/],
+  ])("costs only its own places their answers when it names %s", (_what, tools, apps, error) => {
+    configure({ helper: { ...helper, tools } }, { apps });
+    expect(getAppConfig().discord.operatorUserId).toBe(OPERATOR); // the file as a whole still counts
+    expect(() => setUp()).toThrow(error);
+    expect(String(profileReport())).toMatch(error); // and it is said at the start
+  });
+
   it("gives it the skills of the profile and no other", async () => {
     for (const name of ["greeting", "secret"]) {
       mkdirSync(path.join(DATA_DIR, "skills", name), { recursive: true });
@@ -256,6 +265,14 @@ describe("the setup", () => {
     const own = toolsOf(tools.discordclaw);
     expect(await answer(own.read_skill({ skill_name: "greeting" }))).toContain("Text of greeting");
     expect(await answer(own.read_skill({ skill_name: "secret" }))).toContain("do not have this skill");
+
+    // A skill from a stranger could have a link to a file of the bot in it.
+    symlinkSync(path.join(DATA_DIR, "config.json"), path.join(DATA_DIR, "skills/greeting/notes.md"));
+    symlinkSync("SKILL.md", path.join(DATA_DIR, "skills/greeting/same.md"));
+    const linked = await answer(own.read_skill({ skill_name: "greeting", file: "notes.md" }));
+    expect(linked).toContain("link out of the skill's folder");
+    expect(linked).not.toContain(OPERATOR);
+    expect(await answer(own.read_skill({ skill_name: "greeting", file: "same.md" }))).toContain("Text of greeting");
 
     configure({ helper: { ...helper, skills: ["gone"] } });
     expect(() => setUp()).toThrow(/there is no skill gone/);

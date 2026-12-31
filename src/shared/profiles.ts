@@ -63,8 +63,22 @@ export function appTool(entry: string): { app: string; tool?: string } | undefin
 
 export const isQuiet = ({ quiet, people }: ProfileConfig): boolean => quiet ?? people.length > 0;
 
+/**
+ * What is missing of an app or its tool. Not a mistake in the file: an app can go, and that
+ * costs the places of this profile their answers, not everybody the whole config.
+ */
+export function toolProblem(entry: string, apps: AppConfig["apps"]): string | undefined {
+  const named = appTool(entry);
+  if (!named) return undefined;
+  const app = Object.hasOwn(apps, named.app) ? apps[named.app] : undefined;
+  if (!app) return `there is no app "${named.app}"`;
+  if (!app.needs.includes("tools")) return `the app "${named.app}" does not have the need "tools"`;
+  if (app.tools.some(({ name }) => named.tool === undefined || name === named.tool)) return undefined;
+  return named.tool ? `the app "${named.app}" has no tool "${named.tool}"` : `the app "${named.app}" has no tools`;
+}
+
 /** What is wrong with the profiles as a whole. Checked when the file is read, so a mistake keeps the settings of before. */
-export function profileProblems({ profiles, apps }: Pick<AppConfig, "profiles" | "apps">): { path: string[]; message: string }[] {
+export function profileProblems({ profiles }: Pick<AppConfig, "profiles">): { path: string[]; message: string }[] {
   const taken = new Map<string, string>();
   return Object.entries(profiles).flatMap(([name, { places, tools, hosts, shell }]) => {
     const at = (field: string, message: string) => ({ path: ["profiles", name, field], message });
@@ -73,18 +87,9 @@ export function profileProblems({ profiles, apps }: Pick<AppConfig, "profiles" |
       taken.set(place, name);
       return other === undefined ? [] : [at("places", `${place} is in the profile "${other}" as well`)];
     });
-    const unknown = tools.flatMap((entry) => {
-      const named = appTool(entry);
-      if (!named) return [];
-      const app = Object.hasOwn(apps, named.app) ? apps[named.app] : undefined;
-      if (!app) return [at("tools", `there is no app "${named.app}"`)];
-      if (named.app === "discordclaw") return [at("tools", "no app can have that name: it is the bot's own")];
-      if (!app.needs.includes("tools")) return [at("tools", `the app "${named.app}" does not have the need "tools"`)];
-      const found = app.tools.filter((tool) => named.tool === undefined || tool.name === named.tool);
-      return found.length > 0 ? [] : [at("tools", named.tool ? `the app "${named.app}" has no tool "${named.tool}"` : `the app "${named.app}" has no tools`)];
-    });
+    const reserved = tools.some((entry) => appTool(entry)?.app === "discordclaw") ? [at("tools", "no app can have that name: it is the bot's own")] : [];
     const unused = hosts.length > 0 && shell === "none" ? [at("hosts", "a profile without a shell reaches no hosts")] : [];
-    return [...twice, ...unknown, ...unused];
+    return [...twice, ...reserved, ...unused];
   });
 }
 

@@ -42,7 +42,7 @@ answer. The conversation goes on, unless the place had another profile or none b
 ## What to know
 
 - **If something is missing, nobody gets an answer.** A file that is not there, a skill that is switched
-  off, a model that does not exist, a walled shell this machine cannot build, Codex as the agent: people
+  off, an app or a tool that is gone, a model that does not exist, a walled shell this machine cannot build, Codex as the agent: people
   read `notices.error`, and `/logs` has the reason. The place never falls back to an agent that can do
   everything. When `config.json` itself cannot be read at a start, no place gets an agent.
 - **The agent knows who is speaking.** Before each message stands `operator`, `allowed`, `outsider` or

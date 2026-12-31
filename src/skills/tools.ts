@@ -4,6 +4,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { isInsideDir } from "../sdk/session-dirs.js";
 import { SKILLS_DIR } from "../shared/paths.js";
 import { getSkillService } from "./service.js";
 
@@ -57,6 +58,11 @@ export function handleSkillTool(
           return JSON.stringify({
             error: `File not found: ${file} in skill "${skillName}"`,
           });
+        }
+
+        // A link in a skill, such as one from GitHub, must not lead to a file outside of it.
+        if (!isInsideDir(fs.realpathSync.native(skillDir), fs.realpathSync.native(resolved))) {
+          return JSON.stringify({ error: `"${file}" is a link out of the skill's folder` });
         }
 
         const stat = fs.statSync(resolved);
