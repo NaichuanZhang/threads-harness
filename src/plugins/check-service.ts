@@ -1,0 +1,276 @@
+// ---------------------------------------------------------------------------
+// Runs the checks of plugins, and hands what is open to the wake service
+//
+// One timer serves all. A check runs only while its plugin is on, works, and has a
+// channel where it wakes agents. A result counts only for the settings it was asked
+// with. That the last one failed is kept in the database, so that a restart does not
+// begin to count again.
+// ---------------------------------------------------------------------------
+
+import { deleteConfig, getChannelConfig, getConfig, setConfig } from "../db/index.js";
+import { FRESH_MS, listKeyOf, pluginKeyOf, type CheckResult } from "../interface/check-list.js";
+import type { OpenList } from "../interface/open-list.js";
+import { allLists, getList } from "../interface/store.js";
+import { tellOperator } from "../interface/tell-operator.js";
+import type { PluginChecks, WakeService } from "../interface/wake-service.js";
+import { createLogger } from "../logging/logger.js";
+import { isRestarting } from "../restart.js";
+import { plannedAgent } from "../sdk/destination.js";
+import { guestThreadFor, isMentionOnlyGuild } from "../shared/access.js";
+import { profileAt } from "../shared/config.js";
+import { getModelServer } from "../shared/local-model.js";
+import { runCheck } from "./check.js";
+import { everyMs } from "./manifest.js";
+import { envOf, findPlugins, usedAt, type Found } from "./service.js";
+import { change, dataDirOf, keyOf, readKeys, type PluginId } from "./store.js";
+
+const log = createLogger("plugins");
+
+const MINUTE = 60_000, HOUR = 60 * MINUTE;
+/** After a start the bot has enough to do. Then one after the other. */
+const FIRST_RUN_MS = 5_000;
+const BETWEEN_FIRST_MS = 2_000;
+/** Each can take a minute, and be a program that needs memory. */
+const AT_ONCE = 4;
+const AFTER_FAILURE_MS = 10 * MINUTE;
+/** So often and for so long, and it is no hiccup. */
+const TELL_AFTER = 3;
+const TELL_AFTER_MS = 2 * HOUR;
+/** Somebody can have changed a plugin's folder, or state.json by hand. */
+const LOOK_AGAIN_MS = 5 * MINUTE;
+/** The folders are read for each question about a plugin, and a busy moment has many. */
+const REMEMBER_MS = 1_000;
+
+/** What is known about the check of a plugin. In the database. */
+interface Past {
+  lastRunAt: number;
+  /** Of the failures since the last good run. */
+  failures: number;
+  failingSince?: number;
+  problem?: string;
+  told?: true;
+}
+
+export interface CheckStatus extends Partial<Past> {
+  list: OpenList | undefined;
+  /** Why nobody is woken although a channel is chosen. */
+  whyNot: string | undefined;
+}
+
+export type Begin = "all" | "new";
+
+export class CheckService implements PluginChecks {
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private isStarted = false;
+  private readonly due = new Map<string, number>();
+  private readonly running = new Map<string, Promise<void>>();
+  private remembered: { at: number; found: Found[] } | undefined;
+
+  constructor(private readonly client: any, private readonly wakes: WakeService) {}
+
+  start(): void {
+    this.isStarted = true;
+    try {
+      const keys = new Set(findPlugins().map(({ id }) => keyOf(id)));
+      for (const key of allLists().map(({ app }) => pluginKeyOf(app))) if (key !== undefined && !keys.has(key)) this.wakes.forget(key);
+    } catch (err) {
+      log.error("No check runs", err);
+    }
+    this.active().forEach(({ id }, index) => this.due.set(keyOf(id), Date.now() + FIRST_RUN_MS + index * BETWEEN_FIRST_MS));
+    this.plan();
+  }
+
+  stop(): void {
+    this.isStarted = false;
+    clearTimeout(this.timer);
+  }
+
+  // --- From the operator -------------------------------------------------------
+
+  /** Something about it was changed: look at once. */
+  changed(id: PluginId): void {
+    this.remembered = undefined;
+    this.due.set(keyOf(id), Date.now());
+    this.plan();
+  }
+
+  removed(id: PluginId): void {
+    this.remembered = undefined;
+    this.due.delete(keyOf(id));
+    deleteConfig(rowOf(keyOf(id)));
+    this.wakes.forget(keyOf(id));
+  }
+
+  /** Run it to see what it says. Nobody is woken. Throws with why it failed. */
+  async tryOut(one: Found): Promise<CheckResult> {
+    if (!one.plugin) throw new Error(one.problem);
+    return runCheck(one.plugin, envFor(one));
+  }
+
+  /** Wake an agent in this channel from now on. Throws, and changes nothing, when the check fails. */
+  async begin(id: PluginId, channelId: string, which: Begin): Promise<OpenList> {
+    const before = this.find(keyOf(id));
+    if (!before?.plugin) throw new Error("This plugin is not there any more");
+    const result = await this.tryOut(before);
+    if (this.isOther(before)) throw new Error("Something about it was changed meanwhile. Try again");
+    this.keep(keyOf(id), { lastRunAt: Date.now(), failures: 0 });
+    const { places } = before.entry;
+    const isOnThere = usedAt(this.all(), { channelId }).some((one) => one.id === id);
+    change(id, { wakesIn: channelId, places: isOnThere ? places : [...places, channelId] });
+    this.remembered = undefined;
+    this.due.set(keyOf(id), Date.now() + everyMs(before.plugin));
+    this.plan();
+    return this.wakes.checked({ key: keyOf(id), title: before.plugin.name, channelId }, result, which);
+  }
+
+  status(id: PluginId): CheckStatus {
+    return { ...this.past(keyOf(id)), list: getList(listKeyOf(keyOf(id))), whyNot: this.whyNot(keyOf(id)) };
+  }
+
+  // --- For the wake service ----------------------------------------------------
+
+  isActive(key: string): boolean {
+    return this.active().some(({ id }) => keyOf(id) === key);
+  }
+
+  isAny(): boolean {
+    return this.active().length > 0;
+  }
+
+  whyNot(key: string): string | undefined {
+    const one = this.find(key);
+    const channelId = one?.entry.wakesIn;
+    if (!one || !channelId) return "no channel is chosen";
+    return this.whyNotIn(channelId) ?? (usedAt(this.all(), { channelId }).some(({ id }) => id === one.id) ? undefined : "the plugin is not on in that channel");
+  }
+
+  lookAgain(key: string, now: number): number {
+    if (this.running.has(key)) return now + FRESH_MS / 6;
+    const due = this.due.get(key) ?? 0;
+    // A service that is down is not asked more often because somebody waits for it.
+    if ((this.past(key)?.failures ?? 0) > 0 && due > now) return due + 1_000;
+    this.due.set(key, now);
+    this.plan();
+    return now + FRESH_MS / 6;
+  }
+
+  /** Why no agent can be woken in this channel, in words for the operator. */
+  whyNotIn(channelId: string): string | undefined {
+    const channel = this.client.channels.cache.get(channelId);
+    if (profileAt(channelId)) return "the agent there has a profile, and so no plugins";
+    if (guestThreadFor(channelId)) return "guests read along there";
+    if (isMentionOnlyGuild(channel?.guildId)) return "I only answer mentions in that server";
+    if (getChannelConfig(channelId)?.enabled === false) return "I am switched off in that channel";
+    const { server } = plannedAgent(channelId);
+    return server !== undefined && isLean(server) ? "the model of that channel is too small for plugins" : undefined;
+  }
+
+  // --- The clock ---------------------------------------------------------------
+
+  private all(): Found[] {
+    const now = Date.now();
+    if (this.remembered && now - this.remembered.at < REMEMBER_MS && now >= this.remembered.at) return this.remembered.found;
+    let found: Found[] = [];
+    try {
+      found = findPlugins();
+    } catch {
+      // pluginsAt() has said why
+    }
+    this.remembered = { at: now, found };
+    return found;
+  }
+
+  private find = (key: string): Found | undefined => this.all().find(({ id }) => keyOf(id) === key);
+  private active = (): Found[] => this.all().filter(({ entry, plugin, problem }) => entry.on && !problem && plugin?.check && entry.wakesIn);
+
+  private plan(): void {
+    clearTimeout(this.timer);
+    if (!this.isStarted) return;
+    const now = Date.now();
+    const next = this.running.size >= AT_ONCE ? Infinity : Math.min(...[...this.due].flatMap(([key, at]) => (this.running.has(key) ? [] : [at])));
+    this.timer = setTimeout(this.tick, Math.min(Math.max(next - now, 0), LOOK_AGAIN_MS));
+    this.timer.unref?.();
+  }
+
+  private readonly tick = (): void => {
+    if (isRestarting()) return;
+    const now = Date.now();
+    const active = this.active();
+    const keys = new Set(active.map(({ id }) => keyOf(id)));
+    for (const key of this.due.keys()) if (!keys.has(key)) this.due.delete(key);
+    for (const one of active) {
+      const key = keyOf(one.id);
+      if (this.running.size >= AT_ONCE) break;
+      if (this.running.has(key) || (this.due.get(key) ?? 0) > now) continue;
+      this.due.set(key, now + everyMs(one.plugin!));
+      this.running.set(key, this.run(one).finally(() => {
+        this.running.delete(key);
+        this.plan();
+      }));
+    }
+    this.plan();
+  };
+
+  /** Never throws. */
+  private async run(one: Found): Promise<void> {
+    const key = keyOf(one.id);
+    try {
+      let result: CheckResult | undefined, problem = "";
+      try {
+        result = await this.tryOut(one);
+      } catch (err) {
+        problem = (err as Error).message;
+      }
+      // It was asked something else, or was not to be asked at all.
+      if (this.isOther(one)) return void this.due.set(key, Date.now());
+      if (!result) return await this.failed(one, problem);
+      if (this.past(key)?.failures) log.info(`The check of ${one.plugin!.name} works again`);
+      this.keep(key, { lastRunAt: Date.now(), failures: 0 });
+      this.wakes.checked({ key, title: one.plugin!.name, channelId: one.entry.wakesIn! }, result);
+    } catch (err) {
+      log.error(`The check of ${one.plugin!.name} could not be kept`, err);
+    }
+  }
+
+  private async failed({ id, plugin }: Found, problem: string): Promise<void> {
+    const key = keyOf(id), now = Date.now(), before = this.past(key);
+    const past: Past = { lastRunAt: now, failures: (before?.failures ?? 0) + 1, failingSince: before?.failingSince ?? now, problem, ...(before?.told ? { told: true } : {}) };
+    this.due.set(key, now + Math.min(everyMs(plugin!), AFTER_FAILURE_MS));
+    const isTime = past.failures >= TELL_AFTER && now - past.failingSince! >= TELL_AFTER_MS && !past.told;
+    this.keep(key, isTime ? { ...past, told: true } : past);
+    if (past.failures === 1) log.warn(`The check of ${plugin!.name} failed: ${problem}`);
+    if (isTime) {
+      log.error(`The check of ${plugin!.name} has failed since ${new Date(past.failingSince!).toISOString()}`, undefined, { problem });
+      await tellOperator(this.client, `⚠️ The check of **${plugin!.name}** has failed since <t:${Math.floor(past.failingSince! / 1000)}:t>, so it wakes nobody. \`/plugins show name:${plugin!.name}\` has the settings. It said:\n${asQuote(problem)}`);
+    }
+  }
+
+  /** Are its settings, its channel or its folder other ones by now? */
+  private isOther(one: Found): boolean {
+    this.remembered = undefined;
+    const now = this.find(keyOf(one.id));
+    return !now || printOf(now) !== printOf(one);
+  }
+
+  private past(key: string): Past | undefined {
+    const row = getConfig(rowOf(key));
+    return row === undefined ? undefined : (JSON.parse(row) as Past);
+  }
+
+  private keep(key: string, past: Past): void {
+    setConfig(rowOf(key), JSON.stringify(past));
+  }
+}
+
+const rowOf = (key: string): string => `plugin_check:${key}`;
+const envFor = ({ id, entry, plugin }: Found): Record<string, string> => envOf(plugin!, dataDirOf(id), entry.settings, readKeys(id));
+const printOf = ({ id, dir, entry: { on, wakesIn, settings } }: Found): string => JSON.stringify([dir, on, wakesIn, settings, readKeys(id)]);
+const asQuote = (text: string): string => `\`\`\`\n${text.replace(/`/g, "ˋ").slice(0, 500)}\n\`\`\``;
+
+function isLean(server: string): boolean {
+  try {
+    return getModelServer(server).lean;
+  } catch {
+    return false; // it cannot be used, and the session says so
+  }
+}

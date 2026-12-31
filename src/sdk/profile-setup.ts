@@ -9,7 +9,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { AgentProvider, StartOptions, ToolServer } from "../providers/types.js";
-import { runCommandTool, type CommandTool } from "../shared/command-tool.js";
+import type { CommandTool } from "../shared/command-spec.js";
+import { runCommandTool } from "../shared/command-tool.js";
 import { getAppConfig } from "../shared/config.js";
 import { serverNamed, serverProblem } from "../shared/local-model.js";
 import { parseModelFamily } from "../shared/model-id.js";

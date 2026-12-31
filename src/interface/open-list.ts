@@ -27,6 +27,20 @@ export interface OpenItem {
   wokenAt: number | null;
   /** How many restarts cut off a turn that was about it. */
   restarts: number;
+  /** Only of a plugin: since when its check does not list it any more. Nobody is asked about it, and it is kept for a while in case it comes back. */
+  goneAt?: number;
+}
+
+/** What only the list of a plugin's check has, see check-list.ts. */
+export interface PluginPart {
+  /** What people read. `app` is a key. */
+  title: string;
+  /** Where its threads are opened. The list has this as its place until it has a thread. */
+  channelId: string;
+  /** Its wakes of the last day, for the most it may have. */
+  wakes: number[];
+  /** Its thread was opened for the next wake, and nothing stands in it yet. */
+  isNewThread?: boolean;
 }
 
 export interface OpenList {
@@ -59,6 +73,8 @@ export interface OpenList {
   toldOutage: boolean;
   toldRate: boolean;
   sentAt: number;
+  /** Set when a plugin's check says what is open, and not an app. */
+  plugin?: PluginPart;
 }
 
 /** What an app sends. */
@@ -87,7 +103,11 @@ const OLD_MS = 24 * 60 * MINUTE;
 /** Above the hourly rate there is still one wake in this time. */
 export const SLOW_MS = 10 * MINUTE;
 
-export const inState = (list: OpenList, ...states: ItemState[]): OpenItem[] => list.items.filter((item) => states.includes(item.state));
+/** What is open as far as anybody knows. */
+export const openItems = (list: OpenList): OpenItem[] => list.items.filter((item) => item.goneAt === undefined);
+export const inState = (list: OpenList, ...states: ItemState[]): OpenItem[] => openItems(list).filter((item) => states.includes(item.state));
+/** What people read about whose list it is. */
+export const titleOf = ({ app, plugin }: OpenList): string => plugin?.title ?? app;
 const change = (list: OpenList, from: ItemState[], to: Partial<OpenItem>): OpenItem[] =>
   list.items.map((item) => (from.includes(item.state) ? { ...item, ...to } : item));
 

@@ -106,12 +106,16 @@ export function pluginsAt(place: Place): Ready[] {
     log.error("No plugin is used", err, { channelId: place.channelId });
     return [];
   }
-  const here = all.filter(({ entry }) => entry.on && covers(entry, place));
-  for (const { id, problem } of here) if (problem) log.warn(`The plugin ${id} is on but not used: ${problem}`, { channelId: place.channelId });
-  const closest = [place.channelId, place.parentId, EVERYWHERE].flatMap((where) => here.filter((one) => isUsed(one) && where && one.entry.places.includes(where) && !one.yields?.includes(where)));
-  return closest.reduce<Ready[]>((ready, { id, entry, plugin }) => {
-    if (!plugin || ready.some((one) => one.plugin.name === plugin.name)) return ready;
-    return [...ready, { id, plugin, env: envOf(plugin, dataDirOf(id), entry.settings, readKeys(id)) }];
+  for (const { id, entry, problem } of all) if (problem && entry.on && covers(entry, place)) log.warn(`The plugin ${id} is on but not used: ${problem}`, { channelId: place.channelId });
+  return usedAt(all, place).map(({ id, entry, plugin }) => ({ id, plugin, env: envOf(plugin, dataDirOf(id), entry.settings, readKeys(id)) }));
+}
+
+/** Of these, the ones that agents have in this place. */
+export function usedAt(all: readonly Found[], { channelId, parentId }: Place): (Found & { plugin: Plugin })[] {
+  const closest = [channelId, parentId, EVERYWHERE].flatMap((where) => all.filter((one) => isUsed(one) && where && one.entry.places.includes(where) && !one.yields?.includes(where)));
+  return closest.reduce<(Found & { plugin: Plugin })[]>((used, one) => {
+    const { plugin } = one;
+    return !plugin || used.some((other) => other.plugin.name === plugin.name) ? used : [...used, { ...one, plugin }];
   }, []);
 }
 

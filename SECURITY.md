@@ -35,6 +35,8 @@ Threads Harness is an agent with a shell, not a sandboxed chatbot.
   sandbox. It is not handed the bot's keys, but it can read the files they are in. In
   Discord only the operator can add one or switch it on, and none runs where an agent has
   a profile. That is no wall: an agent with a shell can change `data/plugins` itself.
+  One with a check starts agents by itself, with a shell and while nobody is watching.
+  Do not use that for things that strangers can write.
 - **It can change its own code.** The checkout is on the same disk, and the
   prompt asks it to use a branch and a pull request, but nothing enforces that.
 - **A live-view link controls the browser.** With the browser switched on, anyone

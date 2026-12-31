@@ -23,6 +23,10 @@ export function saveList(list: OpenList): void {
   getDb().prepare("INSERT OR REPLACE INTO open_lists (app, name, list) VALUES (?, ?, ?)").run(list.app, list.name, JSON.stringify(list));
 }
 
+export function deleteList({ app, name }: Pick<OpenList, "app" | "name">): void {
+  getDb().prepare("DELETE FROM open_lists WHERE app = ? AND name = ?").run(app, name);
+}
+
 /** Not one that somebody paused: that lasts until they press Go on. */
 export function pruneOpenLists(now = Date.now()): void {
   const old = allLists().filter((list) => list.items.length === 0 && !list.paused && now - list.sentAt > RETENTION_MS);

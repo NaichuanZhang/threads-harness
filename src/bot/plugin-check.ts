@@ -1,0 +1,103 @@
+// The part of a plugin's card about its check: what it found, and where it wakes agents.
+
+import { ButtonStyle, ChannelType, ComponentType, type ButtonInteraction } from "discord.js";
+import { inState, openItems, type OpenList } from "../interface/open-list.js";
+import { areAppsStopped } from "../interface/store.js";
+import { shownItem } from "../interface/wake-text.js";
+import { createLogger } from "../logging/logger.js";
+import type { Begin, CheckService } from "../plugins/check-service.js";
+import type { Found } from "../plugins/service.js";
+import { change, type PluginId } from "../plugins/store.js";
+
+const log = createLogger("plugins");
+
+const NAMED = 5;
+
+let service: CheckService | undefined;
+
+/** Undefined: this bot runs no checks (yet). */
+export function setCheckService(checks: CheckService | undefined): void {
+  service = checks;
+}
+
+/** After every change of a plugin. */
+export const noteChanged = (id: PluginId): void => service?.changed(id);
+export const noteRemoved = (id: PluginId): void => service?.removed(id);
+
+// ---------------------------------------------------------------------------
+// The card
+// ---------------------------------------------------------------------------
+
+const ago = (time: number): string => `<t:${Math.floor(time / 1000)}:R>`;
+const count = (items: readonly unknown[]): string => (items.length === 0 ? "nothing open" : `${items.length} open`);
+
+function openText(list: OpenList | undefined): string {
+  if (!list) return "";
+  const held = inState(list, "held").length, givenUp = inState(list, "given_up").length;
+  const parts = [...(held > 0 ? [`${held} on hold`] : []), ...(givenUp > 0 ? [`${givenUp} given up`] : [])];
+  return `: ${count(openItems(list))}${parts.length > 0 ? ` (${parts.join(", ")})` : ""}`;
+}
+
+/** `plain`: a stranger's text without formatting. */
+export function checkLines({ id, entry, plugin }: Found, plain: (text: string) => string): string[] {
+  if (!plugin?.check) return [];
+  const { every } = plugin.check;
+  if (!entry.wakesIn) return [`**Check:** every ${every}, once it wakes somebody. **Wake an agent here** shows first what it finds.`];
+  const past = service?.status(id);
+  const last = past?.failures ? `⚠️ failing since ${ago(past.failingSince!)}, so nobody is woken: ${plain((past.problem ?? "").slice(0, 200))}` : past?.lastRunAt ? `last ${ago(past.lastRunAt)}${openText(past.list)}` : "not yet";
+  const but = !entry.on ? "" : areAppsStopped() ? " · 🛑 not while everything is stopped, see `/wakes`" : past?.list?.paused ? " · ⏸️ paused, see `/wakes`" : past?.whyNot ? ` · ⚠️ not now: ${past.whyNot}` : "";
+  return [`**Check:** every ${every}, ${last}`, `**Wakes an agent in:** <#${entry.wakesIn}>${but}`];
+}
+
+type MakeButton<T> = (what: string, label: string, style?: ButtonStyle.Primary | ButtonStyle.Secondary) => T;
+
+export const checkButtons = <T>({ entry, plugin }: Found, button: MakeButton<T>): T[] =>
+  plugin?.check && entry.on ? [entry.wakesIn ? button("wake-nobody", "Wake nobody") : button("wake-here", "Wake an agent here")] : [];
+
+/** What to do about what is open already. */
+const choice = <T>(button: MakeButton<T>) => ({ type: ComponentType.ActionRow as const, components: [button("wake-new", "Only for new ones"), button("wake-all", "Wake for these", ButtonStyle.Primary)] });
+
+// ---------------------------------------------------------------------------
+// The buttons
+// ---------------------------------------------------------------------------
+
+export const isWakeButton = (what: string): boolean => what.startsWith("wake-");
+
+/** What the card says next, and buttons for what is still to be decided. */
+export interface Answer<T> {
+  note: string;
+  more?: ReturnType<typeof choice<T>>;
+}
+
+/** Can take as long as the check. Throws with a reason for the operator. */
+export async function wakeClick<T>(one: Found, what: string, click: ButtonInteraction, button: MakeButton<T>): Promise<Answer<T>> {
+  if (what === "wake-nobody") {
+    change(one.id, { wakesIn: undefined });
+    noteChanged(one.id);
+    return { note: "It wakes nobody any more. An agent that is at work goes on." };
+  }
+  if (!service) throw new Error("This bot runs no checks");
+  const channelId = channelOf(click);
+  const why = service.whyNotIn(channelId);
+  if (why) throw new Error(`Not in this channel: ${why}`);
+  if (what === "wake-here") {
+    const { items } = await service.tryOut(one);
+    if (items.length > 0) {
+      const more = items.length - NAMED;
+      const lines = [...items.slice(0, NAMED).map(({ id, text }) => `- ${shownItem(id, text, 100)}`), ...(more > 0 ? [`- and ${more} more`] : [])];
+      return { note: `The check works, and finds ${items.length} open:\n${lines.join("\n")}\nIs an agent to look at ${items.length === 1 ? "it" : "them"} now?`, more: choice(button) };
+    }
+  }
+  const which: Begin = what === "wake-new" ? "new" : "all";
+  const list = await service.begin(one.id, channelId, which);
+  log.info("A plugin wakes agents from now on", { id: one.id, channelId, which });
+  const open = openItems(list).length;
+  return { note: open === 0 ? "Nothing is open now. From now on it wakes an agent here, in a thread of its own." : which === "new" ? "What is open now is on hold, see `/wakes`. For anything new it wakes an agent here." : "An agent starts now, in a thread here." };
+}
+
+/** The text channel it was pressed in, or that of the thread. */
+function channelOf({ channel, channelId }: ButtonInteraction): string {
+  const where = channel?.isThread() ? channel.parent : channel;
+  if (where?.type !== ChannelType.GuildText) throw new Error("It opens a thread for its work, and that needs a text channel of a server");
+  return where.id ?? channelId;
+}

@@ -2,7 +2,8 @@
 
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import type { ToolServer } from "../providers/types.js";
-import { inputShape, type CommandTool, type ToolLimits, type ToolResult } from "../shared/command-tool.js";
+import type { CommandTool } from "../shared/command-spec.js";
+import { inputShape, type ToolLimits, type ToolResult } from "../shared/command-tool.js";
 import type { Seat, ToolHooks } from "./agent-setup.js";
 import { sdkSessionDir } from "./session-dirs.js";
 

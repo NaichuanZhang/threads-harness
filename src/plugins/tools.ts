@@ -3,17 +3,18 @@
 import type { ToolServer } from "../providers/types.js";
 import type { Seat, ToolHooks } from "../sdk/agent-setup.js";
 import { COMMAND_LIMITS, commandServer, factsAbout } from "../sdk/command-server.js";
-import { runCommandTool, type CommandTool, type ToolResult } from "../shared/command-tool.js";
+import type { CommandTool } from "../shared/command-spec.js";
+import { runCommandTool, type ToolResult } from "../shared/command-tool.js";
 import type { ListedSkill } from "../skills/service.js";
 import type { Plugin } from "./manifest.js";
 import { noteRun, skillName, type Ready } from "./service.js";
 
 /** `node` is the one the bot runs with, whatever is first in PATH. */
-const command = ({ command: [program = "", ...args] }: CommandTool): string[] => [program === "node" ? process.execPath : program, ...args];
+export const programOf = ([program = "", ...args]: readonly string[]): string[] => [program === "node" ? process.execPath : program, ...args];
 
 /** Also for `npm run plugin:try`, so that a tool is tried as it will run. */
 export const runPluginTool = (plugin: Plugin, tool: CommandTool, input: unknown, env: Record<string, string>): Promise<ToolResult> =>
-  runCommandTool({ ...tool, command: command(tool) }, input, env, { ...COMMAND_LIMITS, cwd: plugin.dir });
+  runCommandTool({ ...tool, command: programOf(tool.command) }, input, env, { ...COMMAND_LIMITS, cwd: plugin.dir });
 
 function toolsOf({ id, plugin, env }: Ready, seat: Seat, hooks: ToolHooks): ToolServer {
   return commandServer(plugin.name, plugin.tools, async (tool, input) => {

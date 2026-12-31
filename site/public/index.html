@@ -581,7 +581,7 @@
         </div>
         <div>
           <dt>Plugins and MCP servers</dt>
-          <dd>Switch on more tools for a channel, and Discord asks for their settings. One that reads failed GitHub builds comes with it. <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/docs/plugins.md">Write your own</a> in any language, or list MCP servers in the config file.</dd>
+          <dd>Switch on more tools for a channel, and Discord asks for their settings. A plugin can also look for work every few minutes and wake an agent. One for failed GitHub builds comes with it. <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/docs/plugins.md">Write your own</a> in any language, or list MCP servers in the config file.</dd>
           <dd class="bit"><code>/plugins show name:ci-watch</code><code>npm run plugin:try -- ./weather</code><code>"mcpServers": { "docs": … }</code></dd>
         </div>
         <div>
@@ -624,7 +624,7 @@
             <div><dt>/interrupt</dt><dd>Stop this turn, keep the context</dd></div>
             <div><dt>/stop, /stopall</dt><dd>End the sessions here, or everywhere</dd></div>
             <div><dt>/clear</dt><dd>Forget this conversation</dd></div>
-            <div><dt>/wakes</dt><dd>What your programs want done, with Pause and Go on</dd></div>
+            <div><dt>/wakes</dt><dd>What your programs and plugins want done, with Pause and Go on</dd></div>
             <div><dt class="menu">Right-click, Apps</dt><dd>Ask about any message, whoever wrote it</dd></div>
           </dl>
         </div>

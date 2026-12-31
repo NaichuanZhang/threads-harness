@@ -5,7 +5,6 @@
 // operator's. What a plugin says about itself is somebody else's text and is shown as text.
 // ---------------------------------------------------------------------------
 
-import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import {
@@ -25,8 +24,9 @@ import { createLogger } from "../logging/logger.js";
 import { readPlugin, type Plugin, type Setting } from "../plugins/manifest.js";
 import { covers, findPlugins, runsOf, type Found } from "../plugins/service.js";
 import { isGiven, missingSettings, valueFrom, valueOf } from "../plugins/settings.js";
-import { change, EVERYWHERE, forget, labelOf, readKeys, writeKeys, type PluginId, type Value } from "../plugins/store.js";
+import { change, EVERYWHERE, forget, keyOf, labelOf, readKeys, writeKeys, type PluginId, type Value } from "../plugins/store.js";
 import { profileAt } from "../shared/config.js";
+import { checkButtons, checkLines, isWakeButton, noteChanged, noteRemoved, wakeClick } from "./plugin-check.js";
 import { mayDecide } from "./skill-offers.js";
 
 const log = createLogger("plugins");
@@ -135,6 +135,7 @@ export function showText(one: Found, whole = ""): string {
     ...(plugin.skills.length > 0 ? [`**Skills:** ${plugin.skills.map(({ name }) => `\`${name}\``).join(", ")}`] : []),
     `**Where:** ${placesOf(entry.places)}`,
     ...(settings.length > 0 ? [`**Settings:** ${settings.join(" · ")}`] : []),
+    ...checkLines(one, plain),
     ...failure(id),
   ], room) + note;
 }
@@ -143,19 +144,19 @@ export function showText(one: Found, whole = ""): string {
 // The card
 // ---------------------------------------------------------------------------
 
-/** Ids of components take 100 characters, and a folder's name can have more. */
-const keyOf = (id: PluginId): string => createHash("sha256").update(id).digest("hex").slice(0, 12);
+const buttonFor = (key: string) => (what: string, label: string, style: ButtonStyle.Primary | ButtonStyle.Secondary = ButtonStyle.Secondary) =>
+  ({ type: ComponentType.Button as const, custom_id: `${PREFIX}${key}:${what}`, label, style });
 const byKey = (key: string): Found | undefined => findPlugins().find(({ id }) => keyOf(id) === key);
 
-export function cardOf(one: Found, note = "") {
+export function cardOf(one: Found, note = "", more: object[] = []) {
   const { id, entry, plugin } = one;
   const key = keyOf(id);
-  const button = (what: string, label: string, style: ButtonStyle.Primary | ButtonStyle.Secondary | ButtonStyle.Danger = ButtonStyle.Secondary) => ({ type: ComponentType.Button as const, custom_id: `${PREFIX}${key}:${what}`, label, style });
+  const button = buttonFor(key);
   const pages = Math.ceil(Object.keys(plugin?.settings ?? {}).length / FIELDS);
   const settings = Array.from({ length: pages }, (_, page) => button(`settings-${page}`, pages > 1 ? `Settings ${page + 1}` : "Settings"));
   const rows = plugin
     ? [
-        { type: ComponentType.ActionRow as const, components: [entry.on ? button("off", "Turn off") : button("on", "Turn on", ButtonStyle.Primary), ...settings] },
+        { type: ComponentType.ActionRow as const, components: [entry.on ? button("off", "Turn off") : button("on", "Turn on", ButtonStyle.Primary), ...settings, ...checkButtons(one, button)] },
         { type: ComponentType.ActionRow as const, components: [button("here", "This channel"), button("everywhere", "Everywhere"), button("nowhere", "Nowhere")] },
         {
           type: ComponentType.ActionRow as const,
@@ -164,7 +165,7 @@ export function cardOf(one: Found, note = "") {
       ]
     : // Its settings cannot be read, but it can be switched off.
       entry.on ? [{ type: ComponentType.ActionRow as const, components: [button("off", "Turn off")] }] : [];
-  return { content: showText(one, note), components: rows, allowedMentions: { parse: [] as [] } };
+  return { content: showText(one, note), components: [...rows, ...(more as typeof rows)], allowedMentions: { parse: [] as [] } };
 }
 
 // ---------------------------------------------------------------------------
@@ -221,6 +222,7 @@ export function remove(one: Found): string {
   const name = plain(nameOf(one));
   if (labelOf(one.id) === "official") throw new Error(`${nameOf(one)} comes with the bot and cannot be removed. Turn it off with /plugins show`);
   forget(one.id, true);
+  noteRemoved(one.id);
   log.info("Plugin removed", { id: one.id });
   return `Removed **${name}**, with its keys and what it had saved.${existsSync(one.dir) ? ` Its folder is still there: \`${one.dir.replace(/`/g, "")}\`.` : ""} What it did while it was on is not undone.`;
 }
@@ -271,6 +273,7 @@ export async function handlePluginClick(click: Click, note: () => string): Promi
     else await (click as ButtonInteraction).update(card);
   };
   if (!one) return void (await show(undefined, ""));
+  if (isWakeButton(what) && click.isButton()) return void (await handleWake(click, one, key, what));
   const page = Number(/^settings-(\d)$/.exec(what)?.[1] ?? NaN);
   let said: string;
   try {
@@ -284,8 +287,26 @@ export async function handlePluginClick(click: Click, note: () => string): Promi
     said = `\n\n❌ ${plain((err as Error).message)}`;
     return void (await show(byKey(key), said));
   }
+  noteChanged(one.id);
   log.info("Plugin changed", { id: one.id, what });
   await show(byKey(key), `\n\n${said}${note()}`);
+}
+
+/** The check can take a minute, and Discord waits three seconds. */
+async function handleWake(click: ButtonInteraction, one: Found, key: string, what: string): Promise<void> {
+  await click.deferUpdate();
+  const show = (note: string, more?: object) => {
+    const now = byKey(key);
+    return click.editReply(now ? cardOf(now, `\n\n${note}`, more ? [more] : []) : { content: "This plugin is not there any more.", components: [] });
+  };
+  try {
+    if (!one.plugin?.check || !one.entry.on) throw new Error(OLD_BUTTON);
+    if (one.problem) throw new Error(one.problem);
+    const { note, more } = await wakeClick(one, what, click, buttonFor(key));
+    await show(note, more);
+  } catch (err) {
+    await show(`❌ ${plain((err as Error).message.slice(0, 600))}`);
+  }
 }
 
 const OLD_BUTTON = "This button is from another version. Use the ones here";

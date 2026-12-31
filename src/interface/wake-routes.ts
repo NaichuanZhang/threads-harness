@@ -9,6 +9,7 @@
 import { z } from "zod";
 import { guestThreadFor } from "../shared/access.js";
 import { GATHER_MS, type OpenList, type SentList } from "./open-list.js";
+import { oneLine, UNIT_MS, waitMs, waitText, type Span } from "./fields.js";
 import { findPlace, whyNotThere, type Target } from "./places.js";
 import { checked, idOf, placeOf, placeSchema, Refusal, requireApp, time, type AppReply, type AppRequest } from "./request.js";
 import { allLists, areAppsStopped, getList } from "./store.js";
@@ -16,26 +17,8 @@ import type { WakeService } from "./wake-service.js";
 
 const LISTS_PER_APP = 50;
 
-const UNIT_MS = { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
-type Span = readonly [least: number, longest: number];
 const AGAIN: Span = [UNIT_MS.m, 7 * UNIT_MS.d];
 const GATHER: Span = [0, UNIT_MS.h];
-
-function waitMs(text: string, [least, longest]: Span): number | undefined {
-  const [, count, unit] = /^(\d{1,6})([smhd])$/.exec(text) ?? [];
-  const ms = Number(count) * UNIT_MS[unit as keyof typeof UNIT_MS];
-  return ms >= least && ms <= longest ? ms : undefined;
-}
-
-function waitText(ms: number): string {
-  if (ms === 0) return "0s";
-  const unit = (["d", "h", "m"] as const).find((one) => ms % UNIT_MS[one] === 0) ?? "s";
-  return `${ms / UNIT_MS[unit]}${unit}`;
-}
-
-/** Items are shown as lines of a list. */
-const oneLine = (longest: number) =>
-  z.string().trim().min(1).max(longest).regex(/^[^\r\n\u2028\u2029]*$/, "must be one line");
 
 const sentList = z.strictObject({
   place: placeSchema,

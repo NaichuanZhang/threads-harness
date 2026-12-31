@@ -1,8 +1,8 @@
 # Plugins
 
-A plugin is a folder with tools and skills that belong together. A **tool** is a program the agent can call.
-A **skill** is a text that tells it how to do something. You switch a plugin on for a channel, and its settings
-and keys are asked for in Discord.
+A plugin is a folder with things that belong together. A **tool** is a program the agent can call. A **skill** is a
+text that tells it how to do something. A **check** is a program that looks for work every few minutes and wakes an
+agent when there is some. You switch a plugin on for a channel, and its settings and keys are asked for in Discord.
 
 Which one do I need?
 
@@ -11,7 +11,8 @@ Which one do I need?
 | Agents that know how to do something | A [skill](../README.md#make-it-yours): one text file |
 | Agents that can do something new, with settings, in some channels | A plugin |
 | A server that somebody else wrote for MCP | [`mcpServers`](configuration.md#extra-tools-mcpservers) |
-| Your own program that starts the work, or asks with buttons | [The interface for apps](interface.md) |
+| Something that is looked at every few minutes, and wakes an agent | A plugin with a [check](#a-check) |
+| Your own program that stays on, posts in threads, or asks with buttons | [The interface for apps](interface.md) |
 | An agent that others can talk to, with little it can do | A [profile](profiles.md) |
 
 ## Use one
@@ -27,7 +28,31 @@ Which one do I need?
 `/plugins show` also says when a tool last ran and what it said when it failed.
 
 **[ci-watch](../plugins/ci-watch)** comes with the bot. It tells an agent which builds of a repository failed on
-GitHub Actions and why, and how to go about fixing one.
+GitHub Actions and why, and how to go about fixing one. It can also watch the main branch, and wake an agent when a
+build of it turns red.
+
+### Let it wake an agent
+
+A plugin with a check has one more button: **Wake an agent here**.
+
+1. It runs the check first and shows what it finds. When it does not work, you see why, and nothing is saved.
+2. **Wake for these** starts an agent now. **Only for new ones** leaves alone what is open already.
+3. From then on the check runs every few minutes. For something new the bot opens a thread in that channel, mentions
+   you in it, and wakes an agent there, with the same rights as when you write yourself.
+
+What happens after that:
+
+- **The check alone decides what is done.** While something stays open, the agent is asked again after a few hours. After
+  the last time the bot mentions you and says nothing more about it until it was fine for an hour.
+- **What comes meanwhile goes into the same thread,** also for half a day after the last time. Then a new thread is opened.
+- **`/stop`** in the thread puts what is open on hold. **`/wakes`** shows it, with **Pause** and **Go on**. `/stopall`
+  stops this for all plugins and apps.
+- **It wakes at most ten times a day.** Then it is paused, and you are told.
+- **When the check itself fails,** nobody is woken. The card says so, and you get a direct message after two hours.
+- **It needs a text channel of a server** where the bot answers everything: not a DM, a forum, a channel for guests or
+  one where an agent has a profile.
+
+Each wake is an agent at work, and costs what that costs.
 
 ### What to know
 
@@ -42,6 +67,10 @@ GitHub Actions and why, and how to go about fixing one.
 - **A plugin that cannot work is left out**, and the conversation goes on without it. `/plugins list` says why:
   a setting is missing, a program is not installed, or its `plugin.json` has a mistake.
 - **`/plugins remove`** takes away one you added, its keys and what it saved. Your folder stays.
+
+- **Do not let strangers write what an agent is woken for.** It starts by itself, with a shell and your rights, and
+  nobody is watching. A check on your builds or your disk is fine. One on mails, comments or messages from people you
+  do not know is not: the agent would read them all by itself, and what they say can steer it.
 
 ## Write one
 
@@ -129,6 +158,66 @@ The bot reads your folder where it is. When you change it, the next agent that s
 A tool is a good place for rules that always have to hold. A text can be misread, but a program that refuses to
 send an offer without a price refuses every time.
 
+### A check
+
+This whole plugin watches a disk. It has no tool and no skill, and is a shell script:
+
+```json
+{
+  "name": "disk",
+  "description": "Wakes an agent when the disk is nearly full.",
+  "extensions": {
+    "dev.threads-harness": {
+      "interface": 2,
+      "requires": ["df", "awk"],
+      "settings": {
+        "limit": { "type": "number", "title": "Full at (percent)", "default": 90 }
+      },
+      "check": { "command": ["./disk.sh"], "every": "10m" }
+    }
+  }
+}
+```
+
+```sh
+#!/bin/sh
+used=$(df -P "$HOME" | awk 'NR == 2 { sub("%", "", $5); print $5 }')
+if [ "$used" -ge "$TH_SETTING_LIMIT" ]; then
+  echo "{ \"text\": \"The disk is nearly full. Find out what grew, and say what can go. Delete nothing before a person agrees.\",
+          \"items\": [{ \"id\": \"home\", \"text\": \"$used percent used\" }] }"
+else
+  echo '{ "items": [] }'
+fi
+```
+
+```bash
+npm run plugin:try -- /home/bot/disk --check --set limit=10
+```
+
+`every` goes from `1m` to `1d`. The program prints JSON:
+
+| Field | Meaning |
+|---|---|
+| `items` | **Everything** that is open now, up to 100. `id`: up to 100 characters. `text`: one line, up to 500 |
+| `text` | What the agent is to do, up to 4,000 characters. Can be missing when nothing is open |
+| `againAfter` | How long to wait before asking again: `4h` (default), from `10m` to `7d` |
+| `tries` | How often to ask before the operator is told: 2 (default), at most 10 |
+
+- **The id says what is new.** The same id is the same thing, whatever its text says. So keep what changes, such as a number
+  or a time, in the text. `disk-91-percent` as an id would wake an agent for each percent. `plugin:try --check` runs
+  the check twice and tells you when an id has changed.
+- **An id that is missing is done,** once it has been missing for an hour. So leave one out only when you know that it is
+  done, not because you did not see it this time. With more than 100, print those that have been open longest.
+- **When you cannot look, fail:** print why to stderr and end with an exit code other than 0. Nothing is changed then, and
+  nobody is asked about anything. `"items": []` says that all is fine.
+- **The agent may be done when a person is not,** for example with a pull request that waits. Say in `text` what counts as
+  finished work, and give `againAfter` enough time.
+- **Never other people's words in `text` or an item.** The agent takes them for yours.
+- A tool and the check can run at the same moment. When both write a file in `TH_DATA`, write it under another name
+  and then rename it.
+
+Say in `text` which tool to begin with, when the plugin has any. `plugins/ci-watch` is a larger example.
+
 ### What a program finds in its environment
 
 | Variable | Meaning |
@@ -139,6 +228,8 @@ send an offer without a price refuses every time.
 | `TH_PLACE`, `TH_PARENT` | `discord:` and the id of the thread or channel, and of the channel above it |
 | `TH_FOLDER` | The agent's folder, with uploaded files in `inbox/` |
 | `TH_USER_ID`, `TH_USER_ROLE` | Whose message the agent is working on, and `operator`, `allowed` or `outsider`. Empty when that is nobody, or more than one person at once |
+
+A check runs for nobody and in no thread, so it has the first three only.
 
 Besides these there are only `PATH`, `HOME`, `LANG` and `TZ`. The agent cannot set or change any of them, so a
 program can trust who is asking.
@@ -172,5 +263,9 @@ small letters, digits and `_`. A plugin's has at most 32. Names that start with 
 can use your skills. What is under `dev.threads-harness` is for this bot. Files of other programs in the folder,
 such as hooks, are never run.
 
-`interface` says which version of this page a plugin is made for. It goes up only when something changes that an older
-plugin could trip over, and a bot that is too old for a plugin says so.
+`interface` says which version of this page a plugin is made for, and a bot that is too old for a plugin says so.
+
+| Version | What is new |
+|---|---|
+| 1 | Tools, skills and settings |
+| 2 | A `check` |

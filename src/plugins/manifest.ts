@@ -11,14 +11,16 @@ import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync 
 import path from "node:path";
 import { z } from "zod";
 import { isInsideDir } from "../sdk/session-dirs.js";
-import { commandToolSchema, type CommandTool } from "../shared/command-tool.js";
+import { UNIT_MS, waitMs, type Span } from "../interface/fields.js";
+import { commandToolSchema, type CommandTool } from "../shared/command-spec.js";
 import { filesOf } from "../skills/folder.js";
 import { parseFrontmatter } from "../skills/frontmatter.js";
 
 export const MANIFEST = "plugin.json";
 export const EXTENSION = "dev.threads-harness";
-/** Goes up with every change that an older or a newer plugin could trip over. */
-export const INTERFACE = 1;
+/** Goes up with every change that an older or a newer plugin could trip over. 2: a plugin can have a check. */
+export const INTERFACE = 2;
+const CHECKS_SINCE = 2;
 
 const MOST_TOOLS = 10;
 const MOST_SKILLS = 10;
@@ -46,11 +48,20 @@ const setting = z.strictObject({
   options: z.array(z.string().min(1).max(100)).min(2).max(25).optional(),
 });
 
+const EVERY: Span = [UNIT_MS.m, UNIT_MS.d];
+
+/** A program that the bot runs by itself. It prints what is open, see check.ts. */
+const check = z.strictObject({
+  command: commandToolSchema.shape.command,
+  every: z.string().default("5m").refine((text) => waitMs(text, EVERY) !== undefined, 'must be a time such as "5m" or "2h", from 1m to 1d'),
+});
+
 const extension = z.strictObject({
   interface: z.number().int().positive(),
   requires: z.array(z.string().regex(PROGRAM, "must be the name of a program")).max(10).default([]),
   settings: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,31}$/, "must be lowercase letters, digits and _"), setting).default({}),
   tools: z.array(commandToolSchema.extend({ description: short })).max(MOST_TOOLS).default([]),
+  check: check.optional(),
 });
 
 /** Other programs reject what the format does not know. Here it only has to have what is needed. */
@@ -78,7 +89,10 @@ export interface Plugin {
   settings: Record<string, Setting>;
   tools: CommandTool[];
   skills: PluginSkill[];
+  check?: z.infer<typeof check>;
 }
+
+export const everyMs = (plugin: Plugin): number => waitMs(plugin.check?.every ?? "", EVERY) ?? UNIT_MS.d;
 
 /** Throws with what is wrong, in words for whoever wrote it. */
 export function readPlugin(dir: string): Plugin {
@@ -90,11 +104,12 @@ export function readPlugin(dir: string): Plugin {
   const raw = found.extensions[EXTENSION] ?? { interface: INTERFACE };
   const wanted = (raw as { interface?: unknown }).interface;
   if (typeof wanted === "number" && wanted > INTERFACE) throw new Error(`It is made for a newer Threads Harness (interface ${wanted}, this one has ${INTERFACE}). Update the bot first`);
-  const { interface: _interface, ...own } = checked(extension, raw, `extensions.${EXTENSION}.`);
+  const { interface: made, ...own } = checked(extension, raw, `extensions.${EXTENSION}.`);
   const plugin: Plugin = { name: found.name, version: found.version, description: found.description, dir, ...own, skills: skillsOf(dir) };
+  if (plugin.check && made < CHECKS_SINCE) throw new Error(`${MANIFEST}: a check needs "interface": ${CHECKS_SINCE}`);
   const problem = problemOf(plugin);
   if (problem) throw new Error(`${MANIFEST}: ${problem}`);
-  if (plugin.tools.length === 0 && plugin.skills.length === 0) throw new Error("It has neither tools nor skills");
+  if (plugin.tools.length === 0 && plugin.skills.length === 0 && !plugin.check) throw new Error("It has no tools, no skills and no check");
   return plugin;
 }
 
@@ -116,7 +131,7 @@ function checked<T>(schema: z.ZodType<T>, value: unknown, at: string): T {
 }
 
 /** What the schema cannot say. */
-function problemOf({ dir, requires, settings, tools }: Plugin): string | undefined {
+function problemOf({ dir, requires, settings, tools, check }: Plugin): string | undefined {
   if (Object.keys(settings).length > MOST_SETTINGS) return `more than ${MOST_SETTINGS} settings`;
   const twice = tools.find((tool, n) => tools.findIndex(({ name }) => name === tool.name) !== n);
   if (twice) return `two tools have the name ${twice.name}`;
@@ -128,16 +143,19 @@ function problemOf({ dir, requires, settings, tools }: Plugin): string | undefin
     if (usual !== undefined && typeof usual !== type) return `settings.${name}: the default is not a ${type}`;
     if (options && usual !== undefined && !options.includes(String(usual))) return `settings.${name}: the default is not one of the options`;
   }
-  for (const { name, command, input } of tools) {
+  for (const { name, input } of tools) {
     const long = Object.entries(input).find(([, { description }]) => description.length > MOST_CHARS);
     if (long) return `the description of ${long[0]} in ${name} has more than ${MOST_CHARS} characters`;
+  }
+  const programs = [...tools.map(({ name, command }) => ({ what: `the tool ${name}`, command })), ...(check ? [{ what: "the check", command: check.command }] : [])];
+  for (const { what, command } of programs) {
     const [program = ""] = command;
     if (program.startsWith("./")) {
       const file = path.resolve(dir, program);
-      if (!isInsideDir(dir, file) || !existsSync(file) || !statSync(file).isFile()) return `the program of ${name} is not in the folder: ${program}`;
+      if (!isInsideDir(dir, file) || !existsSync(file) || !statSync(file).isFile()) return `the program of ${what} is not in the folder: ${program}`;
       if (!isExecutable(file)) return `${program} may not be run. chmod +x ${program} allows it`;
     } else if (program !== "node" && !requires.includes(program)) {
-      return `the tool ${name} runs ${program}. Name it in requires, so that people are told when they do not have it`;
+      return `${what} runs ${program}. Name it in requires, so that people are told when they do not have it`;
     }
   }
   return undefined;

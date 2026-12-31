@@ -1,7 +1,8 @@
 // The tools of a guest thread: exactly the commands the operator lists in data/config.json.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { runCommandTool, type CommandTool, type ToolLimits, type ToolResult } from "../shared/command-tool.js";
+import type { CommandTool } from "../shared/command-spec.js";
+import { runCommandTool, type ToolLimits, type ToolResult } from "../shared/command-tool.js";
 
 const LIMITS: ToolLimits = { timeoutMs: 30_000, outputChars: 2000 };
 
