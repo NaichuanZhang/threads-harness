@@ -388,6 +388,28 @@ describe("a newer version", () => {
   });
 });
 
+it("a second tap changes nothing, and the next button works as soon as it is there", async () => {
+  release("1.0.0");
+  await press("Turn on", await add());
+  release("1.1.0");
+  const card = await press("Look for an update");
+  const said: string[] = [];
+  let answered: () => void = () => {};
+  /** Discord shows the card at once, and tells the bot later that it did. */
+  const tap = (label: string, on: Card, isSlow = false) => {
+    const editReply = async ({ content }: Card) => { said.push(content); if (isSlow) await new Promise<void>((resolve) => (answered = resolve)); };
+    return handlePluginClick({ customId: idIn(on, label), user: { id: OPERATOR }, channelId: CHANNEL, channel: { isThread: () => false }, isButton: () => true, isModalSubmit: () => false, deferUpdate: async () => {}, editReply } as never, () => "");
+  };
+  const first = tap("Update", card, true);
+  await vi.waitFor(() => expect(said).toHaveLength(1));
+  await tap("Update", card);
+  expect(said).toHaveLength(1);
+  await tap("Use 1.0.0", await show());
+  expect(said[1]).toContain("**Use 1.0.0?**");
+  answered();
+  await first;
+});
+
 it("two of one repository are two plugins, and an old card turns on no other version", async () => {
   github.put({ "a/plugin.json": manifest("1.0.0"), "a/weather.mjs": "", "b/plugin.json": manifest("2.0.0", {}, { name: "climate" }), "b/weather.mjs": "" });
   const first = await add(`${URL}/tree/main/a`);

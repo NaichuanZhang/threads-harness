@@ -345,10 +345,12 @@ export async function handlePluginClick(click: Click, note: () => string): Promi
 
 /** Something that takes longer than the three seconds Discord waits. A second click meanwhile changes nothing. */
 async function handleSlow(click: ButtonInteraction, one: Found, key: string, meanwhile: string, work: () => Promise<{ note: string; more?: object }>): Promise<void> {
-  if (atWork.has(key)) return void (await click.deferUpdate());
-  atWork.add(key);
+  if ([ANY_BUTTON, click.customId].includes(ignored.get(key) ?? "")) return void (await click.deferUpdate());
+  ignored.set(key, ANY_BUTTON);
   const show = (note: string, more?: object) => {
     const now = byKey(key);
+    // The new card can be there before Discord has answered, and its buttons have to work.
+    ignored.set(key, click.customId);
     return click.editReply(now ? cardOf(now, note && `\n\n${note}`, more ? [more] : []) : { content: "This plugin is not there any more.", components: [] });
   };
   try {
@@ -359,7 +361,7 @@ async function handleSlow(click: ButtonInteraction, one: Found, key: string, mea
   } catch (err) {
     await show(`❌ ${plain((err as Error).message.slice(0, 450))}`); // what a note takes, once it is escaped
   } finally {
-    atWork.delete(key);
+    if (ignored.get(key) === click.customId) ignored.delete(key); // or it is busy with another one by now
   }
 }
 
@@ -378,8 +380,9 @@ const handleVersion = (click: ButtonInteraction, one: Found, key: string, what: 
     return { note: said + note() };
   });
 
-/** Plugins that are busy for somebody who pressed a button. */
-const atWork = new Set<string>();
+/** For each plugin that is busy with a button: which clicks change nothing. */
+const ignored = new Map<string, string>();
+const ANY_BUTTON = "any";
 
 function switchOff({ id }: Found): string {
   change(id, { on: false });
