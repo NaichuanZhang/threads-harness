@@ -30,7 +30,7 @@ export interface SkillListEntry {
   name: string;
   description?: string;
   enabled: boolean;
-  source: { type: string };
+  source: { type: string; commit?: string; changed?: boolean };
 }
 
 /** Collapse whitespace and truncate a skill description for the list view. */
@@ -43,10 +43,10 @@ export function truncateSkillDescription(
   return `${flat.slice(0, Math.max(0, max - 1)).trimEnd()}…`;
 }
 
-function sourceLabel(type: string): string {
+function sourceLabel({ type, commit, changed }: SkillListEntry["source"]): string {
   switch (type) {
     case "github":
-      return "GitHub";
+      return ["GitHub", commit?.slice(0, 7), changed && "changed"].filter(Boolean).join(" ");
     case "upload":
       return "Upload";
     case "bundled":
@@ -59,7 +59,7 @@ function sourceLabel(type: string): string {
 /** Render one line of the skill list. */
 export function formatSkillListLine(skill: SkillListEntry): string {
   const status = skill.enabled ? "On" : "Off";
-  const src = sourceLabel(skill.source.type);
+  const src = sourceLabel(skill.source);
   const desc = skill.description
     ? truncateSkillDescription(skill.description)
     : "_no description_";

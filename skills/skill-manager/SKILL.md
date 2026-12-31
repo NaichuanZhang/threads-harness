@@ -51,7 +51,7 @@ curl -s --unix-socket "$SOCK" http://bot/skills | jq '.skills[] | {id, name, ena
 
 | To | Do |
 |---|---|
-| Install from GitHub | `/skills add-github`, or `POST http://bot/skills` with `{"source":"github","url":"…"}`. Read it first: a skill tells an agent with a shell what to do |
+| Install from GitHub | `/skills add-github`, or `POST http://bot/skills` with `{"source":"github","url":"…"}`. The operator gets a direct message with what is in it and decides, so say that you asked and do not wait for it. Never copy one from the internet into the folder yourself to get around that |
 | Change one | Edit its files |
 | Switch it off or on | `/skills disable`, `/skills enable`, or `PUT http://bot/skills/<id>` with `{"enabled":false}` |
 | Remove an installed one | `/skills remove`, or `DELETE http://bot/skills/<id>`. This deletes the folder, so ask first |

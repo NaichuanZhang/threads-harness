@@ -16,6 +16,7 @@ import { checkChannel, deliverText } from "./cron/deliver.js";
 import { CronService, type CronAgentTurnContext } from "./cron/service.js";
 import { SkillService } from "./skills/service.js";
 import { createClient, startBot, stopBot } from "./bot/client.js";
+import { askOperator, setOfferService } from "./bot/skill-offers.js";
 import { endAllCalls } from "./voice/call.js";
 import { setCommandsSkillService, setCommandsCronService } from "./bot/commands.js";
 import { noticeRemovedDashboard } from "./bot/dashboard-notice.js";
@@ -181,6 +182,7 @@ async function main(): Promise<void> {
   await skillService.init();
 
   setCommandsSkillService(skillService);
+  setOfferService(skillService);
 
   // From here to the end of the start, a signal ends the bot like this; then
   // shutdown() takes over.
@@ -256,7 +258,12 @@ async function main(): Promise<void> {
 
   // Local socket for the daemon's health probe and the skills. Rejects (and so
   // stops this boot) when another bot already answers on it.
-  const control = await startControlServer({ cronService, skillService, apps: apps.routes });
+  const control = await startControlServer({
+    cronService,
+    skillService,
+    askForSkill: (request) => askOperator(client, request, "an agent or a program on this machine"),
+    apps: apps.routes,
+  });
   apps.startWaking();
 
   // Mark services as ready for health check
@@ -344,6 +351,7 @@ async function main(): Promise<void> {
     // Stop file watchers
     stopSoulWatcher();
     stopMemoryWatcher();
+    setOfferService(undefined);
     skillService.stop();
     endAllCalls();
 
@@ -379,6 +387,7 @@ async function main(): Promise<void> {
       apps.stop();
       stopSoulWatcher();
       stopMemoryWatcher();
+      setOfferService(undefined);
       skillService.stop();
       endAllCalls();
       await stopAllBrowsers().catch(() => 0);

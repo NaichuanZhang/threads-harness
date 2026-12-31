@@ -59,7 +59,7 @@ A script or monitor that called `/api/...` on the dashboard's port can use the
 
 | Field | Description |
 |---|---|
-| `discord.operatorUserId` | You. Always allowed; also receives cron DM fallbacks, and is the only one who can have the bot read every server and DM (`scope: "all"`, from their own DM). **The bot answers nobody until this or `allowedUserIds` is set** |
+| `discord.operatorUserId` | You. Always allowed; also receives cron DM fallbacks, decides about [skills from GitHub](../SECURITY.md), and is the only one who can have the bot read every server and DM (`scope: "all"`, from their own DM). **The bot answers nobody until this or `allowedUserIds` is set** |
 | `discord.allowedUserIds` | Other people who may use the bot. Each one gets full shell access: see [SECURITY.md](../SECURITY.md) |
 | `discord.mentionOnlyGuildIds` | Servers where the bot only answers a direct @mention, also in its own threads. Elsewhere it answers every message of the people above, in all channels it can see. For one channel: `/config answer-all enabled:false` |
 | `discord.guestThreads` | Threads where people who are *not* on the allowlist get a limited assistant, see below. Empty = off |
