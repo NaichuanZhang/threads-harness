@@ -13,6 +13,7 @@
   "modelServers": {},
   "shareThreadsAcrossModels": false,
   "modelWindows": {},
+  "keepMessagesDays": 30,
   "apps": {},
   "profiles": {},
   "contexts": {}

@@ -659,12 +659,9 @@ export function getConversationStats(scope: ConversationScope, sinceMs?: number)
     }) as ConversationStats;
 }
 
-/**
- * Prune archived messages older than a retention period.
- * Default retention: 30 days.
- */
-export function pruneMessageHistory(retentionMs?: number): number {
-  const cutoff = Date.now() - (retentionMs ?? 30 * 24 * 60 * 60 * 1000);
+/** Prune archived messages older than a retention period. */
+export function pruneMessageHistory(retentionMs: number): number {
+  const cutoff = Date.now() - retentionMs;
   const result = getDb()
     .prepare("DELETE FROM message_history WHERE created_at < ?")
     .run(cutoff);
