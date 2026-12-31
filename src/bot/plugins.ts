@@ -39,6 +39,8 @@ const PREFIX = "plugin:";
 /** Discord takes five fields in a pop-up. */
 const FIELDS = 5;
 const MOST_PLACES = 25;
+/** Of a suggestion. */
+const MOST_CHOICE = 100;
 const NAMED_PLACES = 5;
 /** What Discord takes, with some room. */
 const MOST_CHARS = 1950;
@@ -286,9 +288,10 @@ export function pluginChoices(typed: string): { name: string; value: string }[] 
     .filter((one) => nameOf(one).toLowerCase().includes(typed.trim().toLowerCase()))
     .slice(0, 25)
     .map((one) => {
-      const label = `${nameOf(one).slice(0, 40)} (${sourceOf(one.id).slice(-45)}, ${one.entry.on ? "on" : "off"})`;
+      const name = nameOf(one).slice(0, 40), source = sourceOf(one.id), room = MOST_CHOICE - name.length - " (…, off)".length;
+      const label = `${name} (${source.length > room ? `…${source.slice(-room)}` : source}, ${one.entry.on ? "on" : "off"})`;
       const isTwice = isLocal(one.id) && all.some((other) => other !== one && nameOf(other) === nameOf(one));
-      return { name: isTwice ? `${label} …${one.dir.slice(-(100 - label.length - 2))}` : label, value: keyOf(one.id) };
+      return { name: isTwice ? `${label} …${one.dir.slice(-(MOST_CHOICE - label.length - 2))}` : label, value: keyOf(one.id) };
     });
 }
 

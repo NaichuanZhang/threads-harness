@@ -140,7 +140,7 @@ export function updateLines(one: Found & { versions: Versions }, keys: Record<st
     ...(problem ? [`❌ It cannot be used: ${plain(problem.slice(0, 200))}`] : []),
     ...(after ? [NOT_REVIEWED, runsText("Will run", after), ...consequences(one, after, keys), ...comparison(before, after)] : []),
     ...(next.ref !== used.ref ? [`After this: ${refText(next)}`] : []),
-    "Settings, keys and places stay, and so does the version you have, so that you can go back. **Not now** brings back the other buttons.",
+    "Settings, keys and places stay. The version you have is kept, and you can return to it. **Not now** brings back the other buttons.",
   ];
 }
 

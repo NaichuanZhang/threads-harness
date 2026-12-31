@@ -10,12 +10,15 @@ import { change, dataDirOf, folderOf, PLUGINS_DIR, readKeys, writeKeys } from ".
 import { clearOldFiles, readVersions } from "../../src/plugins/versions.js";
 import { resetAppConfigCache } from "../../src/shared/config.js";
 import { DATA_DIR } from "../../src/shared/paths.js";
+import type { GitHubAddress } from "../../src/skills/github-address.js";
 import { useFakeGitHub } from "../helpers/fake-github.js";
 
 const server = vi.hoisted(() => ({ root: "" }));
 vi.mock("../../src/skills/github.js", async (original) => {
   const real = await original<typeof import("../../src/skills/github.js")>();
-  return { ...real, fetchFolder: (address: never, choose: never) => real.fetchFolder(address, choose, undefined, `file://${server.root}`) };
+  // GitHub takes capitals for small letters, and not every disk does.
+  const small = (address: GitHubAddress) => ({ ...address, owner: address.owner.toLowerCase(), repo: address.repo.toLowerCase() });
+  return { ...real, fetchFolder: (address: GitHubAddress, choose: never) => real.fetchFolder(small(address), choose, undefined, `file://${server.root}`) };
 });
 
 const OPERATOR = "100000000000000001", CHANNEL = "100000000000000050";
@@ -168,6 +171,8 @@ describe("a new one", () => {
     const needed = [...tools.map(({ command }) => command.join(" ")), "Nobody has reviewed it", "can be from anybody", "no-such-program"];
     const card = await add(`${at}/tree/${loose}`);
     for (const text of needed) expect(card.content).toContain(text);
+    expect(pluginChoices(long.name)[0]!.name).toMatch(/^n{32} \(….{50,}, off\)$/);
+    expect(pluginChoices(long.name)[0]!.name.length).toBeLessThanOrEqual(100);
     expect(card.content.length).toBeLessThan(2000);
     await command("remove", { name: long.name });
     await add(at);
