@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { offerText } from "../../src/bot/skill-offers.js";
+import { parseFrontmatter } from "../../src/skills/frontmatter.js";
 import { parseGitHubAddress } from "../../src/skills/github-address.js";
 import { skillText, useFakeGitHub } from "../helpers/fake-github.js";
 
@@ -13,6 +14,7 @@ describe("an address", () => {
   it.each([
     ["https://github.com/a/b", "b", []],
     ["https://www.github.com/a/b.git", "b", []],
+    ["https://github.com/a_corp/b", "b", [], "a_corp"],
     ["https://github.com/a/.claude/tree/main", ".claude", ["main"]],
     ["https://github.com/a/b/tree/main/skills/hello%20you/", "b", ["main", "skills", "hello you"]],
     ["https://github.com/a/b/tree/refs/heads/main/x", "b", ["main", "x"]],
@@ -20,7 +22,7 @@ describe("an address", () => {
     ["https://github.com/a/b/raw/refs/heads/main/SKILL.md", "b", ["main"]],
     ["https://github.com/a/b/commit/0123abc", "b", ["0123abc"]],
     ["https://raw.githubusercontent.com/a/b/refs/heads/main/x/SKILL.md", "b", ["main", "x"]],
-  ])("%s", (url, repository, rest) => expect(parseGitHubAddress(url)).toEqual({ owner: "a", repo: repository, rest }));
+  ])("%s", (url, repo, rest, owner = "a") => expect(parseGitHubAddress(url)).toEqual({ owner, repo, rest }));
 
   it.each([
     "https://example.com/a/b", "http://github.com/a/b", "https://github.com/a", "nonsense", "https://github.com/a/b/issues/1", "https://github.com/--upload-pack=x/b", "https://github.com/a/..%2Fb",
@@ -30,6 +32,19 @@ describe("an address", () => {
 
   it.each(["https://github.com/a/b/pull/9", "https://github.com/a/b/tree/refs/pull/9/head/x", "https://github.com/a/b/tree/refs%2Fpull%2F9%2Fhead"])("not of a pull request: %s", (url) =>
     expect(() => parseGitHubAddress(url)).toThrow(/pull request can be from anybody|An address looks like/));
+});
+
+describe("the top of a SKILL.md", () => {
+  const read = (text: string) => parseFrontmatter(`---\n${text}\n---\nBody`);
+  it.each([
+    ["description: Short: with a colon", "Short: with a colon"],
+    [`description: "In quotes"`, "In quotes"],
+    ["description: >\n  Over two\n  lines.\n\n  And more.\nname: x", "Over two lines. And more."],
+    ["description: |-\n  One.\n  Two.", "One. Two."],
+    ["description: Begins here\n  and goes on.", "Begins here and goes on."],
+    ["description:\n  Begins below.", "Begins below."],
+    ["description: Mine.\nmetadata:\n  description: Not this one.", "Mine."],
+  ])("%j", (text, description) => expect(read(text)).toMatchObject({ frontmatter: { description }, body: "Body" }));
 });
 
 describe("what is fetched", () => {
@@ -60,7 +75,7 @@ describe("what is fetched", () => {
     github.git("tag", "-a", "v1", "-m", "one");
     github.git("switch", "-qc", "feature/skills");
     const second = github.put({ "skills/hello/SKILL.md": skillText("hello", "New.") });
-    for (const [rest, commit] of [["feature/skills/skills/hello", second], ["v1", first], ["refs/tags/v1/skills", first]] as const) {
+    for (const [rest, commit] of [["feature/skills/skills/hello", second], ["v1", first], ["refs/tags/v1/skills", first], ["HEAD/skills", second]] as const) {
       const found = await github.offer(at(rest));
       expect([found.commit, found.folder, found.isOnlyNumber]).toEqual([commit, "skills/hello", false]);
       github.service.discard(found);
@@ -100,13 +115,15 @@ describe("what is fetched", () => {
 
   it("has to be clear about which one", async () => {
     github.put({ "a/SKILL.md": skillText("a"), "b/SKILL.md": skillText("b") });
-    await expect(github.offer()).rejects.toThrow(/several skills in it: a, b\. Give the address of one/);
+    await expect(github.offer()).rejects.toThrow(/several skills in it: a, b\. Give the address of the folder of one/);
+    github.put(Object.fromEntries(Array.from({ length: 21 }, (_, n) => [`skills/s${n}/SKILL.md`, skillText(`s${n}`)])));
+    await expect(github.offer()).rejects.toThrow(/ and 3 more\. Give/);
   });
 
   it("does nothing that the repository's settings say", async () => {
     const pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 9\n";
     const ran = path.join(github.root, "ran-a-filter");
-    const settings = { "filter.theirs.smudge": `touch '${ran}'; cat`, "log.showSignature": "true" }; // Git LFS is such a filter
+    const settings = { "filter.theirs.smudge": `touch '${ran}'; cat`, "log.showSignature": "true", "safe.bareRepository": "explicit", "init.defaultObjectFormat": "sha256" }; // Git LFS is such a filter
     vi.stubEnv("GIT_CONFIG_COUNT", String(Object.keys(settings).length));
     Object.entries(settings).forEach(([name, value], n) => { vi.stubEnv(`GIT_CONFIG_KEY_${n}`, name); vi.stubEnv(`GIT_CONFIG_VALUE_${n}`, value); });
     const commit = github.put({ "a/SKILL.md": skillText("a"), "b/SKILL.md": skillText("b"), "b/model.bin": pointer, ".gitattributes": "*.md filter=theirs" });
@@ -133,7 +150,7 @@ describe("what is fetched", () => {
     ["a link to nothing", () => { link("later.md"); github.put({ "SKILL.md": skillText("hello") }); }, /link out of the folder/],
     ["too many files", () => github.put({ "SKILL.md": skillText("hello"), ...Object.fromEntries(Array.from({ length: 501 }, (_, i) => [`f/${i}`, "x"])) }), /More than 500 files/],
     ["a file that is large, though it packs well", () => { writeFileSync(path.join(github.repo, "zeros"), Buffer.alloc(21 * 1024 * 1024)); github.put({ "SKILL.md": skillText("hello") }); }, /Larger than 20 MB/],
-    ["a long description", () => github.put({ "SKILL.md": skillText("hello", "x", "y".repeat(1025)) }), /description has 1025 characters/],
+    ["a long description", () => github.put({ "SKILL.md": skillText("hello", "x", "y".repeat(1201)) }), /description has 1201 characters/],
     ["another repository in it", () => { github.put({ "SKILL.md": skillText("hello") }); github.git("update-index", "--add", "--cacheinfo", `160000,${github.git("rev-parse", "HEAD")},lib`); github.git("commit", "-qm", "x"); }, /lib is another repository/],
   ])("is refused with %s", async (_what, make, error) => {
     make();

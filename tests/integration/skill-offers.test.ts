@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { askOperator, handleSkillOffer, offerSkill, offerText, setOfferService } from "../../src/bot/skill-offers.js";
+import { formatSkillListLine } from "../../src/bot/skills-list.js";
 import { resetAppConfigCache } from "../../src/shared/config.js";
 import { DATA_DIR, SKILLS_DIR } from "../../src/shared/paths.js";
 import { filesOf, fingerprintOf } from "../../src/skills/folder.js";
@@ -89,8 +90,20 @@ describe("installing", () => {
     vi.restoreAllMocks();
     expect(copy).toBeDefined();
     expect(readFileSync(path.join(SKILLS_DIR, "hello/SKILL.md"), "utf8")).toContain("Mine.");
-    expect(readdirSync(SKILLS_DIR)).toEqual(["hello"]);
+    expect(readdirSync(SKILLS_DIR)).toEqual([".replaced", "hello"]);
     expect(readdirSync(REPLACED_SKILLS_DIR)).toEqual([]);
+  });
+
+  it("no longer says it is from that commit once its text is another one", async () => {
+    github.put({ "SKILL.md": skillText("hello") });
+    const { skill } = github.service.accept(await github.offer());
+    await github.service.update(skill.id, { content: skillText("hello") });
+    expect(github.service.get(skill.id)!.source).not.toHaveProperty("changed");
+    await github.service.update(skill.id, { content: skillText("hello", "Mine.") });
+    const next = await github.offer();
+    expect(offerText(next, "you")).toMatch(/somebody\/tools at [0-9a-f]{7}, changed since/);
+    expect(formatSkillListLine(github.service.get(skill.id)!)).toMatch(/GitHub [0-9a-f]{7} changed/);
+    github.service.discard(next);
   });
 
   it("says that it is used in place of one that comes with the bot", async () => {
@@ -104,7 +117,7 @@ describe("installing", () => {
     mkdirSync(path.join(SKILLS_DIR, "mem9"), { recursive: true });
     writeFileSync(path.join(SKILLS_DIR, "mem9/auth.json"), "{}");
     github.put({ "SKILL.md": skillText("mem9") });
-    await expect(github.offer()).rejects.toThrow(/data\/skills\/mem9 is there and is no skill/);
+    await expect(github.offer()).rejects.toThrow(/data\/skills\/mem9 is there and is not a skill/);
     expect(github.service.accept(await github.offer({ name: "memory" })).skill.name).toBe("memory");
   });
 
@@ -170,17 +183,21 @@ describe("the operator", () => {
   it("stays under what Discord takes, whatever is in it", async () => {
     await github.service.installFromUpload({ content: skillText("hello") });
     const folder = `${"文件夹".repeat(20)}/${"技能".repeat(20)}`;
-    github.put({ [`${folder}/SKILL.md`]: skillText("hello", "x", "😀".repeat(512)), ...Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`${folder}/${"folder/".repeat(12)}${i}`, "x"])) });
+    github.put({ [`${folder}/SKILL.md`]: skillText("hello", "x", "😀".repeat(600)), ...Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`${folder}/${"folder/".repeat(12)}${i}`, "x"])) });
     github.git("switch", "-q", "--detach");
     const loose = github.put({});
     github.git("switch", "-q", "main");
     const found = await github.offer({ url: `https://github.com/somebody/tools/tree/${loose}/${encodeURI(folder)}` });
-    const text = offerText({ ...found, replaces: { id: "x", source: { type: "github", url: `https://github.com/${"o".repeat(39)}/${"r".repeat(100)}/tree/main/${encodeURI(folder)}`, commit: loose } } }, "an agent or a program on this machine");
+    const long = { ...found, replaces: { id: "x", source: { type: "github" as const, url: `https://github.com/${"o".repeat(39)}/${"r".repeat(100)}/tree/main/${encodeURI(folder)}`, commit: loose } } };
+    const texts = [found, long, { ...long, owner: "o".repeat(39), repo: "r".repeat(100) }].map((one) => offerText(one, "an agent or a program on this machine"));
     expect(found.isOnlyNumber).toBe(true);
-    expect(text.length).toBeLessThan(2000);
-    expect(text).toContain("😀".repeat(512)); // all that agents will read
-    expect(text).toContain("60 more**".replace("60", "61"));
-    expect(text.isWellFormed()).toBe(true);
+    for (const text of texts) {
+      expect(text.length).toBeLessThan(2000);
+      expect(text.isWellFormed()).toBe(true);
+      expect(text).toContain("61 more**");
+    }
+    expect(offerText({ ...found, isOnlyNumber: false }, "you")).toContain("😀".repeat(600)); // all that agents will read
+    expect(texts[2]).toMatch(/…and \*\*\d+ more characters\*\*/);
     github.service.discard(found);
   });
 

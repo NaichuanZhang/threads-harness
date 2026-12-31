@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { SKILLS_DIR } from "../shared/paths.js";
 import { filesOf, fingerprintOf } from "./folder.js";
+import { parseFrontmatter } from "./frontmatter.js";
 import { parseGitHubAddress } from "./github-address.js";
 import { fetchFolder, type Tree } from "./github.js";
 import { SkillStore } from "./store.js";
@@ -9,7 +10,6 @@ import type {
   Skill,
   SkillSummary,
   SkillMeta,
-  SkillFrontmatter,
   SkillInstallGitHub,
   SkillInstallUpload,
   SkillOffer,
@@ -35,71 +35,11 @@ function log(...args: unknown[]): void {
   console.log("[skills]", ...args);
 }
 
-/**
- * Parse YAML-like frontmatter from a SKILL.md file.
- * No external YAML dependency — only handles simple `key: value` lines.
- */
-function parseFrontmatter(content: string): {
-  frontmatter: SkillFrontmatter;
-  body: string;
-} {
-  const lines = content.split("\n");
-
-  // Must start with ---
-  if (lines[0]?.trim() !== "---") {
-    return {
-      frontmatter: {} as SkillFrontmatter,
-      body: content,
-    };
-  }
-
-  // Find the closing ---
-  let closingIndex = -1;
-  for (let i = 1; i < lines.length; i++) {
-    if (lines[i]?.trim() === "---") {
-      closingIndex = i;
-      break;
-    }
-  }
-
-  if (closingIndex === -1) {
-    return {
-      frontmatter: {} as SkillFrontmatter,
-      body: content,
-    };
-  }
-
-  // Parse key: value lines between the fences
-  const frontmatter: Record<string, string> = {};
-  for (let i = 1; i < closingIndex; i++) {
-    const line = lines[i]!.trim();
-    if (!line || line.startsWith("#")) continue;
-
-    const colonIdx = line.indexOf(":");
-    if (colonIdx === -1) continue;
-
-    const key = line.slice(0, colonIdx).trim();
-    let value = line.slice(colonIdx + 1).trim();
-
-    // Strip surrounding quotes
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
-    }
-
-    frontmatter[key] = value;
-  }
-
-  const body = lines.slice(closingIndex + 1).join("\n");
-
-  return { frontmatter: frontmatter as SkillFrontmatter, body };
-}
-
 // ---------------------------------------------------------------------------
 // Finding the skill in a repository
 // ---------------------------------------------------------------------------
+
+const MOST_NAMED = 20;
 
 /** Where repositories keep their skills: in the root, in folders, or in folders of `skills/`. With several, the address has to say which. */
 function skillFolderIn(tree: Tree, start: string): string {
@@ -107,15 +47,19 @@ function skillFolderIn(tree: Tree, start: string): string {
   if (has(start)) return start;
   const [first, ...others] = [...tree.foldersIn(start), ...tree.foldersIn(start ? `${start}/skills` : "skills")].filter(has);
   if (first === undefined) throw new Error("There is no SKILL.md in it");
-  if (others.length > 0) throw new Error(`There are several skills in it: ${[first, ...others].slice(0, 20).join(", ")}. Give the address of one of these folders`);
+  if (others.length > 0) {
+    const named = [first, ...others].slice(0, MOST_NAMED);
+    const more = others.length + 1 - named.length;
+    throw new Error(`There are several skills in it: ${named.join(", ")}${more > 0 ? ` and ${more} more` : ""}. Give the address of the folder of one`);
+  }
   return first;
 }
 
 /** The bot writes its own, with whether the skill is on and where it is from. */
 const isOurs = (file: string): boolean => /^\.meta\.json(\/|$)/i.test(file);
 
-/** Every agent reads it, in every conversation. As much as the format of skills allows. */
-const MOST_DESCRIPTION = 1024;
+/** Every agent reads it, in every conversation. The format of skills allows 1024, and some that are in use have a few more. */
+const MOST_DESCRIPTION = 1200;
 
 // ---------------------------------------------------------------------------
 // Service
@@ -224,7 +168,7 @@ export class SkillService {
     this.store.load(); // somebody may have put a folder there a moment ago
     this.reloadAll();
     const found = this.store.getMetaByName(name);
-    if (this.store.skillDirExists(name) && (!found || found.source.type === "bundled")) throw new Error(`data/skills/${name} is there and is no skill, so nothing takes its place. Give this skill another name with \`name\``);
+    if (this.store.skillDirExists(name) && (!found || found.source.type === "bundled")) throw new Error(`data/skills/${name} is there and is not a skill the bot uses, so nothing takes its place. Give this skill another name with \`name\``);
     return found && { id: found.id, source: found.source };
   }
 

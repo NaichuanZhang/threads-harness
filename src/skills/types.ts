@@ -16,8 +16,8 @@ export interface SkillFrontmatter {
 /** Discriminated union describing where a skill was installed from. */
 export type SkillSource =
   | { type: "upload" }
-  /** `commit` is missing on those from before it was kept. */
-  | { type: "github"; url: string; commit?: string }
+  /** `commit` is missing on those from before it was kept. `changed`: its text is another one since. */
+  | { type: "github"; url: string; commit?: string; changed?: true }
   | { type: "local" }
   /** Comes with the bot, and is read from its checkout. */
   | { type: "bundled" };

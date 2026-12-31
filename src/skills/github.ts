@@ -13,10 +13,12 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { createLogger } from "../logging/logger.js";
 import { MOST_BYTES, MOST_FILES } from "./folder.js";
 import type { GitHubAddress } from "./github-address.js";
 
 const run = promisify(execFile);
+const log = createLogger("skills");
 
 const TIMEOUT_MS = 60_000;
 /** What git may store for one fetch. More than the files, because the list of a large repository is large too. */
@@ -116,7 +118,7 @@ class Git {
 
   private async run(args: string[], { input, most = MOST_OUTPUT, signal }: { input?: string; most?: number; signal?: AbortSignal } = {}): Promise<Buffer> {
     const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", LC_ALL: "C" };
-    const running = run("git", ["-c", "core.hooksPath=/dev/null", "-C", this.root, ...args], { timeout: TIMEOUT_MS, maxBuffer: most, encoding: "buffer", env, signal });
+    const running = run("git", ["-c", "core.hooksPath=/dev/null", "--git-dir", this.root, ...args], { timeout: TIMEOUT_MS, maxBuffer: most, encoding: "buffer", env, signal });
     running.child.stdin?.on("error", () => {}); // it has ended already, and says why itself
     running.child.stdin?.end(input ?? "");
     return (await running).stdout;
@@ -129,6 +131,7 @@ class Git {
     try {
       return await this.run(args, { signal: stop.signal });
     } catch (err) {
+      log.warn(`git could not get ${this.name}`, { said: (err as { stderr?: Buffer }).stderr?.toString().slice(0, 2000) });
       throw new Error(`Could not get ${this.name} from GitHub: ${stop.signal.aborted ? "it is too large" : reasonOf(err)}`);
     } finally {
       clearInterval(watch);
@@ -136,7 +139,7 @@ class Git {
   }
 
   async open(url: string): Promise<void> {
-    await this.run(["init", "-q", "--bare"]);
+    await this.run(["init", "-q", "--bare", "--object-format=sha1"]);
     await this.run(["remote", "add", "origin", url]);
   }
 
@@ -190,8 +193,10 @@ class Git {
 function reasonOf(err: unknown): string {
   const { stderr, killed, message } = err as { stderr?: Buffer; killed?: boolean; message: string };
   if (killed) return `that took longer than ${TIMEOUT_MS / 1000} seconds`;
-  const said = stderr?.toString().trim().split("\n").filter((line) => /^(fatal|error|remote): /.test(line)).at(-1);
-  return said ?? message.split("\n")[0]!;
+  const said = stderr?.toString() ?? "";
+  if (/could not read (Username|Password)|Authentication failed|Repository not found|repository '.*' not found/i.test(said)) return "there is no such repository, or this machine may not read it";
+  // The first one has the cause, and the others what failed because of it.
+  return said.split("\n").find((line) => /^(fatal|error): /.test(line)) ?? message.split("\n")[0]!;
 }
 
 function sizeOf(dir: string): number {
@@ -216,6 +221,7 @@ async function locate(git: Git, rest: readonly string[]): Promise<{ ref: string;
     if (ref) return { ref, wanted: rest.slice(length).join("/"), isOnlyNumber: false };
   }
   const [first = "", ...folder] = rest;
+  if (first === "HEAD") return { ref: "HEAD", wanted: folder.join("/"), isOnlyNumber: false };
   if (FULL_COMMIT.test(first)) return { ref: first, wanted: folder.join("/"), isOnlyNumber: ![...names.values()].includes(first) };
   if (/^[0-9a-f]{4,39}$/.test(first)) throw new Error(`There is no branch or tag ${first} in it. Of a commit give the whole id, all 40 signs`);
   throw new Error(`There is no branch or tag ${first} in it`);

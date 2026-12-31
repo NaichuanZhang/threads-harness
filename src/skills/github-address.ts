@@ -13,7 +13,7 @@ export interface GitHubAddress {
   rest: string[];
 }
 
-const OWNER = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
+const OWNER = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const REPO = /^(?!\.{1,2}$)[A-Za-z0-9._][A-Za-z0-9._-]*$/;
 const FORM = "An address looks like https://github.com/owner/name or https://github.com/owner/name/tree/main/folder";
 

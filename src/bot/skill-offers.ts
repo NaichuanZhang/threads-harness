@@ -27,6 +27,8 @@ const MOST_ANSWERED = 50;
 /** What Discord takes, with some room. */
 const MOST_CHARS = 1950;
 const MOST_LINK = 300;
+/** A block, and that more is missing from it. */
+const ROOM_FOR_NOTE = 60;
 const MOST_NAME = 80;
 
 /** What a message needs, so the same works as a reply and as a direct message. */
@@ -78,14 +80,14 @@ function sizeOf(bytes: number): string {
 
 function replacing({ source }: NonNullable<SkillOffer["replaces"]>): string {
   if (source.type === "bundled") return "It is used **in place of the one that comes with the bot**.";
-  return `It takes the place of the one you have (${wasFrom(source)}). The folder of that one is kept in \`data/skills-replaced\`.`;
+  return `It takes the place of the one you have (${wasFrom(source)}). The folder of that one is kept in \`data/skills/.replaced\`.`;
 }
 
 function wasFrom(source: SkillSource): string {
   if (source.type !== "github") return source.type === "upload" ? "an uploaded file" : "made on this machine";
   try {
     const { owner, repo } = parseGitHubAddress(source.url);
-    return `${owner}/${repo}${source.commit ? ` at ${shortCommit(source.commit)}` : ""}`;
+    return `${owner}/${repo}${source.commit ? ` at ${shortCommit(source.commit)}` : ""}${source.changed ? ", changed since" : ""}`;
   } catch {
     return "GitHub";
   }
@@ -102,23 +104,33 @@ function linkTo({ owner, repo, folder, commit }: SkillOffer): string {
 function fileList(files: SkillOffer["files"], room: number): string {
   const names = files.map(({ path }) => asText([...path].slice(0, MOST_NAME).join("")) + (path.length > MOST_NAME ? "…" : ""));
   const shown = names.reduce<string[]>((all, name) => (all.length < names.length && [...all, name].join("\n").length <= room ? [...all, name] : all), []);
-  return block(shown.join("\n")) + (shown.length < names.length ? `\n…and **${names.length - shown.length} more**, see the link.` : "");
+  return (shown.length > 0 ? block(shown.join("\n")) : "") + (shown.length < names.length ? `\n…and **${names.length - shown.length} more**, see the link.` : "");
+}
+
+/** All of it, if it fits. If not, it says so: every agent will read the rest too. */
+function aboutItself(description: string, room: number): string {
+  const text = asText(description);
+  const shown = [...text].reduce((all, sign) => (all.length + sign.length <= room ? all + sign : all), "");
+  return block(shown) + (shown.length < text.length ? `\n…and **${text.length - shown.length} more characters**, see the link.\n` : "");
 }
 
 export function offerText(offer: SkillOffer, askedBy: string): string {
   const { name, owner, repo, commit, committedAt, isOnlyNumber, files, description, replaces } = offer;
-  const before = [
+  const first = [
     `**Install the skill \`${name}\`?** Asked for by ${askedBy}.`,
     `From **${owner}/${repo}**, commit [\`${shortCommit(commit)}\`](<${linkTo(offer)}>) of <t:${Math.floor(committedAt.getTime() / 1000)}:D>.`,
-    ...(isOnlyNumber ? [`⚠️ **This commit can be from anybody.** It is not the newest one of a branch, and GitHub shows commits from other people's copies of ${owner}/${repo} under the same address. Its page says when it belongs to no branch.`] : []),
-    `It says about itself:${block(asText(description))}${files.length} file${files.length === 1 ? "" : "s"}, ${sizeOf(bytesOf(files))}:`,
+    ...(isOnlyNumber ? ["⚠️ **This commit can be from anybody.** It is not the newest one of a branch, and GitHub shows commits of other people's copies under the same address. Its page says when it belongs to no branch."] : []),
+    "It says about itself:",
   ].join("\n");
-  const after = [
+  const size = `${files.length} file${files.length === 1 ? "" : "s"}, ${sizeOf(bytesOf(files))}:`;
+  const last = [
     "",
     "⚠️ **Nobody has checked it.** Agents do what a skill says, with everything this bot can reach. Read its files first.",
     ...(replaces ? [replacing(replaces)] : []),
   ].join("\n");
-  return before + fileList(files, MOST_CHARS - before.length - after.length - 60) + after;
+  const room = MOST_CHARS - first.length - size.length - last.length - 2 * ROOM_FOR_NOTE;
+  const about = aboutItself(description, room);
+  return first + about + size + fileList(files, room - about.length) + last;
 }
 
 function cardOf(id: string, offer: SkillOffer, askedBy: string): Card {
@@ -224,7 +236,7 @@ function answerTo(offer: SkillOffer, isYes: boolean, note: () => string): string
     log.info("Skill installed", { name, repository: `${owner}/${repo}`, commit });
     return (
       `✅ Installed \`${name}\` from ${owner}/${repo} at \`${shortCommit(commit)}\`.` +
-      (keptIn ? ` The folder of the one before is \`data/skills-replaced/${basename(keptIn)}\`.` : "") +
+      (keptIn ? ` The folder of the one before is \`data/skills/.replaced/${basename(keptIn)}\`.` : "") +
       (skill.enabled ? "" : " It is still disabled: `/skills enable` turns it on.") + note()
     );
   } catch (err) {

@@ -2,16 +2,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { nanoid } from "nanoid";
 import { createLogger } from "../logging/logger.js";
-import { BUNDLED_SKILLS_DIR, DATA_DIR, SKILLS_DIR } from "../shared/paths.js";
+import { BUNDLED_SKILLS_DIR, SKILLS_DIR } from "../shared/paths.js";
 import type { SkillMeta, SkillSource } from "./types.js";
 
 const MAX_SKILL_SIZE = 256 * 1024; // 256 KB
 
-/** How the folder of a skill begins that is being copied. */
+/** How the folder of a skill begins that is being copied. No skill has a name with a dot in front. */
 const UNFINISHED = ".new-";
 
 /** Skills that another one took the place of. Their folders can hold a key or results that exist nowhere else. */
-export const REPLACED_SKILLS_DIR = path.join(DATA_DIR, "skills-replaced");
+export const REPLACED_SKILLS_DIR = path.join(SKILLS_DIR, ".replaced"); // on the same disk, so that a folder can be moved there
 
 /** Names of the bundled skills that are switched off. Their own folders belong to the checkout. */
 const BUNDLED_OFF_PATH = path.join(SKILLS_DIR, ".bundled-off.json");
@@ -54,7 +54,7 @@ export class SkillStore {
 
     const entries = fs.readdirSync(SKILLS_DIR, { withFileTypes: true });
     for (const entry of entries) {
-      if (!entry.isDirectory() || entry.name.startsWith(UNFINISHED)) continue;
+      if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
       if (!hasSkillMd(path.join(SKILLS_DIR, entry.name))) continue;
       try {
         this.skills.push(this.readMeta(entry.name));
@@ -162,14 +162,17 @@ export class SkillStore {
     }
 
     const filePath = path.join(this.getSkillDir(name), "SKILL.md");
+    const isOther = fs.readFileSync(filePath, "utf-8") !== content;
     fs.writeFileSync(filePath, content, "utf-8");
+    const meta = this.getMetaByName(name);
+    if (isOther && meta?.source.type === "github") this.updateSkillMeta(meta.id, { source: { ...meta.source, changed: true } });
     log(`Updated content for skill "${name}"`);
   }
 
   /** Patch skill metadata fields. */
   updateSkillMeta(
     id: string,
-    patch: Partial<Pick<SkillMeta, "enabled">>,
+    patch: Partial<Pick<SkillMeta, "enabled" | "source">>,
   ): SkillMeta | undefined {
     const meta = this.skills.find((s) => s.id === id);
     if (!meta) return undefined;
@@ -233,14 +236,14 @@ export class SkillStore {
 
   /**
    * Install a folder, in the place of a skill of that name. All of it or nothing: what was
-   * there stays until the new one is complete, and is then moved to `data/skills-replaced`.
+   * there stays until the new one is complete, and is then moved to `data/skills/.replaced`.
    */
   installDir(name: string, sourceDir: string, source: SkillSource, enabled: boolean): { meta: SkillMeta; keptIn?: string } {
     if (!SkillStore.validateName(name)) throw new Error(`Invalid skill name "${name}": must match /^[a-z][a-z0-9-]{0,63}$/`);
     const now = Date.now();
     const perMeta: PerSkillMeta = { id: nanoid(), source, enabled, installedAt: now, updatedAt: now };
     const dir = this.getSkillDir(name);
-    const unfinished = path.join(SKILLS_DIR, `${UNFINISHED}${perMeta.id}`); // on the same disk
+    const unfinished = path.join(SKILLS_DIR, `${UNFINISHED}${perMeta.id}`);
     let keptIn: string | undefined;
     try {
       fs.cpSync(sourceDir, unfinished, { recursive: true, verbatimSymlinks: true }); // or links would lead to where they were fetched
