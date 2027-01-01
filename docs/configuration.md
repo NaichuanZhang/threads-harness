@@ -174,6 +174,7 @@ there, agents and commands included, in the same channels and threads as the mem
 | `userIds` | Who may chat there. Add or remove people here, without a restart |
 | `promptFile` | Your instructions, a path relative to `data/`. Read for every answer; without it members get the error notice |
 | `model` | Default: the bot's normal model |
+| `server` | Who answers members, wherever they write: the name of a [model server](#other-model-servers-modelservers) that speaks Anthropic's API, or `claude` for your own connection. Default: your own connection, and only where your own threads are with Claude too, see below |
 | `dailyLimit` | Answers per person and day in that server (default: `30`) |
 | `notices` | Fixed replies in your members' language: `limit`, `error`, `noAnswer` (default: English) |
 
@@ -188,10 +189,18 @@ there, agents and commands included, in the same channels and threads as the mem
 - In a guest thread the rules of that thread count. Someone in `allowedUserIds`
   has full access, whether they are listed here or not.
 - It uses the Anthropic API, or your proxy, with `ANTHROPIC_API_KEY` or
-  `ANTHROPIC_AUTH_TOKEN` from `.env`, never a cloud account or Codex. Threads and
-  channels set to a model server or to Codex stay silent for members, and so does a
-  message that starts with `[<server>]`, because an answer would send what was said
-  there to somebody else.
+  `ANTHROPIC_AUTH_TOKEN` from `.env`, never a cloud account or Codex, or the model server in
+  `server`. When that one cannot be used, members get the error notice, never an answer from
+  somebody else.
+- **While you work with another model:** without `server`, threads and channels set to a model
+  server or to Codex stay silent for members, because an answer would send what was said
+  there to somebody else. With `server`, members get their answers there as well, and you keep
+  your model. Whoever answers them is then given only what members wrote and what they were
+  answered, not what you and your agent said in the same thread. That includes `claude` while
+  your agents use a cloud account or `SDK_ANTHROPIC_BASE_URL`. A message that starts with
+  `[<server>]` still goes to nobody else.
+- A version of the bot from before `server` refuses a config that has it, and then answers nobody.
+  Take it out before you go back to one.
 - Messages sent while the bot is down are not answered later.
 
 ### Other model servers (`modelServers`)

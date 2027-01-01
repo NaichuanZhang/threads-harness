@@ -1,10 +1,11 @@
-// Who answers in a guest thread: the bot's own connection, or the model server its entry
-// names. Never another one instead: that would change who reads what the guests write.
+// Who answers guests, in a guest thread or on a guest server: the bot's own connection, or
+// the model server the entry names. Never another one instead: that would change who reads what the guests write.
 
 import type Anthropic from "@anthropic-ai/sdk";
+import { hasDirectApi } from "../providers/claude/auth.js";
 import { serverClient } from "../providers/claude/client.js";
 import { claude } from "../providers/claude/index.js";
-import type { GuestThread } from "../shared/config.js";
+import { OWN_CONNECTION, type GuestServer, type GuestThread } from "../shared/config.js";
 import { getModelServer, hideAddress, serverAgent, serverNamed, serverProblem } from "../shared/local-model.js";
 import { resolveModelFor } from "../shared/models.js";
 import { askAboutUnlisted } from "../shared/server-list-refresh.js";
@@ -24,20 +25,25 @@ export interface Answerer {
   clean: (said: string) => string;
 }
 
-const nameOf = ({ server }: GuestThread): string => serverNamed(server) ?? server;
+type Entry = Pick<GuestThread, "server" | "model">;
+
+/** The model server that answers. Undefined: the bot's own connection does. */
+export function serverFor({ server }: Entry): string | undefined {
+  return server && server !== OWN_CONNECTION ? (serverNamed(server) ?? server) : undefined;
+}
 
 /** Why the entry's server cannot answer guests, in words for the operator. Undefined when it can. */
 function problemOf(name: string): string | undefined {
   // First, or it would say that Codex is missing.
-  if (serverAgent(name) !== claude) return `Model server \`${name}\` does not speak the Anthropic API, which guest threads need.`;
+  if (serverAgent(name) !== claude) return `Model server \`${name}\` does not speak the Anthropic API, which guests need.`;
   return serverProblem(name);
 }
 
 /** Throws when the entry names a server that cannot answer. */
-export async function answeredBy(thread: GuestThread): Promise<Answerer> {
-  if (!thread.server) return { model: thread.model || resolveModelFor(claude), clean: (said) => said };
-  await askAboutUnlisted(thread.server);
-  const name = nameOf(thread);
+export async function answeredBy(entry: Entry): Promise<Answerer> {
+  if (!serverFor(entry)) return { model: entry.model || resolveModelFor(claude), clean: (said) => said };
+  await askAboutUnlisted(entry.server);
+  const name = serverFor(entry)!;
   const problem = problemOf(name);
   if (problem) throw new Error(problem);
   const server = getModelServer(name);
@@ -50,10 +56,22 @@ export async function answeredBy(thread: GuestThread): Promise<Answerer> {
   };
 }
 
+/** An error fit for the log as well, which /logs shows in Discord. */
+export function cleanError(err: unknown, { clean }: Pick<Answerer, "clean">): Error {
+  const { message, stack = "" } = err instanceof Error ? err : new Error(String(err));
+  return Object.assign(new Error(clean(message)), { stack: clean(stack) });
+}
+
 /** For the start: otherwise a guest is the first to notice a wrong name or a missing key. */
-export function guestServerWarnings(threads: readonly GuestThread[]): string[] {
-  return threads.flatMap((thread) => {
-    const problem = thread.server && problemOf(nameOf(thread));
-    return problem ? [`A guest thread answers with its error notice. ${problem}`] : [];
+export function guestWarnings({ guestThreads, guestServers }: { guestThreads: readonly GuestThread[]; guestServers: readonly GuestServer[] }): string[] {
+  const entries = [
+    ...guestThreads.map((entry) => ({ what: "A guest thread", server: serverFor(entry) })),
+    ...guestServers.map((entry) => ({ what: "A guest server", server: serverFor(entry) })),
+  ];
+  const problems = entries.flatMap(({ what, server }) => {
+    const problem = server && problemOf(server);
+    return problem ? [`${what} answers with its error notice. ${problem}`] : [];
   });
+  const needsKey = entries.some(({ server }) => !server) && !hasDirectApi();
+  return needsKey ? [...problems, "Guest threads and guest servers need a Claude API key. They answer with their error notice."] : problems;
 }

@@ -366,7 +366,11 @@ export class FakeChannel {
       get hasThread() { return discord.channels.has(id); },
       get client() { return discord.client; },
       react: async () => discord.beforeReaction(),
-      reply: async (text: string | { content: string }) => void replies.push(typeof text === "string" ? text : text.content),
+      reply: async (text: string | { content: string }) => {
+        const content = typeof text === "string" ? text : text.content;
+        replies.push(content);
+        return channel.add(BOT, content, undefined, id);
+      },
       startThread: async () => {
         if (discord.channels.has(id)) throw new Error("The message already has a thread");
         const thread = discord.channel(ChannelType.PublicThread, { id, parentId: channel.id });
