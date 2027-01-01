@@ -45,9 +45,11 @@ function refText({ ref }: Version): string {
 const FROM_ANYBODY = "⚠️ **This commit can be from anybody.** It is not the newest one of a branch, and GitHub shows commits of other people's copies under this address too.";
 export const NOT_REVIEWED = "⚠️ **Nobody has reviewed it.** Its programs run as the bot's user and can read every key of the bot, and agents do what its skills say.";
 
-/** What each program is for, and its command line. The check first: it runs while nobody is watching. */
-const commandsOf = ({ tools, check }: Plugin): [string, string][] => [
+/** What each program is for, and its command line. */
+const commandsOf = ({ services, check, server, tools }: Plugin): [string, string][] => [
+  ...Object.entries(services).map(([name, { command }]): [string, string] => [`${code(name)} (stays on)`, commandLine(command)]),
   ...(check ? [["the check", commandLine(check.command)] as [string, string]] : []),
+  ...(server ? [["the server", commandLine(server.command)] as [string, string]] : []),
   ...tools.map(({ name, command }): [string, string] => [code(name), commandLine(command)]),
 ];
 
@@ -73,9 +75,11 @@ export const keptLines = ({ versions }: Found): string[] => (versions?.kept ? [`
 // ---------------------------------------------------------------------------
 
 /** What costs the operator something first: only the first few are named. */
-const partsOf = ({ tools, skills, check, settings }: Plugin): string[] => [
+const partsOf = ({ tools, skills, check, settings, server, services }: Plugin): string[] => [
   ...Object.values(settings).map(({ title }) => `setting ${plain(title)}`),
+  ...Object.keys(services).map((name) => `${code(name)}, which stays on`),
   ...(check ? ["a check"] : []),
+  ...(server ? ["a server with tools"] : []),
   ...skills.map(({ name }) => `skill ${code(name)}`),
   ...tools.map(({ name }) => `tool ${code(name)}`),
 ];

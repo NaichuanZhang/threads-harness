@@ -6,7 +6,7 @@ import type { CheckResult } from "../interface/check-list.js";
 import { runCommandTool } from "../shared/command-tool.js";
 import { COMMAND_LIMITS } from "../sdk/command-server.js";
 import type { Plugin } from "./manifest.js";
-import { programOf } from "./tools.js";
+import { programOf } from "./programs.js";
 
 const AGAIN: Span = [10 * UNIT_MS.m, 7 * UNIT_MS.d];
 /** More than the limits below allow, also when each sign is written as "\\u770b". */

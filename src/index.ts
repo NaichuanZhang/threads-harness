@@ -364,7 +364,7 @@ async function main(): Promise<void> {
 
     // Kill headless browsers (and their profiles) before their live view goes
     await stopAllBrowsers().catch(() => 0);
-    await stopSharedMcpServers();
+    await Promise.all([stopSharedMcpServers(), apps.stopServices()]); // each can take seconds, and the watchdog waits ten
 
     // Close live view and control socket
     browserView?.close();
@@ -395,7 +395,7 @@ async function main(): Promise<void> {
       skillService.stop();
       endAllCalls();
       await stopAllBrowsers().catch(() => 0);
-      await stopSharedMcpServers();
+      await Promise.all([stopSharedMcpServers(), apps.stopServices()]);
       browserView?.close();
       control.close();
       // process.exit() runs neither SIGTERM nor beforeExit, so the session

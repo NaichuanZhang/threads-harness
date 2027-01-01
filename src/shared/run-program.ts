@@ -9,7 +9,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { createLogger } from "../logging/logger.js";
-import { signalAll, treeOf } from "./process-tree.js";
+import { groupOf, signalAll, treeOf } from "./process-tree.js";
 
 const log = createLogger("agent");
 
@@ -72,15 +72,24 @@ const whole = (text: string): string => text.replace(/^[\uDC00-\uDFFF]/, "").rep
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Resolves when all of it has ended. */
-async function stop(pid: number): Promise<void> {
-  const tree = await treeOf(pid);
-  signalAll(tree, "SIGTERM");
+/** A program with everything it started. Resolves when all of it has ended. */
+export const stopTree = async (pid: number): Promise<void> => stopAll(await treeOf(pid));
+
+/** One that was started in a group of its own, with all that is in there. `isGone`: it has ended, and what it started may not have. */
+export async function stopGroup(pid: number, { isGone = false } = {}): Promise<void> {
+  const [group, tree] = [await groupOf(pid), isGone ? [] : await treeOf(pid)];
+  await stopAll([...new Set([...tree, ...group])]);
+  signalAll(await groupOf(pid), "SIGKILL"); // what began meanwhile
+}
+
+/** One signal each: for the second many have no handler any more, and would be cut off in the middle of saving. */
+export async function stopAll(pids: readonly number[]): Promise<void> {
+  signalAll(pids, "SIGTERM");
   for (const end = Date.now() + GRACE_MS; Date.now() < end; await pause(50)) {
-    if (signalAll(tree, 0).length === 0) return;
+    if (signalAll(pids, 0).length === 0) return;
   }
-  const more = await Promise.all(signalAll(tree, 0).map(treeOf));
-  signalAll([...new Set([...tree, ...more.flat()])], "SIGKILL");
+  const more = await Promise.all(signalAll(pids, 0).map(treeOf));
+  signalAll([...new Set([...pids, ...more.flat()])], "SIGKILL");
   await pause(50);
 }
 
@@ -113,7 +122,7 @@ export function runProgram([program = "", ...args]: readonly string[], env: Reco
     const stopFor = async (why: string) => {
       if (isStopping) return;
       isStopping = true;
-      if (child.pid) await stop(child.pid);
+      if (child.pid) await stopTree(child.pid);
       done({ ok: false, text: [`It ${why} and was stopped.`, detail()].filter(Boolean).join(" ") });
     };
     const limit = setTimeout(() => void stopFor(`took longer than ${timeoutMs / 1000} seconds`), timeoutMs);
@@ -137,7 +146,7 @@ export function runProgram([program = "", ...args]: readonly string[], env: Reco
 }
 
 /** Its name and not where it is: guests may get to read this. */
-function cannotStart(program: string, cwd: string | undefined, { code, message }: NodeJS.ErrnoException): string {
+export function cannotStart(program: string, cwd: string | undefined, { code, message }: NodeJS.ErrnoException): string {
   const name = path.basename(program);
   if (cwd && !existsSync(cwd)) return `Its folder is gone: ${path.basename(cwd)}`;
   const isThere = program.includes("/") && existsSync(path.resolve(cwd ?? "", program));

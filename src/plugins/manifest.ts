@@ -18,13 +18,15 @@ import { parseFrontmatter } from "../skills/frontmatter.js";
 
 export const MANIFEST = "plugin.json";
 export const EXTENSION = "dev.threads-harness";
-/** Goes up with every change that an older or a newer plugin could trip over. 2: a plugin can have a check. */
-export const INTERFACE = 2;
+/** Goes up with every change that an older or a newer plugin could trip over. 2: a plugin can have a check. 3: a server, and programs that stay on. */
+export const INTERFACE = 3;
 const CHECKS_SINCE = 2;
+const SERVERS_SINCE = 3;
 
 const MOST_TOOLS = 10;
 const MOST_SKILLS = 10;
 const MOST_SETTINGS = 10;
+const MOST_SERVICES = 5;
 /** Of every description. A skill's and a tool's go into each conversation they are in. */
 const MOST_CHARS = 300;
 /** Of all command lines with the names of their tools. The operator sees every one before they turn a plugin on. */
@@ -61,12 +63,18 @@ const check = z.strictObject({
   every: z.string().default("5m").refine((text) => waitMs(text, EVERY) !== undefined, 'must be a time such as "5m" or "2h", from 1m to 1d'),
 });
 
+const program = z.strictObject({ command: commandToolSchema.shape.command });
+
 const extension = z.strictObject({
   interface: z.number().int().positive(),
   requires: z.array(z.string().regex(PROGRAM, "must be the name of a program")).max(10).default([]),
   settings: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,31}$/, "must be lowercase letters, digits and _"), setting).default({}),
   tools: z.array(commandToolSchema.extend({ description: short })).max(MOST_TOOLS).default([]),
   check: check.optional(),
+  /** An MCP server over stdin and stdout, for tools that are not the same everywhere. One for each agent, see server.ts. */
+  server: program.optional(),
+  /** Programs that the bot keeps running while the plugin is on, see services.ts. */
+  services: z.record(z.string().regex(NAME, "must be lowercase letters, digits and -, at most 32"), program).default({}),
 });
 
 /** Other programs reject what the format does not know. Here it only has to have what is needed. */
@@ -96,6 +104,8 @@ export interface Plugin {
   tools: CommandTool[];
   skills: PluginSkill[];
   check?: z.infer<typeof check>;
+  server?: z.infer<typeof program>;
+  services: Record<string, z.infer<typeof program>>;
 }
 
 /** Of one that cannot be read, or has no check: soon enough to see that it works again. */
@@ -114,9 +124,11 @@ export function readPlugin(dir: string): Plugin {
   const { interface: made, ...own } = checked(extension, raw, `extensions.${EXTENSION}.`);
   const plugin: Plugin = { name: found.name, version: found.version, description: found.description, dir, ...own, skills: skillsOf(dir) };
   if (plugin.check && made < CHECKS_SINCE) throw new Error(`${MANIFEST}: a check needs "interface": ${CHECKS_SINCE}`);
+  const stays = plugin.server !== undefined || Object.keys(plugin.services).length > 0;
+  if (stays && made < SERVERS_SINCE) throw new Error(`${MANIFEST}: a server and services need "interface": ${SERVERS_SINCE}`);
   const problem = problemOf(plugin);
   if (problem) throw new Error(`${MANIFEST}: ${problem}`);
-  if (plugin.tools.length === 0 && plugin.skills.length === 0 && !plugin.check) throw new Error("It has no tools, no skills and no check");
+  if (plugin.tools.length === 0 && plugin.skills.length === 0 && !plugin.check && !stays) throw new Error("It has no tools, no skills, no check, no server and no services");
   return plugin;
 }
 
@@ -138,8 +150,11 @@ function checked<T>(schema: z.ZodType<T>, value: unknown, at: string): T {
 }
 
 /** What the schema cannot say. */
-function problemOf({ dir, requires, settings, tools, check }: Plugin): string | undefined {
+function problemOf(plugin: Plugin): string | undefined {
+  const { dir, requires, settings, tools, services } = plugin;
   if (Object.keys(settings).length > MOST_SETTINGS) return `more than ${MOST_SETTINGS} settings`;
+  if (plugin.server && tools.length > 0) return "with a server, all tools come from there. Leave out tools, or make two plugins of it";
+  if (Object.keys(services).length > MOST_SERVICES) return `more than ${MOST_SERVICES} services`;
   const twice = tools.find((tool, n) => tools.findIndex(({ name }) => name === tool.name) !== n);
   if (twice) return `two tools have the name ${twice.name}`;
   for (const [name, { type, options, default: usual, sensitive }] of Object.entries(settings)) {
@@ -154,8 +169,9 @@ function problemOf({ dir, requires, settings, tools, check }: Plugin): string | 
     const long = Object.entries(input).find(([, { description }]) => description.length > MOST_CHARS);
     if (long) return `the description of ${long[0]} in ${name} has more than ${MOST_CHARS} characters`;
   }
-  const programs = [...tools.map(({ name, command }) => ({ what: `the tool ${name}`, command })), ...(check ? [{ what: "the check", command: check.command }] : [])];
-  if ([...tools.map(({ name }) => name), ...programs.map(({ command }) => commandLine(command))].join("").length > MOST_COMMANDS) return `the names and command lines of its tools have more than ${MOST_COMMANDS} characters in all. Put what is long into a file`;
+  const programs = programsOf(plugin);
+  // With what stands around a service on the card, so that there is room for all of them.
+  if ([...tools.map(({ name }) => name), ...Object.keys(services).map((name) => `\`${name}\` (stays on) \`\` · `), ...programs.map(({ command }) => commandLine(command))].join("").length > MOST_COMMANDS) return `the names and command lines of its tools have more than ${MOST_COMMANDS} characters in all. Put what is long into a file`;
   for (const { what, command } of programs) {
     const [program = "", script = ""] = command;
     if (command.some((part) => /[\p{Cc}\p{Cf}]/u.test(part))) return `the command of ${what} has a character that nobody can see, such as a line break. Put it into a file`;
@@ -170,6 +186,14 @@ function problemOf({ dir, requires, settings, tools, check }: Plugin): string | 
   }
   return undefined;
 }
+
+/** Everything that it runs by itself, or that an agent can have run. What nobody watches comes first. */
+export const programsOf = ({ services, check, server, tools }: Plugin): { what: string; command: string[] }[] => [
+  ...Object.entries(services).map(([name, { command }]) => ({ what: `the service ${name}`, command })),
+  ...(check ? [{ what: "the check", command: check.command }] : []),
+  ...(server ? [{ what: "the server", command: server.command }] : []),
+  ...tools.map(({ name, command }) => ({ what: `the tool ${name}`, command })),
+];
 
 /** As somebody would type it. */
 export const commandLine = (command: readonly string[]): string => command.map((part) => (/^[\w@%+=:,./-]+$/.test(part) ? part : JSON.stringify(part))).join(" ");

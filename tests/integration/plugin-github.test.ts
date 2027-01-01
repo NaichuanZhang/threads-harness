@@ -156,12 +156,15 @@ describe("a new one", () => {
     expect(content).toContain("After this: Updates come from the default branch, and only when you take them.");
   });
 
-  it("shows every command line, whatever else there is no room for", async () => {
+  it.each([
+    ["ten tools", 31, {}],
+    ["ten tools, a check and five services", 8, { interface: 3, check: { command: ["node", "weather.mjs", "check"] }, services: Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`keep-${n}`, { command: ["node", "weather.mjs", `stay-${n}`] }])) }],
+  ])("shows every command line of %s, whatever else there is no room for", async (_what, chars, own) => {
     const long = { name: "n".repeat(32), description: "*".repeat(300), version: `1.${"_".repeat(37)}` };
-    const tools = Array.from({ length: 10 }, (_, n) => ({ name: `tool_${n}_${"x".repeat(10)}`, description: "d", command: ["node", "weather.mjs", `argument-${n}-${"y".repeat(31)}`] }));
+    const tools = Array.from({ length: 10 }, (_, n) => ({ name: `tool_${n}_${"x".repeat(10)}`, description: "d", command: ["node", "weather.mjs", `argument-${n}-${"y".repeat(chars)}`] }));
     const settings = Object.fromEntries(Array.from({ length: 10 }, (_, n) => [`s${n}`, { type: "string", title: "_".repeat(44) + n, required: true }]));
     const folder = "f".repeat(100);
-    const put = (more: object) => github.put({ [`${folder}/plugin.json`]: manifest("1", { tools, settings, ...more }, long), [`${folder}/weather.mjs`]: "" });
+    const put = (more: object) => github.put({ [`${folder}/plugin.json`]: manifest("1", { tools, settings, ...own, ...more }, long), [`${folder}/weather.mjs`]: "" });
     const [owner, repo] = ["o".repeat(39), "r".repeat(100)], at = `https://github.com/${owner}/${repo}`;
     mkdirSync(path.join(github.root, owner));
     symlinkSync(github.repo, path.join(github.root, `${owner}/${repo}.git`));
@@ -179,7 +182,7 @@ describe("a new one", () => {
     await command("remove", { name: long.name });
     await add(at);
     const question = await add(`${at}/tree/${loose}`);
-    for (const text of ["**Update?**", loose.slice(0, 7), ...needed.slice(0, -2), "until it has a value for"]) expect(question.content).toContain(text);
+    for (const text of ["**Update?**", loose.slice(0, 7), ...needed.slice(0, -2), chars > 8 ? "until it has a value for" : "1 more warning did not fit here"]) expect(question.content).toContain(text);
     expect(question.content.length).toBeLessThan(2000);
   });
 });
