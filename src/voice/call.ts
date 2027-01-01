@@ -10,10 +10,12 @@ import type { VoiceBasedChannel } from "discord.js";
 // @ts-ignore The build has to pass without the optional packages. With them, types are checked.
 import type { AudioPlayer, AudioResource, VoiceConnection } from "@discordjs/voice";
 import { FRAME_MS, Reply, SAMPLE_RATE, SILENT_OPUS, SilenceFiller } from "./audio.js";
-import { Realtime, type RealtimeSetup } from "./realtime.js";
+import { Realtime, type RealtimeSetup, type VoiceTool } from "./realtime.js";
 
 const JOIN_TIMEOUT_MS = 15_000;
 const RECONNECT_MS = 5_000;
+/** Of a reply that is talked over. Less was no more than its first word. */
+const HEARD_MS = 1_500;
 /** What is kept of somebody's words while the model connects. */
 const MAX_BACKLOG = 30_000 / FRAME_MS;
 /** What a new connection is told of the call so far. */
@@ -47,6 +49,10 @@ export interface CallOptions {
   prepare: () => Promise<RealtimeSetup>;
   /** Never throws. */
   onToolCall: (name: string, args: Record<string, unknown>) => Promise<unknown>;
+  /** The person speaks. Comes after the onHeard of what they talk over. */
+  onSpeechStarted?: () => void;
+  /** They have heard a reply, or a good part of it. `since`: when it began. */
+  onHeard?: (since: number) => void;
   /** The call is over. With a reason when nobody asked for that. */
   onOver: (reason?: string) => void;
 }
@@ -81,7 +87,7 @@ export class Call {
   private readonly decoder: InstanceType<Packages["Opus"]>;
   private readonly silence = new SilenceFiller();
   private readonly waiting: Reply[] = [];
-  private playing: { reply: Reply; resource: AudioResource } | undefined;
+  private playing: { reply: Reply; resource: AudioResource; since: number } | undefined;
   private realtime: Realtime | undefined;
   private connecting = false;
   private backlog: Buffer[] = [];
@@ -113,6 +119,8 @@ export class Call {
     connection.on("error", (err: Error) => console.warn("[voice] Connection error:", err.message));
     player.on("error", (err: Error) => console.warn("[voice] Player error:", err.message));
     player.on(voice.AudioPlayerStatus.Idle, () => {
+      // Not one that was talked over: stopSpeaking() has seen to that.
+      if (this.playing) this.options.onHeard?.(this.playing.since);
       this.playing = undefined;
       this.playNext();
     });
@@ -164,7 +172,10 @@ export class Call {
       const realtime = await Realtime.open(apiKey, { ...setup, instructions: setup.instructions + soFar }, {
         onAudio: (itemId, pcm) => this.speak(itemId, pcm),
         onAudioDone: (itemId) => this.replies().find((reply) => reply.itemId === itemId)?.finish(),
-        onSpeechStarted: () => this.stopSpeaking(),
+        onSpeechStarted: () => {
+          this.stopSpeaking();
+          this.options.onSpeechStarted?.();
+        },
         onSaid: (by, text) => this.remember(`${by === "user" ? "They" : "You"}: ${text}`),
         onToolCall,
         onEnd: (reason) => {
@@ -199,6 +210,11 @@ export class Call {
     this.news.push(text);
     if (this.realtime) this.passOnNews(this.realtime);
     else this.wakeModel();
+  }
+
+  /** The next connection asks for them by itself. */
+  useTools(tools: VoiceTool[]): void {
+    this.realtime?.useTools(tools);
   }
 
   private passOnNews(realtime: Realtime): void {
@@ -277,7 +293,7 @@ export class Call {
     if (!reply) return;
     const { voice } = this.packages;
     const resource = voice.createAudioResource(reply, { inputType: voice.StreamType.Opus });
-    this.playing = { reply, resource };
+    this.playing = { reply, resource, since: Date.now() };
     this.player.play(resource);
   }
 
@@ -285,8 +301,11 @@ export class Call {
   private stopSpeaking(): void {
     for (const reply of this.waiting.splice(0)) this.realtime?.truncate(reply.itemId, 0);
     if (!this.playing) return;
-    const { reply, resource } = this.playing;
-    this.realtime?.truncate(reply.itemId, reply.heardMs(resource.playbackDuration));
+    const { reply, resource, since } = this.playing;
+    const heard = reply.heardMs(resource.playbackDuration);
+    this.realtime?.truncate(reply.itemId, heard);
+    this.playing = undefined;
+    if (heard >= HEARD_MS) this.options.onHeard?.(since);
     this.player.stop(true);
   }
 
