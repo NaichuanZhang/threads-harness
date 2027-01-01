@@ -26,6 +26,7 @@ import {
 } from "./model-choices.js";
 import { profileNote, setForChannel, switchConversation } from "./model-switch.js";
 import { setUpProviders } from "../providers/registry.js";
+import { describeTranscription } from "../audio/whispercpp-transcribe.js";
 import { describeProject, handleClearProject, handleSetProject, projectOptions } from "./project-config.js";
 import {
   LOCAL_SERVER,
@@ -1208,6 +1209,7 @@ async function handleConfig(
             name: "System Prompt",
             value: fitEmbedField(config?.systemPrompt || "_Not set_"),
           },
+          { name: "Voice messages", value: await describeTranscription() },
         )
         .setColor(0x5865f2);
 

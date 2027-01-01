@@ -22,6 +22,7 @@ import { inviteUrl } from "../shared/invite.js";
 import { isSafeEnvValue } from "./env-file.js";
 import { openConfigFile, openEnvFile, type ConfigFile, type EnvFile } from "./files.js";
 import type { Prompts } from "./prompts.js";
+import { offerTranscription, type Transcriber } from "./transcription.js";
 
 export type SetupPaths = { env: string; envTemplate: string; config: string; configTemplate: string };
 
@@ -31,6 +32,8 @@ export type SetupOptions = {
   paths: SetupPaths;
   /** The terminal's own environment, before `.env` was loaded into it. */
   shellEnv: NodeJS.ProcessEnv;
+  /** Leave it out to skip the step about voice messages. */
+  transcriber?: Transcriber;
 };
 
 type Context = SetupOptions & { env: EnvFile; config: ConfigFile };
@@ -66,6 +69,10 @@ export async function runSetup(options: SetupOptions): Promise<void> {
   const hasModel = await chooseModelAccess(ctx);
   prompts.say("\n4. Your server");
   await waitForServer(ctx, api, app);
+  if (options.transcriber) {
+    prompts.say("\n5. Voice messages (optional)");
+    await offerTranscription(ctx, options.transcriber);
+  }
 
   finish(ctx, { readsMessages, hasModel, configuredBefore });
 }
