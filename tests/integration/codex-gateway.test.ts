@@ -189,9 +189,10 @@ describe("a thread on a Responses server", () => {
     await t.ask("hello");
     useServer({ ...server, model: "other-model" });
     await slash("model", t, { sub: "set", name: "gateway" });
-    expect(await t.ask("again")).toContain("other-model");
-    expect(askedFor("turn/start").map(({ model }) => model)).toEqual([undefined, "other-model"]);
-    expect(askedFor("process/start")).toHaveLength(1);
+    await t.ask("again");
+    // A new start, in the same conversation: what else the entry says now counts as well.
+    expect(askedFor("process/start")).toHaveLength(2);
+    expect(askedFor("thread/resume")).toEqual([expect.objectContaining({ threadId: "gateway-1", model: "other-model" })]);
   });
 
   it("can be forked, and the copy stays there", async () => {
