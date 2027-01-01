@@ -13,7 +13,12 @@ import { serverOf } from "./server.js";
 import { noteRun, skillName, type Ready } from "./service.js";
 
 /** And which others it may know of, for a plugin with records of its own. */
-function factsIn(seat: Seat, hooks: ToolHooks): Record<string, string> {
+type Speaker = NonNullable<ReturnType<NonNullable<ToolHooks["getSpeaker"]>>>;
+
+function factsIn(
+  seat: Pick<Seat, "channelId" | "parentId"> & { target?: Pick<Seat["target"], "guildId"> },
+  hooks: Pick<ToolHooks, "getSpeaker">,
+): Record<string, string> {
   const context = contextOf({ channelId: seat.channelId, parentId: seat.parentId, guildId: seat.target?.guildId });
   return { ...factsAbout(seat, hooks), ...(context ? { TH_CONTEXT: context.name } : {}) };
 }
@@ -22,13 +27,21 @@ function factsIn(seat: Seat, hooks: ToolHooks): Record<string, string> {
 export const runPluginTool = (plugin: Plugin, tool: CommandTool, input: unknown, env: Record<string, string>): Promise<ToolResult> =>
   runCommandTool({ ...tool, command: programOf(tool.command) }, input, env, { ...COMMAND_LIMITS, cwd: plugin.dir });
 
-function toolsOf({ plugin, env }: Ready, seat: Seat, hooks: ToolHooks): ToolServer {
-  return commandServer(plugin.name, plugin.tools, async (tool, input) => {
-    const result = await runPluginTool(plugin, tool, input, { ...env, ...factsIn(seat, hooks) });
-    noteRun(plugin.dir, { at: Date.now(), tool: tool.name, ok: result.ok, text: result.ok ? "" : result.text });
-    return result;
-  });
+async function runNoted({ plugin, env }: Ready, tool: CommandTool, input: unknown, facts: Record<string, string>): Promise<ToolResult> {
+  const result = await runPluginTool(plugin, tool, input, { ...env, ...facts });
+  noteRun(plugin.dir, { at: Date.now(), tool: tool.name, ok: result.ok, text: result.ok ? "" : result.text });
+  return result;
 }
+
+/** Where no agent asks, but somebody else of the bot for a person. */
+export const runToolIn = (
+  ready: Ready, tool: CommandTool, input: unknown,
+  { channelId, parentId, guildId }: { channelId: string; parentId: string | null; guildId: string },
+  speaker: Speaker,
+): Promise<ToolResult> => runNoted(ready, tool, input, factsIn({ channelId, parentId, target: { guildId } }, { getSpeaker: () => speaker }));
+
+const toolsOf = (ready: Ready, seat: Seat, hooks: ToolHooks): ToolServer =>
+  commandServer(ready.plugin.name, ready.plugin.tools, (tool, input) => runNoted(ready, tool, input, factsIn(seat, hooks)));
 
 /** Under the plugin's name its own server, or one for its tools. */
 export const pluginServers = (plugins: readonly Ready[], seat: Seat, hooks: ToolHooks): Record<string, ToolServer> =>

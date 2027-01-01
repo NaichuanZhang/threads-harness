@@ -115,6 +115,11 @@ export class Realtime {
     this.send({ type: "conversation.item.truncate", item_id: itemId, content_index: 0, audio_end_ms: Math.round(heardMs) });
   }
 
+  /** Other tools from now on. What was said stays. */
+  useTools(tools: VoiceTool[]): void {
+    this.send({ type: "session.update", session: { type: "realtime", tools } });
+  }
+
   /** Something the person did not say, for the model to speak about when it is quiet. */
   tell(text: string): void {
     this.news.push(text);

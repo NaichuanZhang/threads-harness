@@ -915,6 +915,8 @@ count the open threads of the server, and search the bot's memory.
 - What you say goes to Boson, whose Higgs Realtime model answers. So do `SOUL.md`, the names of channels, projects and recent threads, and what it reads in threads and memory for you. What it finds in memory is said aloud, so mind who else is in the channel.
 - New threads go to the channel you name, or else to the one used last. With `/voice join`, to the one you typed it in.
 - Name a model for a new thread if you like ("use Opus"). Otherwise it picks one for the task: Haiku for small things, Sonnet for everyday work, Opus for hard work. It leaves that alone where a model is set, for the channel or everywhere, and when the router picks (`/model set name:auto`).
+- **A message to somebody in a channel:** "Tell Alex in general that the release is out." It looks the person up by name and asks when several fit, reads channel, name and message back to you, and sends it only after you have answered. The message mentions that one person, and says that it is from you and was spoken. It goes only to channels where both you and the bot can write.
+- **More tools during a call:** "Add the calendar tools." The operator can bring in [plugins](plugins.md) that are on for the voice channel (`/plugins` in its chat, or everywhere), ask which there are, and take them out again. None is there from the start, because what a tool answers goes to Boson and is said aloud. They stay until the call ends. Plugins with an MCP server of their own cannot be used this way.
 - There is one call per server. It needs Node 22.12 or newer; on an older one the rest of the bot works as before.
 
 ## Environment variables
