@@ -29,6 +29,9 @@ vi.mock("../../src/plugins/check.js", async (original) => ({
   },
 }));
 
+// It looks for programs to start every five seconds, and here whole days go by. See plugin-programs.test.ts.
+vi.spyOn((await import("../../src/plugins/services.js")).ServiceKeeper.prototype, "start").mockImplementation(() => {});
+
 const { getConfig, getDb, initDb, setChannelConfig } = await import("../../src/db/index.js");
 const { DATA_DIR } = await import("../../src/shared/paths.js");
 const { resetAppConfigCache } = await import("../../src/shared/config.js");
