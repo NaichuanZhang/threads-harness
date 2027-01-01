@@ -7,6 +7,9 @@ It talks to the bot over a local socket, and can do three things:
 - **[Take part in a thread](#take-part-in-a-thread)**: see what happens there, post messages, and ask people with buttons.
 - **[Give tools to an agent](profiles.md#tools-of-an-app)** that has a profile, and so nothing but what it is given.
 
+An app uses the bot through this page and nothing else: the bot's database, folders and config file are its
+own ([why](decisions/0001-only-through-the-contract.md)).
+
 The interface is new, and any update can still change it. What changed is [at the end](#changes).
 
 ## Allow an app
