@@ -362,7 +362,7 @@ describe("a place", () => {
     ["with a limit that is too high", 400, "places/THREAD/messages?limit=101", "desk"],
     ["with a word nobody knows", 400, "events?since=1", "desk"],
     ["for something else of a place", 404, "places/THREAD/members", "desk"],
-    ["for nothing at all", 404, "places", "desk"],
+    ["for the places of an app that does not keep any", 403, "places", "desk"],
   ])("a request %s is refused with %i", async (_what, status, address, app) => {
     const elsewhere = discord.channel(ChannelType.PublicThread, { parentId: discord.channel(ChannelType.GuildText).id });
     const reply = await get(address.replace("THREAD", `discord:${thread.id}`).replace("ELSEWHERE", `discord:${elsewhere.id}`), app);

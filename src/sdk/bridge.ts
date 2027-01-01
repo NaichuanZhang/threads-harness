@@ -38,8 +38,8 @@ export interface SdkBridgeOptions {
   dmUserId?: string | null;
   /** The channel its thread is in. */
   parentId?: string | null;
-  /** When it shares what it knows with some places only. */
-  context?: Context;
+  /** When it shares what it knows with some places only. It can change while the agent runs, so ask for it at each use. */
+  readonly context?: Context;
   /** The model server its agent runs on. Unset for a provider's own. */
   server?: string;
   /** Is this thread's session in the middle of a turn? */
@@ -191,7 +191,10 @@ function threadBridgeTools(session: AskingSession) {
 }
 
 /** mem9 cloud memory, only when data/skills/mem9/auth.json configures it. */
-function mem9BridgeTools() {
+/** One memory for everybody, so not for an agent in a context, also when it got into one since it started. */
+function mem9BridgeTools(options: SdkBridgeOptions) {
+  const run = async (name: string, input: Record<string, unknown>) =>
+    options.context ? textResult(JSON.stringify({ error: "This conversation has a memory of its own now. Write what should last into files there." })) : runMemoryTool(name, input);
   return [
     tool(
       "mem9_store",
@@ -204,7 +207,7 @@ function mem9BridgeTools() {
           .describe("Optional metadata, e.g. { topic: 'project-x' }"),
       },
       async (args) =>
-        runMemoryTool("mem9_store", {
+        run("mem9_store", {
           content: args.content,
           metadata: args.metadata,
         }),
@@ -218,7 +221,7 @@ function mem9BridgeTools() {
         content: z.string().describe("New content for the memory"),
       },
       async (args) =>
-        runMemoryTool("mem9_update", {
+        run("mem9_update", {
           memory_id: args.memory_id,
           content: args.content,
         }),
@@ -230,7 +233,7 @@ function mem9BridgeTools() {
       {
         memory_id: z.string().describe("ID of the memory to delete"),
       },
-      async (args) => runMemoryTool("mem9_delete", { memory_id: args.memory_id }),
+      async (args) => run("mem9_delete", { memory_id: args.memory_id }),
     ),
   ];
 }
@@ -289,10 +292,9 @@ function postedMessage(result: string | undefined): string | undefined {
 
 /** For an agent in a context: a thread that it opens is in the same one. Not on another server, where others read along. */
 function keepingThreads(options: SdkBridgeOptions, run: typeof runDiscordTool): typeof runDiscordTool {
-  if (!options.context) return run;
   return async (name, input, place) => {
     const result = await run(name, input, place);
-    const threadId = openedThread(result.content[0]?.text);
+    const threadId = options.context && openedThread(result.content[0]?.text);
     if (threadId) {
       const thread = await getDiscordClient()?.channels.fetch(threadId).catch(() => null);
       if (thread?.isThread() && thread.guildId === options.guildId) keepThread(threadId, thread.parentId ?? undefined, options);
@@ -651,8 +653,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
           runSkillTool("list_skill_files", { skill_name: args.skill_name }, options),
       ),
 
-      // One memory for everybody, so not in a context.
-      ...(isMem9Enabled() && !options.context ? mem9BridgeTools() : []),
+      ...(isMem9Enabled() && !options.context ? mem9BridgeTools(options) : []),
 
       // ---------------------------------------------------------------------
       // Read-only context tools — so a session can look past its own SDK transcript (older scrollback, other

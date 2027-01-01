@@ -14,6 +14,8 @@
 //                         from { source: "github", ... }
 //   PUT    /skills/:id    { enabled?, content? }
 //   DELETE /skills/:id    remove a skill
+//   GET    /places        where apps with the need "places" work
+//   DELETE /places/:app   take back what one said, also what it kept apart
 //   *      /v0/...        the interface for apps, see interface/routes.ts
 //
 // Try it: curl -s --unix-socket data/control.sock http://bot/health
@@ -25,6 +27,7 @@ import { connect } from "node:net";
 import { join } from "node:path";
 import type { CronService } from "../cron/service.js";
 import { parseCronJobCreate, parseCronJobPatch } from "../cron/validate.js";
+import { allKept, forgetPlaces } from "../interface/place-store.js";
 import type { AppRoutes } from "../interface/routes.js";
 import { getHealth } from "./health.js";
 import { DATA_DIR } from "../shared/paths.js";
@@ -144,6 +147,11 @@ async function handle(req: IncomingMessage, services: ControlServices): Promise<
     }
     case "DELETE skills/:id":
       return checked(() => skillService.remove(id!), undefined) ? ok({ ok: true }) : notFound("skill");
+
+    case "GET places":
+      return ok({ apps: allKept() });
+    case "DELETE places/:id":
+      return forgetPlaces(id!) ? ok({ ok: true }) : notFound("app with places of its own");
 
     default:
       return notFound("route");

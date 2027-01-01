@@ -220,7 +220,7 @@ describe("what an agent in a context is told", () => {
   it("lets the programs it runs know", () => {
     expect(setup(RED_1).env).toEqual({ TH_CONTEXT: "red", TH_PLACE: `discord:${RED_1}` });
     expect(claudeOptions({ ...setup(RED_1), messages: [] as never, abort: new AbortController() }).env).toMatchObject({ TH_CONTEXT: "red" });
-    expect(setup(MINE)).not.toHaveProperty("env");
+    expect(setup(MINE).env).toEqual({ TH_PLACE: `discord:${MINE}` });
   });
 
   it("is told where its memory is and that others are none of its business", () => {

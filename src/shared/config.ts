@@ -10,12 +10,16 @@
 // the bot starts, says so loudly, and answers nobody (fail closed). A bad edit
 // while running keeps the last good config.
 //
+// Apps with the need `places` keep some of it themselves (app-places.ts). That comes from
+// the database, is handed in with `setKept`, and lies over the file for everybody who asks.
+//
 // No db, no Discord, no network. `parseAppConfig` is pure.
 // ---------------------------------------------------------------------------
 
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { layOver, type KeptBy } from "./app-places.js";
 import { appsSchema } from "./apps.js";
 import { commandToolSchema } from "./command-spec.js";
 import { contextProblems, contextsSchema, findContext, type Context, type Spot } from "./contexts.js";
@@ -121,7 +125,7 @@ const schema = z.strictObject({
   /** What an agent is and may do in a place, by name. Without one it may do everything. */
   profiles: profilesSchema,
   /** Places that share memory, notes and other threads with each other only, by name. */
-  contexts: contextsSchema,
+  contexts: contextsSchema.default({}),
 });
 
 export type AppConfig = z.infer<typeof schema>;
@@ -194,8 +198,31 @@ function fileKey(path: string): string {
   }
 }
 
-/** Current config. Costs one stat() when nothing changed. Never throws. */
+/** What apps keep. Not whole when some of it could not be read. */
+let kept: { all: readonly KeptBy[]; isWhole: boolean } = { all: [], isWhole: true };
+let laid: { file: AppConfig; kept: typeof kept; config: AppConfig } | null = null;
+
+export function setKept(all: readonly KeptBy[], isWhole = true): void {
+  kept = { all, isWhole };
+}
+
+export const keptByApps = (): typeof kept => kept;
+
+/** The app that keeps this context, when it is not the operator's own. */
+export function appOfContext(name: string): string | undefined {
+  const [whole] = name.split("."); // what comes after it is the thread, where each is on its own
+  return Object.hasOwn(getFileConfig().contexts, whole!) ? undefined : kept.all.find(({ contexts }) => Object.hasOwn(contexts, whole!))?.app;
+}
+
+/** What counts now: the file, and over it what apps keep. Costs one stat() when nothing changed. Never throws. */
 export function getAppConfig(): AppConfig {
+  const file = getFileConfig();
+  if (laid?.file !== file || laid.kept !== kept) laid = { file, kept, config: layOver(file, kept.all) };
+  return laid.config;
+}
+
+/** The file alone, for whoever has to know what the operator wrote. */
+export function getFileConfig(): AppConfig {
   const path = getConfigPath();
   const key = fileKey(path);
   if (cached?.key === key) return cached.config;

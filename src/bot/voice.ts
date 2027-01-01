@@ -2,7 +2,7 @@
 // leaves with them. /voice does the same by hand, for everybody who may use the bot.
 
 import { ChannelType, type ChatInputCommandInteraction, type Client, type Guild, type VoiceState } from "discord.js";
-import { guestThreadFor, isMentionOnlyGuild } from "../shared/access.js";
+import { answersIn, guestThreadFor } from "../shared/access.js";
 import { getAppConfig } from "../shared/config.js";
 import { isRestarting } from "../restart.js";
 import { callIn, isJoining, startCall } from "../voice/call.js";
@@ -48,7 +48,7 @@ function shouldAttend(guild: Guild): boolean {
   const channel = channelOf(guild, getAppConfig().discord.operatorUserId);
   return channel?.type === ChannelType.GuildVoice
     && channel.id !== guild.afkChannelId
-    && !isMentionOnlyGuild(guild.id)
+    && !answersIn({ id: channel.id, guildId: guild.id })
     && !isRestarting();
 }
 

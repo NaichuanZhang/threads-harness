@@ -623,6 +623,8 @@ you work for several customers, put the threads of each in a context:
 }
 ```
 
+[An app can keep contexts too](interface.md#keep-your-own-places), for the threads it opens.
+
 `places` are whole servers, channels with their threads, single threads and DMs, each in
 one context only. A thread's own entry counts before that of its channel, and that before
 the server's. With `threadsApart`, every thread in there is on its own.
@@ -633,20 +635,22 @@ the server's. With `threadsApart`, every thread in there is on its own.
 | Other threads and history | Finds and reads those of its context, in whatever channels, and no others |
 | Notes | Is not given `data/sdk/workspace/CLAUDE.md`, nor the notes of a channel that is not all in its context. Codex gets only those of the thread itself |
 | Forks and threads that it opens | Stay in the context. A thread cannot be forked into a channel of another one |
-| Programs it runs | Find the context in `TH_CONTEXT` and the thread in `TH_PLACE`, as `discord:<id>`, so that a script of yours can keep to it |
+| Programs it runs | Find the context in `TH_CONTEXT`, so that a script of yours can keep to it. Every agent's programs find the thread in `TH_PLACE`, as `discord:<id>` |
 
 - **You still see everything.** Threads outside of any context work as before, and find
   those in one.
 - **Channel prompts, `SOUL.md`, skills and their descriptions are for everybody.** Keep
   names of customers out of them.
-- **An agent that is running keeps what it started with.** The next start goes by the new
-  setting, and takes the shared notes out of an older conversation. What was said there
+- **An agent that is running hears of a new setting with its next message.** Its tools go by
+  it at once. The shared notes are taken out of an older conversation, but what was said there
   stays: use `/clear` when it is about others.
 - **Forks from before you set it up** are in no context. List them if they should be.
 - **It is no wall.** It keeps out what would get in by itself, and tells the agent not to
   look further. An agent with a shell can still open any file. For people you do not
   trust, use a [profile](profiles.md).
-- **`/config show` names the context** of a place.
+- **`/config show` names the context** of a place, and the app that keeps it.
+- **A name is also the folder of the memory.** Use it again for somebody else, and they get
+  what is in there.
 - **Before you go back to an older version, take `contexts` out.** An older bot does not
   know the setting and refuses the file.
 

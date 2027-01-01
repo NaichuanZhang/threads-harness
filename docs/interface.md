@@ -1,10 +1,11 @@
 # The interface for apps
 
 An app is a program on the same machine that uses the bot: a build watcher, an alarm, an inbox.
-It talks to the bot over a local socket, and can do three things:
+It talks to the bot over a local socket, and can do four things:
 
 - **[Wake an agent](#wake-an-agent)** and keep at it until the work is done.
 - **[Take part in a thread](#take-part-in-a-thread)**: see what happens there, post messages, and ask people with buttons.
+- **[Keep its own places](#keep-your-own-places)**: which threads are its own, which belong together, and who answers there.
 - **[Give tools to an agent](profiles.md#tools-of-an-app)** that has a profile, and so nothing but what it is given.
 
 An app uses the bot through this page and nothing else: the bot's database, folders and config file are its
@@ -29,8 +30,8 @@ changes, so no restart is needed.
 | Setting | Meaning |
 |---|---|
 | the name | Lowercase letters, digits and `-`, at most 32. The app sends it with each request |
-| `needs` | What it may do: `wake`, `chat`, `tools`. `profiles` is accepted and does nothing: [profiles](profiles.md) are yours to write |
-| `places` | Where: `discord:` and the id of a server, channel, thread or DM. A channel covers its threads. Empty means nowhere |
+| `needs` | What it may do: `wake`, `chat`, `places`, `tools`. `profiles` is accepted and does nothing: [profiles](profiles.md) are yours to write |
+| `places` | Where: `discord:` and the id of a server, channel, thread or DM. A channel covers its threads. Empty means nowhere. With the need `places` the app [adds others itself](#keep-your-own-places) |
 | `tools` | What it offers to agents, see [Profiles](profiles.md#tools-of-an-app). For those the profile says where, not `places` |
 | `wakesPerHour` | In one thread, repeats included. Default 20. Above it there is one wake every ten minutes |
 
@@ -42,7 +43,7 @@ changes, so no restart is needed.
 - **An entry is no wall.** It catches mistakes and shows in the log who did what. A program that can
   open the socket runs as the bot's user, and could do anything the bot can.
 - **Before you go back to an older version, take `apps` out.** An older bot does not know the setting,
-  refuses the whole file, and then answers nobody.
+  refuses the whole file, and then answers nobody. The same goes for a need it does not know.
 
 ## Wake an agent
 
@@ -251,7 +252,9 @@ Files are in `message.files`, with a link that Discord ends after a day. What so
 
 ### What a place is like now
 
-`GET /v0/places/discord:<id>` tells the name, the server, the last message, and what the agent does:
+`GET /v0/places/discord:<id>` tells the name, the server, the last message, and what counts there: its
+`context`, how the bot `answers` people (`mentions`, `never`, or null for as usual), and the `model` and
+`effort` that were `chosen` for that very place. `agent` is what the agent does:
 
 | `agent.state` | Meaning |
 |---|---|
@@ -409,8 +412,101 @@ for (;;) {
 }
 ```
 
+## Keep your own places
+
+An app that opens a thread for each customer, say, would need you to edit the config each time. With the need
+`places` it says itself where it works. So give that only to an app that may work wherever the bot is.
+
+```json
+"apps": { "inbox": { "needs": ["wake", "chat", "places"] } }
+```
+
+```http
+PUT /v0/places
+TH-App: inbox
+
+{
+  "places": ["discord:100000000000000001", "discord:100000000000000002"],
+  "contexts": {
+    "customer-17": { "places": ["discord:100000000000000001"] },
+    "new-requests": { "places": ["discord:100000000000000030"], "threadsApart": true }
+  },
+  "answers": { "discord:100000000000000040": "mentions", "discord:100000000000000002": "never" }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `places` | Where the app works, besides the `places` in the config. Servers, channels with their threads, threads and DMs |
+| `contexts` | Places that share what they know with each other only, as [in the config](configuration.md#work-that-must-not-mix-contexts). The name is lowercase letters, digits and `-`, at most 48 |
+| `answers` | How the bot answers people there by itself. `mentions`: only who mentions it directly, also in threads it opened. `never`: nobody, because the app sees to it |
+| `released` | Optional: places that leave their context for good |
+
+Send the **whole** each time something changes. It counts at once and outlives a restart, and the same again
+does nothing, so send it as often as you like. Work it out from your own records: then a request that got lost
+is made good by the next. The first three fields have to be there, empty for none.
+
+- **A place stays in its context** when it is in none of them any more, so that a list that came out short mixes
+  nothing. It leaves when another context has it, or when it is in `released`.
+- **The config wins** where it has the same place in another context. The answer then has it under `problems`, and
+  everything else counts. A context with the same name as one in the config is that one, with the places of both.
+- **Another app's are not yours.** The same place in contexts of two apps, or the same name for two contexts, is
+  refused with 409, and nothing of the request counts.
+- **The name of a context is the name of its memory.** Take something that never changes and is never used
+  again, such as a number of yours, and not what the customer is called.
+- **A thread that was on its own takes its memory along** into the context it gets. That is for a request
+  that becomes somebody's work.
+- **An agent that is there** hears of a new context with its next message. What was said there before, it still knows.
+- **`answers` only makes the bot quieter**, and the strictest counts, of the thread, its channel, its server
+  and the config. Commands and buttons still work, but what somebody types is no answer to an agent's question.
+  It does not stop your own wakes, but those of others, unless their `places` list the thread itself. In guest threads the config decides.
+- **Places are not looked up** in Discord, so one that is gone does no harm. A category does not work.
+- **Limits:** 5,000 places in all, and 1,000 contexts.
+
+`GET /v0/places` returns what counts, with `problems`. Answers are 200, 400 for a mistake in the request, 403
+without the need, and 409 as above.
+
+When the app is taken out of the config, its `places` no longer count. Its `contexts` and `answers` stay, because
+taking out an app must not mix what it kept apart. To look at them, and to remove them:
+
+```bash
+curl -s --unix-socket data/control.sock http://bot/places
+```
+
+```bash
+curl -s --unix-socket data/control.sock -X DELETE http://bot/places/inbox
+```
+
+**Before you go back to an older version,** copy `contexts` from there into the config, and servers with
+`mentions` into `mentionOnlyGuildIds`. Then take out the need.
+
+### Choose who answers
+
+```http
+PUT /v0/places/discord:100000000000000001/model
+
+{ "model": "work", "effort": "high" }
+```
+
+The same as `/model set` and `/effort` in that thread or DM, which has to be one of the app's places. `model` is
+the exact id of a model, the name of a model server, or `default`. `effort` is `low`, `medium`, `high`, `xhigh`, `max` or `default`, and has no effect on a model server. What you leave out stays.
+
+**Send it once, when you decide it,** and not together with your list: a person can choose something else
+afterwards, and the next request would undo that. A conversation that is there moves to the new model. When
+that is another agent or server, [it gets what was written](configuration.md#choosing-the-model-model-set), and its server gets to read it.
+
+| Answer | When |
+|---|---|
+| 200 | `model` and `effort` as they are chosen now. `state`: `now`, `later` (once the running reply is done), `next` (with the next message), `same` (nothing changed). `warning`, when the list of models could not be read |
+| 400 | No such model, or the place is a channel |
+| 403, 404 | Not one of its places, a guest thread, or no such place |
+| 409 | A [profile](profiles.md) decides it there |
+| 502 | The agent refused the model. Nothing has changed |
+| 503 | Discord does not answer |
+
 ## Changes
 
+- 2027-01-01: `places`: an app keeps its own places, contexts and how the bot answers there, and chooses the model.
 - 2026-12-30: `tools`, for agents with a profile.
 - 2026-12-30: `chat`: events, places, messages, reactions and buttons.
 - 2026-12-29: first version, with `wake`.

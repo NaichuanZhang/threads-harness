@@ -3,9 +3,10 @@
 
 import { isMissingPermission } from "../agent/discord-errors.js";
 import { getChannelConfig } from "../db/index.js";
-import { guestThreadFor, isMentionOnlyGuild } from "../shared/access.js";
+import { answersIn, guestThreadFor } from "../shared/access.js";
 import { coversPlace, namesPlace, type App, type Whereabouts } from "../shared/apps.js";
 import type { SdkChannelTarget } from "../sdk/index.js";
+import { Refusal } from "./request.js";
 
 /** A thread or DM, as Discord knows it. */
 export type Target = SdkChannelTarget & { isThread: () => boolean; isDMBased: () => boolean };
@@ -38,14 +39,30 @@ export async function findPlace(client: any, id: string): Promise<Found> {
   }
 }
 
+/** The channel as Discord has it now. Ends the request when there is none, or the app may not have it. */
+export async function fetchPlace(client: any, name: string, app: App, id: string): Promise<any> {
+  let channel: any;
+  try {
+    channel = await client.channels.fetch(id, { force: true });
+  } catch (err) {
+    if (!isRefusal(err)) throw new Refusal(503, "Discord does not answer");
+  }
+  if (!channel) throw new Refusal(404, "there is no such place, or the bot cannot see it");
+  const where = { id, parentId: channel.isThread() ? channel.parentId : null, guildId: channel.guildId };
+  if (!coversPlace(app, where)) throw new Refusal(403, `"${name}" cannot use that place: it is not in its places`);
+  return channel;
+}
+
 /** Why this app may not wake the agent there, in words for whoever wrote it. Undefined: it may. */
-export function whyNotThere(app: App, where: Whereabouts): string | undefined {
-  const { id, parentId, guildId } = where;
+export function whyNotThere(name: string, app: App, where: Whereabouts): string | undefined {
+  const { id, parentId } = where;
   // Whoever is let in as a guest reads everything said there.
   if (guestThreadFor(id) || guestThreadFor(parentId)) return "guests read along there";
   if (!coversPlace(app, where)) return "that place is not in its places";
   if (namesPlace(app, id)) return undefined;
-  if (isMentionOnlyGuild(guildId)) return "the bot only answers mentions in that server; list the thread itself to allow it";
+  // What the app said itself is no reason: it may be why it sees to the place.
+  const answers = answersIn(where, { but: name });
+  if (answers) return `the bot ${answers.rule === "never" ? "answers nobody" : "only answers mentions"} there; list the thread itself to allow it`;
   if (getChannelConfig(parentId ?? id)?.enabled === false) return "the bot is switched off in that channel; list the thread itself to allow it";
   return undefined;
 }

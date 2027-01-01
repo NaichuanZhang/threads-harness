@@ -115,13 +115,13 @@ export class WakeRoutes {
     const open = allLists().filter((list) => list.app === key.app && list.name !== key.name && list.items.length > 0);
     if (open.length >= LISTS_PER_APP) throw new Refusal(400, `an app can have ${LISTS_PER_APP} lists with something on them`);
     if (isKnownPlace(before, sent)) {
-      mayNot(whyNotThere(app, { ...before, id: sent.placeId }));
+      mayNot(whyNotThere(key.app, app, { ...before, id: sent.placeId }));
       return undefined;
     }
 
     const found = await findPlace(this.client, sent.placeId);
     if ("target" in found) {
-      mayNot(whyNotThere(app, found.target));
+      mayNot(whyNotThere(key.app, app, found.target));
       return found.target;
     }
     if (found.problem === "gone") throw new Refusal(404, "there is no such place, or the bot cannot see it");

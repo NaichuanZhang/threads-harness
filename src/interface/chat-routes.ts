@@ -14,8 +14,10 @@
 import { Routes } from "discord.js";
 import { z } from "zod";
 import { isWaitingForAnswer } from "../agent/questions.js";
+import { chosenIn } from "../bot/model-switch.js";
+import { contextOf } from "../sdk/context.js";
 import { activeSdkSessions, isSdkSessionBusy } from "../sdk/index.js";
-import { coversPlace } from "../shared/apps.js";
+import { answersIn } from "../shared/access.js";
 import { compareIds } from "../shared/discord-utils.js";
 import { cursorAt, lastEvent, readCursor } from "./event-store.js";
 import type { EventLog } from "./events.js";
@@ -23,9 +25,9 @@ import { messageSchema } from "./message-spec.js";
 import { getMessage, type AppMessage } from "./message-store.js";
 import { isWritten, viewOf, type RawMessage } from "./message-view.js";
 import type { Outbox } from "./outbox.js";
-import { isRefusal, reasonOf } from "./places.js";
+import { fetchPlace, isRefusal, reasonOf } from "./places.js";
 import type { Presses } from "./presses.js";
-import { checked, idOf, placeInPath, placeOf, Refusal, requireApp, type AppReply, type AppRequest } from "./request.js";
+import { appWith, checked, idOf, placeInPath, placeOf, Refusal, requireApp, type AppReply, type AppRequest } from "./request.js";
 
 const LONGEST_WAIT_S = 30;
 const MOST = 100;
@@ -99,19 +101,8 @@ export class ChatRoutes {
     return { status: 200, body: posted(await this.outbox.put(app, id, spec, await this.channel(app, idOf(spec.place)))) };
   }
 
-  /** The channel as Discord has it now. Ends the request when the app may not have it. */
   private async channel(name: string, id: string): Promise<any> {
-    const app = requireApp(name, "chat");
-    let channel: any;
-    try {
-      channel = await this.client.channels.fetch(id, { force: true });
-    } catch (err) {
-      if (!isRefusal(err)) throw new Refusal(503, "Discord does not answer");
-    }
-    if (!channel) throw new Refusal(404, "there is no such place, or the bot cannot see it");
-    const where = { id, parentId: channel.isThread() ? channel.parentId : null, guildId: channel.guildId };
-    if (!coversPlace(app, where)) throw new Refusal(403, `"${name}" cannot use that place: it is not in its places`);
-    return channel;
+    return fetchPlace(this.client, name, requireApp(name, "chat"), id);
   }
 
   /** The bot's own reaction. Adding one that is there, and removing one that is not, changes nothing. */
@@ -137,8 +128,9 @@ export class ChatRoutes {
   }
 
   private async describe(name: string, id: string): Promise<AppReply> {
-    const channel = await this.channel(name, id);
+    const channel = await fetchPlace(this.client, name, appWith(name, "places") ?? requireApp(name, "chat"), id);
     const isThread = channel.isThread();
+    const parentId: string | null = isThread ? channel.parentId : null;
     return {
       status: 200,
       body: {
@@ -146,9 +138,13 @@ export class ChatRoutes {
         kind: channel.isDMBased() ? "dm" : isThread ? "thread" : "channel",
         name: channel.name ?? null,
         ...(channel.guild ? { server: { place: placeOf(channel.guild.id), name: channel.guild.name } } : {}),
-        ...(isThread ? { parent: placeOf(channel.parentId), owner: channel.ownerId ?? null, archived: channel.archived === true } : {}),
+        ...(isThread ? { parent: placeOf(parentId ?? ""), owner: channel.ownerId ?? null, archived: channel.archived === true } : {}),
         lastMessage: channel.lastMessageId ?? null,
         agent: agentIn(id),
+        // What counts there, whoever set it.
+        context: contextOf({ channelId: id, parentId, guildId: channel.guildId })?.name ?? null,
+        answers: answersIn({ id, parentId, guildId: channel.guildId })?.rule ?? null,
+        chosen: chosenIn(id),
       },
     };
   }

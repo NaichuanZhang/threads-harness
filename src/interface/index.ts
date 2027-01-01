@@ -8,6 +8,7 @@ import { pruneEvents } from "./event-store.js";
 import { EventLog } from "./events.js";
 import { pruneAppMessages } from "./message-store.js";
 import { Outbox } from "./outbox.js";
+import { loadKept } from "./place-store.js";
 import { posterFor, type Poster } from "./post.js";
 import { Presses, setPresses } from "./presses.js";
 import { AppRoutes } from "./routes.js";
@@ -22,6 +23,7 @@ export class AppInterface {
   private readonly presses: Presses;
 
   constructor(client: any, poster: Poster = posterFor(client)) {
+    loadKept();
     this.wakes = new WakeService(client);
     this.checks = new CheckService(client, this.wakes);
     this.wakes.setChecks(this.checks);

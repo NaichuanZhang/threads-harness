@@ -31,6 +31,9 @@ export function contextOf(spot: Spot): Context | undefined {
   return kept ?? contextAt(spot);
 }
 
+/** What an agent has to know of its context when it starts. When that changes, it has to start again. */
+export const contextVersion = (spot: Spot): string => contextOf(spot)?.name ?? "";
+
 /** An agent has opened this thread. One that was there before stays what it was. */
 export function keepThread(threadId: string, parentId: string | undefined, opener: Spot): void {
   const settings = settingsKeptWith(opener);
@@ -44,5 +47,8 @@ export function foreignNotes({ parentId, guildId }: Omit<Spot, "channelId">, con
   return [SDK_WORKSPACE_DIR, ...(isShared ? [sdkSessionDir(parentId)] : [])];
 }
 
-/** For the programs that an agent runs, so that they can keep to it too. */
-export const contextEnv = ({ channelId }: Pick<Spot, "channelId">, { name }: Context): Record<string, string> => ({ TH_CONTEXT: name, TH_PLACE: `discord:${channelId}` });
+/** For the programs that an agent runs: where they are, and the context to keep to. */
+export const placeEnv = ({ channelId }: Pick<Spot, "channelId">, context: Context | undefined): Record<string, string> => ({
+  TH_PLACE: `discord:${channelId}`,
+  ...(context ? { TH_CONTEXT: context.name } : {}),
+});

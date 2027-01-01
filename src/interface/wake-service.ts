@@ -150,7 +150,7 @@ export class WakeService {
     const key = pluginKeyOf(app);
     if (key !== undefined) return this.checks?.isActive(key) ? { wakesPerHour: Infinity, whyNot: () => this.checks?.whyNot(key) } : undefined;
     const found = appWith(app, "wake");
-    return found && { wakesPerHour: found.wakesPerHour, whyNot: (where) => whyNotThere(found, where) };
+    return found && { wakesPerHour: found.wakesPerHour, whyNot: (where) => whyNotThere(app, found, where) };
   }
 
   // --- From a person ---------------------------------------------------------

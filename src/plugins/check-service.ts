@@ -16,7 +16,7 @@ import type { PluginChecks, WakeService } from "../interface/wake-service.js";
 import { createLogger } from "../logging/logger.js";
 import { isRestarting } from "../restart.js";
 import { plannedAgent } from "../sdk/destination.js";
-import { guestThreadFor, isMentionOnlyGuild } from "../shared/access.js";
+import { answersIn, guestThreadFor } from "../shared/access.js";
 import type { Whereabouts } from "../shared/apps.js";
 import { profileAt } from "../shared/config.js";
 import { getModelServer } from "../shared/local-model.js";
@@ -182,7 +182,8 @@ export class CheckService implements PluginChecks {
   whyNotInThread({ id, parentId, guildId }: Whereabouts): string | undefined {
     if (profileAt(id, parentId)) return "the agent there has a profile, and so no plugins";
     if (guestThreadFor(id) || guestThreadFor(parentId)) return "guests read along there";
-    if (isMentionOnlyGuild(guildId)) return "I only answer mentions in that server";
+    const answers = answersIn({ id, parentId, guildId });
+    if (answers) return answers.rule === "never" ? "I am to answer nobody there" : "I only answer mentions there";
     if (getChannelConfig(parentId ?? id)?.enabled === false) return "I am switched off in that channel";
     const { server } = plannedAgent(id, parentId);
     return server !== undefined && isLean(server) ? "the model there is too small for plugins" : undefined;
