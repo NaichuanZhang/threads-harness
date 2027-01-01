@@ -21,6 +21,7 @@ follow the [README](README.md) with a separate test bot and server.
 - For changes to sessions, messages or commands: say whether you ran the [live test](docs/live-test.md)
   against real Discord. It is not required, a maintainer can do it.
 - Docs match: `README.md`, `docs/`, and `CLAUDE.md` for architecture notes.
+- A major feature has a line in [CHANGELOG.md](CHANGELOG.md).
 - **No personal data, anywhere.** No real Discord ids, hostnames, home paths,
   tokens or names, including in tests, commit messages and PR text. Use the
   fakes listed in [AGENTS.md](AGENTS.md). A test enforces this for files.
