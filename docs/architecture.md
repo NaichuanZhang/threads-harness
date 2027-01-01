@@ -333,6 +333,7 @@ threads-harness/
 │   │   ├── command-tool.ts    # Tools that are a program of the operator, for agents without a shell
 │   │   ├── daily-limit.ts     # How often somebody was answered today
 │   │   ├── apps.ts            # Programs that may use the socket, from data/config.json
+│   │   ├── app-places.ts      # What apps keep about their places, laid over the config
 │   │   ├── thread-events.ts   # Tells the rest of the bot when a turn ended or an agent asks
 │   │   ├── mcp-servers.ts     # Extra MCP servers from data/config.json
 │   │   ├── model-servers.ts   # Other model servers from data/config.json
@@ -355,13 +356,15 @@ threads-harness/
 │   │   └── service.ts         # Timer loop, execution, retry, auto-disable, thread-only delivery for agentTurn
 │   ├── control/
 │   │   ├── health.ts          # Bot health: database, Discord, services
-│   │   └── server.ts          # Local unix socket: health probe, cron and skill requests, apps under /v0/
+│   │   └── server.ts          # Local unix socket: health probe, cron and skill requests, places of apps, apps under /v0/
 │   ├── interface/             # The interface for apps (docs/interface.md)
 │   │   ├── index.ts           # All of it put together
 │   │   ├── routes.ts          # Who answers a request
 │   │   ├── request.ts         # What requests have in common: the app, checks, refusals
 │   │   ├── wake-routes.ts     # What is open
 │   │   ├── places.ts          # Where an app may wake an agent
+│   │   ├── place-routes.ts    # Where an app works, and who answers there
+│   │   ├── place-store.ts     # The same in the database
 │   │   ├── open-list.ts       # The rules: when to wake, ask again, hold or give up
 │   │   ├── wake-service.ts    # The clock, Discord and the sessions behind them
 │   │   ├── wake-text.ts       # What the agent and the people read

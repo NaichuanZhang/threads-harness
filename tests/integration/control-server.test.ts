@@ -100,6 +100,17 @@ describe("control socket", () => {
     expect((await call("GET", "/v0/open/%E0%A4%A")).status).toBe(400);
   });
 
+  it("shows where apps work, and takes it back", async () => {
+    const { saveKept } = await import("../../src/interface/place-store.js");
+    initDb();
+    saveKept("inbox", { places: ["discord:100000000000000001"], contexts: {}, answers: {} });
+    await start();
+    expect((await call("GET", "/places")).body).toEqual({ apps: { inbox: { places: ["discord:100000000000000001"], contexts: {}, answers: {}, problems: [] } } });
+    expect((await call("DELETE", "/places/inbox")).status).toBe(200);
+    expect((await call("DELETE", "/places/inbox")).status).toBe(404);
+    expect((await call("GET", "/places")).body).toEqual({ apps: {} });
+  });
+
   it("lists, creates, changes and removes cron jobs", async () => {
     await start();
     expect((await call("GET", "/cron")).body).toEqual({ jobs: [{ id: "j1" }] });

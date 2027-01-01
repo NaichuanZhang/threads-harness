@@ -7,8 +7,8 @@
 import { z } from "zod";
 import { commandToolSchema } from "./command-spec.js";
 
-/** What an app can ask for. `profiles` does nothing: they are the operator's, in the same file. */
-const NEEDS = ["wake", "chat", "profiles", "tools"] as const;
+/** What an app can ask for. `places`: it keeps its own, see app-places.ts. `profiles` does nothing: they are the operator's, in the same file. */
+const NEEDS = ["wake", "chat", "places", "profiles", "tools"] as const;
 export type AppNeed = (typeof NEEDS)[number];
 
 const app = z.strictObject({

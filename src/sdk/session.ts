@@ -12,7 +12,7 @@
 // environment and permission settings.
 // ---------------------------------------------------------------------------
 
-import { isMentionOnlyGuild, mayUse, refusalNote, roleOf, type Role } from "../shared/access.js";
+import { answersIn, mayUse, refusalNote, roleOf, type Role } from "../shared/access.js";
 import { profileAt } from "../shared/config.js";
 import { isQuiet, type Profile } from "../shared/profiles.js";
 import { asSaidWithProfile } from "./speaker.js";
@@ -43,6 +43,8 @@ import { sendChunked } from "../shared/discord-utils.js";
 import { fmtDuration, fmtSize, fmtTokens } from "../shared/format.js";
 import { pickSdkEnv, turnTimeoutMs } from "./env.js";
 import { needKnownProfiles, seatDir, setUpAgent, wantedTuning, type Seat } from "./agent-setup.js";
+import { bringMemoryAlong } from "../memory/bring-along.js";
+import { cameFrom, contextOf, contextVersion } from "./context.js";
 import { versionOf } from "./profile-setup.js";
 import { forgetSideRunsUnder, stopAllSideRuns } from "./btw.js";
 import { editPayload, sendPayloadTo, type SdkChannelTarget } from "./channel-target.js";
@@ -325,6 +327,8 @@ export class SdkSession {
   private hasUnwanted = false;
   /** The profile that the agent was started with, as it was then. */
   private profileThen: string | undefined;
+  /** The context it was in then. */
+  private contextThen: string | undefined;
   /** Who, or what, closed the session. */
   private closedBy: HowItEnded = "person";
   /** Watchdog for the turn in flight — see SDK_TURN_TIMEOUT_MS. */
@@ -477,8 +481,10 @@ export class SdkSession {
     return this.closed || this.stopped.signal.aborted;
   }
 
-  get guildId(): string | null {
-    return this.target.guildId ?? null;
+  /** For who may be answered here, and for the context. */
+  get spot(): { id: string; channelId: string; parentId: string | null; guildId: string | null } {
+    const { channelId, parentId, target } = this;
+    return { id: channelId, channelId, parentId, guildId: target.guildId ?? null };
   }
 
   /** Closing it now would cut something off: a turn, or a subagent in the background. */
@@ -1118,6 +1124,10 @@ export class SdkSession {
     // The marker goes with the conversation, so a cleared fork no longer counts as one.
     this.forkedFrom = resume ? readForkOrigin(getChannelConfig(this.channelId)?.settings)?.channelId ?? null : null;
     this.profileThen = versionOf(this.profile);
+    // Not from a thread whose agent is still there: it writes where it was told to.
+    const quiet = cameFrom(this.spot).filter((id) => id === this.channelId || !hasLiveSdkSession(id));
+    if (!this.profile) bringMemoryAlong(quiet, contextOf(this.spot));
+    this.contextThen = contextVersion(this.spot);
     const { instructionsHash, options } = setUpAgent(this.seat(), {
       isBusy: isSdkSessionBusy,
       // A getter, not a value: the server is built once but the person
@@ -1125,7 +1135,12 @@ export class SdkSession {
       getUserId: this.currentUserId,
       getSpeaker: this.speaker,
       openEditable: (payload) => this.outbound.pushEditable(payload),
-      submitChat: (text, userId, userName) => this.submit({ text, userId, userName }),
+      submitChat: (text, userId, userName) => {
+        const message = { text, userId, userName, logSessionId: this.logSessionId, channelName: this.logChannelName };
+        // A browser that was handed back is this agent's, and goes with it.
+        if (this.closed || this.hasOldProfile) submitToSdkSession(this.target, message);
+        else this.submit(message);
+      },
     });
     this.instructions = instructionsHash;
     this.tuning = options.tuning;
@@ -1665,6 +1680,21 @@ export class SdkSession {
     return this.profileThen !== undefined && this.profileThen !== versionOf(this.profile);
   }
 
+  /**
+   * Is this place in another context than when its agent began, and can the agent be ended for that? The tools
+   * go by the new one already, but not what the agent was told. What it was given and has not done, it does first.
+   */
+  get hasOldContext(): boolean {
+    if (this.contextThen === undefined || this.contextThen === contextVersion(this.spot)) return false;
+    return !this.isWorking && !this.moving && this.queue.length + this.pendingReplay.length === 0;
+  }
+
+  /** For one that follows: who it is talking to, and the model that was picked for this conversation. */
+  followOn(before: SdkSession): void {
+    this.lastUserId = before.lastUserId;
+    this.modelOverride = before.modelOverride;
+  }
+
   /** What was asked before is not handed on: it may be half done, or from somebody who may no longer write here. */
   endWithOldProfile(): void {
     if (this.turnActive) this.sayProblem("-# 🔁 The profile of this place has changed, so I stopped what I was doing. Please say it again if you still need it.");
@@ -1765,8 +1795,11 @@ export function submitToSdkSession(
   // Whoever a new profile lets in must never reach the agent from before it. Not even for one
   // message: it goes on with the work of somebody else, and with all it could do.
   if (session && !session.isClosed && session.hasOldProfile) session.endWithOldProfile();
+  const before = session && !session.isClosed && session.hasOldContext ? session : undefined;
+  if (before) void before.stop("its context has changed");
   if (!session || session.isClosed) {
     session = new SdkSession(target);
+    if (before) session.followOn(before);
     sessions.set(target.id, session);
   } else {
     session.setTarget(target);
@@ -2047,8 +2080,8 @@ function startIdleReaper(): void {
           `reaped after ${Math.round(session.idleMs / 1000)}s idle`,
           {
             by: "limit",
-            // Mention-only servers get no unprompted messages, this one included.
-            ...(isMentionOnlyGuild(session.guildId)
+            // Where the bot only answers mentions, or nobody, it says nothing unprompted, this included.
+            ...(answersIn(session.spot)
               ? {}
               : { notice: `-# 💤 SDK session closed after ${idleMinutes}m idle — the next message resumes it` }),
           },

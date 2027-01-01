@@ -39,7 +39,7 @@ In the order in which it ties programs to the inside of the bot:
 
 1. An app cannot keep its own places up to date: which threads it wakes and gives tools to, which of them
    belong together, which model answers there. The operator should allow the range once, and the app the
-   rest.
+   rest. **There since [decision 2](0002-an-app-keeps-its-own-places.md).**
 2. Tools of a plugin end after 60 seconds, take no lists, are at most ten, and are the same everywhere.
 3. An app cannot read one message by its id, see who joined, make or rename a thread, or list channels.
 4. The `used` event has the totals of a stretch of work. Single steps, subagents and anything older than a

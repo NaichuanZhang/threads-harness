@@ -1,4 +1,5 @@
-// Places that share what they know with each other only, from `contexts` in data/config.json.
+// Places that share what they know with each other only, from `contexts` in data/config.json
+// and from apps that keep their own (app-places.ts).
 //
 // For work that must not mix, such as that for different customers. An agent in a context
 // has its own memory, finds the threads of its context only, and is not given the notes
@@ -16,11 +17,12 @@ const context = z.strictObject({
   threadsApart: z.boolean().default(false),
 });
 
-export const contextsSchema = z
-  .record(z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/, "must be lowercase letters, digits and -, at most 48, and not start with -"), context)
-  .default({});
+export const contextsSchema = z.record(
+  z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/, "must be lowercase letters, digits and -, at most 48, and not start with -"),
+  context,
+);
 
-type Contexts = z.infer<typeof contextsSchema>;
+export type Contexts = z.infer<typeof contextsSchema>;
 
 /** The context of one place. */
 export interface Context {
@@ -59,8 +61,9 @@ export function findContext({ contexts }: { contexts: Contexts }, { channelId, p
     const found = id && Object.entries(contexts).find(([, one]) => idsOf(one).includes(id));
     if (!found) continue;
     const [name, one] = found;
+    // Also when the thread is listed itself: two of them must not share a name, and so a memory.
     // A dot is in no name, so this cannot be one from the file.
-    if (one.threadsApart) return { name: id === channelId ? name : `${name}.${channelId}`, within: [channelId], except: [] };
+    if (one.threadsApart) return { name: `${name}.${channelId}`, within: [channelId], except: [] };
     const except = Object.entries(contexts).flatMap(([other, { places }]) => (other === name ? [] : places.map((place) => place.slice("discord:".length))));
     return { name, within: idsOf(one), except };
   }
@@ -81,5 +84,8 @@ export function isInContext({ within, except }: Pick<Context, "within" | "except
 export const contextOfCategory = ({ contexts }: { contexts: Contexts }, category: string | null | undefined): string | undefined =>
   Object.entries(contexts).find(([, one]) => category != null && idsOf(one).includes(category))?.[0];
 
+/** One folder for each context, relative to data/. */
+export const CONTEXTS_MEMORY = path.join("memory", "contexts");
+
 /** Where its memory is, relative to data/. */
-export const contextMemory = ({ name }: Pick<Context, "name">): string => path.join("memory", "contexts", name);
+export const contextMemory = ({ name }: Pick<Context, "name">): string => path.join(CONTEXTS_MEMORY, name);

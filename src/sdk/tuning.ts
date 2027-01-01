@@ -93,7 +93,7 @@ export function sessionTuning(channelId: string, parentId?: string | null): Sess
 }
 
 /** Store a value for one channel or thread, or for everything. No value clears that level. */
-export function setTuning(kind: SettingKind, value: string | undefined, target: { channelId: string; guildId?: string | null } | "everywhere"): void {
+export function setTuning(kind: SettingKind, value: string | undefined, target: { channelId: string; guildId?: string | null; parentId?: string | null } | "everywhere"): void {
   const { setting, config } = SETTINGS[kind];
   if (value !== undefined && !valid(kind, value)) throw new Error(`Unknown ${kind} value: ${value}`);
   if (target === "everywhere") {
@@ -104,5 +104,5 @@ export function setTuning(kind: SettingKind, value: string | undefined, target: 
   const settings = { ...(getChannelConfig(target.channelId)?.settings ?? {}) };
   if (value) settings[setting] = value;
   else delete settings[setting];
-  setChannelConfig(target.channelId, { guildId: target.guildId ?? undefined, settings });
+  setChannelConfig(target.channelId, { guildId: target.guildId ?? undefined, ...(target.parentId ? { parentId: target.parentId } : {}), settings });
 }

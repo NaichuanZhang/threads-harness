@@ -83,9 +83,9 @@ describe("access wiring", () => {
   it("requires a direct mention in mention-only servers before the thread/monitor shortcut", () => {
     const messages = read("src/bot/messages.ts");
     const handler = messages.slice(messages.indexOf("export async function handleMessage"));
-    const gate = handler.indexOf("isMentionOnlyGuild(message.guildId)");
+    const gate = handler.indexOf("if (answers && !isDirectMention(");
     expect(gate).toBeGreaterThan(-1);
     expect(gate).toBeLessThan(handler.indexOf("!inBotThread &&"));
-    expect(read("src/sdk/session.ts")).toContain("isMentionOnlyGuild(session.guildId)");
+    expect(read("src/sdk/session.ts")).toContain("answersIn(session.spot)");
   });
 });

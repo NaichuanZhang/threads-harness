@@ -1,4 +1,4 @@
-import { isUserAllowed, answersEveryMessage, isDirectMention, isMentionOnlyGuild, refusalNote } from "../shared/access.js";
+import { isUserAllowed, answersEveryMessage, answersIn, isDirectMention, refusalNote } from "../shared/access.js";
 import { profileAt } from "../shared/config.js";
 import { isQuiet } from "../shared/profiles.js";
 import { asSaidWithProfile, quoted } from "../sdk/speaker.js";
@@ -467,17 +467,23 @@ export function isForBot(message: DiscordMessage): boolean {
     `[bot] Message from ${message.author.tag} isDM=${isDM} isVoice=${isVoiceMessage(message)} attachments=${message.attachments.size} inBotThread=${inBotThread} answersAll=${answersAll} content="${message.content.slice(0, 80)}"`,
   );
 
+  const answers = answersIn({ id: message.channelId, parentId: isThreadChannel(message) ? (message.channel as ThreadChannel).parentId : null, guildId: message.guildId });
+  if (answers?.rule === "never") {
+    console.log(`[bot] Skipping — the app ${answers.app} sees to this place`);
+    return false;
+  }
+
   // 2. Filter: in guild channels, respond to everything, unless the channel or the server is set to mentions
-  if (!isDM) {
+  if (!isDM || answers) {
     const botUser = botClient?.user;
     if (!botUser) {
       console.log("[bot] Skipping — botClient.user is null");
       return false;
     }
-    // Mention-only servers: a direct @mention every time, no exception for
-    // bot-created threads.
-    if (isMentionOnlyGuild(message.guildId) && !isDirectMention(message.content, botUser.id)) {
-      console.log("[bot] Skipping — mention-only server and bot not directly mentioned");
+    // Mention-only servers, and what an app set to mentions: a direct @mention every
+    // time, no exception for bot-created threads.
+    if (answers && !isDirectMention(message.content, botUser.id)) {
+      console.log("[bot] Skipping — only mentions are answered here, and the bot was not directly mentioned");
       return false;
     }
     // A channel set to mentions: they are not needed in threads the bot created there.

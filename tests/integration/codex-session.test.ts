@@ -127,6 +127,21 @@ describe("a Codex thread", () => {
     expect(path.basename(session.SDK_SESSIONS_DIR)).toBe("sessions");
   });
 
+  it("tells the servers that it starts where they are, because it does not by itself", async () => {
+    const t = thread();
+    const file = path.join(session.SDK_DIR, "servers.json");
+    writeFileSync(file, JSON.stringify({ mcpServers: { notes: { command: "true", env: { COLOUR: "blue" } } } }));
+    vi.stubEnv("DISCORDCLAW_CONFIG", file);
+    try {
+      await t.say("hello");
+      await t.until(/📊/);
+      const start = askedFor("thread/start").at(-1)!;
+      expect(start.config.mcp_servers.notes.env).toEqual({ TH_PLACE: `discord:${t.id}`, COLOUR: "blue" });
+    } finally {
+      vi.stubEnv("DISCORDCLAW_CONFIG", "");
+    }
+  });
+
   it("is shown only its own notes where those above are for others too", async () => {
     // Codex takes all of the notes from that folder down, or only the session's own.
     const t = thread();

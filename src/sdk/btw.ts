@@ -33,6 +33,7 @@ import { profileAt } from "../shared/config.js";
 import { splitMessage } from "../shared/discord-utils.js";
 import { getModelServer, hideAddress, type ModelServer } from "../shared/local-model.js";
 import { isQuiet } from "../shared/profiles.js";
+import { contextVersion } from "./context.js";
 import { versionOf } from "./profile-setup.js";
 import { seatDir, setUpAgent } from "./agent-setup.js";
 import { frameSideQuestion, type SideSource } from "./btw-source.js";
@@ -112,6 +113,8 @@ export class SideRun {
 
   /** The profile of the place when the agent began, as it was then. */
   private profileThen: string | undefined;
+  /** The context it was in then. */
+  private contextThen: string | undefined;
   private closed = false;
   private readonly abort = new AbortController();
   private wake: (() => void) | undefined;
@@ -154,6 +157,13 @@ export class SideRun {
   /** Has the profile of the place changed since the agent began? Then it can do what it no longer should. */
   get hasOldProfile(): boolean {
     return this.profileThen !== undefined && this.profileThen !== this.profileNow();
+  }
+
+  private contextNow = (): string => contextVersion({ channelId: this.side.channelId, parentId: this.side.parentId, guildId: this.target.guildId });
+
+  /** The same for the context, where a running answer may end first. */
+  get hasOldContext(): boolean {
+    return this.contextThen !== undefined && !this.isAnswering && this.contextThen !== this.contextNow();
   }
 
   get isClosed(): boolean {
@@ -268,6 +278,7 @@ export class SideRun {
     if (this.closed || resume === undefined) return undefined;
 
     this.profileThen = this.profileNow();
+    this.contextThen = this.contextNow();
     const { instructionsHash, options } = setUpAgent(seat, {
       isBusy: this.hooks.isBusy,
       getUserId: () => this.lastUserId,
@@ -573,7 +584,7 @@ export function newSideRun(target: SdkChannelTarget, source: SideSource, hooks: 
 /** The one that has this conversation, started again when it has ended. Undefined when it ended before it had read the question. */
 export function sideRunOf(target: SdkChannelTarget, side: SideSession, hooks: SideHooks): SideRun | undefined {
   const running = runs.get(side.id);
-  if (running && !running.isClosed && !running.hasOldProfile) {
+  if (running && !running.isClosed && !running.hasOldProfile && !running.hasOldContext) {
     running.setTarget(target);
     return running;
   }

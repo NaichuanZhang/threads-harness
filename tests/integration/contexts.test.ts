@@ -1,7 +1,7 @@
 // Places that share what they know with each other only (`contexts` in the config): what an
 // agent there is told, and what its tools give it. Asked through the MCP server that a
 // session is given, against a stand-in Discord.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -82,6 +82,28 @@ afterAll(() => {
   setDiscordClient(null);
   vi.unstubAllEnvs();
   resetAppConfigCache();
+});
+
+const OPENED = "100000000000000041";
+it("goes by a context that comes while the agent runs: its threads stay in it, and the memory for everybody is closed", async () => {
+  mkdirSync(path.join(dataDir, "skills", "mem9"), { recursive: true });
+  writeFileSync(path.join(dataDir, "skills", "mem9", "auth.json"), JSON.stringify({ api_key: "none" }));
+  let context: ReturnType<typeof contextOf>;
+  const server = createBridgeMcpServer({ ...place(RED_1), get context() { return context; } } as never);
+  const tools = (server.instance as any)._registeredTools;
+  const threads = { create: async () => ({ id: OPENED, guildId: SERVER, parentId: SHARED, name: "n", isThread: () => true, send: async () => ({ id: "1" }) }) };
+  const open = async () => {
+    setDiscordClient({ channels: { fetch: async (id: string) => (id === OPENED ? threads.create() : { id, guildId: SERVER, type: 0, isThread: () => false, threads }) } } as never);
+    await tools.create_thread.handler({ channel_id: SHARED, name: "n" }, {});
+    setDiscordClient(discord);
+    return contextOf({ channelId: OPENED, parentId: SHARED })?.name;
+  };
+  expect(await open()).toBeUndefined();
+  rmSync(path.join(dataDir, "skills", "mem9"), { recursive: true });
+  context = contextOf(place(RED_1));
+  expect((await tools.mem9_store.handler({ content: "x" }, {})).content[0].text).toContain("a memory of its own");
+  expect((await tools.memory_search.handler({ query: "invoice" }, {})).content[0].text).not.toContain("everybody");
+  expect(await open()).toBe("red");
 });
 
 describe("which context a place is in", () => {
@@ -220,7 +242,7 @@ describe("what an agent in a context is told", () => {
   it("lets the programs it runs know", () => {
     expect(setup(RED_1).env).toEqual({ TH_CONTEXT: "red", TH_PLACE: `discord:${RED_1}` });
     expect(claudeOptions({ ...setup(RED_1), messages: [] as never, abort: new AbortController() }).env).toMatchObject({ TH_CONTEXT: "red" });
-    expect(setup(MINE)).not.toHaveProperty("env");
+    expect(setup(MINE).env).toEqual({ TH_PLACE: `discord:${MINE}` });
   });
 
   it("is told where its memory is and that others are none of its business", () => {

@@ -15,7 +15,7 @@ import { addEvent, eventsAfter } from "./event-store.js";
 import { noteArrival, noteChannelDeleted, noteDeleted } from "./message-store.js";
 import { isWritten, roleOf, viewOf, type RawMessage } from "./message-view.js";
 import { isRefusal } from "./places.js";
-import { placeOf } from "./request.js";
+import { appWith, placeOf } from "./request.js";
 
 const log = createLogger("apps");
 
@@ -77,10 +77,13 @@ export class EventLog {
   }
 
   /** The next events of this app's places after `n`, and how far that looked. Waits for one when there is none. */
-  async read(name: string, app: App, n: number, { limit, waitMs }: { limit: number; waitMs: number }): Promise<{ events: object[]; upTo: number }> {
+  async read(name: string, n: number, { limit, waitMs }: { limit: number; waitMs: number }): Promise<{ events: object[]; upTo: number }> {
     const end = Date.now() + waitMs;
     let from = n;
     for (;;) {
+      // In each round: it can get another place while it waits.
+      const app = appWith(name, "chat");
+      if (!app) return { events: [], upTo: from };
       const found = this.look(name, app, from, limit);
       from = found.upTo;
       const left = end - Date.now();

@@ -13,7 +13,7 @@ import { createLogger } from "../logging/logger.js";
 import type { AgentProvider, StartOptions, ToolServer } from "../providers/types.js";
 import type { Role } from "../shared/access.js";
 import { contextOfCategory, type Spot } from "../shared/contexts.js";
-import { getAppConfig, unreadConfig } from "../shared/config.js";
+import { getAppConfig, keptByApps, unreadConfig } from "../shared/config.js";
 import { LOCAL_BRIDGE_TOOLS, type ModelServer } from "../shared/local-model.js";
 import { findProfile, profileForAll, type Profile } from "../shared/profiles.js";
 import { resolveMcpServers } from "../shared/mcp-servers.js";
@@ -22,7 +22,7 @@ import { pluginsAt, type Ready } from "../plugins/service.js";
 import { pluginServers, pluginSkills } from "../plugins/tools.js";
 import { BRIDGE_MCP_SERVER_NAME, createBridgeMcpServer, type SdkBridgeOptions } from "./bridge.js";
 import type { SdkChannelTarget } from "./channel-target.js";
-import { contextEnv, contextOf, foreignNotes } from "./context.js";
+import { contextOf, foreignNotes, placeEnv } from "./context.js";
 import { hadProfiles, type Place } from "./conversation-store.js";
 import { refusedProvider } from "./destination.js";
 import { pickSdkEnv } from "./env.js";
@@ -103,7 +103,10 @@ function bridgeTools({ channelId, parentId, target, local }: Seat, hooks: ToolHo
         guildId: target.guildId,
         dmUserId: target.recipientId,
         parentId,
-        context: contextOf({ channelId, parentId, guildId: target.guildId }),
+        // Looked up each time: an app can put a thread into a context, or a new one beside it, while this agent runs.
+        get context() {
+          return contextOf({ channelId, parentId, guildId: target.guildId });
+        },
         server: local?.name,
         sessionDir: sdkSessionDir(channelId, parentId),
         mayRunIn: (id) => !refusedProvider(hooks.getUserId() ?? "", id, getChannelConfig(id)?.parentId),
@@ -122,6 +125,8 @@ function leftChannel(settings: ChannelConfig["settings"] | undefined): Pick<Star
 
 /** Throws while the config cannot be read and there are or were profiles, or are contexts: then nobody knows which places are limited. */
 export function needKnownProfiles(): void {
+  const [app] = keptByApps().unread;
+  if (app) throw new Error(`It cannot be read which places the app "${app}" keeps apart. Nobody gets an agent until it says so again, or you remove what it left: DELETE /places/${app} on the control socket`);
   const unread = unreadConfig();
   if (unread === "with limits" || (unread && hadProfiles())) {
     throw new Error("data/config.json has a mistake, and there are profiles or contexts. Nobody gets an agent until it can be read, see the log");
@@ -137,7 +142,7 @@ function profileOf({ channelId, parentId, target }: Seat): Profile | undefined {
   const tooWide = profileForAll(config, [target.guildId, category]);
   if (tooWide) throw new ProfileProblem(tooWide, "its places have a whole server or category. List the channels instead");
   const ofCategory = contextOfCategory(config, category);
-  if (ofCategory) throw new Error(`The context "${ofCategory}" in data/config.json has a category. List its channels instead`);
+  if (ofCategory) throw new Error(`The context "${ofCategory}" has a category. List its channels instead`);
   if (!parentId && target.isThread?.() && Object.keys({ ...config.profiles, ...config.contexts }).length > 0) throw new Error("Discord did not say which channel this thread is in");
   return findProfile(config, channelId, parentId);
 }
@@ -191,7 +196,8 @@ function withoutLimits(seat: Seat, hooks: ToolHooks): AgentSetup {
     options: {
       ...common(seat),
       ...leftChannel(getChannelConfig(channelId)?.settings),
-      ...(context ? { foreignNotes: foreignNotes(spot, context), env: contextEnv(spot, context) } : {}),
+      env: placeEnv(spot, context),
+      ...(context ? { foreignNotes: foreignNotes(spot, context) } : {}),
       instructions,
       tools: {
         [BRIDGE_MCP_SERVER_NAME]: bridgeTools(seat, hooks, plugins),

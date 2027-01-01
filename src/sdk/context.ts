@@ -31,6 +31,24 @@ export function contextOf(spot: Spot): Context | undefined {
   return kept ?? contextAt(spot);
 }
 
+/**
+ * This thread, and those that it came out of, as long as they are in the same context. What their agents
+ * wrote down belongs to it too.
+ */
+export function cameFrom(spot: Spot): string[] {
+  const name = contextOf(spot)?.name;
+  const ids = [spot.channelId];
+  for (let one = spot; ; ) {
+    const origin = keptWith(getChannelConfig(one.channelId)?.settings);
+    if (!origin || ids.includes(origin.channelId) || contextOf(origin)?.name !== name) return ids;
+    ids.push(origin.channelId);
+    one = origin;
+  }
+}
+
+/** What an agent has to know of its context when it starts. When that changes, it has to start again. */
+export const contextVersion = (spot: Spot): string => contextOf(spot)?.name ?? "";
+
 /** An agent has opened this thread. One that was there before stays what it was. */
 export function keepThread(threadId: string, parentId: string | undefined, opener: Spot): void {
   const settings = settingsKeptWith(opener);
@@ -44,5 +62,8 @@ export function foreignNotes({ parentId, guildId }: Omit<Spot, "channelId">, con
   return [SDK_WORKSPACE_DIR, ...(isShared ? [sdkSessionDir(parentId)] : [])];
 }
 
-/** For the programs that an agent runs, so that they can keep to it too. */
-export const contextEnv = ({ channelId }: Pick<Spot, "channelId">, { name }: Context): Record<string, string> => ({ TH_CONTEXT: name, TH_PLACE: `discord:${channelId}` });
+/** For the programs that an agent runs: where they are, and the context to keep to. */
+export const placeEnv = ({ channelId }: Pick<Spot, "channelId">, context: Context | undefined): Record<string, string> => ({
+  TH_PLACE: `discord:${channelId}`,
+  ...(context ? { TH_CONTEXT: context.name } : {}),
+});

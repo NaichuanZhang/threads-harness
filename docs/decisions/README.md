@@ -6,3 +6,4 @@ that no longer holds stays here, with a line on top that says what replaced it.
 | | Decision | Date |
 |---|---|---|
 | [1](0001-only-through-the-contract.md) | Apps and plugins use the bot through its contract only | 2026-12-31 |
+| [2](0002-an-app-keeps-its-own-places.md) | An app keeps its own places | 2027-01-01 |

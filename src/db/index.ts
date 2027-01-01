@@ -250,6 +250,13 @@ export function initDb(): void {
       PRIMARY KEY (app, name)
     );
 
+    -- Where an app works, which it keeps itself. kept is a Kept as JSON, see shared/app-places.ts
+    CREATE TABLE IF NOT EXISTS app_places (
+      app TEXT PRIMARY KEY,
+      kept TEXT NOT NULL,
+      at INTEGER NOT NULL
+    );
+
     -- What happened in the places of apps, see interface/events.ts. A number is never used twice.
     CREATE TABLE IF NOT EXISTS app_events (
       n INTEGER PRIMARY KEY AUTOINCREMENT,

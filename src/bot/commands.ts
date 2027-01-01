@@ -53,8 +53,8 @@ import { getSoul, setSoul } from "../soul/soul.js";
 import { getRecentLogs } from "../logging/queries.js";
 import { formatLogs } from "./logs-list.js";
 import { triggerRestart } from "../restart.js";
-import { profileAt } from "../shared/config.js";
-import { answersEveryMessage, isMentionOnlyGuild, isUserAllowed, mayScheduleJobs, mayWriteIn, refusalNote, whyRefused } from "../shared/access.js";
+import { appOfContext, profileAt } from "../shared/config.js";
+import { answersEveryMessage, answersIn, isUserAllowed, mayScheduleJobs, mayWriteIn, refusalNote, whyRefused } from "../shared/access.js";
 import { guestButtonThread, handleGuestButton } from "../guest/buttons.js";
 import { parseFormCustomId } from "../agent/forms.js";
 import { handleFormInteraction } from "./form-interactions.js";
@@ -1134,13 +1134,25 @@ function settingsChannelId(interaction: import("discord.js").ChatInputCommandInt
 /** Only where it shares what it knows with some places alone. */
 function describeContext({ channelId, guildId }: Pick<import("discord.js").ChatInputCommandInteraction, "channelId" | "guildId">, parentId: string): { name: string; value: string; inline: true }[] {
   const context = contextOf({ channelId, guildId, parentId: parentId === channelId ? null : parentId });
-  return context ? [{ name: "Kept apart", value: `Shares memory and threads only within "${context.name}"`, inline: true }] : [];
+  if (!context) return [];
+  const app = appOfContext(context.name);
+  return [{ name: "Kept apart", value: `Shares memory and threads only within "${context.name}"${app ? `, which the app \`${app}\` keeps` : ""}`, inline: true }];
 }
+
+/** What an app said about a place, or the config about its server. */
+const ANSWERS = { never: "Nobody", mentions: "Mentions" } as const;
+const whoSaidIt = (app: string | undefined): string => (app ? `set by the app \`${app}\`` : "set for the whole server");
+
+const answersHere = (interaction: import("discord.js").ChatInputCommandInteraction) => {
+  const parentId = settingsChannelId(interaction);
+  return answersIn({ id: interaction.channelId, parentId: parentId === interaction.channelId ? null : parentId, guildId: interaction.guildId });
+};
 
 /** Which messages get an answer here, by the same rules as messages.ts. */
 function describeAnswers(interaction: import("discord.js").ChatInputCommandInteraction): string {
+  const answers = answersHere(interaction);
+  if (answers) return `${ANSWERS[answers.rule]} (${whoSaidIt(answers.app)})`;
   if (!interaction.guildId) return "Every message";
-  if (isMentionOnlyGuild(interaction.guildId)) return "Mentions (set for the whole server)";
   return answersEveryMessage(getChannelConfig(settingsChannelId(interaction))?.settings) ? "Every message" : "Mentions";
 }
 
@@ -1244,15 +1256,18 @@ async function handleConfig(
     }
 
     case "answer-all": {
-      if (!interaction.guildId) {
-        await interaction.reply({ content: "I already answer every direct message.", ephemeral: true });
-        return;
-      }
-      if (isMentionOnlyGuild(interaction.guildId)) {
+      const answers = answersHere(interaction);
+      if (answers) {
         await interaction.reply({
-          content: "In this server I only answer mentions. That is set by `discord.mentionOnlyGuildIds` in `data/config.json`.",
+          content: answers.app
+            ? `Here I answer ${answers.rule === "never" ? "nobody" : "mentions only"}, which is ${whoSaidIt(answers.app)}.`
+            : "In this server I only answer mentions. That is set by `discord.mentionOnlyGuildIds` in `data/config.json`.",
           ephemeral: true,
         });
+        return;
+      }
+      if (!interaction.guildId) {
+        await interaction.reply({ content: "I already answer every direct message.", ephemeral: true });
         return;
       }
       const monitor = interaction.options.getBoolean("enabled", true);
