@@ -63,7 +63,7 @@ export async function openThread(client: Pick<Client, "channels">, input: Result
 
   if (!isForum(channel)) {
     if (tagNames(input).length > 0) return { error: "Only posts in a forum have tags" };
-    const thread = await channel.threads.create({ name, type: ChannelType.PublicThread });
+    const thread = await channel.threads.create({ name, type: ChannelType.PublicThread, autoArchiveDuration: 10080 });
     registerBotThread(thread.id);
     if (message) await sendChunked(thread, message);
     return opened(thread, channelId);

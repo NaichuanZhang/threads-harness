@@ -143,7 +143,7 @@ export async function forkThread(request: ForkRequest): Promise<{ thread: Thread
   // too, and its prompt must not show up there.
   const thread = (await to.threads.create({
     name: generateThreadName(prompt || `Fork of ${source.name}`, user.name),
-    autoArchiveDuration: 1440,
+    autoArchiveDuration: 10080,
     type: source.type === ChannelType.PrivateThread ? ChannelType.PrivateThread : ChannelType.PublicThread,
   })) as ThreadChannel;
   registerBotThread(thread.id);
