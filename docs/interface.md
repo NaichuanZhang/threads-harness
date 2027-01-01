@@ -383,7 +383,8 @@ An agent with a profile has no notes, and a [lean one](configuration.md#other-mo
 
 - **`color`** is `blue`, `green`, `red` or `gray`.
 - **`ask`** opens a text box with that question first, at most 45 characters.
-- **`many`** on a menu lets people pick several. An option can have a `hint`.
+- **`many`** on a menu lets people pick several. An option can have a `hint`, and `"chosen": true` when it is picked already:
+  Discord gives you all that are picked, so somebody who adds one to these does not lose the others.
 - **`for`** says who may use them: `operator`, `allowed` (the default), `anyone`, or the ids of people.
 - **`notices`** are what the bot says by itself, in English unless you give it other words: `notYours` to
   somebody else, `busy` during another click, `noAnswer` when you do not answer, and `closed` afterwards.
@@ -630,6 +631,7 @@ and its server gets to read it.
 ## Changes
 
 - 2027-01-01: a text channel that an app asks for by its name.
+- 2027-01-01: options of a menu that are `chosen` already, and time for big files on a slow line.
 - 2027-01-01: threads that stay open (`keepOpen`), that an app opens and names, and a look at the servers. One message by
   its id, `reactions`, `notices`, `previews` and `adopt`.
 - 2027-01-01: `places`: an app keeps its own places, contexts and how the bot answers there, and chooses the model.

@@ -443,6 +443,17 @@ describe("a click", () => {
   const answer = (id: string, body: object = {}, app?: string) => request("POST", `presses/${id}`, body, app);
   const works = () => thread.messageList[0].sent!.components!.flatMap((row) => row.components).filter((one: any) => !one.disabled).length;
 
+  it("finds the options ticked that were chosen already", async () => {
+    const chosen = (many: boolean, ...ids: string[]) => [{ ...menus[0], many, options: menus[0].options.map((one) => ({ ...one, ...(ids.includes(one.id) ? { chosen: true } : {}) })) }];
+    const shown = () => thread.messageList[0].sent.components[0].components[0].options.map((one: any) => one.default === true);
+    expect(shown()).toEqual([false, false]);
+    await put("quote-17", { text: "Send it?", buttons, menus: chosen(true, "s", "l") });
+    expect(shown()).toEqual([true, true]);
+    expect((await put("quote-17", { text: "Send it?", buttons, menus: chosen(false, "l") })).status).toBe(200);
+    expect(shown()).toEqual([false, true]);
+    expect(await put("quote-17", { text: "Send it?", buttons, menus: chosen(false, "s", "l") })).toMatchObject({ status: 400 });
+  });
+
   it("reaches the app that posted the button, and the answer reaches the person", async () => {
     const it = await press("yes");
     expect(it.deferUpdate).toHaveBeenCalled();
