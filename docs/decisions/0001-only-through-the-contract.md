@@ -42,9 +42,10 @@ In the order in which it ties programs to the inside of the bot:
    rest. **There since [decision 2](0002-an-app-keeps-its-own-places.md).**
 2. Tools of a plugin end after 60 seconds, take no lists, are at most ten, and are the same everywhere. **A plugin can
    bring a server since [decision 3](0003-a-plugin-brings-its-own-programs.md).**
-3. An app cannot read one message by its id, see who joined, make or rename a thread, or list channels.
+3. An app cannot read one message by its id, see who joined, make or rename a thread, or list channels. **There since
+   [decision 4](0004-apps-reach-discord-through-the-bot.md).**
 4. The `used` event has the totals of a stretch of work. Single steps, subagents and anything older than a
    week are missing.
-5. A new thread cannot be given first notes, and a program cannot ask the bot to keep it running. **The second is there
-   since decision 3.**
+5. A new thread cannot be given first notes, and a program cannot ask the bot to keep it running. **There since decisions
+   4 and 3.**
 6. Nothing tells a program what the bot it talks to can do.

@@ -17,7 +17,8 @@ const server = http.createServer((req, res) => {
   req.on("end", () => {
     asked.push(`${req.method} ${req.url} ${req.headers.authorization}`);
     bodies.push(req.headers["content-type"]?.includes("json") ? JSON.parse(body) : body);
-    res.writeHead(answers.shift() ?? 200, { "content-type": "application/json" });
+    const status = answers.shift() ?? 200;
+    res.writeHead(status, { "content-type": "application/json", ...(status === 429 ? { "retry-after": "600", "x-ratelimit-scope": "shared" } : {}) });
     res.end(JSON.stringify({ id: "100000000000000077" }));
   });
 });
@@ -64,4 +65,22 @@ it("may repeat a change, because that comes to the same", async () => {
   await discord.edit(channelOf(ChannelType.GuildText), { id: "100000000000000077", channelId: "100000000000000051" }, { content: "Paid", components: [] });
   expect(asked).toEqual(Array(2).fill("PATCH /v10/channels/100000000000000051/messages/100000000000000077 Bot fake"));
   expect(bodies[1]).toMatchObject({ content: "Paid", components: [] });
+});
+
+it("opens a thread that stays for a week, and asks once", async () => {
+  expect(await discord.makeThread(channelOf(ChannelType.GuildText), "Order 5")).toEqual({ id: "100000000000000077" });
+  expect(asked).toEqual(["POST /v10/channels/100000000000000050/threads Bot fake"]);
+  expect(bodies[0]).toEqual({ name: "Order 5", type: ChannelType.PublicThread, auto_archive_duration: 10080 });
+  answers = [502];
+  await expect(discord.makeThread(channelOf(ChannelType.GuildAnnouncement), "Order 6")).rejects.toMatchObject({ status: 502 });
+  expect(asked).toHaveLength(2);
+  expect(bodies[1].type).toBe(ChannelType.AnnouncementThread);
+});
+
+it("does not wait ten minutes for another name", async () => {
+  await discord.rename("100000000000000051", "Order 5");
+  expect(asked).toEqual(["PATCH /v10/channels/100000000000000051 Bot fake"]);
+  expect(bodies[0]).toEqual({ name: "Order 5" });
+  answers = [429];
+  await expect(discord.rename("100000000000000051", "Order 6")).rejects.toHaveProperty("retryAfter");
 });

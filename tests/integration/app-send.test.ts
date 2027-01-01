@@ -57,6 +57,58 @@ const put = (id: string, message: object, app?: string) => request("PUT", `messa
 const lose = (...errors: Error[]) => void (thread.lostReceipts = errors);
 const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
 
+describe("the previews of links", () => {
+  it("can be left out, also later", async () => {
+    await put("a", { text: "https://example.com", previews: false, silent: true });
+    expect(thread.messageList[0].sent).toMatchObject({ flags: 4 | 4096 });
+    await put("a", { text: "https://example.com/2", previews: false });
+    await put("a", { text: "https://example.com/2" });
+    expect(thread.messageList[0].sent).toMatchObject({ flags: 0 });
+    await put("b", { text: "https://example.com" });
+    expect(thread.messageList[1].sent).not.toHaveProperty("flags");
+  });
+});
+
+describe("a message that is there already", () => {
+  const old = (by = BOT, text = "Ready?") => {
+    const message = thread.write(by, text);
+    Object.assign(message, { sent: { content: text } });
+    return message;
+  };
+
+  it("is the app's from then on, with buttons that reach it", async () => {
+    const { id } = old();
+    const first = await put("card-1", { adopt: id, text: "Ready? Say so.", buttons: [{ id: "yes", label: "Yes" }] });
+    expect(first).toEqual({ status: 200, body: { id: "card-1", place: `discord:${thread.id}`, state: "sent", message: id } });
+    expect(thread.messageList).toHaveLength(1);
+    expect(thread.messageList[0]).toMatchObject({ content: "Ready? Say so.", sent: { components: [{ components: [{ label: "Yes" }] }] } });
+    expect(await put("card-1", { adopt: id, text: "Ready? Say so.", buttons: [{ id: "yes", label: "Yes" }] })).toEqual(first);
+    await put("card-1", { text: "Over." });
+    expect(thread.messageList[0]).toMatchObject({ content: "Over.", sent: { components: [] } });
+  });
+
+  it("is refused when somebody else wrote it, it is gone, or another app has it", async () => {
+    expect((await put("a", { adopt: old(ALLOWED).id, text: "Mine" })).status).toBe(403);
+    expect((await put("a", { adopt: "100000000000000098", text: "Mine" })).status).toBe(404);
+    const { id } = old();
+    await put("a", { adopt: id, text: "Mine" });
+    expect(await put("a", { adopt: id, text: "Mine" }, "other")).toMatchObject({ status: 409, body: { error: expect.stringContaining('"desk"') } });
+    expect((await put("b", { adopt: id, text: "Mine" })).status).toBe(409);
+    expect((await put("a", { adopt: old().id, text: "Mine" })).status).toBe(409);
+    expect((await put("c", { adopt: old().id, text: "Mine", thread: "New" })).status).toBe(400);
+  });
+
+  it("is tried again when Discord did not say whether it was changed", async () => {
+    const { id } = old();
+    thread.problem = new Error("no network");
+    const edit = put("a", { adopt: id, text: "New" });
+    expect((await edit).status).toBe(503);
+    thread.problem = undefined;
+    expect((await put("a", { adopt: id, text: "New" })).status).toBe(200);
+    expect(thread.messageList[0].content).toBe("New");
+  });
+});
+
 describe("a message", () => {
   it("is posted once, however often the app says it, and changed when it says something else", async () => {
     const first = await put("quote-17", { text: "Ready." });

@@ -147,6 +147,14 @@ export function ensureSdkSessionDir(
   return dir;
 }
 
+/** The first notes of a thread that an app opened, unless its agent has some already. Throws when they cannot be written. */
+export function seedNotes(channelId: string, parentId: string, channelName: string, notes: string): void {
+  const dir = sdkSessionDir(channelId, parentId);
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "CLAUDE.md");
+  if (!existsSync(file)) writeFileSync(file, `${sessionClaudeMd(channelId, parentId, channelName)}\n${notes}\n`, { flag: "wx" });
+}
+
 /**
  * Seed contents for a session's CLAUDE.md. The heading carries the human label
  * because that is the one thing that can be renamed in Discord — the ids below

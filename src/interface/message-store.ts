@@ -64,6 +64,11 @@ export function addAppMessage(app: string, id: string, spec: MessageSpec): AppMe
   return getMessage(app, id)!;
 }
 
+/** One that is there already. In doubt, because what it says now is not in the spec. */
+export function adoptMessage(app: string, id: string, spec: MessageSpec, messageId: string, channelId: string): AppMessage {
+  return saveMessage({ ...addAppMessage(app, id, spec), state: "sent", messageId, channelId, inDoubt: true });
+}
+
 export function saveMessage(message: AppMessage): AppMessage {
   const { n, spec, state, messageId, channelId, threadId, used, inDoubt, error, at } = message;
   getDb()

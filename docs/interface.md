@@ -5,7 +5,7 @@ It talks to the bot over a local socket, and can do four things:
 
 - **[Wake an agent](#wake-an-agent)** and keep at it until the work is done.
 - **[Take part in a thread](#take-part-in-a-thread)**: see what happens there, post messages, and ask people with buttons.
-- **[Keep its own places](#keep-your-own-places)**: which threads are its own, which belong together, and who answers there.
+- **[Keep its own places](#keep-your-own-places)**: which threads are its own, which belong together, who answers there, and which stay open.
 - **[Give tools to an agent](profiles.md#tools-of-an-app)** that has a profile, and so nothing but what it is given.
 
 An app uses the bot through this page and nothing else: the bot's database, folders and config file are its
@@ -252,7 +252,8 @@ Files are in `message.files`, with a link that Discord ends after a day. What so
 
 ### What a place is like now
 
-`GET /v0/places/discord:<id>` tells the name, the server, the last message, and what counts there: its
+`GET /v0/places/discord:<id>` tells the name, the server, the last message, for a thread whether it is `archived` or
+`locked`, for a channel its `type`, and what counts there: its
 `context` (where each thread is on its own, `<name>.<id of the thread>`), how the bot `answers` people
 (`mentions`, `never`, or null for as usual), and the `model` and `effort` that were `chosen` for that very
 place. `agent` is what the agent does:
@@ -267,7 +268,10 @@ place. `agent` is what the agent does:
 `GET /v0/places/discord:<id>/messages` has the newest 50 messages, oldest first, or up to 100 with
 `limit`. With `?after=<id of a message>` it has those that came next, and `more` says whether there are
 others. Go on with `last` from the answer, not with the last message in it: Discord's own notices are
-left out.
+left out. With `notices=1` they are there as well, and have a `notice` such as `userJoin`.
+
+`GET /v0/places/discord:<id>/messages/<id of a message>` has one message. Read this way, messages have their
+`reactions`, and `mine` says which are the bot's.
 
 ### Post a message
 
@@ -288,6 +292,7 @@ nothing happens. Send another text and **the message changes**. So when you are 
 | `files` | Up to 10, as full paths on the bot's machine |
 | `mention` | Ids of who is notified. A name in the text alone notifies nobody |
 | `silent` | `true`: no notification |
+| `previews` | `false`: Discord shows nothing below the message about the links in it |
 | `replyTo` | The id of a message in the same place |
 | `thread` | Opens a thread with this name on the message. In a forum it is the name of the post, and has to be there |
 | `buttons`, `menus`, `for` | See below |
@@ -308,6 +313,44 @@ The answer has Discord's id in `message`, the new `thread`, and a `state`.
 turns into `sent` when Discord reports it after all.
 
 An id is remembered for 90 days after its last change.
+
+**A message that the bot posted before** becomes yours with `"adopt": "<id of the message>"` in the first
+request. From then on it says what you send, and buttons that were on it are gone. It cannot be one of
+another app.
+
+### Open a thread
+
+```http
+PUT /v0/threads/order-5
+TH-App: inbox
+
+{
+  "place": "discord:100000000000000001",
+  "name": "Order 5",
+  "notes": "# Order 5\nRun `./orders show 5` first. The customer does not see this thread.",
+  "people": ["100000000000000004"]
+}
+```
+
+For a thread without a message above it. With one, and in a forum, send a [message](#post-a-message) with a
+`thread`. `order-5` is your own id for it: the same request again opens no second one, and the answer has the
+`thread` and its `state`.
+
+| Field | Meaning |
+|---|---|
+| `place` | The channel |
+| `name` | Up to 100 characters. It counts when the thread is opened. [To change it later](#name-a-thread) |
+| `notes` | What its agents read first, each time, up to 20,000 characters. They are written to the `CLAUDE.md` in the thread's folder, where the agent adds its own. So they are not changed once it has some |
+| `people` | Who is added, and so has the thread in their list. Sent again, whoever left is added again |
+
+| Status | `state` | Meaning |
+|---|---|---|
+| 200 | `there` | |
+| 502 | `failed` | Discord refused it. Sending it again tries again |
+| 502, 503 | `there` | The thread is there, but somebody could not be added. Send it again |
+| 503 | `unsure` | Discord did not say whether it is there. Send it again: the bot looks for it first. `error` says how long to wait |
+| 400, 409 | | No thread can be opened there, or the id has one in another place |
+| 410 | `deleted` | Somebody deleted the thread. A new one needs another id |
 
 ### Give a sign
 
@@ -432,7 +475,8 @@ TH-App: inbox
     "customer-17": { "places": ["discord:100000000000000001"] },
     "new-requests": { "places": ["discord:100000000000000030"], "threadsApart": true }
   },
-  "answers": { "discord:100000000000000040": "mentions", "discord:100000000000000002": "never" }
+  "answers": { "discord:100000000000000040": "mentions", "discord:100000000000000002": "never" },
+  "keepOpen": ["discord:100000000000000001"]
 }
 ```
 
@@ -441,6 +485,7 @@ TH-App: inbox
 | `places` | Where the app works, besides the `places` in the config. Servers, channels with their threads, threads and DMs |
 | `contexts` | Places that share what they know with each other only, as [in the config](configuration.md#work-that-must-not-mix-contexts). The name is lowercase letters, digits and `-`, at most 48 |
 | `answers` | How the bot answers people there by itself. `mentions`: only who mentions it directly, also in threads it opened. `never`: nobody, because the app sees to it |
+| `keepOpen` | Optional: [threads that stay open](#keep-threads-open) |
 | `released` | Optional: places that leave their context for good |
 
 Send the **whole** each time something changes. It counts at once and outlives a restart, and the same again
@@ -490,6 +535,37 @@ curl -s --unix-socket data/control.sock -X DELETE http://bot/places/inbox
 under `problems`, and into the context of the same name where there is one. `places` go into the app's entry, and servers with
 `mentions` into `mentionOnlyGuildIds`. Then take out the need.
 
+### Keep threads open
+
+Discord closes a thread when nobody has written in it for a while, a week at most, and then it is no longer
+in anybody's list. Whoever waits for an answer does not find it again. A thread in `keepOpen` is opened again
+at once, whoever closed it, and stays open for a week each time where the bot may set that.
+
+- **Lock a thread to close it** for good, or take it off the list.
+- **What was closed while the bot was off** is opened when it is back.
+- **Every open thread counts.** Discord allows 1,000 in a server. Take off what is finished.
+- **The bot has to be able to write there.** In a thread that somebody else opened, it needs Manage Threads
+  for the week. Without that it only opens the thread again.
+
+### Name a thread
+
+`PUT /v0/places/discord:<id>/name` with `{ "name": "Order 5, paid" }`. Discord allows two new names in ten
+minutes. Above that the answer is a 503, and says how long to wait.
+
+### See where the bot is
+
+To find the channel that somebody means, and to check that you can work there.
+
+| `GET` | What you get |
+|---|---|
+| `/v0/bot` | `id` and `name` of the bot, the id of its `operator`, and `invite`, the link that adds it to a server with all it needs. Also with the need `chat` |
+| `/v0/servers` | All servers it is in: `place`, `name`, and `permissions`, Discord's number for what it may do |
+| `/v0/servers/discord:<id>` | One of them, with its `channels`: `place`, `name`, `type` (`text`, `announcement`, `forum`, `media`, `voice`, `stage`, `category` or `other`), and the `category` it is in |
+| `/v0/servers/discord:<id>/threads` | The open threads: `place`, `name`, `parent`, `owner`, `lastMessage` |
+| `/v0/servers/discord:<id>/members/<user id>` | One person: `id`, `name`, `role`, `bot`. 404 when they are not there |
+
+These are all servers of the bot, and not only the app's places: what you find there can become one.
+
 ### Choose who answers
 
 ```http
@@ -518,6 +594,8 @@ and its server gets to read it.
 
 ## Changes
 
+- 2027-01-01: threads that stay open (`keepOpen`), that an app opens and names, and a look at the servers. One message by
+  its id, `reactions`, `notices`, `previews` and `adopt`.
 - 2027-01-01: `places`: an app keeps its own places, contexts and how the bot answers there, and chooses the model.
 - 2026-12-30: `tools`, for agents with a profile.
 - 2026-12-30: `chat`: events, places, messages, reactions and buttons.

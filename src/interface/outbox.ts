@@ -13,8 +13,9 @@ import { MessageFlags } from "discord.js";
 import { registerBotThread } from "../bot/messages.js";
 import { createLogger } from "../logging/logger.js";
 import { isForum, uploadLimitBytes } from "../shared/discord-utils.js";
+import { InTurn } from "./in-turn.js";
 import { contentOf, hasControls, hasSameControls, isSame, rowsOf, whatIsFixed, type MessageSpec } from "./message-spec.js";
-import { addAppMessage, getMessage, saveMessage, type AppMessage } from "./message-store.js";
+import { addAppMessage, adoptMessage, findPosted, getMessage, saveMessage, type AppMessage } from "./message-store.js";
 import { isRefusal, reasonOf } from "./places.js";
 import type { Poster } from "./post.js";
 import { Refusal } from "./request.js";
@@ -38,14 +39,13 @@ const isGone = (err: unknown): boolean => [UNKNOWN_CHANNEL, UNKNOWN_MESSAGE].inc
 type File = { attachment: Buffer; name: string };
 
 export class Outbox {
-  /** What is on its way, by app and id. The next one waits: two at once would both be the first. */
-  private readonly running = new Map<string, Promise<unknown>>();
+  private readonly inTurn = new InTurn();
 
   constructor(private readonly discord: Poster) {}
 
   /** `channel`: the place, as Discord has it now. */
   put(app: string, id: string, spec: MessageSpec, channel: any): Promise<AppMessage> {
-    return this.inTurn(app, id, async () => {
+    return this.inTurn.run(app, id, async () => {
       const before = getMessage(app, id);
       if (before?.state === "deleted") throw deleted();
       if (before?.state === "sent") return this.change(before, spec, channel);
@@ -56,9 +56,21 @@ export class Outbox {
     });
   }
 
+  /** A message of the bot that no app has is this app's from now on, and says this. */
+  adopt(app: string, id: string, spec: MessageSpec, channel: any, messageId: string): Promise<AppMessage> {
+    return this.inTurn.run(app, id, async () => {
+      const taken = findPosted(messageId);
+      if (taken && (taken.app !== app || taken.id !== id)) throw new Refusal(409, `the app "${taken.app}" has this message already, as "${taken.id}"`);
+      const mine = getMessage(app, id) ?? adoptMessage(app, id, spec, messageId, channel.id);
+      if (mine.messageId !== messageId) throw new Refusal(409, "there is another message with this id already");
+      if (mine.state === "deleted") throw deleted();
+      return this.change(mine, spec, channel);
+    });
+  }
+
   /** No button of it works from now on, also while that cannot be shown. */
   close({ app, id }: AppMessage, used: string, show: (rows: object[]) => Promise<unknown>): Promise<void> {
-    return this.inTurn(app, id, async () => {
+    return this.inTurn.run(app, id, async () => {
       const now = getMessage(app, id);
       if (!now) return;
       const closed = saveMessage({ ...now, used, inDoubt: true, at: Date.now() });
@@ -70,21 +82,6 @@ export class Outbox {
         throw err;
       }
     });
-  }
-
-  private async inTurn<T>(app: string, id: string, action: () => Promise<T>): Promise<T> {
-    const key = `${app}/${id}`;
-    const before = this.running.get(key);
-    const mine = (async () => {
-      await before?.catch(() => {});
-      return action();
-    })();
-    this.running.set(key, mine);
-    try {
-      return await mine;
-    } finally {
-      if (this.running.get(key) === mine) this.running.delete(key);
-    }
   }
 
   /** The bot does not know what came of it: Discord did not answer, or the bot ended in the middle. */
@@ -100,7 +97,7 @@ export class Outbox {
       content: contentOf(spec),
       allowedMentions: { users: spec.mention, repliedUser: false },
       ...(files.length > 0 ? { files } : {}),
-      ...(spec.silent ? { flags: MessageFlags.SuppressNotifications } : {}),
+      ...flagsOf(spec),
       ...(hasControls(spec) ? { components: rowsOf(spec, n) } : {}),
       ...(spec.replyTo ? { reply: { messageReference: spec.replyTo, failIfNotExists: true } } : {}),
       ...(isForum(channel) ? {} : { nonce, enforceNonce: true }),
@@ -154,7 +151,11 @@ export class Outbox {
     if (isSame(before.spec, spec) && !before.inDoubt) return this.openThread(before, channel);
     // Buttons that were used stay as they are, until the app has other ones.
     const used = hasSameControls(before.spec, spec) ? before.used : null;
-    const payload = { content: contentOf(spec), components: rowsOf(spec, before.n, used), allowedMentions: { users: spec.mention, repliedUser: false } };
+    const payload = {
+      content: contentOf(spec), components: rowsOf(spec, before.n, used), allowedMentions: { users: spec.mention, repliedUser: false },
+      // Nothing else can be changed of the flags. Rows from before have nothing about it.
+      ...((before.spec.previews ?? true) === spec.previews ? {} : { flags: spec.previews ? 0 : MessageFlags.SuppressEmbeds }),
+    };
     saveMessage({ ...before, inDoubt: true });
     try {
       await this.edit(channel, before, payload);
@@ -181,6 +182,11 @@ export class Outbox {
       await this.discord.edit(channel, at, payload);
     }
   }
+}
+
+function flagsOf({ silent, previews }: MessageSpec): object {
+  const flags = (silent ? MessageFlags.SuppressNotifications : 0) | (previews ? 0 : MessageFlags.SuppressEmbeds);
+  return flags ? { flags } : {};
 }
 
 /** Not in a forum: a post has no nonce. */

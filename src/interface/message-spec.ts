@@ -53,6 +53,8 @@ export const messageSchema = z
     /** Who is notified. A name in the text alone notifies nobody. */
     mention: z.array(userId).max(20).default([]),
     silent: z.boolean().default(false),
+    /** What Discord shows below a message about the links in it. */
+    previews: z.boolean().default(true),
     replyTo: z.string().regex(/^\d{15,22}$/, "must be the id of a message").optional(),
     /** Opens a thread of this name with the message. */
     thread: z.string().trim().min(1).max(100).optional(),

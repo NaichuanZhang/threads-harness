@@ -96,6 +96,7 @@ export function upgradeTables(d: Database.Database): void {
     !missing("channel_configs", "cleared_at") &&
     !missing("message_history", "guild_id") &&
     !missing("side_sessions", "profile") &&
+    !missing("app_places", "keep_open") &&
     TURN_TABLES.every((table) => TURN_COLUMNS.every(([column]) => !missing(table, column)))
   ) return;
 
@@ -112,6 +113,7 @@ export function upgradeTables(d: Database.Database): void {
     }
     // Those from before had none.
     if (missing("side_sessions", "profile")) d.exec("ALTER TABLE side_sessions ADD COLUMN profile TEXT");
+    if (missing("app_places", "keep_open")) d.exec("ALTER TABLE app_places ADD COLUMN keep_open TEXT NOT NULL DEFAULT '[]'");
     for (const table of TURN_TABLES) {
       for (const [column, type] of TURN_COLUMNS) {
         if (missing(table, column)) d.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);

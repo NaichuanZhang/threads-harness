@@ -250,11 +250,25 @@ export function initDb(): void {
       PRIMARY KEY (app, name)
     );
 
-    -- Where an app works, which it keeps itself. kept is a Kept as JSON, see shared/app-places.ts
+    -- Where an app works, which it keeps itself. kept is a Kept as JSON, see shared/app-places.ts.
+    -- upgrade.ts adds keep_open.
     CREATE TABLE IF NOT EXISTS app_places (
       app TEXT PRIMARY KEY,
       kept TEXT NOT NULL,
       at INTEGER NOT NULL
+    );
+
+    -- Threads that apps have opened, each under an id of the app's own, see interface/thread-maker.ts.
+    -- state: 'making' while nobody knows whether Discord has made it, 'there', 'failed', 'deleted'.
+    CREATE TABLE IF NOT EXISTS app_threads (
+      app TEXT NOT NULL,
+      id TEXT NOT NULL,
+      place_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      state TEXT NOT NULL,
+      thread_id TEXT,
+      at INTEGER NOT NULL,
+      PRIMARY KEY (app, id)
     );
 
     -- What happened in the places of apps, see interface/events.ts. A number is never used twice.

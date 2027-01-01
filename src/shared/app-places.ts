@@ -8,6 +8,7 @@ import { contextProblems, contextsSchema, type Contexts } from "./contexts.js";
 
 const MOST_PLACES = 5_000;
 const MOST_CONTEXTS = 1_000;
+const MOST_OPEN = 1_000;
 
 const place = z.string().regex(/^discord:\d{15,22}$/, 'must be "discord:" and the id of a server, channel, thread or DM');
 
@@ -20,29 +21,31 @@ const keptSchema = z.strictObject({
   answers: z.record(place, z.enum(["mentions", "never"])),
 });
 
-/** What one app keeps. */
-export type Kept = z.infer<typeof keptSchema>;
+/** What one app keeps. `keepOpen`: threads that Discord is not to put away when nobody has written there for days. */
+export type Kept = z.infer<typeof keptSchema> & { keepOpen: string[] };
 
 /** Of one app, as it is in the database. */
 export interface KeptBy extends Kept {
   app: string;
 }
 
-export const readKept = (stored: unknown): Kept => keptSchema.parse(stored);
+/** `keepOpen` has a column of its own: a version that does not know it could not read the rest otherwise. */
+export const readKept = (stored: unknown, keepOpen: unknown): Kept => ({ ...keptSchema.parse(stored), keepOpen: z.array(place).catch([]).parse(keepOpen) });
 
 /** As much of it as tells what it kept apart. A newer version can have more in there. */
 const rescued = z.object({ contexts: z.record(z.string(), z.object({ places: z.array(place), threadsApart: z.boolean().default(true) })) });
 
 /** What can be told of a row that is not as it should be. */
-export const rescueKept = (stored: unknown): Kept => ({ places: [], contexts: rescued.safeParse(stored).data?.contexts ?? {}, answers: {} });
+export const rescueKept = (stored: unknown): Kept => ({ places: [], contexts: rescued.safeParse(stored).data?.contexts ?? {}, answers: {}, keepOpen: [] });
 
 /** What an app sends: all of it. `released` are places that it takes out of their context for good. */
-export const keptRequest = keptSchema.extend({ released: z.array(place).default([]) }).superRefine(({ places, contexts, answers, released }, ctx) => {
+export const keptRequest = keptSchema.extend({ released: z.array(place).default([]), keepOpen: z.array(place).default([]) }).superRefine(({ places, contexts, answers, released, keepOpen }, ctx) => {
   for (const { path, message } of contextProblems({ contexts })) ctx.addIssue({ code: "custom", path, message });
   const kept = inContexts(contexts);
   const both = released.find((one) => kept.includes(one));
   if (both) ctx.addIssue({ code: "custom", path: ["released"], message: `${both} is in a context as well` });
   if (places.length + kept.length + Object.keys(answers).length > MOST_PLACES) ctx.addIssue({ code: "custom", message: `at most ${MOST_PLACES} places in all` });
+  if (keepOpen.length > MOST_OPEN) ctx.addIssue({ code: "custom", path: ["keepOpen"], message: `at most ${MOST_OPEN}: Discord has no more open threads in a server` });
   if (Object.keys(contexts).length > MOST_CONTEXTS) ctx.addIssue({ code: "custom", path: ["contexts"], message: `at most ${MOST_CONTEXTS}` });
 });
 
@@ -68,7 +71,7 @@ export function afterRequest(before: Kept | undefined, { released, ...sent }: z.
     // What was said about those that stay counts for them: a threadsApart that is missing now can be part of the mistake.
     contexts[name] = entry([...(now?.places ?? []), ...staying], threadsApart || now?.threadsApart === true);
   }
-  return { places: unique(sent.places), contexts, answers: sent.answers };
+  return { places: unique(sent.places), contexts, answers: sent.answers, keepOpen: unique(sent.keepOpen) };
 }
 
 /** The first place or name that another app has in a context of its own. */

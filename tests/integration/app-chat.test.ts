@@ -333,7 +333,9 @@ describe("a place", () => {
     expect((await place()).agent.state).toBe("working");
     agent.asks = true;
     expect((await place()).agent.state).toBe("waiting");
-    expect((await get(`places/discord:${channel.id}`)).body).toMatchObject({ kind: "channel", agent: { state: "none" } });
+    expect((await get(`places/discord:${channel.id}`)).body).toMatchObject({ kind: "channel", type: "text", agent: { state: "none" } });
+    Object.assign(thread, { archived: true, locked: true });
+    expect(await place()).toMatchObject({ archived: true, locked: true });
   });
 
   it("can be read, oldest first and from a message on", async () => {
@@ -350,6 +352,25 @@ describe("a place", () => {
     expect(await read(`?after=${rest.last}`)).toEqual({ messages: [], last: rest.last, more: false });
     // The same as in the event.
     expect(rest.messages[0]).toEqual({ id: rest.last, at: expect.any(String), text: "3", author: { id: STRANGER, name: "someone", role: "outsider", bot: false } });
+  });
+
+  it("has each message by itself, with its reactions", async () => {
+    const { id } = thread.write(STRANGER, "Hello");
+    thread.messageList[0].raw = { reactions: [{ count: 2, me: true, emoji: { id: null, name: "👀" } }, { count: 1, me: false, emoji: { id: "100000000000000066", name: "party" } }] };
+    expect((await get(`places/discord:${thread.id}/messages/${id}`)).body).toMatchObject({
+      id, text: "Hello", reactions: [{ emoji: "👀", count: 2, mine: true }, { emoji: "party:100000000000000066", count: 1, mine: false }],
+    });
+    expect((await get(`places/discord:${thread.id}/messages/100000000000000077`)).status).toBe(404);
+    expect((await get(`places/discord:${thread.id}/messages/first`)).status).toBe(400);
+  });
+
+  it("can be read with what Discord says by itself", async () => {
+    thread.write(STRANGER, "");
+    thread.write(STRANGER, "Hello");
+    thread.messageList[0].raw = { type: 7 };
+    const read = async (query = "") => (await get(`places/discord:${thread.id}/messages${query}`)).body.messages.map(({ text, notice }: any) => notice ?? text);
+    expect(await read()).toEqual(["Hello"]);
+    expect(await read("?notices=1")).toEqual(["userJoin", "Hello"]);
   });
 
   it.each([

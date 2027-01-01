@@ -2,6 +2,7 @@
 //
 //   PUT, GET /v0/places                 its places, what belongs together, and how far the bot answers there
 //   PUT      /v0/places/<place>/model   who answers in one of them, as a person sets it with /model and /effort
+//   PUT      /v0/places/<place>/name    what a thread is called
 
 import { isDeepStrictEqual } from "node:util";
 import { ChannelType } from "discord.js";
@@ -13,7 +14,9 @@ import { guestThreadFor } from "../shared/access.js";
 import { afterRequest, claimedBy, keptRequest, placesIn, type Kept } from "../shared/app-places.js";
 import { keptByApps, profileAt } from "../shared/config.js";
 import { keptBy, saveKept, viewOf } from "./place-store.js";
-import { fetchPlace } from "./places.js";
+import type { OpenThreads } from "./open-threads.js";
+import { fetchPlace, isRefusal, reasonOf } from "./places.js";
+import type { Poster } from "./post.js";
 import { appWith, checked, idOf, placeInPath, Refusal, requireApp, type AppReply, type AppRequest } from "./request.js";
 
 const log = createLogger("apps");
@@ -25,12 +28,14 @@ const modelRequest = z
   })
   .refine(({ model, effort }) => model !== undefined || effort !== undefined, "say a model, an effort, or both");
 
-const sizeOf = ({ places, contexts, answers }: Kept): object => ({
-  places: places.length, contexts: Object.keys(contexts).length, answers: Object.keys(answers).length,
+const sizeOf = ({ places, contexts, answers, keepOpen }: Kept): object => ({
+  places: places.length, contexts: Object.keys(contexts).length, answers: Object.keys(answers).length, keepOpen: keepOpen.length,
 });
 
+const nameRequest = z.strictObject({ name: z.string().trim().min(1).max(100) });
+
 export class PlaceRoutes {
-  constructor(private readonly client: any) {}
+  constructor(private readonly client: any, private readonly discord: Poster, private readonly open: OpenThreads) {}
 
   /** Undefined: not a request for this. */
   async handle({ method, path, body }: AppRequest, app: string): Promise<AppReply | undefined> {
@@ -43,7 +48,9 @@ export class PlaceRoutes {
       }
       return method === "PUT" ? this.keep(app, await body()) : undefined;
     }
-    return method === "PUT" && what === "model" ? this.setModel(app, placeInPath(place), await body()) : undefined;
+    if (method !== "PUT") return undefined;
+    if (what === "name") return this.rename(app, placeInPath(place), await body());
+    return what === "model" ? this.setModel(app, placeInPath(place), await body()) : undefined;
   }
 
   private keep(app: string, body: unknown): AppReply {
@@ -64,8 +71,25 @@ export class PlaceRoutes {
     if (!isDeepStrictEqual(had, kept) || keptByApps().unread.includes(app)) {
       saveKept(app, kept);
       log.info("An app changed its places", { app, ...sizeOf(kept) });
+      void this.open.look({ anew: true });
     }
     return { status: 200, body: viewOf(kept) };
+  }
+
+  private async rename(name: string, id: string, body: unknown): Promise<AppReply> {
+    const app = requireApp(name, "places");
+    const { name: wanted } = checked(nameRequest, body);
+    const channel = await fetchPlace(this.client, name, app, id);
+    if (!channel.isThread()) throw new Refusal(400, "only a thread can get another name");
+    if (channel.name === wanted) return { status: 200, body: { name: wanted } };
+    try {
+      await this.discord.rename(id, wanted);
+    } catch (err) {
+      const waits = (err as { retryAfter?: number }).retryAfter;
+      if (waits !== undefined) throw new Refusal(503, `Discord allows two new names in ten minutes. Try it again in ${Math.ceil(waits / 1000)} seconds`);
+      throw isRefusal(err) ? new Refusal(502, reasonOf(err)) : new Refusal(503, "Discord does not answer");
+    }
+    return { status: 200, body: { name: wanted } };
   }
 
   private async setModel(name: string, id: string, body: unknown): Promise<AppReply> {
