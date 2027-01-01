@@ -860,6 +860,28 @@ is none since the start, no messages are deleted. When you add the setting, look
 `[config] Cannot use`, because until the file is right the old number counts. Longer means more disk space:
 the messages are small, Claude's records are not.
 
+## The browser
+
+With `BROWSER_ENABLED=1` in `.env` an agent can open web pages in a Chromium of its own, without a
+window. It needs Chromium or Chrome on the bot's machine: one that Playwright or Puppeteer has
+downloaded, or `BROWSER_BIN`. Each browser starts with an empty profile, so it is signed in nowhere.
+
+The message with the browser's buttons shows what it sees. When a page needs you, for a sign-in or a captcha:
+
+1. **Live view** gives you a link, which only you see. It is valid for 15 minutes and lets whoever has it control the page, so do not pass it on.
+2. **Take control**, then click, drag and type in the page. Two fingers scroll on a touch screen.
+3. **Hand back**, with a note for the agent if you like. It goes on in the same browser. When you close the live view instead, it gets the page back by itself.
+
+What you type there goes through a process that the agent controls. Sign in only to accounts that you would also give to the agent.
+
+**On your phone, or any other machine,** the link has to lead to the bot's machine, and by default it says
+`localhost`. Put an address into `BROWSER_VIEW_URL` that your phone reaches, for example one that
+[Tailscale](https://tailscale.com/kb/1312/serve) gives the port of the live view (`tailscale serve 3000`). That way
+`BROWSER_VIEW_HOST` can stay at `127.0.0.1`, and nobody else on your network can open the port.
+
+It is a browser and not the desktop: an app that is installed on your computer, or a browser in which you are
+signed in, is out of its reach.
+
 ## Voice messages
 
 The bot can turn voice messages into text on its own machine, with

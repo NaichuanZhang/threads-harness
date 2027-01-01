@@ -89,6 +89,13 @@ installs. Use the new name in anything a user reads.
 - `docs/decisions/`: why the structure is as it is, one file for each decision.
 - `data/`: all runtime state. Gitignored; never commit anything from it.
 
+## Keep the changelog up to date
+
+`CHANGELOG.md` lists the major features, and what was removed. A PR that adds one adds a
+line at the top, under the day's date, with its number, so add it once the PR is open. One
+or two sentences on what people can do now, not how it works. Leave out fixes, small
+changes and internal work. Never take old entries out.
+
 ## Keep the site up to date
 
 There are no version numbers to wait for: `main` is the release, and a merge publishes the
