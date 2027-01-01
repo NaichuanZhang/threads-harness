@@ -16,7 +16,7 @@ follow the [README](README.md) with a separate test bot and server.
 
 ## Before you open a PR
 
-- `npm run typecheck` and `npm test` pass. CI runs both, plus a secret scan.
+- `npm run typecheck` and the tests near your change pass (`npx vitest run <file>`). CI runs all of them in about two minutes, plus a secret scan.
 - New behaviour has a test in `tests/integration/`.
 - For changes to sessions, messages or commands: say whether you ran the [live test](docs/live-test.md)
   against real Discord. It is not required, a maintainer can do it.

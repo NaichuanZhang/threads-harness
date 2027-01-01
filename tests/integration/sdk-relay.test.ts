@@ -9,7 +9,7 @@
 // driven with fabricated SDK messages and a fake channel target.
 // ---------------------------------------------------------------------------
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { SdkRelayQueue } from "../../src/sdk/relay-queue.js";
 import { SdkSession } from "../../src/sdk/session.js";
 import { relayTo } from "../helpers/relay.js";
@@ -127,6 +127,25 @@ describe("SdkRelayQueue", () => {
     expect(sent).toEqual(["one", "two", "three"]);
     // Only the third send has to wait, and only for the rest of the window.
     expect(clock.waits).toEqual([5_000]);
+  });
+
+  it("sends five messages in five seconds and edits one every five, unless it is told otherwise", async () => {
+    // The real one: all other tests get shorter waits from tests/fast-relay.ts.
+    const real = await vi.importActual<typeof import("../../src/sdk/relay-queue.js")>("../../src/sdk/relay-queue.js");
+    const { sent, send } = makeRecorder();
+    const clock = makeClock();
+    const queue = new real.SdkRelayQueue({ send, now: clock.now, sleep: clock.sleep });
+    for (const text of ["1", "2", "3", "4", "5"]) queue.push(text);
+    await queue.flush();
+    expect(clock.waits).toEqual([]);
+    queue.push("6");
+    await queue.flush();
+    expect([sent.length, clock.waits]).toEqual([6, [5_000]]);
+
+    const edits = makeClock();
+    const board = new real.SdkRelayQueue({ send, sendPayload: async () => ({}), editPayload: async () => {}, now: edits.now, sleep: edits.sleep }).pushEditable("v0");
+    board.update("v1");
+    await vi.waitFor(() => expect(edits.waits).toEqual([5_000]));
   });
 
   it("does not wait when sends are spread across windows", async () => {

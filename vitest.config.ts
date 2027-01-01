@@ -8,6 +8,11 @@ for (const name of Object.keys(process.env)) {
   if (/^(ANTHROPIC|CLAUDE|CODEX|SDK|ROUTER|BROWSER|WHISPER_CPP|LOCAL_LLM|GATEWAY|DISCORD|THREAD)_/.test(name)) delete process.env[name];
 }
 
+// Nor may the machine's own git settings: a hook that looks for secrets makes each commit take a second.
+// The repositories that tests make are thrown away.
+process.env.GIT_CONFIG_NOSYSTEM = "1";
+process.env.GIT_CONFIG_GLOBAL = "/dev/null";
+
 // Tests write to the database, so they never use the checkout's data/: it may
 // belong to a running bot. Set here as well for tests/setup-database.ts, which
 // runs in this process.
@@ -20,7 +25,7 @@ export default defineConfig({
     // Run tests from the tests/ directory
     include: ["tests/**/*.test.ts"],
     globalSetup: ["tests/setup-database.ts"],
-    setupFiles: ["tests/own-database.ts"],
+    setupFiles: ["tests/own-database.ts", "tests/fast-relay.ts"],
     // Never read the real data/config.json: tests must not depend on one deployment
     env: {
       DISCORDCLAW_CONFIG: "/nonexistent/discordclaw-config.json",
