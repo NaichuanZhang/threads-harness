@@ -11,10 +11,12 @@ const asked: string[] = [];
 let bodies: any[] = [];
 /** The status of each answer. After that everything goes well. */
 let answers: number[] = [];
+let delay = 0;
 const server = http.createServer((req, res) => {
   let body = "";
   req.on("data", (chunk) => (body += chunk));
-  req.on("end", () => {
+  req.on("end", async () => {
+    await new Promise((resolve) => setTimeout(resolve, delay));
     asked.push(`${req.method} ${req.url} ${req.headers.authorization}`);
     bodies.push(req.headers["content-type"]?.includes("json") ? JSON.parse(body) : body);
     const status = answers.shift() ?? 200;
@@ -39,6 +41,7 @@ beforeEach(() => {
   asked.length = 0;
   bodies = [];
   answers = [];
+  delay = 0;
 });
 
 it("posts a message with its nonce, so that Discord knows it again", async () => {
@@ -52,6 +55,21 @@ it("posts in a forum, with files", async () => {
   expect(asked[0]).toContain("POST /v10/channels/100000000000000050/threads");
   expect(bodies[0]).toMatch(/"name":"Order 5"/);
   expect(bodies[0]).toMatch(/filename="plan.txt"[\s\S]*a plan/);
+});
+
+it("gives a big file the time that it needs", async () => {
+  const { options } = discordClient.rest;
+  const usual = options.timeout;
+  Object.assign(options, { timeout: 300 });
+  delay = 600;
+  try {
+    const slow = posterFor(discordClient);
+    await expect(slow.post(channelOf(ChannelType.GuildText), { content: "Hi" }, undefined)).rejects.toThrow(/abort/i);
+    const files = [{ attachment: Buffer.alloc(200 * 1024), name: "film.mp4" }];
+    expect(await slow.post(channelOf(ChannelType.GuildText), { content: "Hi", files }, undefined)).toMatchObject({ id: "100000000000000077" });
+  } finally {
+    Object.assign(options, { timeout: usual });
+  }
 });
 
 it.each([ChannelType.GuildText, ChannelType.GuildForum])("sends it once when the answer is lost, and says so (%i)", async (type) => {

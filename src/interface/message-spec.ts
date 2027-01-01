@@ -27,7 +27,7 @@ const button = z.strictObject({
 const menu = z.strictObject({
   id: controlId,
   label: z.string().trim().min(1).max(150).optional(),
-  options: z.array(z.strictObject({ id: z.string().min(1).max(100), label: z.string().trim().min(1).max(100), hint: z.string().trim().min(1).max(100).optional() })).min(1).max(25),
+  options: z.array(z.strictObject({ id: z.string().min(1).max(100), label: z.string().trim().min(1).max(100), hint: z.string().trim().min(1).max(100).optional(), chosen: z.boolean().optional() })).min(1).max(25),
   /** Takes several. */
   many: z.boolean().default(false),
 });
@@ -70,6 +70,7 @@ export const messageSchema = z
   .refine(({ buttons, menus }) => Math.ceil(buttons.length / PER_ROW) + menus.length <= MAX_ROWS, { path: ["buttons"], error: `Discord shows ${MAX_ROWS} rows: a menu takes one, and so do ${PER_ROW} buttons` })
   .refine(({ buttons, menus }) => unique([...buttons, ...menus].map(({ id }) => id)), { path: ["buttons"], error: "two of the buttons and menus have the same id" })
   .refine(({ menus }) => menus.every(({ options }) => unique(options.map(({ id }) => id))), { path: ["menus"], error: "two options of a menu have the same id" })
+  .refine(({ menus }) => menus.every(({ many, options }) => many || options.filter(({ chosen }) => chosen).length <= 1), { path: ["menus"], error: 'only a menu with "many" can have several options chosen' })
   .refine(({ replyTo, thread }) => !(replyTo && thread), { path: ["thread"], error: "a reply cannot open a thread" });
 
 export type MessageSpec = z.infer<typeof messageSchema>;
@@ -113,7 +114,7 @@ export function rowsOf({ buttons, menus }: MessageSpec, n: number, used?: string
       inRow([{
         type: ComponentType.StringSelect, custom_id: `${PREFIX}${n}:${id}`, disabled: isOver, ...(label ? { placeholder: label } : {}),
         min_values: 1, max_values: many ? options.length : 1,
-        options: options.map((option) => ({ value: option.id, label: option.label, ...(option.hint ? { description: option.hint } : {}) })),
+        options: options.map((option) => ({ value: option.id, label: option.label, ...(option.hint ? { description: option.hint } : {}), ...(option.chosen ? { default: true } : {}) })),
       }])),
     ...rows.map((row) =>
       inRow(row.map(({ id, label, color }) => ({

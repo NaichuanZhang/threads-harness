@@ -27,6 +27,11 @@ export interface Poster {
 
 const THREAD_IS_ARCHIVED = 50083;
 
+/** discord.js ends a request after 15 seconds, the time for sending it included. On a slow line one big file takes longer. */
+const SLOWEST_BYTES_PER_S = 100 * 1024;
+const timeToSend = (files: readonly { data: unknown }[]): number =>
+  Math.ceil((files.reduce((sum, { data }) => sum + Buffer.byteLength(data as Buffer), 0) / SLOWEST_BYTES_PER_S) * 1000);
+
 /** The longest that Discord keeps a thread in the list after its last message: a week. */
 export const LONGEST_OPEN_MIN = 7 * 24 * 60;
 
@@ -43,11 +48,12 @@ export function posterFor(client: any): Poster {
     async post(channel, payload, title) {
       once ??= new REST({ ...client.rest.options, retries: 0 }).setToken(client.token);
       const { body, files } = await resolved(channel, payload);
+      const rest = files?.length ? new REST({ ...client.rest.options, retries: 0, timeout: client.rest.options.timeout + timeToSend(files) }).setToken(client.token) : once;
       if (!isForum(channel)) {
-        const { id } = (await once.post(Routes.channelMessages(channel.id), { body, files: files ?? undefined })) as { id: string };
+        const { id } = (await rest.post(Routes.channelMessages(channel.id), { body, files: files ?? undefined })) as { id: string };
         return { id, channelId: channel.id };
       }
-      const { id } = (await once.post(Routes.threads(channel.id), { body: { name: title, message: body }, files: files ?? undefined })) as { id: string };
+      const { id } = (await rest.post(Routes.threads(channel.id), { body: { name: title, message: body }, files: files ?? undefined })) as { id: string };
       return { id, channelId: id };
     },
     async edit(channel, { id, channelId }, payload) {

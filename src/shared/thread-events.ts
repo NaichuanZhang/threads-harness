@@ -12,6 +12,9 @@ import { EventEmitter } from "node:events";
  */
 export type HowItEnded = "done" | "error" | "person" | "limit";
 
+/** How a question ended. */
+export type HowItSettled = "answered" | "timeout" | "cancelled";
+
 /**
  * Who an agent works for. `agent`: it began by itself, for example when a command it had
  * left running ended. `id`: of the person, or the name of the app.
@@ -48,6 +51,8 @@ interface ThreadEvents {
   ended: [event: ThreadPlace & { how: HowItEnded; by?: StartedBy }];
   /** An agent asks something, and waits. `askedIn`: the channel, also when a side question asks, which goes by a key of its own. */
   asking: [event: { channelId: string; askedIn: string; question: string; options: string[] }];
+  /** It waits no more: somebody answered, the time ran out, or the agent was stopped. Once for each `asking`, unless the bot goes down. */
+  settled: [event: { askedIn: string; how: HowItSettled }];
 }
 
 export const threadEvents = new EventEmitter<ThreadEvents>();

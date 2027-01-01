@@ -158,6 +158,7 @@ describe("the events", () => {
     const figures = { model: "claude-opus-5-5", inputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4, costUsd: 0.5, durationMs: 6 };
     threadEvents.emit("started", { ...at, by: { kind: "person", id: OPERATOR } });
     threadEvents.emit("asking", { channelId: "btw:7", askedIn: channelId, question: "Which one?", options: ["a", "b"] });
+    threadEvents.emit("settled", { askedIn: channelId, how: "answered" });
     await settled();
     discord.channels.delete(channelId);
     (discord.client!.channels as { cache: Map<string, unknown> }).cache.delete(channelId);
@@ -168,6 +169,7 @@ describe("the events", () => {
     expect((await since(start)).events.map(({ at, place, parent, ...event }) => event)).toEqual([
       { type: "turn.started", by: { kind: "person", id: OPERATOR } },
       { type: "question.asked", question: "Which one?", options: ["a", "b"] },
+      { type: "question.answered", how: "answered" },
       { type: "used", ...figures },
       { type: "turn.ended", how: "done", by: { kind: "person", id: OPERATOR } },
     ]);
