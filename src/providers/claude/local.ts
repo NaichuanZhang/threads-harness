@@ -6,7 +6,7 @@ import { CLOUD_SWITCHES } from "./auth.js";
 /**
  * What the CLI would take along from the bot's own connection: the switches to a
  * cloud account and a socket, which beat the address, the switch for a gateway, and
- * a proxy's headers, body fields and metadata, which can hold a secret. The CLI
+ * a proxy's headers and metadata, which can hold a secret. The CLI
  * reads an empty value as not set.
  */
 const BOT_CONNECTION: readonly string[] = [
@@ -14,9 +14,21 @@ const BOT_CONNECTION: readonly string[] = [
   "CLAUDE_CODE_USE_GATEWAY",
   "ANTHROPIC_UNIX_SOCKET",
   "ANTHROPIC_CUSTOM_HEADERS",
-  "CLAUDE_CODE_EXTRA_BODY",
   "CLAUDE_CODE_EXTRA_METADATA",
 ];
+
+/**
+ * What the CLI says about thinking. It asks every model it does not know for `adaptive`
+ * thinking, which some take as none at all, and sends the other kind only from here. Both
+ * variables are empty otherwise, so that the bot's own do not count.
+ */
+function thinkingEnv({ efforts, thinkingTokens }: LocalModelConfig): Record<string, string> {
+  const thinking = { type: "enabled", budget_tokens: thinkingTokens };
+  return {
+    CLAUDE_CODE_EXTRA_BODY: thinkingTokens ? JSON.stringify({ thinking }) : "",
+    CLAUDE_CODE_EFFORT_LEVEL: efforts?.length === 0 ? "unset" : "",
+  };
+}
 
 /**
  * Lean tool set for local sessions. A 32K window cannot hold the full Claude
@@ -32,6 +44,7 @@ export const LOCAL_BUILTIN_TOOLS: readonly string[] = ["Bash", "Read", "Write", 
 export function buildLocalModelEnv(cfg: LocalModelConfig): Record<string, string> {
   return {
     ...Object.fromEntries(BOT_CONNECTION.map((name) => [name, ""])),
+    ...thinkingEnv(cfg),
     ANTHROPIC_BASE_URL: cfg.baseUrl,
     ANTHROPIC_API_KEY: cfg.apiKey,
     ANTHROPIC_AUTH_TOKEN: cfg.apiKey,

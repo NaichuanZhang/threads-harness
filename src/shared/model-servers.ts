@@ -6,6 +6,8 @@
 
 import { z } from "zod";
 
+import { EFFORT_LEVELS } from "./server-effort.js";
+
 /** Words that already mean something where a server's name can be typed. A test compares them with the providers. */
 const RESERVED_NAMES = [
   "local", "auto", "router", "cloud", "claude", "codex",
@@ -16,11 +18,25 @@ const RESERVED_NAMES = [
 const SERVER_PROTOCOLS = ["anthropic", "openai-responses"] as const;
 export type ServerProtocol = (typeof SERVER_PROTOCOLS)[number];
 
+/** The least that Anthropic's API takes. */
+export const LEAST_THINKING = 1024;
+
+const DEFAULT_MAX_OUTPUT = 8192;
+
+/** How a model thinks. Left out, the request says what Claude's agent says by itself, and no level can be chosen. */
+const thinking = {
+  /** The levels of `/effort` that the model takes. None: it is never sent one. */
+  efforts: z.array(z.enum(EFFORT_LEVELS)).optional(),
+  /** Asks for thinking, with so many tokens of a reply at most. Some models never think without. */
+  thinkingTokens: z.number().int().min(LEAST_THINKING).optional(),
+};
+
 /** Another model of a server. What it leaves out is as for the server. */
 const serverModel = z.strictObject({
   model: z.string().min(1),
   contextTokens: z.number().int().positive().optional(),
   maxOutputTokens: z.number().int().positive().optional(),
+  ...thinking,
   lean: z.boolean().optional(),
   description: z.string().max(200).optional(),
 });
@@ -50,12 +66,24 @@ const modelServer = z.strictObject({
   /** `${NAME}` is read from `.env`. Leave it out for a server without a key. */
   apiKey: z.string().min(1).optional(),
   contextTokens: z.number().int().positive().default(32768),
-  maxOutputTokens: z.number().int().positive().default(8192),
+  maxOutputTokens: z.number().int().positive().default(DEFAULT_MAX_OUTPUT),
+  ...thinking,
   /** Short prompt and few tools. Unset: decided by the context size. */
   lean: z.boolean().optional(),
   emoji: z.string().min(1).default("🔌"),
   /** For people choosing a model. */
   description: z.string().max(200).default(""),
+}).superRefine(({ models, ...server }, { addIssue }) => {
+  const entries = [{ path: [] as string[], ...server }, ...Object.entries(models).map(([name, model]) => ({ ...server, ...model, path: ["models", name] }))];
+  for (const { path, protocol, efforts, thinkingTokens, maxOutputTokens } of entries) {
+    const problem = (field: string, message: string) => addIssue({ code: "custom", path: [...path, field], message });
+    if (protocol !== "anthropic") {
+      if (efforts) problem("efforts", "only works with the protocol anthropic");
+      if (thinkingTokens) problem("thinkingTokens", "only works with the protocol anthropic");
+    } else if (thinkingTokens && thinkingTokens >= maxOutputTokens) {
+      problem("thinkingTokens", `has to be less than maxOutputTokens, which is ${maxOutputTokens} there: thinking is a part of the reply`);
+    }
+  }
 });
 
 export const modelServersSchema = z

@@ -21,9 +21,9 @@
 // ---------------------------------------------------------------------------
 
 import { plainModelId, PROVIDERS } from "../providers/registry.js";
-import type { Effort } from "../sdk/tuning.js";
 import { modelLabel, serverLabel } from "./model-label.js";
 import { pickByFamily, resolveModelFor } from "./models.js";
+import { EFFORT_LEVELS, type EffortLevel } from "./server-effort.js";
 import {
   LOCAL_MODEL_SETTING,
   getModelServer,
@@ -37,7 +37,6 @@ export const THREAD_MODEL_SETTING = "threadModel";
 
 const FAMILIES = ["opus", "sonnet", "haiku", "fable", "mythos"];
 
-const EFFORTS = ["low", "medium", "high", "xhigh", "max"] satisfies Effort[];
 
 export type ThreadModelChoice =
   | { kind: "server"; name: string }
@@ -114,7 +113,7 @@ export function notSetUpNote(token: string): string | undefined {
 
 /** Long enough for a server's name with any id that it can list. */
 const PREFIX = new RegExp(
-  `^(?:\\s|<@&\\d+>|@everyone|@here)*\\[([a-z0-9._:@+/-]{2,140})(?: +(${EFFORTS.join("|")}))?\\]\\s*`,
+  `^(?:\\s|<@&\\d+>|@everyone|@here)*\\[([a-z0-9._:@+/-]{2,140})(?: +(${EFFORT_LEVELS.join("|")}))?\\]\\s*`,
   "i",
 );
 
@@ -123,10 +122,10 @@ const PREFIX = new RegExp(
  * and the remaining text, or undefined when the message does not start that way. A
  * mention may come first, because a role or @everyone can call the bot too.
  */
-export function parseModelPrefix(text: string): { token: string; effort?: Effort; rest: string } | undefined {
+export function parseModelPrefix(text: string): { token: string; effort?: EffortLevel; rest: string } | undefined {
   const m = PREFIX.exec(text);
   if (!m) return undefined;
-  const effort = EFFORTS.find((level) => level === m[2]?.toLowerCase());
+  const effort = EFFORT_LEVELS.find((level) => level === m[2]?.toLowerCase());
   return { token: m[1], ...(effort ? { effort } : {}), rest: text.slice(m[0].length) };
 }
 

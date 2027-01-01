@@ -10,13 +10,14 @@
 import type { CompactAt } from "../providers/compact-at.js";
 import { deleteConfig, getChannelConfig, getConfig, setChannelConfig, setConfig } from "../db/index.js";
 import { profileAt } from "../shared/config.js";
+import { EFFORT_LEVELS } from "../shared/server-effort.js";
 import { setsCompaction } from "./env.js";
 
 export const TUNING = {
   /** How long the API keeps a conversation cached between two messages. */
   cache: { setting: "cacheTtl", config: "session_cache_ttl", values: ["5m", "1h"] },
   /** How hard the model thinks. */
-  effort: { setting: "effort", config: "session_effort", values: ["low", "medium", "high", "xhigh", "max"] },
+  effort: { setting: "effort", config: "session_effort", values: EFFORT_LEVELS },
 } as const;
 
 /** `/autocompact`: a share of the model's window, in percent. Below, a summary comes all the time; above, too late. */

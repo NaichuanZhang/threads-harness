@@ -3,6 +3,7 @@
 import path from "node:path";
 import { query, type McpServerConfig, type Options, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { createLogger } from "../../logging/logger.js";
+import { effortTaken, USUAL_EFFORT, type EffortLevel } from "../../shared/server-effort.js";
 import type { CompactAt } from "../compact-at.js";
 import { ConversationGoneError, type AgentEvent, type AgentSession, type StartOptions, type ToolServer } from "../types.js";
 import { claudeTuningDefault } from "./auth.js";
@@ -57,6 +58,16 @@ const settingsEnv = ({ workspace }: StartOptions): Record<string, string> => ({
   DISCORDCLAW_WORKSPACE: workspaceMark(workspace),
 });
 
+/**
+ * How hard to think. On a model server always said, where it takes any: without that the CLI
+ * goes by the `effortLevel` in the settings file of the project, from when another model
+ * worked there, and then the server can refuse every request.
+ */
+function effortOf({ tuning, local }: Pick<StartOptions, "tuning" | "local">): EffortLevel | undefined {
+  if (tuning.effort || !local) return tuning.effort;
+  return local.efforts ? effortTaken(local, USUAL_EFFORT) : USUAL_EFFORT;
+}
+
 /** Everything the CLI is started with. Exported for tests. */
 export function claudeOptions(options: StartOptions, limits: CliLimits = cliLimits(options)): Options {
   const full = fullOptions(options, limits);
@@ -67,6 +78,7 @@ function fullOptions(options: StartOptions, limits: CliLimits): Options {
   const { local, model, instructions } = options;
   const lean = local?.lean === true;
   const promptCacheTtl = cacheTtl(options);
+  const effort = effortOf(options);
   return {
     // No cloud fallback for a local model: its address is the local server.
     ...(options.fallbackModel && !local ? { fallbackModel: options.fallbackModel } : {}),
@@ -98,7 +110,7 @@ function fullOptions(options: StartOptions, limits: CliLimits): Options {
       ...(promptCacheTtl ? { promptCacheTtl } : {}),
       ...limits.settings,
     },
-    ...(options.tuning.effort ? { effort: options.tuning.effort } : {}),
+    ...(effort ? { effort } : {}),
     mcpServers: Object.fromEntries(Object.entries(options.tools).map(([name, server]) => [name, mcpServer(server)])),
     ...(lean ? { tools: [...LOCAL_BUILTIN_TOOLS] } : {}),
     systemPrompt: systemPrompt(instructions, lean),
@@ -305,7 +317,7 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
     async retune(next) {
       const promptCacheTtl = cacheTtl({ ...options, tuning: next });
       // Null goes back to the model's own default.
-      const effortLevel = next.effort ?? (tuning.effort ? null : undefined);
+      const effortLevel = effortOf({ tuning: next, local: options.local }) ?? (tuning.effort ? null : undefined);
       const nextPercent = next.compactAt === tuning.compactAt ? percent : percentAt(next.compactAt ?? "usual");
       await stream.applyFlagSettings({
         ...(promptCacheTtl ? { promptCacheTtl } : {}),

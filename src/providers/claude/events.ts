@@ -145,9 +145,16 @@ const contentOf = (message: SDKMessage): Fields[] => {
 const SIGN_IN_ADVICE =
   /(?<!\S)\/login\b|claude auth login|setup-token|claude\.ai account|to use your subscription|\b(?:log|sign) in again\b/i;
 
+/** A model server that does not take the level it was sent. */
+const isRefusedEffort = (text: string) => /\b400\b/.test(text) && /effort/i.test(text);
+
+const effortAdvice = (server: string) =>
+  `Write the levels that this model takes under \`efforts\` of \`${server}\`, in \`modelServers\` in data/config.json. An empty list sends none.`;
+
 /** The CLI's own words for an error, with what the bot needs in place of its advice. */
 function errorText(text: string, on: RunsOn): string {
   if (isThrashing(text)) return thrashingText(on);
+  if (on.server && isRefusedEffort(text)) return `${text} · ${effortAdvice(on.server.name)}`;
   const parts = text.split(/(?<= · |\. )/);
   const others = parts.filter((part) => !SIGN_IN_ADVICE.test(part));
   if (others.length === parts.length) return text;

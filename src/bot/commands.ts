@@ -26,9 +26,9 @@ import {
 } from "./model-choices.js";
 import { profileNote, setForChannel, switchConversation } from "./model-switch.js";
 import { setUpProviders } from "../providers/registry.js";
-import type { AgentProvider } from "../providers/types.js";
 import { describeProject, handleClearProject, handleSetProject, projectOptions } from "./project-config.js";
 import {
+  getModelServer,
   isUnlisted,
   listModelServers,
   serverProblem,
@@ -38,6 +38,7 @@ import { clearSession, resolveSession } from "../agent/sessions.js";
 import {
   buildConversationView,
   buildDefaultsView,
+  describeServerTuning,
   describeSource,
   describeTuning,
   resolveStartModel,
@@ -73,7 +74,8 @@ import {
   activeSdkSessionCount,
   activeSdkSessions,
   interruptSdkSessionsUnder,
-  plannedProvider,
+  plannedAgent,
+  type PlannedAgent,
   refusedProvider,
   resetSdkSessionScope,
   stopAllSdkSessions,
@@ -2365,7 +2367,18 @@ async function handleFork(interaction: import("discord.js").ChatInputCommandInte
 
 const TUNING_TITLE: Record<TuningKind, string> = { cache: "🧊 Cache time", effort: "🧠 Thinking effort" };
 
-function tuningReply(kind: TuningKind, now: TuningValue, provider: AgentProvider, channelId: string): string {
+/** What applies on a model server, whose models take other levels than those of the main connection, or none. */
+function serverTuningReply(kind: TuningKind, now: TuningValue, name: string): string {
+  const problem = serverProblem(name);
+  if (problem) return `⚠️ ${problem}`;
+  const text = describeServerTuning(kind, now, getModelServer(name));
+  if (text) return `${TUNING_TITLE[kind]} is **${text.words}** here (${text.source}).`;
+  const how = kind === "effort" ? " The levels that its model takes go under `efforts` of that server in data/config.json." : "";
+  return `${TUNING_TITLE[kind]} has no effect here: the model server \`${name}\` answers.${how}`;
+}
+
+function tuningReply(kind: TuningKind, now: TuningValue, { provider, server }: Pick<PlannedAgent, "provider" | "server">, channelId: string): string {
+  if (server) return serverTuningReply(kind, now, server);
   const text = describeTuning(kind, now, provider, runsScheduledJob(channelId));
   if (!text) return `${TUNING_TITLE[kind]} has no effect here: ${provider.label} answers, and it has no such setting.`;
   return `${TUNING_TITLE[kind]} is **${text.words}** here (${text.source}).`;
@@ -2378,9 +2391,9 @@ async function handleTuning(
 ): Promise<void> {
   const { channelId, channel } = interaction;
   const parentId = channel && "isThread" in channel && channel.isThread() ? channel.parentId : null;
-  const provider = plannedProvider(channelId, parentId);
+  const planned = plannedAgent(channelId, parentId);
   if (!picked) {
-    await interaction.reply({ content: tuningReply(kind, resolveTuning(kind, channelId, parentId), provider, channelId), ephemeral: true });
+    await interaction.reply({ content: tuningReply(kind, resolveTuning(kind, channelId, parentId), planned, channelId), ephemeral: true });
     return;
   }
   if (picked !== "default" && !(TUNING[kind].values as readonly string[]).includes(picked)) {
@@ -2389,14 +2402,14 @@ async function handleTuning(
   }
   const everywhere = interaction.options.getString("where") === "everywhere";
   if (!everywhere && resolveTuning(kind, channelId, parentId).source === "profile") {
-    await interaction.reply({ content: `${tuningReply(kind, resolveTuning(kind, channelId, parentId), provider, channelId)} Change it under \`profiles\` in data/config.json.`, ephemeral: true });
+    await interaction.reply({ content: `${tuningReply(kind, resolveTuning(kind, channelId, parentId), planned, channelId)} Change it under \`profiles\` in data/config.json.`, ephemeral: true });
     return;
   }
   await interaction.deferReply({ ephemeral: true });
   setTuning(kind, picked === "default" ? undefined : picked, everywhere ? "everywhere" : { channelId, guildId: interaction.guildId });
   const { updated, reopened, later } = await applySdkTuning();
   const now = resolveTuning(kind, channelId, parentId);
-  const lines = [tuningReply(kind, now, provider, channelId)];
+  const lines = [tuningReply(kind, now, planned, channelId)];
   if (everywhere && now.source !== "everywhere" && now.source !== "default") lines.push("-# This place has its own setting, which wins over the one you just changed.");
   if (updated + reopened > 0) lines.push(`-# Applied to ${updated + reopened} open session(s). Each reloads its conversation once, on the next message.`);
   if (later > 0) lines.push(`-# ${later} busy session(s) keep the old setting until they next close.`);

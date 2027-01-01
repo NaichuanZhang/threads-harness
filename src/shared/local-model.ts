@@ -23,7 +23,8 @@
 import { getAppConfig, type AppConfig } from "./config.js";
 import { fillVariables, mapStrings, missingVariable } from "./config-variables.js";
 import { currentEnv } from "./current-env.js";
-import type { ServerProtocol } from "./model-servers.js";
+import { LEAST_THINKING, type ServerProtocol } from "./model-servers.js";
+import type { EffortLevel } from "./server-effort.js";
 import { lastList, type ListedModel } from "./server-lists.js";
 import { serverProvider } from "../providers/registry.js";
 import type { AgentProvider } from "../providers/types.js";
@@ -53,6 +54,10 @@ export interface LocalModelConfig {
   maxOutputTokens: number;
   /** Sent instead of the cloud credentials. */
   apiKey: string;
+  /** See server-effort.ts. */
+  efforts?: readonly EffortLevel[];
+  /** So much of a reply can be thinking, and the request asks for it. */
+  thinkingTokens?: number;
 }
 
 /** A server a conversation can run on instead of the cloud, ready to use. */
@@ -123,14 +128,16 @@ const REPLY_SHARE = 1 / 4;
  * the name is taken as it is, with the server's own limits: a conversation there must
  * not stop because the list is missing.
  */
-function listedEntry(name: string, server: { contextTokens: number; maxOutputTokens: number }) {
+function listedEntry(name: string, server: { contextTokens: number; maxOutputTokens: number; thinkingTokens?: number }) {
   const list = lastList(serverOf(name), configOf(name)!);
   if (!list) return modelOf(name) ? { model: modelOf(name) } : undefined;
   const listed = findListed(list, modelOf(name));
   if (!listed) return undefined;
   const contextTokens = listed.contextTokens ?? server.contextTokens;
   const maxOutputTokens = Math.min(listed.maxOutputTokens ?? server.maxOutputTokens, Math.floor(contextTokens * REPLY_SHARE));
-  return { model: listed.id, contextTokens, maxOutputTokens };
+  // Its reply can be shorter than that of the server's own model.
+  const thinkingTokens = server.thinkingTokens && Math.min(server.thinkingTokens, Math.floor(maxOutputTokens / 2));
+  return { model: listed.id, contextTokens, maxOutputTokens, thinkingTokens: thinkingTokens && thinkingTokens >= LEAST_THINKING ? thinkingTokens : undefined };
 }
 
 /** What the config says about a server, or about one of its models. */
