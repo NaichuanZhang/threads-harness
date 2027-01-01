@@ -90,6 +90,61 @@ describe("a server", () => {
   });
 });
 
+describe("a channel that an app asks for", () => {
+  const ask_ = (name: string, body: object = {}, app = "desk") => ask("PUT", `servers/discord:${GUILD}/channels/${name}`, body, app);
+  const named = (name: string) => [...discord.channels.values()].filter((one) => one.name === name);
+  beforeEach(() => void connect());
+
+  it("is made once, and the same one from then on", async () => {
+    const category = discord.channel(ChannelType.GuildCategory);
+    const first = await ask_("orders-robin", { topic: "Robin's orders", category: `discord:${category.id}` });
+    const [made] = named("orders-robin");
+    expect(first).toEqual({ status: 200, body: { name: "orders-robin", place: `discord:${made.id}`, isNew: true } });
+    expect(made).toMatchObject({ topic: "Robin's orders", parentId: category.id, type: ChannelType.GuildText });
+    expect((await Promise.all([ask_("orders-robin"), ask_("orders-robin", { topic: "Other" })])).map(({ body }) => body)).toEqual([0, 1].map(() => ({ ...first.body, isNew: false })));
+    expect(named("orders-robin")).toHaveLength(1);
+    await Promise.all([ask_("orders-kim"), ask_("orders-kim")]);
+    expect(named("orders-kim")).toHaveLength(1);
+  });
+
+  it("is found again when the answer got lost, and is not asked for a second time while it may be on its way", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    discord.losesAnswer = true;
+    const two = await Promise.all([ask_("orders-robin"), ask_("orders-robin")]);
+    expect(two.map(({ status }) => status)).toEqual([503, 200]); // the second one finds it
+    const [made] = named("orders-robin");
+    discord.channels.delete(made.id); // and here it is not in the list yet
+    expect((await ask_("orders-kim")).status).toBe(503);
+    const [kim] = named("orders-kim");
+    discord.channels.delete(kim.id);
+    expect(await ask_("orders-kim")).toMatchObject({ status: 503, body: { error: expect.stringContaining("in 10 seconds") } });
+    discord.channels.set(kim.id, kim);
+    expect(await ask_("orders-kim")).toMatchObject({ status: 200, body: { place: `discord:${kim.id}`, isNew: false } });
+    discord.channels.delete(kim.id);
+    discord.losesAnswer = false;
+    expect(await ask_("orders-kim")).toMatchObject({ status: 200, body: { isNew: true } });
+  });
+
+  it("is asked for again when it did not get there after all", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    discord.losesAnswer = true;
+    await ask_("orders-robin");
+    discord.channels.delete(named("orders-robin")[0].id);
+    discord.losesAnswer = false;
+    vi.setSystemTime(Date.now() + 11_000);
+    expect(await ask_("orders-robin")).toMatchObject({ status: 200, body: { isNew: true } });
+  });
+
+  it("is refused with the reason", async () => {
+    discord.noNewChannel = refused(403, 50013);
+    expect(await ask_("orders-robin")).toMatchObject({ status: 502, body: { error: expect.stringContaining("Manage Channels") } });
+    for (const name of ["Orders", "my orders", "a".repeat(101), "a%b", "a--b", "-a", "a-"]) expect((await ask_(name)).status).toBe(400);
+    expect((await ask_("orders", { color: "red" })).status).toBe(400);
+    expect((await ask_("orders", {}, "small")).status).toBe(403);
+    expect((await ask("PUT", "servers/discord:100000000000000077/channels/orders")).status).toBe(404);
+  });
+});
+
 describe("a thread that an app opens", () => {
   beforeEach(() => {
     connect();

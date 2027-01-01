@@ -77,6 +77,15 @@ it("opens a thread that stays for a week, and asks once", async () => {
   expect(bodies[1].type).toBe(ChannelType.AnnouncementThread);
 });
 
+it("makes a text channel, and asks once", async () => {
+  expect(await discord.makeChannel("100000000000000060", { name: "orders", categoryId: "100000000000000061" })).toEqual({ id: "100000000000000077" });
+  expect(asked).toEqual(["POST /v10/guilds/100000000000000060/channels Bot fake"]);
+  expect(bodies[0]).toEqual({ name: "orders", type: ChannelType.GuildText, parent_id: "100000000000000061" });
+  answers = [502];
+  await expect(discord.makeChannel("100000000000000060", { name: "orders" })).rejects.toMatchObject({ status: 502 });
+  expect(asked).toHaveLength(2);
+});
+
 it("does not wait ten minutes for another name", async () => {
   await discord.rename("100000000000000051", "Order 5");
   expect(asked).toEqual(["PATCH /v10/channels/100000000000000051 Bot fake"]);
