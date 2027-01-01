@@ -15,7 +15,7 @@ for (const name of ["OPERATOR_USER_ID", "ALLOWED_USER_IDS"]) vi.stubEnv(name, un
 vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
 const host = { baseUrl: "https://models.example.com", model: "org/Flash", contextTokens: 200_000, efforts: ["low", "high"] };
 const plain = { baseUrl: "https://plain.example.com", model: "org/Plain" };
-writeFileSync(join(dir, "config.json"), JSON.stringify({ discord: { operatorUserId: OPERATOR, allowedUserIds: [FRIEND] }, modelServers: { host, plain } }));
+writeFileSync(join(dir, "config.json"), JSON.stringify({ discord: { operatorUserId: OPERATOR, allowedUserIds: [FRIEND] }, modelServers: { host, plain, keyed: { ...plain, apiKey: "${NO_SUCH_KEY}" } } }));
 vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ data: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"].map((id) => ({ id })) }), { status: 200 }));
 
 /** What was tried, and how that ends. */
@@ -334,6 +334,26 @@ describe("conversations that are open elsewhere", () => {
     expect(settings(channelId)).toEqual({});
     setChannelConfig(threadId, { settings: { effort: "max", threadModel: "claude-sonnet-5-5", localModel: false } });
     for (const more of [{}, { where: "everywhere" }]) expect(await model("claude-haiku-5-5", more, { inThread: false })).toContain("✅");
+  });
+
+  it("have both tried: what runs there, and what was chosen for it since", async () => {
+    setChannelConfig(threadId, { settings: haiku });
+    const runs = { provider: claude, model: "claude-sonnet-5-5" };
+    test.open = [{ channelId: threadId, parentId: channelId, destination: runs }];
+    await slash("effort", { level: "max", where: "everywhere" }, { inThread: false });
+    const both = [["claude", "claude-sonnet-5-5", "max"], ["claude", "claude-haiku-5-5", "max"]];
+    expect(test.asked.map(names)).toEqual([[["claude", "claude-opus-5-5", "max"]], both]);
+    test.asked = [];
+    await slash("effort", { level: "low" }); // in that very thread
+    expect(test.asked.map(names)).toEqual([[["claude", "claude-haiku-5-5", "low"]], [["claude", "claude-sonnet-5-5", "low"]]]);
+  });
+
+  it("do not stand in the way of a change that is none for them", async () => {
+    setChannelConfig(threadId, { settings: { localModel: "keyed" } });
+    test.open = [{ channelId: threadId, parentId: channelId, destination: { provider: claude, server: "keyed" } }];
+    expect(await model("claude-haiku-5-5", {}, { inThread: false })).toContain("✅ New threads");
+    expect(await slash("effort", { level: "low", where: "everywhere" }, { inThread: false })).not.toContain("❌");
+    expect(test.asked.flat().map(({ server }) => server)).toEqual([undefined, undefined, undefined]);
   });
 });
 

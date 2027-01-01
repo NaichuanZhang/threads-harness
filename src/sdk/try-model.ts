@@ -26,7 +26,7 @@ const IS_OK = /\bok(?:ay)?\b/i;
 const PATIENCE_MS = 60_000;
 /** A server of one's own may have to load the model first. */
 const SERVER_PATIENCE_MS = 3 * 60_000;
-/** But not for one that is switched off. */
+/** But not for one that is switched off: once it still has no connection after so long. */
 const NO_CONNECTION_MS = 20_000;
 /** What has worked may stop working, but hardly within so long. */
 const REMEMBERED_MS = 60 * 60_000;
@@ -88,7 +88,8 @@ function prepared({ provider, server, model, effort }: Candidate): Ready {
 }
 
 export const isSameCandidate = (one: Candidate, other: Candidate): boolean => {
-  if ([one, other].some(({ server }) => server && serverProblem(server))) return false;
+  // One that cannot be used is the same as itself, and as nothing else.
+  if ([one, other].some(({ server }) => server && serverProblem(server))) return one.server === other.server;
   return keyOf(prepared(one)) === keyOf(prepared(other));
 };
 
@@ -127,29 +128,35 @@ function tryOut(candidate: Candidate, patienceMs?: number): Promise<Failure | un
   return mine;
 }
 
+const PASSING_STATUS = /\b(?:408|409|429|50[0234]|52\d)\b/;
 /** An overload, a limit that ends, no connection, or an agent that was stopped. */
-const PASSES = [
-  /\b(?:408|409|429|5\d\d)\b/,
+const PASSING_WORDS = [
   /overloaded|at capacity|high demand|temporar|rate.?limit|usage limit|try again (?:later|at|in)\b/i,
   /no answer within|timed? ?out|no connection|connection ?(?:error|failed|refused|reset|closed|lost)|\bE(?:CONN\w+|AI_AGAIN|NOTFOUND|TIMEDOUT)\b/i,
   /exited with code 143|SIGTERM/,
 ];
 
-/** Does this go away by itself? The agents say it in words only. */
-export const canPass = (reason: string): boolean => PASSES.some((words) => words.test(reason));
+/** Does this go away by itself? The agents say it in words only. A status that is named decides, or any number in the words would. */
+export function canPass(reason: string): boolean {
+  const status = /API Error: (\d{3})\b/.exec(reason)?.[1];
+  return status ? PASSING_STATUS.test(status) : PASSING_STATUS.test(reason) || PASSING_WORDS.some((words) => words.test(reason));
+}
 
 /** One message to an agent without tools, notes or a record. Returns what it says, and throws with the reason when it does not. */
 async function ask({ provider, local, model, effort }: Ready, patience = local ? SERVER_PATIENCE_MS : PATIENCE_MS): Promise<string> {
   const abort = new AbortController();
   let lastProblem = "";
-  let giveUp = (_: Error) => {};
-  const tooLate = new Promise<never>((_, reject) => (giveUp = reject));
-  const late = setTimeout(() => giveUp(new Error(`There was no answer within ${patience / 1000} seconds.${lastProblem && ` The last problem: ${lastProblem}`}`)), patience);
-  let unreachable: NodeJS.Timeout | undefined;
+  let timer: NodeJS.Timeout | undefined;
+  const tooLate = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`There was no answer within ${patience / 1000} seconds.${lastProblem && ` The last problem: ${lastProblem}`}`)), patience);
+  });
+  let unreachableSince: number | undefined;
+  // By what the agent reports, which goes on trying. A timer would also stop one that got through meanwhile and loads the model.
   const noteRetry = (problem: string, isUnreachable = false) => {
     lastProblem = problem;
-    if (!isUnreachable) unreachable = void clearTimeout(unreachable);
-    else unreachable ??= setTimeout(() => giveUp(new Error(`There was no connection for ${NO_CONNECTION_MS / 1000} seconds.`)), NO_CONNECTION_MS);
+    unreachableSince = isUnreachable ? (unreachableSince ?? Date.now()) : undefined;
+    const seconds = unreachableSince === undefined ? 0 : (Date.now() - unreachableSince) / 1000;
+    if (seconds * 1000 >= Math.min(NO_CONNECTION_MS, patience / 3)) throw new Error(`There was no connection for ${Math.round(seconds)} seconds.`);
   };
   const answer = async (): Promise<string> => {
     const session = provider.start({
@@ -175,8 +182,7 @@ async function ask({ provider, local, model, effort }: Ready, patience = local ?
   try {
     return await Promise.race([answer(), tooLate]);
   } finally {
-    clearTimeout(late);
-    clearTimeout(unreachable);
+    clearTimeout(timer);
     abort.abort();
   }
 }

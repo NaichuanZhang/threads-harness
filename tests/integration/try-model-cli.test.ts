@@ -126,11 +126,25 @@ describe("what is no OK", () => {
     expect(reason).not.toContain("server-");
   }, 60_000);
 
-  it("is a server that is switched off, which takes seconds and not minutes", async () => {
-    const started = Date.now();
-    expect(await firstFailure([onServer({ server: "off" })])).toMatchObject({ canPass: true, reason: "There was no connection for 20 seconds." });
-    expect(Date.now() - started).toBeLessThan(40_000);
+  it("is a server that is switched off, which takes less time than one that says nothing", async () => {
+    const failure = await firstFailure([onServer({ server: "off" })], 24_000);
+    expect(failure).toMatchObject({ canPass: true, reason: expect.stringMatching(/^There was no connection for \d+ seconds\.$/) });
   }, 60_000);
+
+  it("is not a server that only comes up now, and then needs its time", async () => {
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const offline = { type: "retrying", problem: "no connection", isUnreachable: true };
+    const agent = (...events: (object | number)[]) => {
+      const start = async function* () {
+        for (const event of events) typeof event === "number" ? await wait(event) : yield event;
+      };
+      return firstFailure([{ provider: { ...claude, start } as never, model: "claude-opus-5-5" }], 900);
+    };
+    expect(await agent(offline, 500, { type: "text", text: "OK" }, { type: "turn-end" })).toBeUndefined();
+    forgetWorking();
+    expect((await agent(offline, 400, offline, 200, { type: "text", text: "OK" }))!.reason).toContain("There was no connection for");
+    expect((await agent(offline, 400, { type: "retrying", problem: "529" }, offline, 800))!.reason).toContain("no answer within");
+  });
 
   it("is silence, with what went wrong last", async () => {
     answer = () => ({ refuse: 529 });
@@ -153,6 +167,7 @@ it.each([
   ["API Error: 529 overloaded", true],
   ["API Error: 400 reasoning_effort 'max' is not supported", false],
   ["API Error: 404 model: claude-none-9", false],
+  ["API Error: 400 max_tokens must be at most 512, or try again later with 503", false],
   ["It costs 5000 tokens", false],
 ])("knows what goes away by itself: %s (%s)", (reason, passes) => {
   expect(canPass(reason)).toBe(passes);

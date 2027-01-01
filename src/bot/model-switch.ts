@@ -257,7 +257,7 @@ async function changeChannel(here: Here, userId: string, typed: string): Promise
     });
     return [
       change(undefined, effortIn(here)),
-      ...openUnder(channelId).map((open) => ({ ...change(withOwnServer(settingsOf(open.channelId), now), effortIn(open)), threadId: open.channelId })),
+      ...openUnder(channelId).filter((open) => !profileAt(open.channelId, channelId)).map((open) => ({ ...change(withOwnServer(settingsOf(open.channelId), now), effortIn(open)), threadId: open.channelId })),
     ];
   });
   if (failed) return failed.problem;

@@ -11,6 +11,7 @@ import { activeSdkSessions, type SdkLiveSession } from "../sdk/index.js";
 import { candidatesFor, firstFailure, isSameCandidate, routerCandidates, type Candidate, type Failure } from "../sdk/try-model.js";
 import { resolveTuning, type Effort } from "../sdk/tuning.js";
 import { mayUse, refusalNote } from "../shared/access.js";
+import { profileAt } from "../shared/config.js";
 import { unchosenSessionModel } from "../shared/models.js";
 
 interface Spot {
@@ -50,7 +51,7 @@ export async function whyNotChange(userId: string, look: () => readonly Change[]
     const open = look()
       .map(({ next, now, threadId }) => ({
         threadId,
-        left: next.filter((one) => ![...now, ...tried].some((other) => isSameCandidate(one, other)) && !(threadId && isBarred(one))),
+        left: next.filter((one, at) => ![...now, ...tried, ...next.slice(0, at)].some((other) => isSameCandidate(one, other)) && !(threadId && isBarred(one))),
       }))
       .find(({ left }) => left.length > 0);
     if (!open) return undefined;
@@ -89,14 +90,13 @@ export const effortAbove = ({ parentId }: Pick<Spot, "parentId">): string | unde
 /** The conversations that are open in the threads of a channel. */
 export const openUnder = (channelId: string): SdkLiveSession[] => activeSdkSessions().filter(({ parentId }) => parentId === channelId);
 
-/** Another effort for an open conversation, which gets it at once. */
+/** Another effort for an open conversation: what runs there gets it at once, and what was chosen for it since gets it next. */
 function retuned(open: SdkLiveSession, effort: string | undefined): Change {
   const { channelId, destination } = open;
-  const withEffort = (level: string | undefined): Candidate[] => {
-    if (!destination) return candidatesFor(planOf(open), level);
-    const { provider, server, model } = destination;
-    return [{ provider, server, model, effort: level as Effort | undefined }];
-  };
+  const withEffort = (level: string | undefined): Candidate[] => [
+    ...(destination ? [{ provider: destination.provider, server: destination.server, model: destination.model, effort: level as Effort | undefined }] : []),
+    ...candidatesFor(planOf(open), level),
+  ];
   return { next: withEffort(effort), now: withEffort(effortIn(open)), threadId: channelId };
 }
 
@@ -107,8 +107,10 @@ export function whyNotEffort(userId: string, here: Spot, value: string | undefin
   return whyNotChange(userId, () => {
     const effort = value ?? effortAbove(here);
     const planned = planOf(here);
+    const running = activeSdkSessions().filter(({ channelId }) => channelId === here.channelId);
     return [
       { next: candidatesFor(planned, effort), now: candidatesFor(planned, effortIn(here)) },
+      ...running.map((open) => ({ ...retuned(open, effort), threadId: undefined })),
       ...openUnder(here.channelId).filter(goesBy("channel", "everywhere", "default")).map((open) => retuned(open, effort)),
     ];
   });
@@ -142,7 +144,9 @@ export function whyNotModelEverywhere(userId: string, model: string | undefined,
     { next: next(effortEverywhere()), now: usual(effortEverywhere()) },
     ...activeSdkSessions().flatMap((open): Change[] => {
       const planned = planOf(open);
-      if (planned.server || planned.pinned || planned.profile || planned.provider !== agent) return [];
+      const profile = profileAt(open.channelId, open.parentId);
+      // One with another agent stays with it.
+      if (planned.server || planned.provider !== agent || (profile ? profile.model : planned.pinned)) return [];
       return [{ next: next(effortIn(open)), now: candidatesFor(planned, effortIn(open)), threadId: open.channelId }];
     }),
   ]);

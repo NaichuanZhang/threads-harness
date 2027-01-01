@@ -219,6 +219,9 @@ describe("a thread on a Responses server", () => {
 });
 
 describe("moving a thread", () => {
+  /** Each new one is tried out first, in a conversation of its own. */
+  const inThread = (method: string) => askedFor(method).filter(({ ephemeral }) => !ephemeral);
+
   it("from OpenAI to the server and back begins there with the text, and finds the old conversation again", async () => {
     const t = thread({ threadModel: "codex/gpt-test" });
     await t.ask("the word is marzipan");
@@ -227,8 +230,10 @@ describe("moving a thread", () => {
 
     expect(await slash("model", t, { sub: "set", name: "gateway" })).toContain("the server `gateway`");
     await t.ask("which word?");
-    expect(askedFor("thread/start")[1]).toMatchObject(ON_GATEWAY);
-    expect(askedFor("turn/start")[1].input[0].text).toContain("the word is marzipan");
+    expect(inThread("thread/start")[1]).toMatchObject(ON_GATEWAY);
+    const [, trial, second] = askedFor("turn/start");
+    expect(trial.input[0].text).toBe("Reply with the single word OK.");
+    expect(second.input[0].text).toContain("the word is marzipan");
 
     await slash("model", t, { sub: "set", name: "codex/gpt-test" });
     await t.ask("and now?");

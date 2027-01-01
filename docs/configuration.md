@@ -457,7 +457,7 @@ to be an OK. If it is not, the reply says what went wrong and everything stays a
 ❌ Nothing changed: **org/Flash · big-box** with high effort did not pass a short test. API Error: 400 …
 ```
 
-- It takes a few seconds, up to one minute, and up to three on a model server, which may have to load the model first. One that cannot be reached is given up after 20 seconds.
+- It takes a few seconds, up to one minute, and up to three on a model server, which may have to load the model first. One that cannot be reached is given up after about half a minute.
 - The question is not part of your conversation, leaves no record, and costs next to nothing.
 - What has passed within the last hour is not asked again, unless a conversation had an error with that model since.
 - Open conversations that get the change at once, or when their agent next starts, count too: with another effort for a channel, each model in its open threads has to take it.
