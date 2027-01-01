@@ -17,7 +17,7 @@ import { activeSdkSessions, destinationOf, plannedAgent, plannedProvider, router
 import { formatPlanUsage, latestPlanUsage } from "../sdk/plan-usage.js";
 import { compactAtFor, resolveTuning, type CompactAtValue, type TuningKind, type TuningValue } from "../sdk/tuning.js";
 import { fmtSize } from "../shared/format.js";
-import { LOCAL_SERVER, getModelServer, serverCost, serverProblem } from "../shared/local-model.js";
+import { LOCAL_SERVER, getModelServer, serverCost, serverProblem, type ModelServer } from "../shared/local-model.js";
 import { modelLabel, serverLabel } from "../shared/model-label.js";
 import {
   describeModelResolution,
@@ -37,6 +37,7 @@ import {
   modelFamilyEmoji,
   shortModelName,
 } from "../shared/model-router.js";
+import { describeServerEffort, describeThinking, type EffortLevel } from "../shared/server-effort.js";
 import { THREAD_MODEL_SETTING } from "../shared/thread-model.js";
 
 type ModelList = Awaited<ReturnType<typeof listModels>>;
@@ -157,6 +158,18 @@ function costText(channelId: string, provider: AgentProvider): string {
   return usage ? `**${formatPlanUsage(usage)}**\nused by the whole account` : "**on your plan**\nusage shows after the next reply";
 }
 
+/** The same on a model server, which has no cache time, and takes an effort only where its entry says which. */
+export function describeServerTuning(kind: TuningKind, now: TuningValue, server: ModelServer): { words: string; source: string } | undefined {
+  return kind === "effort" ? describeServerEffort(server, now.value as EffortLevel | undefined, TUNING_SOURCE[now.source]) : undefined;
+}
+
+function serverTuningLine(kind: TuningKind, name: string, channelId: string, parentId?: string | null): string {
+  const server = serverProblem(name) ? undefined : getModelServer(name);
+  const now = server && describeServerTuning(kind, resolveTuning(kind, channelId, parentId), server);
+  const thinking = server && kind === "effort" ? describeThinking(server) : undefined;
+  return [now ? `**${now.words}**\n${now.source}` : `not used by ${name} models`, thinking].filter(Boolean).join("\n");
+}
+
 function tuningLine(kind: TuningKind, channelId: string, parentId?: string | null): string {
   const provider = plannedProvider(channelId, parentId);
   const now = describeTuning(kind, resolveTuning(kind, channelId, parentId), provider, runsScheduledJob(channelId));
@@ -209,14 +222,15 @@ export function buildConversationView(channelId: string, parentId?: string | nul
     model = `${nextText}\n${live ? "starting" : "not running"} · ${next.source}`;
   }
 
-  const serverNote = next.server && `not used by ${next.server} models`;
+  const tuning = (kind: TuningKind) =>
+    next.server ? serverTuningLine(kind, next.server, channelId, parentId) : tuningLine(kind, channelId, parentId);
   return new EmbedBuilder()
     .setTitle("🧠 This conversation")
     .setColor(BLUE)
     .addFields(
       { name: "Model", value: model, inline: false },
-      { name: "Effort", value: serverNote ?? tuningLine("effort", channelId, parentId), inline: true },
-      { name: "Cache time", value: serverNote ?? tuningLine("cache", channelId, parentId), inline: true },
+      { name: "Effort", value: tuning("effort"), inline: true },
+      { name: "Cache time", value: tuning("cache"), inline: true },
       {
         name: "Cost",
         value: next.server ? serverCost(next.server) : costText(channelId, plannedProvider(channelId, parentId)),
@@ -249,6 +263,7 @@ export function buildDefaultsView(channelId: string, list: ModelList): EmbedBuil
   if (list.source === "fallback") warnings.push("⚠️ The model list could not be read; using the built-in one.");
 
   const tuning = (kind: TuningKind): string => {
+    if (start.server) return serverTuningLine(kind, start.server, channelId);
     const line = tuningLine(kind, channelId);
     if (resolveTuning(kind, channelId).source !== "here") return line;
     const elsewhere = describeTuning(kind, resolveTuning(kind, ""), plannedProvider(channelId));

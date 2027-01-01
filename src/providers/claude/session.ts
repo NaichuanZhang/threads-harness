@@ -9,7 +9,7 @@ import { claudeTuningDefault } from "./auth.js";
 import { cliLimits, percentSetting, type CliLimits } from "./compaction.js";
 import { buildClaudeEnv } from "./env.js";
 import { claudeEvents, summarisedAt, summaryFailure, windowOf } from "./events.js";
-import { buildLocalModelEnv, LOCAL_BUILTIN_TOOLS } from "./local.js";
+import { buildLocalModelEnv, LOCAL_BUILTIN_TOOLS, thinkingEnv } from "./local.js";
 import { unwantedNotes } from "./notes.js";
 import { dropUnwantedNotes } from "./old-notes.js";
 import { ConversationSize } from "./size.js";
@@ -51,10 +51,11 @@ function cacheTtl({ tuning, local, scheduled }: StartOptions): "5m" | "1h" | und
  * Also in the environment, see env.ts. The CLI puts the `env` of ~/.claude.json and of
  * settings files over that, but not over this.
  */
-const settingsEnv = ({ workspace }: StartOptions): Record<string, string> => ({
+const settingsEnv = ({ workspace, local, tuning }: StartOptions): Record<string, string> => ({
   CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
   // For the boot sweep: settings are on the command line, where it looks.
   DISCORDCLAW_WORKSPACE: workspaceMark(workspace),
+  ...(local ? thinkingEnv(local, tuning.effort) : {}),
 });
 
 /** Everything the CLI is started with. Exported for tests. */
@@ -98,7 +99,8 @@ function fullOptions(options: StartOptions, limits: CliLimits): Options {
       ...(promptCacheTtl ? { promptCacheTtl } : {}),
       ...limits.settings,
     },
-    ...(options.tuning.effort ? { effort: options.tuning.effort } : {}),
+    // For a model server: settingsEnv().
+    ...(options.tuning.effort && !local ? { effort: options.tuning.effort } : {}),
     mcpServers: Object.fromEntries(Object.entries(options.tools).map(([name, server]) => [name, mcpServer(server)])),
     ...(lean ? { tools: [...LOCAL_BUILTIN_TOOLS] } : {}),
     systemPrompt: systemPrompt(instructions, lean),
@@ -189,7 +191,21 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
     interrupted = false;
   };
 
+  /**
+   * On a model server the `effortLevel` in the settings of a project does not count: it is from
+   * when another model worked there, and a server that does not know it refuses every request.
+   * Only a running CLI can be told so. Where the levels of the model are known, settingsEnv()
+   * has one, and that wins over it.
+   */
+  const forgetProjectEffort = async () => {
+    const { local } = options;
+    if (!local || local.lean || local.efforts) return;
+    await stream.applyFlagSettings({ effortLevel: null }).catch((err: unknown) => log.warn(`The project's effort may count: ${String(err)}`));
+  };
+
   async function* messages(): AsyncGenerator<SDKUserMessage> {
+    await Promise.resolve(); // `stream` is not there yet
+    await forgetProjectEffort();
     for await (const { id, text } of options.messages) {
       beginTurn();
       unanswered.add(id);
@@ -210,8 +226,12 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
   let { percent } = limits;
   const stream = run({ prompt: messages(), options: claudeOptions(options, limits) });
 
-  /** Takes effect with the next request. The rest of `env` goes along, because this replaces all of it. */
-  const withPercent = (next: number) => (next === percent ? {} : { env: { ...settingsEnv(options), ...percentSetting(next) } });
+  /** Takes effect with the next request. Everything in `env` goes along, because this replaces all of it. */
+  const withEnv = (next: { percent?: number; tuning?: StartOptions["tuning"] }) => {
+    // Of a model server, where the effort is in here too.
+    const hasNewEffort = options.local !== undefined && next.tuning !== undefined && next.tuning.effort !== tuning.effort;
+    return (next.percent ?? percent) === percent && !hasNewEffort ? {} : { env: { ...settingsEnv({ ...options, tuning: next.tuning ?? tuning }), ...percentSetting(next.percent ?? percent) } };
+  };
 
   /** The percentage for a new `/autocompact`. Throws when only a CLI that starts can have it. */
   const percentAt = (at: CompactAt): number => {
@@ -305,12 +325,12 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
     async retune(next) {
       const promptCacheTtl = cacheTtl({ ...options, tuning: next });
       // Null goes back to the model's own default.
-      const effortLevel = next.effort ?? (tuning.effort ? null : undefined);
+      const effortLevel = options.local ? undefined : (next.effort ?? (tuning.effort ? null : undefined));
       const nextPercent = next.compactAt === tuning.compactAt ? percent : percentAt(next.compactAt ?? "usual");
       await stream.applyFlagSettings({
         ...(promptCacheTtl ? { promptCacheTtl } : {}),
         ...(effortLevel === undefined ? {} : { effortLevel }),
-        ...withPercent(nextPercent),
+        ...withEnv({ percent: nextPercent, tuning: next }),
       });
       percent = nextPercent;
       tuning = next;
@@ -324,7 +344,7 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
       const nextPercent = limits.percentFor(next, tuning.compactAt ?? "usual") ?? percent;
       if (nextPercent === percent) return;
       try {
-        await stream.applyFlagSettings(withPercent(nextPercent));
+        await stream.applyFlagSettings(withEnv({ percent: nextPercent }));
         percent = nextPercent;
       } catch (err) {
         // It has the model all the same, and is only summarised a little earlier or later.
