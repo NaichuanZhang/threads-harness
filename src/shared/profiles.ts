@@ -9,6 +9,7 @@
 
 import { z } from "zod";
 import type { AppConfig } from "./config.js";
+import { EFFORT_LEVELS } from "./server-effort.js";
 
 /** The bot's own tools that make sense inside limits. They only reach the place itself. */
 export const PROFILE_TOOLS = ["ask_user", "ask_form", "add_reaction", "send_file", "get_channel_history"] as const;
@@ -28,7 +29,7 @@ const profile = z.strictObject({
   hosts: z.array(z.string().regex(HOST, "must be a name such as example.com or *.example.com")).default([]),
   /** A model of Claude, or a model server that speaks Anthropic's protocol. Empty: the usual one. */
   model: z.string().default(""),
-  effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
+  effort: z.enum(EFFORT_LEVELS).optional(),
   /** All it has: `app:<app>`, `app:<app>/<tool>` and some of the bot's own. */
   tools: z.array(z.union([z.enum(PROFILE_TOOLS), z.string().regex(APP_TOOL, `must be app:<app>, app:<app>/<tool> or one of ${PROFILE_TOOLS.join(", ")}`)])).default([]),
   /** Names of installed skills. */

@@ -53,7 +53,7 @@ vi.mock("../../src/shared/access.js", async (orig) => ({
 
 const { getChannelConfig, getDb, initDb, setChannelConfig } = await import("../../src/db/index.js");
 const { plannedAgent } = await import("../../src/sdk/destination.js");
-const { handleInteraction } = await import("../../src/bot/commands.js");
+const { handleInteraction, slashCommands } = await import("../../src/bot/commands.js");
 const { claudeProjectDir } = await import("../../src/providers/claude/transcripts.js");
 const { sdkSessionDir } = await import("../../src/sdk/session-dirs.js");
 const sdk = await import("../../src/sdk/session.js");
@@ -201,10 +201,16 @@ describe("/fork", () => {
     await sdk.stopSdkSession(forkId);
   });
 
-  it("waits for the first message when there is no prompt", async () => {
+  // Seen in Discord: with an optional one, `/fork try this` arrives as `/fork`.
+  it("asks Discord for the first message, which keeps what somebody types after the command", () => {
+    const command = slashCommands.find(({ name }) => name === "fork") as { options: { name: string; required?: boolean }[] };
+    expect(command.options.map(({ name, required }) => [name, required])).toEqual([["prompt", true], ["to", false]]);
+  });
+
+  it.each(["-", " . ", undefined])("waits for the first message when there is none: %j", async (prompt) => {
     haveConversation();
     const count = children.length;
-    await fork();
+    expect(await fork(prompt ? { prompt } : {})).toContain("It waits for your first message.");
     expect(children.length).toBe(count);
     expect(created[0]!.name).toBe("Fork of Original");
 

@@ -1,12 +1,13 @@
 // Claude's CLI on another model server, which speaks the same API at another address.
 
 import type { LocalModelConfig } from "../../shared/local-model.js";
+import { effortTaken, USUAL_EFFORT, type EffortLevel } from "../../shared/server-effort.js";
 import { CLOUD_SWITCHES } from "./auth.js";
 
 /**
  * What the CLI would take along from the bot's own connection: the switches to a
  * cloud account and a socket, which beat the address, the switch for a gateway, and
- * a proxy's headers, body fields and metadata, which can hold a secret. The CLI
+ * a proxy's headers, body fields and metadata, which can hold a secret, and how hard to think. The CLI
  * reads an empty value as not set.
  */
 const BOT_CONNECTION: readonly string[] = [
@@ -16,7 +17,26 @@ const BOT_CONNECTION: readonly string[] = [
   "ANTHROPIC_CUSTOM_HEADERS",
   "CLAUDE_CODE_EXTRA_BODY",
   "CLAUDE_CODE_EXTRA_METADATA",
+  "CLAUDE_CODE_EFFORT_LEVEL",
 ];
+
+/** Says no level at all. */
+const NO_LEVEL = "unset";
+
+/**
+ * What the CLI says about thinking, for the `env` of its settings, which wins over that of a
+ * project. It asks every model it does not know for `adaptive` thinking, which some take as
+ * none at all, and sends the other kind only from here. The level here counts for everything,
+ * also for a subagent or a skill that names its own, which the server may refuse. Empty: the
+ * CLI decides.
+ */
+export function thinkingEnv({ efforts, thinkingTokens }: LocalModelConfig, wanted: EffortLevel = USUAL_EFFORT): Record<string, string> {
+  const thinking = { type: "enabled", budget_tokens: thinkingTokens };
+  return {
+    CLAUDE_CODE_EXTRA_BODY: thinkingTokens ? JSON.stringify({ thinking }) : "",
+    CLAUDE_CODE_EFFORT_LEVEL: efforts ? (effortTaken({ efforts }, wanted) ?? NO_LEVEL) : "",
+  };
+}
 
 /**
  * Lean tool set for local sessions. A 32K window cannot hold the full Claude

@@ -244,9 +244,9 @@ The name is yours: 2 to 32 lowercase letters, digits or `-`. To use the server:
 - **New thread:** `/thread model:free`, or start a message in a channel with `[free]`.
 - **Open thread or DM, or all new threads of a channel:** [`/model set name:free`](#choosing-the-model-model-set) there.
 
-None of this needs a restart, also not for a server or key you have just added. A session
-that is running keeps the key it started with. When a server refuses its key, the thread
-says so: correct the key, then `/stop` and write again.
+None of this needs a restart, also not for a server or key you have just added or changed: a
+thread goes by it from your next message on, and one that is working finishes first. When a
+server refuses its key, the thread says so: correct the key, then `/stop` and write again.
 
 **Several models on one server** go under `models`. This is [Telnyx](https://developers.telnyx.com/docs/inference/anthropic),
 which hosts open models, with its key in `.env` as `TELNYX_API_KEY`:
@@ -259,9 +259,10 @@ which hosts open models, with its key in `.env` as `TELNYX_API_KEY`:
     "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
     "contextTokens": 1000000,
     "maxOutputTokens": 64000,
+    "efforts": ["low", "high", "max"],
     "description": "hosted open models",
     "models": {
-      "glm-5.3": { "model": "zai-org/GLM-5.3", "maxOutputTokens": 32000 },
+      "glm-5.3": { "model": "zai-org/GLM-5.3", "maxOutputTokens": 32000, "efforts": ["low", "medium", "high", "xhigh", "max"] },
       "kimi-k2.6": { "model": "moonshotai/Kimi-K2.6", "contextTokens": 256000, "maxOutputTokens": 32000 }
     }
   }
@@ -309,11 +310,13 @@ server which models it has and offers those too, as `<server>/<id>`:
 | Field | Description |
 |---|---|
 | `baseUrl`, `model` | Required. A `/v1` at the end of the address may be there or not |
-| `models` | More models of the same server, by a short name: up to 32 lowercase letters, digits, dots or `-`. Each has a `model`, and can have its own `contextTokens`, `maxOutputTokens`, `lean` and `description`. The rest is as for the server |
+| `models` | More models of the same server, by a short name: up to 32 lowercase letters, digits, dots or `-`. Each has a `model`, and can have its own `contextTokens`, `maxOutputTokens`, `efforts`, `thinkingTokens`, `lean` and `description`. The rest is as for the server |
 | `modelList` | Also offer the models the server lists itself, see above. `true`, or an object with `url`, `ownedBy` or both. Default: off |
 | `protocol` | See above |
 | `apiKey` | Keep the key in `.env` and refer to it as `${NAME}`. Leave the field out if the server needs no key |
 | `contextTokens`, `maxOutputTokens` | How much the model can hold and write, in tokens. Default: 32768 and 8192. Codex has no setting for the second |
+| `efforts` | The levels of `/effort` that the model takes, see [below](#how-hard-a-servers-model-thinks). Default: nothing is known, and `/effort` does nothing there |
+| `thinkingTokens` | Asks the model to think, with at most so many tokens of a reply. At least 1024, and less than `maxOutputTokens`. `0` is off. Default: off |
 | `lean` | `true` = short prompt and a few tools, `false` = everything. Default: `true` below 128000 tokens of context, where everything would leave [too little room](#long-conversations) |
 | `emoji`, `description` | Shown in Discord. Say in the description when the server is not private |
 
@@ -342,16 +345,43 @@ server which models it has and offers those too, as `<server>/<id>`:
   quotes the rest or the key, you see `…`. This can miss a key that is quoted in another form, so
   keep keys in `apiKey` wherever the server allows it.
 - The footer shows no price, because the bot does not know it.
-- **With Codex** the server gets no `/effort`, and Codex's web search is off.
+- **With Codex** the server gets no `/effort`, and Codex's web search is off. `efforts` and
+  `thinkingTokens` are not for such a server.
 - **Everybody on the allowlist can use a server**, also while Codex itself is on your ChatGPT
   plan. But a bot that has no API key, proxy or cloud account of its own answers only the
   operator, on a server too.
 - **A server with `models` or a `modelList` takes every name that starts with its own and a `/`.** If your proxy
   lists models such as `openai/gpt-x`, call the server something else than `openai`.
 - A version of the bot from before this setting refuses a config that has it, and then
-  answers nobody. Remove `modelServers` before you go back to one. The same goes for `models` and `modelList`.
+  answers nobody. Remove `modelServers` before you go back to one. The same goes for `models`, `modelList`, `efforts`
+  and `thinkingTokens`.
 
 `localLlm` is one such server. It is always called `local`.
+
+#### How hard a server's model thinks
+
+Every model takes other levels, and some refuse a request with one they do not know. So
+`/effort` only works where `efforts` says what the model takes:
+
+- **A level it does not take** is replaced by the next lower one, or by its lowest. With
+  `["low", "high", "max"]`, `xhigh` becomes `high`. `/effort` and `/model show` say so.
+- **Nothing set** means `high`, or the nearest to it. Without `efforts` it is up to Claude's agent,
+  which also says `high` for a model it does not know.
+- **`"efforts": []`** sends no level at all, for a server that refuses all of them.
+- **The level counts for everything there**, also for subagents and skills that name their own. An
+  `effortLevel` in the `.claude/settings.json` of a project never counts on a server: it was
+  written for another model.
+
+Some models never think unless a request asks for it in so many words. `thinkingTokens` does:
+
+```json
+"thinkingTokens": 16000
+```
+
+Replies then take longer and cost more, and whether they get better depends on the model, so try it
+with your own work. It counts for every request, those of subagents and summaries too. Other models
+of the server have it as well, unless theirs is `0`. On Telnyx, DeepSeek V4.1 Flash thinks only with
+it. What it thought is not shown, and counts as part of the reply.
 
 ### Extra tools (`mcpServers`)
 
@@ -682,8 +712,9 @@ with `worktrees:True`. In the
 Both can be set for a thread, for a channel (its threads inherit it) or, with
 `where:everywhere`, for all sessions. The closest setting wins, `default` clears
 that level, and without a value the command shows what applies. Open sessions
-switch at once. Threads on the local model or another model server are not affected, and Codex
-only knows `/effort`.
+switch at once. The local model and other model servers have no cache time, and `/effort` counts
+there only if [the server's entry says which levels its model takes](#how-hard-a-servers-model-thinks).
+Codex only knows `/effort`.
 
 - **`/cache time:5m|1h`**: how long the API remembers a conversation between two
   messages. After that the whole conversation is billed at the full input price

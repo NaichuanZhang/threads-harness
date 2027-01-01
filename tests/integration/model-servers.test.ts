@@ -20,7 +20,7 @@ vi.stubEnv("ANTHROPIC_AUTH_TOKEN", "cloud-secret");
 for (const name of ["BASE_URL", "MODEL", "CONTEXT", "MAX_OUTPUT", "LEAN"]) vi.stubEnv(`LOCAL_LLM_${name}`, "");
 
 /** Options of every child that was started. */
-const started: Array<{ env: Record<string, string>; tools?: unknown; systemPrompt?: unknown }> = [];
+const started: Array<{ env: Record<string, string>; settings?: { env?: Record<string, string> }; tools?: unknown; systemPrompt?: unknown }> = [];
 /** What they were told. */
 const prompts: string[] = [];
 /** What a child does with a message before its turn ends, and the error that turn ends with. */
@@ -552,6 +552,45 @@ describe("/thread model:", () => {
     expect(replies).toEqual([{ content: expect.stringContaining("needs `MY_KEY` in .env"), ephemeral: true }]);
     expect(send).not.toHaveBeenCalled();
     expect(started).toHaveLength(0);
+  });
+});
+
+describe("an entry that changes while a thread is on the server", () => {
+  const changed = { ...gateway, efforts: ["low"] };
+  const levels = () => started.map(({ settings }) => settings!.env!.CLAUDE_CODE_EFFORT_LEVEL);
+
+  it("counts from the next message on, in the same conversation", async () => {
+    const { id, say } = place({ localModel: "gateway" });
+    await say();
+    await say();
+    expect(started).toHaveLength(1);
+    useServers({ gateway: changed });
+    await say();
+    expect(levels()).toEqual(["", "low"]);
+    expect(started[1]).toMatchObject({ resume: "transcript" });
+    expect(getChannelConfig(id)!.settings).toMatchObject({ server: "gateway" });
+
+    vi.stubEnv("MY_KEY", "new-key");
+    await say();
+    expect(started.at(-1)!.env.ANTHROPIC_API_KEY).toBe("new-key");
+  });
+
+  it("counts for /effort too, which closes what has the old one", async () => {
+    const { id, say } = place({ localModel: "gateway" });
+    await say();
+    useServers({ gateway: changed });
+    await sdk.applySdkTuning();
+    expect(sdk.hasLiveSdkSession(id)).toBe(false);
+  });
+
+  it("is a new start for /model set as well, when the model is another one", async () => {
+    const { id, say } = place({ localModel: "gateway" });
+    await say();
+    useServers({ gateway: { ...changed, model: "next-model" } });
+    await switchConversation({ channelId: id, parentId: null }, OPERATOR, "gateway");
+    await say();
+    expect(started.at(-1)!.env.ANTHROPIC_MODEL).toBe("next-model");
+    expect(levels()).toEqual(["", "low"]);
   });
 });
 
