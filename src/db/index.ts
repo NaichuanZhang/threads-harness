@@ -242,6 +242,12 @@ export function initDb(): void {
     );
     CREATE INDEX IF NOT EXISTS idx_side_messages_side ON side_messages(side_id);
 
+    -- The bot's messages that were answers to members of a guest server, see guest-answers.ts
+    CREATE TABLE IF NOT EXISTS guest_answers (
+      message_id TEXT PRIMARY KEY,
+      at INTEGER NOT NULL
+    );
+
     -- What apps say is open. list is an OpenList as JSON, see interface/open-list.ts
     CREATE TABLE IF NOT EXISTS open_lists (
       app TEXT NOT NULL,

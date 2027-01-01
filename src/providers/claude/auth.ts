@@ -50,6 +50,10 @@ const NEEDS_ACCESS =
   "Claude needs an API key, a proxy with its token, or a cloud account. " +
   'See "What Claude runs on" in docs/configuration.md.';
 
+/** Do the agents use the connection that the bot itself does? Not with a cloud account, or an address of their own. */
+export const isSameConnection = (env: Env = process.env): boolean =>
+  claudeAuth(env) !== "cloud" && (!env.SDK_ANTHROPIC_BASE_URL || env.SDK_ANTHROPIC_BASE_URL === env.ANTHROPIC_BASE_URL);
+
 /** People who use Claude Code at work often have a cloud switch in their shell, and the bot inherits it. */
 function passedByWarnings(env: Env): string[] {
   const switches = cloudSwitchesOn(env);

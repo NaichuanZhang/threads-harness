@@ -361,12 +361,16 @@ export class FakeChannel {
       id, content, replies, channel, channelId: this.id, createdTimestamp: SnowflakeUtil.timestampFrom(id), createdAt: new Date(SnowflakeUtil.timestampFrom(id)), guildId: this.guildId, embeds: [], system: false, partial: false,
       reference: replyTo ? { messageId: replyTo, type: 0 } : null,
       author: { id: authorId, bot: authorId === BOT, tag: "someone", username: "someone", displayName: "someone" },
-      attachments: new Collection(), mentions: { has: () => content.includes(`<@${BOT}>`), repliedUser: this.messageList.find((m) => m.id === replyTo)?.author ?? null },
+      attachments: new Collection(), mentions: { has: () => content.includes(`<@${BOT}>`) },
       flags: { has: (flag: number) => flag === MessageFlags.HasThread && discord.channels.has(id) },
       get hasThread() { return discord.channels.has(id); },
       get client() { return discord.client; },
       react: async () => discord.beforeReaction(),
-      reply: async (text: string | { content: string }) => void replies.push(typeof text === "string" ? text : text.content),
+      reply: async (text: string | { content: string }) => {
+        const content = typeof text === "string" ? text : text.content;
+        replies.push(content);
+        return channel.add(BOT, content, undefined, id);
+      },
       startThread: async () => {
         if (discord.channels.has(id)) throw new Error("The message already has a thread");
         const thread = discord.channel(ChannelType.PublicThread, { id, parentId: channel.id });
