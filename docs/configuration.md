@@ -14,7 +14,7 @@ What `npm run setup` does, step by step:
 
 1. Create an application in the [Discord developer portal](https://discord.com/developers/applications).
 2. **Bot** page: turn on **Message Content Intent**, and copy the token.
-3. **OAuth2 → URL Generator**: pick the scopes `bot` and `applications.commands`, and the permissions View Channels, Send Messages, Embed Links, Send Messages in Threads, Create Public Threads, Manage Threads, Read Message History, Add Reactions, Attach Files, Create Polls, Send Voice Messages, Pin Messages, Create Events, Connect and Speak. Open the URL and add the bot to your server.
+3. **OAuth2 → URL Generator**: pick the scopes `bot` and `applications.commands`, and the permissions View Channels, Send Messages, Embed Links, Send Messages in Threads, Create Public Threads, Manage Threads, Read Message History, Add Reactions, Attach Files, Create Polls, Send Voice Messages, Pin Messages, Create Events, Connect and Speak. Open the URL and add the bot to your server. Add Manage Channels only if it should also tidy up your channels when you ask, or if an [app](interface.md) of yours makes channels.
 4. Copy the templates:
 
    ```bash
@@ -116,6 +116,7 @@ or access to other conversations. Slash commands and other channels stay closed.
 | `server` | A model server from `modelServers` (or `local`) that answers here instead of the bot's own connection. It must speak the Anthropic API, and it reads what the guests write. When it can't be used, guests get the error notice; nothing is sent anywhere else. It has 5 minutes and at most 8,000 tokens for an answer, thinking included. Not together with `model`: another model of a server is `<server>/<model>` |
 | `promptFile` | Your instructions, a path relative to `data/`. Read for every message; without it the bot does not answer |
 | `model` | Default: the bot's normal model |
+| `effort` | How hard the model thinks: `low`, `medium`, `high`, `xhigh` or `max`. On a model server the nearest one that [its `efforts`](#how-hard-a-servers-model-thinks) has. Default: the API's own, because `/effort` does not count here |
 | `dailyLimit` | Messages answered per day in that thread (default: `30`) |
 | `buttonCommand` | Program to run when a guest clicks a button or uses a menu, see below (default: none) |
 | `notices` | Fixed replies in your guests' language: `limit`, `error`, `noAnswer`, `notYours`, `inputLabel` (default: English) |
@@ -174,6 +175,7 @@ there, agents and commands included, in the same channels and threads as the mem
 | `userIds` | Who may chat there. Add or remove people here, without a restart |
 | `promptFile` | Your instructions, a path relative to `data/`. Read for every answer; without it members get the error notice |
 | `model` | Default: the bot's normal model |
+| `effort` | How hard the model thinks: `low`, `medium`, `high`, `xhigh` or `max`. On a model server the nearest one that [its `efforts`](#how-hard-a-servers-model-thinks) has. Default: the API's own, because `/effort` does not count here |
 | `server` | Who answers members, wherever they write: the name of a [model server](#other-model-servers-modelservers) that speaks Anthropic's API, or `claude` for your own connection. Default: your own connection, and only where your own threads are with Claude too, see below |
 | `dailyLimit` | Answers per person and day in that server (default: `30`) |
 | `notices` | Fixed replies in your members' language: `limit`, `error`, `noAnswer` (default: English) |

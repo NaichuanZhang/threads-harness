@@ -24,6 +24,7 @@ import { appsSchema } from "./apps.js";
 import { commandToolSchema } from "./command-spec.js";
 import { contextProblems, contextsSchema, findContext, type Context, type Spot } from "./contexts.js";
 import { mcpServersSchema } from "./mcp-servers.js";
+import { EFFORT_LEVELS } from "./server-effort.js";
 import { modelServersSchema } from "./model-servers.js";
 import { DATA_DIR } from "./paths.js";
 import { findProfile, profileProblems, profilesSchema, type Profile } from "./profiles.js";
@@ -36,6 +37,9 @@ const optionalSnowflake = z.union([snowflake, z.literal("")]).default("");
 /** As the `server` of an entry for guests: the bot's own connection to Claude. No model server can have this name. */
 export const OWN_CONNECTION = "claude";
 
+/** How hard the model thinks. Not set: the API's own default, because `/effort` is for agents. */
+const guestEffort = z.enum(EFFORT_LEVELS).optional();
+
 const guestThread = z.strictObject({
   /** The one thread (or channel) this applies to. */
   threadId: snowflake,
@@ -45,6 +49,7 @@ const guestThread = z.strictObject({
   promptFile: z.string().min(1),
   /** Empty = the bot's normal model. */
   model: z.string().default(""),
+  effort: guestEffort,
   /** A model server from `modelServers` (or `local`) that answers here instead. It reads the conversation. */
   server: z.string().default(""),
   dailyLimit: z.number().int().positive().default(30),
@@ -77,6 +82,7 @@ const guestServer = z.strictObject({
   promptFile: z.string().min(1),
   /** Empty = the bot's normal model. */
   model: z.string().default(""),
+  effort: guestEffort,
   /**
    * Who answers the members, wherever they write: a model server, or `claude` for the bot's own
    * connection. Empty = that one, and only where no other model reads the conversation anyway.
