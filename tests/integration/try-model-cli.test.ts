@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { claude } from "../../src/providers/claude/index.js";
-import { candidatesFor, firstFailure, forgetWorking, noteWorking, type Candidate } from "../../src/sdk/try-model.js";
+import { candidatesFor, canPass, firstFailure, forgetWorking, noteFailing, type Candidate } from "../../src/sdk/try-model.js";
 import { resetAppConfigCache } from "../../src/shared/config.js";
 import { getModelServer } from "../../src/shared/local-model.js";
 import { dropOwnEnvironment, messagesApi, type Answer, type MessagesRequest } from "../helpers/messages-api.js";
@@ -25,7 +25,7 @@ beforeAll(async () => {
   await api.listen();
   home = realpathSync(mkdtempSync(join(tmpdir(), "harness-try-")));
   const host = { baseUrl: api.url(), model: "org/Flash", apiKey: "server-key-12345", contextTokens: 200_000, efforts: ["low", "high"], thinkingTokens: 4_000 };
-  writeFileSync(join(home, "config.json"), JSON.stringify({ modelServers: { host } }));
+  writeFileSync(join(home, "config.json"), JSON.stringify({ modelServers: { host, off: { baseUrl: "http://127.0.0.1:9", model: "org/Off" } } }));
   vi.stubEnv("DISCORDCLAW_CONFIG", join(home, "config.json"));
   vi.stubEnv("HOME", home);
   vi.stubEnv("IS_SANDBOX", "1"); // else the CLI refuses to run as root, as in a container
@@ -66,14 +66,18 @@ describe("what is asked", () => {
     expect(requests[0]).toMatchObject({ model: "org/Flash", output_config: { effort: "high" }, thinking: { type: "enabled", budget_tokens: 4_000 } });
   }, 60_000);
 
-  it("is not asked again while it is known to work, also from a conversation", async () => {
-    await firstFailure([own()]);
-    expect(await firstFailure([own(), own()])).toBeUndefined();
-    noteWorking({ provider: claude, local: getModelServer("host"), model: "org/Flash", effort: "high" });
-    expect(await firstFailure([onServer()])).toBeUndefined();
-    expect(requests).toHaveLength(1);
-    await firstFailure([own({ effort: "low" })]);
+  it("is not asked again for a while, unless a conversation had an error with that model", async () => {
+    await firstFailure([own(), onServer()]);
+    expect(await firstFailure([own(), own(), onServer()])).toBeUndefined();
     expect(requests).toHaveLength(2);
+    await firstFailure([own({ effort: "low" })]);
+    expect(requests).toHaveLength(3);
+    noteFailing({ provider: claude, local: getModelServer("host"), model: "org/Flash" });
+    await firstFailure([own(), onServer()]);
+    expect(requests.slice(3).map(({ model }) => model)).toEqual(["org/Flash"]);
+    noteFailing({ provider: claude, model: "claude-opus-5-5" });
+    await firstFailure([own(), own({ effort: "low" })]);
+    expect(requests).toHaveLength(6);
   }, 60_000);
 
   it("is asked once when two want to know at the same time", async () => {
@@ -115,6 +119,19 @@ describe("what is no OK", () => {
     expect(await firstFailure([own()])).toBeUndefined();
   }, 60_000);
 
+  it("hides the key before it cuts a long answer, or its beginning would stay", async () => {
+    answer = () => ({ text: `${"x".repeat(185)} bad key server-key-12345 for this` });
+    const { reason } = (await firstFailure([onServer()]))!;
+    expect(reason).toContain("xxx bad key");
+    expect(reason).not.toContain("server-");
+  }, 60_000);
+
+  it("is a server that is switched off, which takes seconds and not minutes", async () => {
+    const started = Date.now();
+    expect(await firstFailure([onServer({ server: "off" })])).toMatchObject({ canPass: true, reason: "There was no connection for 20 seconds." });
+    expect(Date.now() - started).toBeLessThan(40_000);
+  }, 60_000);
+
   it("is silence, with what went wrong last", async () => {
     answer = () => ({ refuse: 529 });
     expect(await firstFailure([own()], 4_000)).toMatchObject({ canPass: true, reason: expect.stringMatching(/no answer within 4 seconds\. The last problem: 529 overloaded/) });
@@ -124,6 +141,21 @@ describe("what is no OK", () => {
     expect(await firstFailure([onServer({ server: "gone" })])).toMatchObject({ reason: expect.stringContaining("not in `modelServers`"), canPass: false });
     expect(requests).toEqual([]);
   });
+});
+
+it.each([
+  ["Selected model is at capacity. Please try a different model.", true],
+  ["We're currently experiencing high demand, which may cause temporary errors.", true],
+  ["You've hit your usage limit. Try again at 5pm.", true],
+  ["Connection failed: error sending request", true],
+  ["Unable to connect to API (ConnectionRefused)", true],
+  ["Claude Code process exited with code 143", true],
+  ["API Error: 529 overloaded", true],
+  ["API Error: 400 reasoning_effort 'max' is not supported", false],
+  ["API Error: 404 model: claude-none-9", false],
+  ["It costs 5000 tokens", false],
+])("knows what goes away by itself: %s (%s)", (reason, passes) => {
+  expect(canPass(reason)).toBe(passes);
 });
 
 it("tries out each model that the router could pick", () => {

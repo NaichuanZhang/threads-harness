@@ -184,16 +184,6 @@ describe("a Codex thread", () => {
     expect(askedFor("turn/start")).toEqual([expect.objectContaining({ effort: "high", input: [expect.objectContaining({ text: "Reply with the single word OK." })] })]);
   });
 
-  it("is not tried out while a conversation runs on it", async () => {
-    const { firstFailure, forgetWorking } = await import("../../src/sdk/try-model.js");
-    forgetWorking();
-    const t = thread();
-    await t.say("hello");
-    await t.until(/📊/);
-    expect(await firstFailure([{ provider: codex, model: "codex/gpt-test" }])).toBeUndefined();
-    expect(askedFor("thread/start")).toHaveLength(1);
-  });
-
   it("adds a message to the running turn, and starts a new one when that turn is just over", async () => {
     const t = thread();
     await t.say("please wait");

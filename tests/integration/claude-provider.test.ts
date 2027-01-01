@@ -12,7 +12,9 @@ import { getModelServer } from "../../src/shared/local-model.js";
 import { clearSelectedModel, resolveSessionModel, setSelectedModel, usedWindow } from "../../src/shared/models.js";
 import { buildSessionPrompt } from "../../src/sdk/session-prompt.js";
 import { SdkSession } from "../../src/sdk/session.js";
+import { firstFailure, forgetWorking } from "../../src/sdk/try-model.js";
 import { relayTo } from "../helpers/relay.js";
+
 
 const local = getModelServer("local");
 
@@ -383,7 +385,13 @@ describe("Claude's messages as events", () => {
       { type: "key-refused", problem: "Model server `gateway` refused the key. Check its `apiKey` in data/config.json and .env." },
     ]);
     expect(events(retry)).toEqual([{ type: "key-refused", problem: signInProblem() }]);
-    for (const other of [{ attempt: 2 }, { error_status: 529, error: "overloaded" }]) expect(events({ ...retry, ...other })).toEqual([{ type: "activity" }]);
+  });
+
+  it("says why it tries again, for whoever does not wait as long as the CLI does", () => {
+    const retry = { type: "system", subtype: "api_retry", attempt: 2, max_retries: 10, error_status: 401, error: "authentication_failed" };
+    expect(events(retry)).toEqual([{ type: "retrying", problem: "401 authentication failed" }]);
+    expect(events({ ...retry, attempt: 1, error_status: 529, error: "overloaded" })).toEqual([{ type: "retrying", problem: "529 overloaded" }]);
+    expect(events({ ...retry, error_status: null, error: "unknown" })).toEqual([{ type: "retrying", problem: "no connection", isUnreachable: true }]);
   });
 
   it("turns anything else into a sign of life, so a quiet session is not taken for idle", () => {
@@ -412,6 +420,35 @@ describe("the session's side", () => {
     const lean = buildSessionPrompt({ ...context, local: { ...local, lean: true } });
     expect(lean.length).toBeLessThan(full.length);
     expect(lean).toContain("Answer in French.");
+  });
+
+  it("has its model tried out again after a turn with an error, and not after a good one", async () => {
+    const start = vi.spyOn(claude, "start").mockImplementation(
+      () =>
+        (async function* () {
+          yield { type: "text", text: "OK" };
+          yield { type: "turn-end" };
+        })() as never,
+    );
+    try {
+      const session = new SdkSession({ id: "100000000000000036", send: async () => undefined });
+      const { handle } = session as unknown as { handle(event: AgentEvent): void };
+      Object.assign(session, { at: { provider: claude, model: "claude-opus-5-5" } });
+      const usage = { inputTokens: 5, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, durationMs: 0 };
+      const ask = () => firstFailure([{ provider: claude, model: "claude-opus-5-5" }]);
+      forgetWorking();
+      handle.call(session, { type: "turn-end", usage });
+      await ask();
+      expect(start).toHaveBeenCalledTimes(1); // that a conversation goes well is no proof
+      handle.call(session, { type: "turn-end", usage });
+      await ask();
+      expect(start).toHaveBeenCalledTimes(1);
+      handle.call(session, { type: "turn-end", usage, error: "API Error: 503" });
+      await ask();
+      expect(start).toHaveBeenCalledTimes(2);
+    } finally {
+      start.mockRestore();
+    }
   });
 
   describe("when a conversation is summarised", () => {

@@ -101,6 +101,15 @@ const AGENT_OUTCOME: Record<string, AgentOutcome> = {
 const NO_USAGE = { input: 0, cached: 0, output: 0 };
 
 /** Follows one conversation: its running turn, what it used, and its subagents. */
+/** For whoever waits for an answer and gives up before Codex does. Without a connection it waits for the network, for minutes. */
+function retrying({ message, additionalDetails, codexErrorInfo }: Fields): AgentEvent {
+  const problem = text(additionalDetails) || text(message) || "no reason given";
+  const [kind, detail] = isRecord(codexErrorInfo) ? (Object.entries(codexErrorInfo)[0] ?? []) : [];
+  const hasStatus = isRecord(detail) && Boolean(detail.httpStatusCode);
+  const isUnreachable = !hasStatus && (/ConnectionFailed$/.test(kind ?? "") || problem.startsWith("Connection failed"));
+  return { type: "retrying", problem, ...(isUnreachable ? { isUnreachable } : {}) };
+}
+
 export class CodexEvents {
   /** The turn in flight, if any. */
   activeTurn: string | undefined;
@@ -156,6 +165,8 @@ export class CodexEvents {
         return item ? this.completed(item) : [];
       case "turn/completed":
         return isRecord(params.turn) ? [this.ended(params.turn)] : [];
+      case "error":
+        return params.willRetry === true && isRecord(params.error) ? [retrying(params.error)] : [];
       default:
         return [];
     }

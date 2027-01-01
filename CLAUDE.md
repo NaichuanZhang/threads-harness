@@ -234,7 +234,14 @@ The agents do it themselves. The bot decides when, shows that, and says when it 
 
 ### Trying a model out
 
-Every command that changes a model or an effort asks `bot/model-check.ts` first, which has `sdk/try-model.ts` put one question to what would answer then (`candidatesFor()`; with the router both of its models). Only an OK counts: a proxy can answer 200 with an error in words. Nothing is saved before that, and the settings are read again after it, because it takes a while. What is in use already is not tried (`isSameCandidate()`: agent, entry of the server, model and the effort as it would really be sent), nor what worked within the hour, which a finished turn says as well (`noteWorking()` in `finishTurn()`, not after a failover). `StartOptions.isTrial` is a start like any other, so that the connection, effort and thinking are those of a conversation, minus our tools, notes, settings files and the record. One built-in tool stays in, because some models refuse any. `canPass()` tells an overload from a wrong name, by the words: for an app that is a 503 and not a 502. In other tests `firstFailure` is a stand-in.
+Every command that changes a model or an effort asks `bot/model-check.ts` first, which has `sdk/try-model.ts` put one question to what would answer then (`candidatesFor()`; with the router both of its models). Only an OK counts: a proxy can answer 200 with an error in words.
+
+- **Nothing is saved before that**, and it takes a while. So test and saving go through `inOrder()` together, one change of a place after another, and `whyNotChange()` looks at the settings again after each test, because the channel's effort can change while a thread's model is tried. Whoever saves reads the settings anew.
+- **Open conversations** that go by the channel or the bot and have the other half of their own are in the list as well (`Change.threadId`): `/effort` in a channel reaches a thread with its own model at once.
+- **Not tried:** what is in use there already (`isSameCandidate()`: agent, entry of the server, model and the effort as it would really be sent), and what has said OK within the hour. An error in a conversation ends that (`noteFailing()`). That a conversation goes well proves nothing: another model can have stood in, the reply can be an error in words, and a turn that was interrupted has no error.
+- **What only the operator may use** is refused and not left out, or a bot-wide change would count as tried.
+- `StartOptions.isTrial` is a start like any other, so that the connection, effort and thinking are those of a conversation, minus our tools, notes, settings files and the record. One built-in tool stays in, because some models refuse any.
+- `retrying` events say why the agent tries again. Without a connection (`isUnreachable`) the test gives up after 20 s, because both agents go on for minutes. `canPass()` tells an overload from a wrong name, by the words: for an app that is a 503 and not a 502. In other tests `firstFailure` is a stand-in.
 
 ### Changing the model of a conversation
 

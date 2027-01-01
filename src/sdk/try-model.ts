@@ -3,8 +3,10 @@
 // model server. Only an OK counts. Otherwise a wrong name or a level that the server refuses
 // shows in the middle of somebody's work, or at night in a scheduled job.
 //
-// The question says nothing of the conversation, and leaves no record. What has answered
-// lately, here or in a conversation, is not asked again.
+// The question says nothing of the conversation, and leaves no record. What has said OK
+// lately is not asked again, unless a conversation had an error with it since. That a
+// conversation goes well is no proof: another model can have stood in, the reply can be an
+// error in words, and an effort can have changed while it ran.
 
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -24,9 +26,12 @@ const IS_OK = /\bok(?:ay)?\b/i;
 const PATIENCE_MS = 60_000;
 /** A server of one's own may have to load the model first. */
 const SERVER_PATIENCE_MS = 3 * 60_000;
+/** But not for one that is switched off. */
+const NO_CONNECTION_MS = 20_000;
 /** What has worked may stop working, but hardly within so long. */
 const REMEMBERED_MS = 60 * 60_000;
 const MAX_REASON_CHARS = 500;
+const MAX_REPLY_CHARS = 200;
 
 export interface Candidate {
   provider: AgentProvider;
@@ -44,17 +49,18 @@ export interface Failure {
   canPass: boolean;
 }
 
-/** What has answered, and when. */
+/** What has said OK, and when. */
 const worked = new Map<string, number>();
 const running = new Map<string, Promise<Failure | undefined>>();
 
 type Ready = Omit<Candidate, "server"> & { local?: ModelServer };
 
-const keyOf = ({ provider, local, model, effort }: Ready): string => JSON.stringify([provider.id, local ?? null, model ?? null, effort ?? null]);
+const modelKey = ({ provider, local, model }: Ready): string => JSON.stringify([provider.id, local ?? null, model ?? null]);
+const keyOf = (ready: Ready): string => `${modelKey(ready)} ${ready.effort ?? ""}`;
 
-/** A conversation got an answer with this, so nobody has to ask whether it works. */
-export function noteWorking(used: Ready, now = Date.now()): void {
-  worked.set(keyOf(used), now);
+/** A conversation had an error with this model, so that it has worked before is no proof any more, with any effort. */
+export function noteFailing(used: Omit<Ready, "effort">): void {
+  for (const key of worked.keys()) if (key.startsWith(`${modelKey(used)} `)) worked.delete(key);
 }
 
 /** For tests. */
@@ -100,39 +106,51 @@ function tryOut(candidate: Candidate, patienceMs?: number): Promise<Failure | un
   const key = keyOf(ready);
   if (Date.now() - (worked.get(key) ?? -Infinity) < REMEMBERED_MS) return Promise.resolve(undefined);
 
+  const clean = (said: string) => (ready.local ? hideAddress(said, ready.local) : said);
+  const failure = (reason: string, passes: boolean): Failure => {
+    const name = server && ready.local ? serverLabel({ name: server, model: ready.local.model }) : modelLabel(model ?? "");
+    return { label: `**${name}**${ready.effort ? ` with ${ready.effort} effort` : ""}`, reason: reason.slice(0, MAX_REASON_CHARS), canPass: passes };
+  };
   const mine = running.get(key) ?? ask(ready, patienceMs).then(
     (reply): Failure | undefined => {
-      if (IS_OK.test(reply)) return void noteWorking(ready);
-      return failure(ready, server, reply.trim() ? `It was asked for an OK and answered: “${reply.trim().slice(0, 200)}”` : "It was asked for an OK, and answered nothing.", false);
+      if (IS_OK.test(reply)) return void worked.set(key, Date.now());
+      // Cleaned before it is cut, or half a key would stay.
+      const said = clean(reply.trim()).slice(0, MAX_REPLY_CHARS);
+      return failure(said ? `It was asked for an OK and answered: “${said}”` : "It was asked for an OK, and answered nothing.", false);
     },
     (err: unknown) => {
-      const reason = err instanceof Error ? err.message : String(err);
-      return failure(ready, server, reason, canPass(reason));
+      const reason = clean(err instanceof Error ? err.message : String(err));
+      return failure(reason, canPass(reason));
     },
   ).finally(() => running.delete(key));
   running.set(key, mine);
   return mine;
-
-  function failure({ local, effort }: Ready, name: string | undefined, said: string, passes: boolean): Failure {
-    const reason = (local ? hideAddress(said, local) : said).slice(0, MAX_REASON_CHARS);
-    const label = name && local ? serverLabel({ name, model: local.model }) : modelLabel(model ?? "");
-    return { label: `**${label}**${effort ? ` with ${effort} effort` : ""}`, reason, canPass: passes };
-  }
 }
+
+/** An overload, a limit that ends, no connection, or an agent that was stopped. */
+const PASSES = [
+  /\b(?:408|409|429|5\d\d)\b/,
+  /overloaded|at capacity|high demand|temporar|rate.?limit|usage limit|try again (?:later|at|in)\b/i,
+  /no answer within|timed? ?out|no connection|connection ?(?:error|failed|refused|reset|closed|lost)|\bE(?:CONN\w+|AI_AGAIN|NOTFOUND|TIMEDOUT)\b/i,
+  /exited with code 143|SIGTERM/,
+];
 
 /** Does this go away by itself? The agents say it in words only. */
-export function canPass(reason: string): boolean {
-  return /\b(?:408|409|429|5\d\d)\b|overloaded|rate.?limit|no answer within|timed? ?out|connection (?:error|refused|reset|closed)|\bE(?:CONN\w+|AI_AGAIN|NOTFOUND|TIMEDOUT)\b/i.test(reason);
-}
+export const canPass = (reason: string): boolean => PASSES.some((words) => words.test(reason));
 
 /** One message to an agent without tools, notes or a record. Returns what it says, and throws with the reason when it does not. */
 async function ask({ provider, local, model, effort }: Ready, patience = local ? SERVER_PATIENCE_MS : PATIENCE_MS): Promise<string> {
   const abort = new AbortController();
   let lastProblem = "";
-  let timer: NodeJS.Timeout | undefined;
-  const tooLate = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`There was no answer within ${patience / 1000} seconds.${lastProblem && ` The last problem: ${lastProblem}`}`)), patience);
-  });
+  let giveUp = (_: Error) => {};
+  const tooLate = new Promise<never>((_, reject) => (giveUp = reject));
+  const late = setTimeout(() => giveUp(new Error(`There was no answer within ${patience / 1000} seconds.${lastProblem && ` The last problem: ${lastProblem}`}`)), patience);
+  let unreachable: NodeJS.Timeout | undefined;
+  const noteRetry = (problem: string, isUnreachable = false) => {
+    lastProblem = problem;
+    if (!isUnreachable) unreachable = void clearTimeout(unreachable);
+    else unreachable ??= setTimeout(() => giveUp(new Error(`There was no connection for ${NO_CONNECTION_MS / 1000} seconds.`)), NO_CONNECTION_MS);
+  };
   const answer = async (): Promise<string> => {
     const session = provider.start({
       messages: (async function* () {
@@ -147,7 +165,7 @@ async function ask({ provider, local, model, effort }: Ready, patience = local ?
     for await (const event of session) {
       if (event.type === "text" && !event.isError) said += event.text;
       if (event.type === "key-refused") throw new Error(event.problem);
-      if (event.type === "retrying") lastProblem = event.problem;
+      if (event.type === "retrying") noteRetry(event.problem, event.isUnreachable);
       if (event.type !== "turn-end") continue;
       if (event.error) throw new Error(event.error);
       return said;
@@ -157,7 +175,8 @@ async function ask({ provider, local, model, effort }: Ready, patience = local ?
   try {
     return await Promise.race([answer(), tooLate]);
   } finally {
-    clearTimeout(timer);
+    clearTimeout(late);
+    clearTimeout(unreachable);
     abort.abort();
   }
 }

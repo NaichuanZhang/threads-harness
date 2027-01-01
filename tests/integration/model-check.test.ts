@@ -19,13 +19,19 @@ writeFileSync(join(dir, "config.json"), JSON.stringify({ discord: { operatorUser
 vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ data: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"].map((id) => ({ id })) }), { status: 200 }));
 
 /** What was tried, and how that ends. */
-const test = vi.hoisted(() => ({ asked: [] as Candidate[][], ends: async (): Promise<Failure | undefined> => undefined }));
+const test = vi.hoisted(() => ({
+  asked: [] as Candidate[][],
+  ends: async (_: Candidate[]): Promise<Failure | undefined> => undefined,
+  /** The conversations that are open. */
+  open: [] as { channelId: string; parentId: string | null; destination?: object }[],
+}));
+vi.mock("../../src/sdk/index.js", async (original) => ({ ...(await original<object>()), activeSdkSessions: () => test.open }));
 vi.mock("../../src/sdk/try-model.js", async (original) => ({
   ...(await original<object>()),
   firstFailure: async (candidates: Candidate[]) => {
     if (candidates.length === 0) return undefined;
     test.asked.push(candidates);
-    return test.ends();
+    return test.ends(candidates);
   },
 }));
 
@@ -33,6 +39,7 @@ const { getChannelConfig, getConfig, getDb, initDb, setChannelConfig } = await i
 const { handleInteraction, setCommandsCronService } = await import("../../src/bot/commands.js");
 const { setModelFor } = await import("../../src/bot/model-switch.js");
 const { claude } = await import("../../src/providers/claude/index.js");
+const { codex } = await import("../../src/providers/codex/index.js");
 const { CronService } = await import("../../src/cron/service.js");
 const { getSelectedModel, invalidateModelCache, setSelectedModel } = await import("../../src/shared/models.js");
 const { isAutoMode } = await import("../../src/shared/model-router.js");
@@ -50,6 +57,7 @@ beforeEach(() => {
   invalidateModelCache();
   test.asked = [];
   test.ends = async () => undefined;
+  test.open = [];
   channelId = `check-${++n}`;
   threadId = `${channelId}-thread`;
   setChannelConfig(threadId, { parentId: channelId, settings: {} });
@@ -61,8 +69,22 @@ afterAll(() => {
 });
 
 const broken = (canPass = false) => void (test.ends = async () => ({ label: "**x · Claude**", reason: "There is no such model.", canPass }));
+/** The first test takes until `go()`, all others none. */
+function slowFirst(): { go: () => void } {
+  let go = () => {};
+  const first = new Promise<void>((resolve) => (go = resolve));
+  let isFirst = true;
+  test.ends = async () => {
+    if (!isFirst) return undefined;
+    isFirst = false;
+    await first;
+    return undefined;
+  };
+  return { go: () => go() };
+}
+const names = (candidates: Candidate[] = []) => candidates.map(({ provider, server, model, effort }) => [server ?? provider.id, model, effort]);
 /** What was tried last, without the objects. */
-const tried = () => (test.asked.at(-1) ?? []).map(({ provider, server, model, effort }) => [server ?? provider.id, model, effort]);
+const tried = () => names(test.asked.at(-1));
 const settings = (id = threadId) => getChannelConfig(id)?.settings ?? {};
 
 async function slash(commandName: string, options: Record<string, string>, { inThread = true, userId = OPERATOR } = {}): Promise<string> {
@@ -207,6 +229,13 @@ describe("the model of a scheduled job", () => {
     broken();
     expect(await slash("cron", { sub: "set-model", id, model: "claude-haiku-5-5" }, { inThread: false })).toContain("❌ Nothing changed");
     expect(jobs.get(id)!.payload).not.toMatchObject({ model: "claude-haiku-5-5" });
+
+    // Somebody writes another text for it meanwhile.
+    test.ends = async () => void jobs.update(id, { payload: { kind: "agentTurn", message: "do that" } });
+    expect(await slash("cron", { sub: "set-model", id, model: "claude-haiku-5-5" }, { inThread: false })).not.toContain("❌");
+    expect(jobs.get(id)!.payload).toEqual({ kind: "agentTurn", message: "do that", model: "claude-haiku-5-5" });
+    test.ends = async () => void jobs.remove(id);
+    expect(await slash("cron", { sub: "set-model", id, model: "claude-sonnet-5-5" }, { inThread: false })).toContain("Failed to update");
   });
 });
 
@@ -234,15 +263,103 @@ describe("an app that sets both", () => {
   });
 });
 
-it("does not spend the operator's own plan on somebody else's test", async () => {
-  const auth = vi.spyOn(claude, "auth").mockReturnValue("plan");
+describe("two changes at a time", () => {
+  it("count in the order they were typed, also when the first one takes longer", async () => {
+    setChannelConfig(threadId, { settings: { effort: "low" } });
+    for (const [where, now] of [[{}, () => settings().effort], [{ where: "everywhere" }, () => getConfig("session_effort")]] as const) {
+      const { go } = slowFirst();
+      const both = [slash("effort", { level: "max", ...where }), slash("effort", { level: "low", ...where })];
+      go();
+      await Promise.all(both);
+      expect(now()).toBe("low");
+    }
+    setSelectedModel("claude-sonnet-5-5");
+    const { go } = slowFirst();
+    const both = [model("claude-haiku-5-5", { where: "everywhere" }), model("claude-sonnet-5-5", { where: "everywhere" })];
+    go();
+    await Promise.all(both);
+    expect(getSelectedModel()).toBe("claude-sonnet-5-5");
+  });
+
+  it("are tried with each other: a model and an effort for the same thread", async () => {
+    const { go } = slowFirst();
+    const both = [model("claude-haiku-5-5"), slash("effort", { level: "max" })];
+    go();
+    await Promise.all(both);
+    expect(test.asked.map(names)).toEqual([[["claude", "claude-haiku-5-5", undefined]], [["claude", "claude-haiku-5-5", "max"]]]);
+    const app = setModelFor({ channelId: threadId, parentId: channelId }, { effort: "low" });
+    await Promise.all([model("claude-sonnet-5-5"), app]);
+    expect(tried()).toEqual([["claude", "claude-sonnet-5-5", "low"]]);
+  });
+
+  it("are tried again when the channel's effort has changed meanwhile", async () => {
+    test.ends = async ([one]) => {
+      if (!one!.effort) setChannelConfig(channelId, { settings: { effort: "max" } });
+      return one!.effort ? { label: "**haiku**", reason: "Not that one.", canPass: false } : undefined;
+    };
+    expect(await model("claude-haiku-5-5")).toContain("Not that one.");
+    expect(tried()).toEqual([["claude", "claude-haiku-5-5", "max"]]);
+    expect(settings()).toEqual({});
+  });
+});
+
+describe("conversations that are open elsewhere", () => {
+  const haiku = { threadModel: "claude-haiku-5-5", localModel: false };
+  /** The last test fails, the ones before pass. */
+  const failWith = (id: string) => void (test.ends = async ([one]) => (one!.model === id ? { label: "**haiku**", reason: "Not that one.", canPass: false } : undefined));
+
+  it("get the effort of their channel at once, so it is tried with their model as well", async () => {
+    setChannelConfig(threadId, { settings: haiku });
+    test.open = [{ channelId: threadId, parentId: channelId, destination: { provider: claude, model: "claude-haiku-5-5" } }, { channelId: "other", parentId: "elsewhere" }];
+    failWith("claude-haiku-5-5");
+    expect(await slash("effort", { level: "max" }, { inThread: false })).toBe(
+      `❌ Nothing changed: **haiku** did not pass a short test. Not that one.\n-# <#${threadId}> is open and would get it too, beside a setting of its own.`,
+    );
+    expect(test.asked.map(names)).toEqual([[["claude", "claude-opus-5-5", "max"]], [["claude", "claude-haiku-5-5", "max"]]]);
+    expect(settings(channelId)).toEqual({});
+    expect(await slash("effort", { level: "max", where: "everywhere" }, { inThread: false })).toContain("Nothing changed");
+    setChannelConfig(threadId, { settings: { ...haiku, effort: "low" } }); // now it has its own
+    expect(await slash("effort", { level: "max" }, { inThread: false })).toContain("is **max** here");
+  });
+
+  it("get the model of their channel or of the bot, so it is tried with their effort as well", async () => {
+    setChannelConfig(threadId, { settings: { effort: "max" } });
+    test.open = [{ channelId: threadId, parentId: channelId }];
+    for (const more of [{}, { where: "everywhere" }]) {
+      test.asked = [];
+      test.ends = async ([one]) => (one!.effort ? { label: "**haiku**", reason: "Not that one.", canPass: false } : undefined);
+      expect(await model("claude-haiku-5-5", more, { inThread: false })).toContain(`<#${threadId}> is open`);
+      expect(test.asked.map(names)).toEqual([[["claude", "claude-haiku-5-5", undefined]], [["claude", "claude-haiku-5-5", "max"]]]);
+    }
+    expect(settings(channelId)).toEqual({});
+    setChannelConfig(threadId, { settings: { effort: "max", threadModel: "claude-sonnet-5-5", localModel: false } });
+    for (const more of [{}, { where: "everywhere" }]) expect(await model("claude-haiku-5-5", more, { inThread: false })).toContain("✅");
+  });
+});
+
+it("changes nothing to what only the operator may use, and does not spend their plan on a test", async () => {
+  const stubs = [
+    vi.spyOn(codex, "auth").mockReturnValue("plan"),
+    vi.spyOn(codex, "isReady").mockReturnValue(true),
+    vi.spyOn(codex, "listModels").mockRejectedValue(new Error("no list today")),
+  ];
   try {
-    await slash("effort", { level: "low" }, { userId: FRIEND });
+    const by = { userId: FRIEND };
+    const everywhere = { where: "everywhere" };
+    expect(await model("codex/gpt-typo", everywhere, by)).toContain("❌ Nothing changed: Codex runs on the operator's own subscription");
+    expect(getSelectedModel()).toBeFalsy();
+    setChannelConfig(threadId, { settings: { threadModel: "codex/gpt-typo", localModel: false } });
+    for (const where of [{}, everywhere]) expect(await slash("effort", { level: "low", ...where }, by)).toContain("operator's own subscription");
     expect(test.asked).toEqual([]);
+    expect(settings()).not.toHaveProperty("effort");
+    // One that is open below a channel of theirs is the operator's business, and does not stop them.
+    test.open = [{ channelId: threadId, parentId: channelId }];
+    expect(await slash("effort", { level: "low" }, { ...by, inThread: false })).toContain("is **low** here");
+    expect(tried()).toEqual([["claude", "claude-opus-5-5", "low"]]);
     await slash("effort", { level: "max" });
-    expect(test.asked).toHaveLength(1);
+    expect(tried()).toEqual([["codex", "codex/gpt-typo", "max"]]);
   } finally {
-    auth.mockRestore();
+    for (const stub of stubs) stub.mockRestore();
   }
 });
 

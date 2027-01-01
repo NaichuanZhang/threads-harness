@@ -298,7 +298,8 @@ export type AgentEvent =
   /** The agent's key was refused, and it goes on trying by itself. `problem` is for the channel, in words. */
   | { type: "key-refused"; problem: string }
   /** A request failed, and the agent tries it again by itself. Nothing to show: most of these pass. */
-  | { type: "retrying"; problem: string }
+  /** `isUnreachable`: there was no connection, so nobody has refused anything. */
+  | { type: "retrying"; problem: string; isUnreachable?: true }
   /**
    * The agent summarised the conversation to make room, at `before` tokens. `after`:
    * what it still fills, everything the model is sent included.

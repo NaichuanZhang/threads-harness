@@ -100,6 +100,17 @@ describe("a Codex turn", () => {
     expect(new CodexEvents(THREAD, { hasSignIn: false }).translate(limits)).toEqual(QUIET);
   });
 
+  it("says why it tries a request again, and whether there was a connection at all", () => {
+    const events = make();
+    const failed = (codexErrorInfo: unknown, more: object = {}) => events.translate(note("error", { willRetry: true, error: { message: "stream error", codexErrorInfo }, ...more }));
+    expect(failed("serverOverloaded")).toEqual([{ type: "retrying", problem: "stream error" }]);
+    expect(failed({ responseStreamConnectionFailed: { httpStatusCode: 503 } })).toEqual([{ type: "retrying", problem: "stream error" }]);
+    expect(failed({ httpConnectionFailed: { httpStatusCode: null } })).toEqual([{ type: "retrying", problem: "stream error", isUnreachable: true }]);
+    const offline = { message: "Reconnecting... waiting for network", codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } }, additionalDetails: "Connection failed: error sending request" };
+    expect(failed(null, { error: offline })).toEqual([{ type: "retrying", problem: "Connection failed: error sending request", isUnreachable: true }]);
+    expect(failed("other", { willRetry: false })).toEqual(QUIET); // the turn ends with it
+  });
+
   it("ignores threads that are not its own", () => {
     const events = make();
     startTurn(events);
