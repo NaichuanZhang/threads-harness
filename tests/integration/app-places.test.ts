@@ -85,6 +85,7 @@ describe("what an app may say", () => {
     ["with something else than a place", { places: ["general"], contexts: {}, answers: {} }, /discord:/],
     ["with an answer nobody knows", { places: [], contexts: {}, answers: { "discord:100000000000000011": "always" } }, /mentions/],
     ["with too many places", { places: many(5000), contexts: {}, answers: { [many(1)[0]]: "never" } }, /5000/],
+    ["with too many open threads", { places: [], contexts: {}, answers: {}, keepOpen: many(5001) }, /5000/],
     ["with too many contexts", { places: [], contexts: Object.fromEntries(many(1001).map((_, n) => [`c-${n}`, { places: [] }])), answers: {} }, /1000/],
   ])("is refused %s, and then nothing changes", async (_what, body, reason) => {
     await keep({ places: at(one.id) });
@@ -92,11 +93,21 @@ describe("what an app may say", () => {
     expect((await ask("GET", "places")).body.places).toEqual(at(one.id));
   });
 
+  it("leaves a database that an older version of the bot can read, and takes over what that wrote", async () => {
+    await keep({ places: at(one.id), keepOpen: at(one.id) });
+    const { kept } = getDb().prepare("SELECT kept FROM app_places").get() as { kept: string };
+    expect(Object.keys(JSON.parse(kept)).sort()).toEqual(["answers", "contexts", "places"]); // it refuses anything else
+    getDb().prepare("INSERT OR REPLACE INTO app_places (app, kept, at) VALUES ('inbox', ?, 1)").run(kept);
+    bot.stop();
+    start();
+    expect((await ask("GET", "places")).body).toMatchObject({ places: at(one.id), keepOpen: [] });
+  });
+
   it("counts at once, and after a restart", async () => {
     expect((await ask("GET", `places/discord:${one.id}`)).status).toBe(403);
     const contexts = { red: { places: at(one.id), threadsApart: false } };
-    const answer = { places: at(one.id), contexts, answers: { [`discord:${one.id}`]: "never" }, problems: [] };
-    expect(await keep({ places: at(one.id, one.id), contexts: { red: { places: at(one.id) } }, answers: { [`discord:${one.id}`]: "never" } })).toEqual({ status: 200, body: answer });
+    const answer = { places: at(one.id), contexts, answers: { [`discord:${one.id}`]: "never" }, keepOpen: at(two.id), problems: [] };
+    expect(await keep({ places: at(one.id, one.id), contexts: { red: { places: at(one.id) } }, answers: { [`discord:${one.id}`]: "never" }, keepOpen: at(two.id, two.id) })).toEqual({ status: 200, body: answer });
     bot.stop();
     start();
     expect((await ask("GET", "places")).body).toEqual(answer);

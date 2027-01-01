@@ -15,10 +15,10 @@ import {
   botPageUrl,
   discordApi,
   DiscordTokenRejected,
-  inviteUrl,
   type DiscordApi,
   type DiscordApp,
 } from "./discord-app.js";
+import { inviteUrl } from "../shared/invite.js";
 import { isSafeEnvValue } from "./env-file.js";
 import { openConfigFile, openEnvFile, type ConfigFile, type EnvFile } from "./files.js";
 import type { Prompts } from "./prompts.js";

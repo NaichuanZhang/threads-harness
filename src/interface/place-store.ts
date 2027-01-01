@@ -10,13 +10,13 @@ const log = createLogger("apps");
 
 /** Before anything can start an agent, and after each change. */
 export function loadKept(): void {
-  const rows = getDb().prepare("SELECT app, kept FROM app_places ORDER BY app").all() as { app: string; kept: string }[];
+  const rows = getDb().prepare("SELECT app, kept, keep_open FROM app_places ORDER BY app").all() as { app: string; kept: string; keep_open: string }[];
   const unread: string[] = [];
-  const all = rows.map(({ app, kept }): KeptBy => {
+  const all = rows.map(({ app, kept, keep_open: keepOpen }): KeptBy => {
     let stored: unknown;
     try {
       stored = JSON.parse(kept);
-      return { app, ...readKept(stored) };
+      return { app, ...readKept(stored, JSON.parse(keepOpen)) };
     } catch (err) {
       // Nobody gets an agent then, see sdk/agent-setup.ts. What can be told of it stays for the app's next list.
       log.error(`Cannot read which places the app "${app}" keeps. Nobody gets an agent until it says so again, or DELETE /places/${app} on the control socket removes it`, err, { app });
@@ -27,17 +27,17 @@ export function loadKept(): void {
   setKept(all, unread);
 }
 
-export function saveKept(app: string, kept: Kept): void {
-  getDb().prepare("INSERT OR REPLACE INTO app_places (app, kept, at) VALUES (?, ?, ?)").run(app, JSON.stringify(kept), Date.now());
+export function saveKept(app: string, { keepOpen, ...kept }: Kept): void {
+  getDb().prepare("INSERT OR REPLACE INTO app_places (app, kept, keep_open, at) VALUES (?, ?, ?, ?)").run(app, JSON.stringify(kept), JSON.stringify(keepOpen), Date.now());
   loadKept();
 }
 
 export const keptBy = (app: string): KeptBy | undefined => keptByApps().all.find((one) => one.app === app);
 
-/** As the app and the operator see it, with what the config overrules. */
-export function viewOf(kept: Kept | undefined): object {
-  const { places, contexts, answers } = kept ?? { places: [], contexts: {}, answers: {} };
-  return { places, contexts, answers, problems: kept ? overruled(getFileConfig(), kept) : [] };
+/** As the app and the operator see it, with what the config overrules and `more` that does not work. */
+export function viewOf(kept: Kept | undefined, more: readonly object[] = []): object {
+  const { places, contexts, answers, keepOpen } = kept ?? { places: [], contexts: {}, answers: {}, keepOpen: [] };
+  return { places, contexts, answers, keepOpen, problems: [...(kept ? overruled(getFileConfig(), kept) : []), ...more] };
 }
 
 /** What every app keeps, for the operator. */

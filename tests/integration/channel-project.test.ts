@@ -60,7 +60,7 @@ vi.mock("../../src/sdk/git.js", async (orig) => {
 const { getChannelConfig, initDb, setChannelConfig } = await import("../../src/db/index.js");
 const { handleInteraction } = await import("../../src/bot/commands.js");
 const { claudeProjectDir } = await import("../../src/providers/claude/transcripts.js");
-const { sdkSessionDir } = await import("../../src/sdk/session-dirs.js");
+const { sdkSessionDir, seedNotes } = await import("../../src/sdk/session-dirs.js");
 const { PROJECT_ROOT } = await import("../../src/shared/paths.js");
 const sdk = await import("../../src/sdk/session.js");
 const { withoutPaths } = await import("../../src/sdk/work-dir.js");
@@ -178,6 +178,14 @@ describe("a project folder shared by the threads", () => {
     expect(told).toContain(own);
     expect(told).toMatch(/other threads/);
     for (const tool of ["list_threads", "search_threads", "who_edited"]) expect(told).toContain(tool);
+    expect(told).not.toContain("Read these instructions");
+  });
+
+  it("does not hide the notes of an app that opened the thread", async () => {
+    await setProject({ path: folder("site-31", false) });
+    seedNotes(thread("noted"), channelId, "Order 5", "The order is a red kite.");
+    const told = (await say("noted"))!.options.systemPrompt.append;
+    expect(told).toContain(`Read these instructions before you start:\n  ${path.join(sdkSessionDir(thread("noted"), channelId), "CLAUDE.md")}`);
   });
 
   it("is named in the channel once per thread, without the full path", async () => {

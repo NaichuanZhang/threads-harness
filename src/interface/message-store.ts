@@ -47,7 +47,8 @@ type Row = {
 const read = (row: unknown): AppMessage | undefined => {
   if (!row) return undefined;
   const { spec, message_id, channel_id, thread_id, in_doubt, ...rest } = row as Row;
-  return { ...rest, spec: JSON.parse(spec) as MessageSpec, messageId: message_id, channelId: channel_id, threadId: thread_id, inDoubt: in_doubt === 1 };
+  // One from before a field was added has to be the same as one that leaves it out now.
+  return { ...rest, spec: { previews: true, ...(JSON.parse(spec) as Omit<MessageSpec, "previews">) }, messageId: message_id, channelId: channel_id, threadId: thread_id, inDoubt: in_doubt === 1 };
 };
 
 export const getMessage = (app: string, id: string): AppMessage | undefined =>
@@ -62,6 +63,11 @@ export function addAppMessage(app: string, id: string, spec: MessageSpec): AppMe
   const nonce = randomBytes(12).toString("hex");
   getDb().prepare("INSERT INTO app_messages (app, id, spec, state, nonce, at) VALUES (?, ?, ?, 'sending', ?, ?)").run(app, id, JSON.stringify(spec), nonce, Date.now());
   return getMessage(app, id)!;
+}
+
+/** One that is there already. In doubt, because what it says now is not in the spec. */
+export function adoptMessage(app: string, id: string, spec: MessageSpec, messageId: string, channelId: string): AppMessage {
+  return saveMessage({ ...addAppMessage(app, id, spec), state: "sent", messageId, channelId, inDoubt: true });
 }
 
 export function saveMessage(message: AppMessage): AppMessage {

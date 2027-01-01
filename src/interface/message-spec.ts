@@ -1,6 +1,7 @@
 // What an app wants to post, and how Discord is told. Pure.
 
 import { isAbsolute } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { ButtonStyle, ComponentType } from "discord.js";
 import { z } from "zod";
 import { placeSchema } from "./request.js";
@@ -53,6 +54,8 @@ export const messageSchema = z
     /** Who is notified. A name in the text alone notifies nobody. */
     mention: z.array(userId).max(20).default([]),
     silent: z.boolean().default(false),
+    /** What Discord shows below a message about the links in it. */
+    previews: z.boolean().default(true),
     replyTo: z.string().regex(/^\d{15,22}$/, "must be the id of a message").optional(),
     /** Opens a thread of this name with the message. */
     thread: z.string().trim().min(1).max(100).optional(),
@@ -75,7 +78,7 @@ export const hasControls = ({ buttons, menus }: MessageSpec): boolean => buttons
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
-export const isSame = (a: MessageSpec, b: MessageSpec): boolean => same(a, b);
+export const isSame = (a: MessageSpec, b: MessageSpec): boolean => isDeepStrictEqual(a, b);
 export const hasSameControls = (a: MessageSpec, b: MessageSpec): boolean => same([a.buttons, a.menus], [b.buttons, b.menus]);
 
 /** What cannot change once Discord has the message. Undefined: the rest can. */

@@ -103,9 +103,9 @@ describe("control socket", () => {
   it("shows where apps work, and takes it back", async () => {
     const { saveKept } = await import("../../src/interface/place-store.js");
     initDb();
-    saveKept("inbox", { places: ["discord:100000000000000001"], contexts: {}, answers: {} });
+    saveKept("inbox", { places: ["discord:100000000000000001"], contexts: {}, answers: {}, keepOpen: [] });
     await start();
-    expect((await call("GET", "/places")).body).toEqual({ apps: { inbox: { places: ["discord:100000000000000001"], contexts: {}, answers: {}, problems: [] } } });
+    expect((await call("GET", "/places")).body).toEqual({ apps: { inbox: { places: ["discord:100000000000000001"], contexts: {}, answers: {}, keepOpen: [], problems: [] } } });
     expect((await call("DELETE", "/places/inbox")).status).toBe(200);
     expect((await call("DELETE", "/places/inbox")).status).toBe(404);
     expect((await call("GET", "/places")).body).toEqual({ apps: {} });

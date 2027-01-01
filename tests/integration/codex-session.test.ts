@@ -122,7 +122,7 @@ describe("a Codex thread", () => {
     await t.say("hello");
     await t.until(/📊/);
     const [start] = askedFor("thread/start");
-    expect(start.config).toMatchObject({ project_root_markers: ["sessions"], project_doc_fallback_filenames: ["CLAUDE.md"] });
+    expect(start.config).toMatchObject({ project_root_markers: ["sessions"], project_doc_fallback_filenames: ["CLAUDE.md"], project_doc_max_bytes: 256 * 1024 });
     expect(path.dirname(session.SDK_SESSIONS_DIR)).toBe(session.SDK_WORKSPACE_DIR);
     expect(path.basename(session.SDK_SESSIONS_DIR)).toBe("sessions");
   });

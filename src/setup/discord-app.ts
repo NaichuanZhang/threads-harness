@@ -6,8 +6,6 @@
 import {
   ApplicationFlags,
   DiscordAPIError,
-  OAuth2Scopes,
-  PermissionFlagsBits,
   REST,
   Routes,
   type RESTOptions,
@@ -16,40 +14,11 @@ import { z } from "zod";
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
-/** Keep in step with the list in docs/configuration.md. */
-const BOT_PERMISSIONS = [
-  PermissionFlagsBits.ViewChannel,
-  PermissionFlagsBits.SendMessages,
-  PermissionFlagsBits.EmbedLinks,
-  PermissionFlagsBits.SendMessagesInThreads,
-  PermissionFlagsBits.CreatePublicThreads,
-  PermissionFlagsBits.ManageThreads,
-  PermissionFlagsBits.ReadMessageHistory,
-  PermissionFlagsBits.AddReactions,
-  PermissionFlagsBits.AttachFiles,
-  PermissionFlagsBits.SendPolls,
-  PermissionFlagsBits.SendVoiceMessages,
-  PermissionFlagsBits.PinMessages,
-  PermissionFlagsBits.CreateEvents,
-  PermissionFlagsBits.Connect,
-  PermissionFlagsBits.Speak,
-];
-
 /** The first part of a bot token is its application id in base64. Null = not a bot token. */
 export function appIdFromToken(token: string): string | null {
   if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) return null;
   const id = Buffer.from(token.split(".")[0], "base64url").toString("utf8");
   return /^\d{15,22}$/.test(id) ? id : null;
-}
-
-/** The link that adds the bot to a server with everything it needs. */
-export function inviteUrl(appId: string): string {
-  const params = new URLSearchParams({
-    client_id: appId,
-    scope: [OAuth2Scopes.Bot, OAuth2Scopes.ApplicationsCommands].join(" "),
-    permissions: BOT_PERMISSIONS.reduce((sum, bit) => sum | bit, 0n).toString(),
-  });
-  return `https://discord.com/oauth2/authorize?${params}`;
 }
 
 export const botPageUrl = (appId: string) => `https://discord.com/developers/applications/${appId}/bot`;

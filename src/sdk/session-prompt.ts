@@ -15,7 +15,7 @@ import { MEMORY_RECALL_INSTRUCTIONS, memoryRecallIn } from "../shared/prompt-fra
 import { getSkillService, type ListedSkill } from "../skills/service.js";
 import { getSoul } from "../soul/soul.js";
 import { buildForkPrompt } from "./fork.js";
-import { SDK_SESSIONS_DIR } from "./session-dirs.js";
+import { hasNotesFromApp, SDK_SESSIONS_DIR } from "./session-dirs.js";
 import type { WorkDir } from "./work-dir.js";
 
 export interface SessionPromptContext {
@@ -116,7 +116,7 @@ function notesAbove(dir: string, notFor: readonly string[] = []): string[] {
 
 /** A session that works in its channel's project. */
 function projectFolder(dir: string, { dir: cwd, worktree }: WorkDir, notFor?: readonly string[]): string[] {
-  const above = notesAbove(dir, notFor);
+  const toRead = [...notesAbove(dir, notFor), ...(hasNotesFromApp(dir) ? [path.join(dir, "CLAUDE.md")] : [])];
   return [
     ...(worktree
       ? [
@@ -145,7 +145,7 @@ function projectFolder(dir: string, { dir: cwd, worktree }: WorkDir, notFor?: re
     "keep Status current and log decisions as you go, in under about 150 lines, with",
     "details in files of their own. It may not be loaded by itself, so read it when",
     "something from earlier is missing.",
-    ...(above.length > 0 ? ["Read these instructions before you start:", ...above.map((file) => `  ${file}`)] : []),
+    ...(toRead.length > 0 ? ["Read these instructions before you start:", ...toRead.map((file) => `  ${file}`)] : []),
     "",
     `Your own folder is in the shared workspace (${WORKSPACE_DIR}, with every`,
   ];

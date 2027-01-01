@@ -1,6 +1,6 @@
-// The requests to Discord that post and change what apps say.
+// The requests to Discord that post and change what apps say, and make and name their threads.
 
-import { MessagePayload, REST, Routes } from "discord.js";
+import { ChannelType, MessagePayload, REST, Routes } from "discord.js";
 import { isForum } from "../shared/discord-utils.js";
 
 type Payload = Parameters<typeof MessagePayload.create>[1];
@@ -17,7 +17,16 @@ export interface Poster {
   /** Doing it twice changes nothing, so this may be repeated. */
   edit(channel: any, at: Posted, payload: object): Promise<void>;
   openAgain(channelId: string): Promise<void>;
+  /** A thread without a message above it. One request, once. */
+  makeThread(channel: any, name: string): Promise<{ id: string }>;
+  /** Opens a closed thread, which cannot be changed. Discord allows two new names in ten minutes. Then this throws instead of waiting (`retryAfter`). */
+  rename(threadId: string, name: string): Promise<void>;
 }
+
+const THREAD_IS_ARCHIVED = 50083;
+
+/** The longest that Discord keeps a thread in the list after its last message: a week. */
+export const LONGEST_OPEN_MIN = 7 * 24 * 60;
 
 /**
  * discord.js repeats a request up to three times when no answer comes. After that nobody
@@ -26,6 +35,7 @@ export interface Poster {
  */
 export function posterFor(client: any): Poster {
   let once: REST | undefined;
+  let now: REST | undefined;
   const resolved = (channel: any, payload: object) => MessagePayload.create(channel, payload as Payload).resolveBody().resolveFiles();
   return {
     async post(channel, payload, title) {
@@ -41,6 +51,19 @@ export function posterFor(client: any): Poster {
     async edit(channel, { id, channelId }, payload) {
       const { body } = await resolved(channel, payload);
       await client.rest.patch(Routes.channelMessage(channelId, id), { body });
+    },
+    async makeThread(channel, name) {
+      once ??= new REST({ ...client.rest.options, retries: 0 }).setToken(client.token);
+      const type = channel.type === ChannelType.GuildAnnouncement ? ChannelType.AnnouncementThread : ChannelType.PublicThread;
+      return (await once.post(Routes.threads(channel.id), { body: { name, type, auto_archive_duration: LONGEST_OPEN_MIN } })) as { id: string };
+    },
+    async rename(threadId, name) {
+      now ??= new REST({ ...client.rest.options, rejectOnRateLimit: () => true }).setToken(client.token);
+      const change = (body: object) => now!.patch(Routes.channel(threadId), { body });
+      await change({ name }).catch((err: { code?: unknown }) => {
+        if (err.code !== THREAD_IS_ARCHIVED) throw err;
+        return change({ name, archived: false });
+      });
     },
     async openAgain(channelId) {
       await client.rest.patch(Routes.channel(channelId), { body: { archived: false } });

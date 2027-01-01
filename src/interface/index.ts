@@ -8,12 +8,14 @@ import { ServiceKeeper } from "../plugins/services.js";
 import { pruneEvents } from "./event-store.js";
 import { EventLog } from "./events.js";
 import { pruneAppMessages } from "./message-store.js";
+import { OpenThreads } from "./open-threads.js";
 import { Outbox } from "./outbox.js";
 import { loadKept } from "./place-store.js";
 import { posterFor, type Poster } from "./post.js";
 import { Presses, setPresses } from "./presses.js";
 import { AppRoutes } from "./routes.js";
 import { pruneOpenLists } from "./store.js";
+import { ThreadMaker } from "./thread-maker.js";
 import { tellOperator } from "./tell-operator.js";
 import { WakeService } from "./wake-service.js";
 
@@ -24,6 +26,7 @@ export class AppInterface {
   private readonly services: ServiceKeeper;
   private readonly events: EventLog;
   private readonly presses: Presses;
+  private readonly open: OpenThreads;
 
   constructor(client: any, poster: Poster = posterFor(client)) {
     loadKept();
@@ -34,7 +37,10 @@ export class AppInterface {
     this.events = new EventLog(client);
     const outbox = new Outbox(poster);
     this.presses = new Presses(this.events, outbox);
-    this.routes = new AppRoutes(client, { wakes: this.wakes, events: this.events, outbox, presses: this.presses });
+    this.open = new OpenThreads(client);
+    this.routes = new AppRoutes(client, {
+      wakes: this.wakes, events: this.events, outbox, presses: this.presses, threads: new ThreadMaker(client, poster), open: this.open, discord: poster,
+    });
     setWakeService(this.wakes);
     setCheckService(this.checks);
     setServiceKeeper(this.services);
@@ -47,6 +53,7 @@ export class AppInterface {
     this.wakes.start();
     this.checks.start();
     this.services.start();
+    this.open.start();
   }
 
   /** The programs of plugins that stay on. They talk to the bot, so they go before it stops listening. */
@@ -55,6 +62,7 @@ export class AppInterface {
   }
 
   stop(): void {
+    this.open.stop();
     this.checks.stop();
     this.wakes.stop();
     this.events.stop();

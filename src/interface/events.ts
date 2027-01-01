@@ -16,6 +16,7 @@ import { noteArrival, noteChannelDeleted, noteDeleted } from "./message-store.js
 import { isWritten, roleOf, viewOf, type RawMessage } from "./message-view.js";
 import { isRefusal } from "./places.js";
 import { appWith, placeOf } from "./request.js";
+import { noteThreadDeleted } from "./thread-store.js";
 
 const log = createLogger("apps");
 
@@ -132,7 +133,10 @@ export class EventLog {
     if (t === "READY") return this.onReady();
     if (t === "MESSAGE_CREATE") this.noteOwn(d as RawMessage);
     if (t === "MESSAGE_DELETE" || t === "MESSAGE_DELETE_BULK") this.inOrder(async () => noteDeleted(idsOf(d as RawDelete)));
-    if (t === "THREAD_DELETE" || t === "CHANNEL_DELETE") this.inOrder(async () => noteChannelDeleted((d as { id: string }).id));
+    if (t === "THREAD_DELETE" || t === "CHANNEL_DELETE") this.inOrder(async () => {
+      noteChannelDeleted((d as { id: string }).id);
+      noteThreadDeleted((d as { id: string }).id);
+    });
     this.noteApps();
     if (chatApps().length === 0) return;
     switch (t) {

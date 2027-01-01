@@ -6,10 +6,14 @@
 
 import { ChatRoutes } from "./chat-routes.js";
 import type { EventLog } from "./events.js";
+import type { OpenThreads } from "./open-threads.js";
 import type { Outbox } from "./outbox.js";
 import { PlaceRoutes } from "./place-routes.js";
+import type { Poster } from "./post.js";
 import type { Presses } from "./presses.js";
 import { Refusal, type AppReply, type AppRequest } from "./request.js";
+import { ServerRoutes } from "./server-routes.js";
+import type { ThreadMaker } from "./thread-maker.js";
 import { WakeRoutes } from "./wake-routes.js";
 import type { WakeService } from "./wake-service.js";
 
@@ -18,13 +22,16 @@ export interface AppServices {
   events: EventLog;
   outbox: Outbox;
   presses: Presses;
+  threads: ThreadMaker;
+  open: OpenThreads;
+  discord: Poster;
 }
 
 export class AppRoutes {
   private readonly routes: ReadonlyArray<{ handle(request: AppRequest, app: string): Promise<AppReply | undefined> }>;
 
-  constructor(client: any, { wakes, events, outbox, presses }: AppServices) {
-    this.routes = [new WakeRoutes(client, wakes), new PlaceRoutes(client), new ChatRoutes(client, events, outbox, presses)];
+  constructor(client: any, { wakes, events, outbox, presses, threads, open, discord }: AppServices) {
+    this.routes = [new WakeRoutes(client, wakes), new PlaceRoutes(client, discord, open), new ServerRoutes(client), new ChatRoutes(client, events, outbox, presses, threads)];
   }
 
   async handle(request: AppRequest): Promise<AppReply> {

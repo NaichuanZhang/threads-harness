@@ -83,6 +83,23 @@ it("posts, changes what it posted, and opens a thread in which the bot then answ
   await vi.waitFor(async () => expect(await server!.shown(id)).toContain("I can help."), SOON);
 }, 120_000);
 
+it("opens a thread with notes for its agent, and keeps it open", async () => {
+  server = await openServer(({ system, messages }) => ({ text: JSON.stringify([system, messages]).includes("The order is a red kite") ? "A red kite." : "No idea." }));
+  server.configure({ apps: { deploys: { needs: ["wake", "chat", "places"], places: [`discord:${CHANNEL}`] } } });
+  const { body } = await bot("PUT", "threads/order-5", { place: `discord:${CHANNEL}`, name: "Order 5", notes: "The order is a red kite.", people: [OPERATOR] });
+  const id = body.thread.replace("discord:", "");
+  await server.discord.thread(id).user(OPERATOR).sendMessage({ content: "what is the order?" });
+  await vi.waitFor(async () => expect(await server!.shown(id)).toContain("A red kite."), SOON);
+
+  expect((await bot("PUT", `places/${body.thread}/name`, { name: "Order 5, sent" })).status).toBe(200);
+  await bot("PUT", "places", { places: [], contexts: {}, answers: {}, keepOpen: [body.thread] });
+  await fetch(`${server.discord.restUrl}/channels/${id}`, {
+    method: "PATCH", headers: { authorization: `Bot ${server.discord.botToken}`, "content-type": "application/json" }, body: JSON.stringify({ archived: true }),
+  });
+  await vi.waitFor(async () => expect(await server!.discord.prisma.channel.findUnique({ where: { id } })).toMatchObject({ archived: false, name: "Order 5, sent" }), SOON);
+  expect((await bot("GET", `servers/discord:${server.discord.guildId}/threads`)).body.threads).toMatchObject([{ place: body.thread, name: "Order 5, sent" }]);
+}, 120_000);
+
 it.each([["yes", 0, "Deploying."], ["no", 1, "Not deployed."]])("the example of the docs asks, and %s ends it with %i", async (choice, code, reply) => {
   server = await openServer(() => ({ text: "Hello." }));
   allow();

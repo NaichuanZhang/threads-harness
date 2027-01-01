@@ -28,6 +28,8 @@ export interface RawMessage extends RawText {
   mentions?: { id: string }[];
   message_reference?: { message_id?: string; type?: number };
   message_snapshots?: { message: RawText }[];
+  /** Only from Discord's API. */
+  reactions?: { count: number; me?: boolean; emoji: { id?: string | null; name?: string | null } }[];
   /** What the bot sent along with it. Only the gateway tells. */
   nonce?: string | number | null;
 }
@@ -43,8 +45,16 @@ const WRITTEN: readonly number[] = [MessageType.Default, MessageType.Reply, Mess
 /** What only one person gets to see is nobody else's. And a bot can answer a command with "is thinking" first. */
 const NOT_SAID = MessageFlags.Ephemeral | MessageFlags.Loading;
 
+/** Can everybody there see it? */
+export const isShown = ({ flags = 0 }: RawMessage): boolean => (flags & NOT_SAID) === 0;
 /** Is it something that somebody said to everybody there? */
-export const isWritten = ({ type = MessageType.Default, flags = 0 }: RawMessage): boolean => WRITTEN.includes(type) && (flags & NOT_SAID) === 0;
+export const isWritten = (message: RawMessage): boolean => WRITTEN.includes(message.type ?? MessageType.Default) && isShown(message);
+
+/** What Discord says by itself, such as `userJoin` or `threadCreated`. */
+function noticeOf({ type = MessageType.Default }: RawMessage): object {
+  const name = MessageType[type];
+  return WRITTEN.includes(type) ? {} : { notice: name ? name[0]!.toLowerCase() + name.slice(1) : "other" };
+}
 
 const REPLY = 0;
 
@@ -65,15 +75,17 @@ function sentBy({ id, author }: RawMessage, botId: string | undefined): object {
 }
 
 export function viewOf(message: RawMessage, botId: string | undefined): object {
-  const { id, author, timestamp, edited_timestamp: edited, mentions = [], message_reference: reference, message_snapshots: forwarded = [] } = message;
+  const { id, author, timestamp, edited_timestamp: edited, mentions = [], message_reference: reference, message_snapshots: forwarded = [], reactions = [] } = message;
   return {
     id,
     ...(timestamp ? { at: new Date(timestamp).toISOString() } : {}),
     ...(edited ? { editedAt: new Date(edited).toISOString() } : {}),
     ...(author ? { author: { id: author.id, name: author.global_name || author.username || author.id, role: roleOf(author.id, botId), bot: author.bot === true } } : {}),
     ...sentBy(message, botId),
+    ...noticeOf(message),
     text: textOf(message),
     ...filesOf(message),
+    ...(reactions.length > 0 ? { reactions: reactions.map(({ count, me, emoji: { id: own, name } }) => ({ emoji: own ? `${name}:${own}` : (name ?? "?"), count, mine: me === true })) } : {}),
     ...(mentions.length > 0 ? { mentions: mentions.map((one) => one.id) } : {}),
     ...(reference?.message_id && (reference.type ?? REPLY) === REPLY ? { replyTo: reference.message_id } : {}),
     ...(forwarded.length > 0 ? { forwarded: forwarded.map(({ message: inner }) => ({ text: textOf(inner), ...filesOf(inner) })) } : {}),

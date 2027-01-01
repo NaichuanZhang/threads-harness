@@ -14,6 +14,8 @@ export interface FakeMessage {
   author: { id: string; bot: boolean; tag: string; username: string; displayName: string };
   replies: string[];
   reference: { messageId: string; type: number } | null;
+  /** What else Discord says of it. */
+  raw?: object;
   /** As the bot sent and changed it, when that was more than a text. */
   sent?: Payload;
   [key: string]: unknown;
@@ -33,10 +35,11 @@ const HOUR = 60 * 60 * 1000;
 export const refused = (status: number, code: number) => Object.assign(new Error(`refused with ${code}`), { status, code });
 
 /** A message as Discord sends it, over the gateway and from its API. */
-const rawOf = ({ id, content, author, channelId, reference }: FakeMessage) => ({
+const rawOf = ({ id, content, author, channelId, reference, raw }: FakeMessage) => ({
   id, content, channel_id: channelId as string, type: reference ? 19 : 0, timestamp: new Date(SnowflakeUtil.timestampFrom(id)).toISOString(),
   author: { id: author.id, username: author.username, bot: author.bot }, attachments: [],
   ...(reference ? { message_reference: { message_id: reference.messageId, type: reference.type } } : {}),
+  ...(raw as object | undefined),
 });
 
 export class FakeDiscord {
@@ -52,7 +55,11 @@ export class FakeDiscord {
   /** Awaited before a reaction is there. */
   beforeReaction: () => Promise<void> = async () => {};
   /** The bot's servers. Discord can say at first that one is not available. */
-  servers: { id: string; name: string; available: boolean }[] = [];
+  servers: { id: string; name: string; available: boolean; permissions?: bigint }[] = [];
+  /** Who is in no server of the bot, and cannot be added to a thread. */
+  readonly strangers = new Set<string>();
+  /** Who is in which server, by `<server>/<user>`. */
+  readonly people = new Map<string, { user: { id: string; username: string } }>();
   /** Awaited after a thread was created, before the bot hears of it. */
   afterThread: () => Promise<void> = async () => {};
   /** What was asked of Discord's API without a method for it, besides lists of messages. */
@@ -84,7 +91,46 @@ export class FakeDiscord {
         await where.messages.edit(id, payload as Payload);
       },
       openAgain: async (channelId) => void (this.channels.get(channelId)!.archived = false),
+      makeThread: async (channel, name) => {
+        const { id } = await channel.threads.create({ name });
+        const lost = channel.lostReceipts.shift();
+        if (lost) throw lost;
+        return { id };
+      },
+      rename: async (threadId, name) => {
+        const thread = this.channels.get(threadId)!;
+        if (thread.problem) throw thread.problem;
+        Object.assign(thread, { name, archived: false });
+      },
     };
+  }
+
+  /** Discord's API without a method for it in discord.js. */
+  private read(route: string, query?: URLSearchParams): unknown {
+    const [, place, messageId] = /^\/channels\/(\d+)\/messages(?:\/(\d+))?$/.exec(route) ?? [];
+    if (place) {
+      const channel = this.channels.get(place)!;
+      channel.fail();
+      if (!messageId) return channel.list({ after: query?.get("after") ?? undefined, limit: Number(query?.get("limit")) }).map(rawOf);
+      const found = channel.messageList.find((m) => m.id === messageId);
+      if (!found) throw refused(404, 10008);
+      return rawOf(found);
+    }
+    const [, server, what, who] = /^\/guilds\/(\d+)\/(threads\/active|members)(?:\/(\d+))?$/.exec(route) ?? [];
+    if (what === "threads/active") {
+      const open = [...this.channels.values()].filter((c) => c.isThread() && c.guildId === server && !c.archived);
+      return { threads: open.map((c) => ({ id: c.id, name: c.name, parent_id: c.parentId, owner_id: c.ownerId, last_message_id: c.lastMessageId })) };
+    }
+    const person = this.people.get(`${server}/${who}`);
+    if (!person) throw refused(404, 10007);
+    return person;
+  }
+
+  /** Somebody, or Discord by itself, changes a thread. The bot hears of it when it is connected. */
+  changeThread(id: string, change: { archived?: boolean; locked?: boolean; archiveTimestamp?: number }): void {
+    const thread = this.channels.get(id)!;
+    Object.assign(thread, change);
+    this.client?.emit("raw", { t: "THREAD_UPDATE", d: { id, thread_metadata: { archived: thread.archived, locked: thread.locked, auto_archive_duration: thread.autoArchiveDuration } } });
   }
 
   dm(recipientId: string): FakeChannel {
@@ -97,7 +143,10 @@ export class FakeDiscord {
     const client: EventEmitter & Record<string, unknown> = Object.assign(new EventEmitter(), {
       user: { id: BOT, tag: "bot" },
       application: { commands: { set: async () => {} } },
-      guilds: { cache: new Collection(this.servers.map((server) => [server.id, server])) },
+      guilds: { cache: new Collection(this.servers.map((server) => [server.id, {
+        ...server, members: { me: { permissions: { bitfield: server.permissions ?? 0n } } },
+        channels: { cache: new Collection([...this.channels].filter(([, c]) => c.guildId === server.id)) },
+      }])) },
       channels: {
         cache,
         fetch: async (id: string) => {
@@ -118,12 +167,26 @@ export class FakeDiscord {
         },
       },
       rest: {
-        put: async (route: string) => void this.restCalls.push(`PUT ${route}`),
+        put: async (route: string) => {
+          this.restCalls.push(`PUT ${route}`);
+          const [, place, person] = /^\/channels\/(\d+)\/thread-members\/(\d+)$/.exec(route) ?? [];
+          if (!place) return;
+          const thread = this.channels.get(place);
+          if (!thread) throw refused(404, 10003);
+          if (thread.archived) throw refused(400, 50083);
+          if (this.strangers.has(person!)) throw refused(403, 50001);
+        },
         delete: async (route: string) => void this.restCalls.push(`DELETE ${route}`),
-        /** The list of messages, in the form Discord sends them. */
-        get: async (route: string, { query }: { query: URLSearchParams }) => {
-          const channel = this.channels.get(/channels\/(\d+)\/messages/.exec(route)![1])!;
-          return channel.list({ after: query.get("after") ?? undefined, limit: Number(query.get("limit")) }).map(rawOf);
+        get: async (route: string, { query }: { query?: URLSearchParams } = {}) => this.read(route, query),
+        /** Opens a thread again, and sets how long it stays open. */
+        patch: async (route: string, { body }: { body: { archived?: boolean; auto_archive_duration?: number } }) => {
+          this.restCalls.push(`PATCH ${route} ${JSON.stringify(body)}`);
+          const thread = this.channels.get(/^\/channels\/(\d+)$/.exec(route)![1])!;
+          thread.fail();
+          if (body.auto_archive_duration && thread.isForeign) throw refused(403, 50013);
+          if (body.auto_archive_duration) thread.autoArchiveDuration = body.auto_archive_duration;
+          if (body.archived !== undefined) thread.archived = body.archived;
+          thread.archiveTimestamp = Date.now();
         },
       },
       login: async () => void setTimeout(() => client.emit("ready")),
@@ -136,7 +199,7 @@ export class FakeDiscord {
 
 export class FakeChannel {
   readonly messageList: FakeMessage[] = [];
-  readonly name = "somewhere";
+  name = "somewhere";
   readonly parentId: string | null;
   readonly guildId: string | null;
   readonly recipientId: string | undefined;
@@ -144,6 +207,12 @@ export class FakeChannel {
   /** Thrown by everything that reads this channel. */
   problem: Error | undefined;
   archived = false;
+  locked = false;
+  autoArchiveDuration = 10080;
+  /** When it was opened last, or its time was changed. */
+  archiveTimestamp = Date.now();
+  /** The bot may write there, and not change how long it stays open. */
+  isForeign = false;
   /** Thrown once each, before it works again. */
   passingProblems: Error[] = [];
   /** How the bot hears of a DM: discord.js can miss one in a channel it does not know. */
@@ -187,10 +256,11 @@ export class FakeChannel {
   }
   threads = {
     /** Alone, on a message (which gives it its id), or as a post in a forum. */
-    create: async ({ startMessage: on, message: post }: { name?: string; startMessage?: string; message?: Payload } = {}) => {
+    create: async ({ name, startMessage: on, message: post }: { name?: string; startMessage?: string; message?: Payload } = {}) => {
       if (this.problem) throw this.problem;
       if (on && this.discord.channels.has(on)) throw refused(400, 160004);
       const thread = this.discord.channel(ChannelType.PublicThread, { parentId: this.id, ...(on ? { id: on } : {}) });
+      if (name) thread.name = name;
       if (!post) return thread;
       const first = await thread.send(post);
       this.discord.channels.delete(thread.id);
@@ -204,7 +274,7 @@ export class FakeChannel {
   delete = async () => void this.discord.channels.delete(this.id);
   /** Members who may not see what was written before they came. */
   readonly withoutHistory = new Set<string>();
-  permissionsFor = (member: { id: string }) => ({ has: () => !this.withoutHistory.has(member.id) });
+  permissionsFor = (member: { id: string }) => ({ has: () => !this.withoutHistory.has(member.id), bitfield: 3072n });
   /** The message in the channel above that a thread was opened on. */
   fetchStarterMessage = async () => this.parent?.messageList.find((m) => m.id === this.id) ?? null;
 
