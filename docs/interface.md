@@ -589,7 +589,7 @@ PUT /v0/servers/discord:100000000000000009/channels/orders-robin
 From then on the server has a text channel with this name. Where there is one already, that is the one you get, and it stays
 as it is. So it does not matter how often you ask. The answer has its `place`, and `isNew` says whether it was made just now.
 
-The name has small letters, digits, `-` and `_`, because that is what Discord makes of every other one. `topic` and `category` (the
+The name has small letters, digits and `_`, with one `-` between two words, because that is what Discord makes of every other one. `topic` and `category` (the
 place of a category) are optional. The bot has to be allowed to manage channels in that server. Its invitation does not ask for
 that: give it the permission there.
 
@@ -597,7 +597,7 @@ that: give it the permission there.
 |---|---|
 | 400, 404 | A name that Discord would change, or the bot is not in that server |
 | 502 | Discord refused it. `error` says which permission is missing |
-| 503 | Discord did not answer, or did not say whether the channel is there. Send it again: the bot looks for it first |
+| 503 | Discord did not answer, or did not say whether the channel is there. Send it again, in the second case after ten seconds: the bot looks for it first |
 
 A new channel is not one of your places by itself. Who sees it is up to the server.
 
