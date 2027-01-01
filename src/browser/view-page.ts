@@ -30,7 +30,7 @@ button:disabled{opacity:.4;cursor:default}
 main{padding:12px;display:flex;justify-content:center}
 #wrap{position:relative;width:100%;max-width:${VIEWPORT.width}px}
 canvas{width:100%;height:auto;display:block;background:#000;outline:none;border:2px solid transparent;border-radius:4px}
-canvas.control{border-color:#eb459e;cursor:crosshair}
+canvas.control{border-color:#eb459e;cursor:crosshair;touch-action:none;user-select:none;-webkit-user-select:none}
 #note{text-align:center;color:#949ba4;padding:0 12px 12px}
 #hb{display:flex;gap:8px;align-items:center;flex-wrap:wrap;max-width:${VIEWPORT.width}px;margin:0 auto 12px;padding:10px 12px;background:#1e1f22;border:2px solid #eb459e;border-radius:6px}
 #hb[hidden]{display:none}
@@ -54,12 +54,19 @@ const SCRIPT = `
   var hbSend = document.getElementById('hbsend'), hbErr = document.getElementById('hberr');
   var DEFAULT_OPTIONS = ${JSON.stringify(DEFAULT_HANDBACK_OPTIONS).replace(/</g, "\\u003c")};
   var ws = null, state = 'connecting', retry = 0, seq = 0, drawn = 0, lastMove = 0;
+  var activePointer = null, pendingMove = null, touches = {}, touchCount = 0, twoFinger = null;
+  var lastClick = { time: 0, x: 0, y: 0, button: '', count: 0 };
+  // A finger that has just come down. Until it moves, is lifted or stays for a while it
+  // may be the first of two, and a press would click what is below it.
+  var waitingTouch = null, TOUCH_WAIT_MS = 120, TOUCH_SLOP = 10;
   var optionsKey = '', choice = null, pending = false, closeArmed = null;
   var LABEL = { running: 'Agent driving', paused: 'Paused', 'needs-human': 'Needs you', 'human-control': 'Human in control', closed: 'Closed' };
 
   function inControl() { return state === 'human-control'; }
   function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
   function setConn(kind, text) { dot.className = kind; if (text) note.textContent = text; }
+  function resetPointerState() { dropWaitingTouch(); activePointer = null; pendingMove = null; touches = {}; touchCount = 0; twoFinger = null; }
+  function focusCanvas() { try { cv.focus({ preventScroll: true }); } catch (err) { cv.focus(); } }
 
   function applyState(m) {
     state = m.state;
@@ -68,6 +75,7 @@ const SCRIPT = `
     bTake.disabled = state === 'human-control' || state === 'closed';
     bClose.disabled = state === 'closed';
     cv.classList.toggle('control', inControl());
+    if (!inControl()) resetPointerState();
     renderChips(Array.isArray(m.options) && m.options.length ? m.options : DEFAULT_OPTIONS);
     if (inControl() && hb.hidden) { hbErr.textContent = ''; pending = false; hbSend.disabled = false; }
     hb.hidden = !inControl();
@@ -145,32 +153,169 @@ const SCRIPT = `
     };
   }
 
+  function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
   function pt(e) {
     var r = cv.getBoundingClientRect();
-    return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height };
+    if (!r.width || !r.height) return { x: 0, y: 0 };
+    return { x: clamp((e.clientX - r.left) * W / r.width, 0, W), y: clamp((e.clientY - r.top) * H / r.height, 0, H) };
   }
   function mods(e) { return (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0); }
   var BTN = ['left', 'middle', 'right'];
+  var BTN_MASK = { left: 1, middle: 4, right: 2 };
 
-  function mouse(type, e, extra) {
+  function sendMouse(type, p, extra) {
     if (!inControl()) return;
-    var p = pt(e), m = { t: 'mouse', type: type, x: p.x, y: p.y, button: BTN[e.button] || 'none', buttons: e.buttons, clickCount: e.detail || 1, modifiers: mods(e) };
+    var m = { t: 'mouse', type: type, x: p.x, y: p.y, button: 'none', buttons: 0, clickCount: 1, modifiers: 0 };
     if (extra) for (var k in extra) m[k] = extra[k];
     send(m);
   }
 
-  cv.addEventListener('mousedown', function (e) { cv.focus(); if (inControl()) { e.preventDefault(); mouse('mousePressed', e); } });
-  cv.addEventListener('mouseup', function (e) { if (inControl()) { e.preventDefault(); mouse('mouseReleased', e); } });
-  cv.addEventListener('mousemove', function (e) {
-    var now = Date.now();
-    if (now - lastMove < 33) return;
-    lastMove = now;
-    mouse('mouseMoved', e, { button: e.buttons & 1 ? 'left' : 'none' });
+  function nextClickCount(p, btn) {
+    var now = Date.now(), dx = p.x - lastClick.x, dy = p.y - lastClick.y;
+    var count = (now - lastClick.time <= 500 && btn === lastClick.button && dx * dx + dy * dy <= 64)
+      ? Math.min(3, lastClick.count + 1)
+      : 1;
+    lastClick = { time: now, x: p.x, y: p.y, button: btn, count: count };
+    return count;
+  }
+
+  function touchMidpoint() {
+    var ids = Object.keys(touches), sx = 0, sy = 0;
+    for (var i = 0; i < ids.length; i++) { sx += touches[ids[i]].x; sy += touches[ids[i]].y; }
+    return ids.length ? { x: sx / ids.length, y: sy / ids.length } : { x: 0, y: 0 };
+  }
+
+  function releaseActivePointer(p, modifiers, buttons) {
+    if (!activePointer) return;
+    var ap = activePointer;
+    activePointer = null;
+    var endPos = p || (pendingMove ? { x: pendingMove.x, y: pendingMove.y } : { x: ap.x, y: ap.y });
+    if (pendingMove || Math.abs(endPos.x - ap.lastSentX) > 0.5 || Math.abs(endPos.y - ap.lastSentY) > 0.5) {
+      sendMouse('mouseMoved', endPos, { button: ap.button, buttons: ap.buttons, clickCount: 0, modifiers: modifiers });
+      lastMove = Date.now();
+    }
+    pendingMove = null;
+    sendMouse('mouseReleased', endPos, { button: ap.button, buttons: buttons, clickCount: ap.clickCount, modifiers: modifiers });
+  }
+
+  function press(id, type, p, btn, buttons, modifiers) {
+    var count = nextClickCount(p, btn);
+    if (type === 'touch') sendMouse('mouseMoved', p, { button: 'none', buttons: 0, clickCount: 0, modifiers: modifiers });
+    activePointer = { id: id, button: btn, buttons: buttons, x: p.x, y: p.y, lastSentX: p.x, lastSentY: p.y, modifiers: modifiers, clickCount: count };
+    pendingMove = null;
+    // What a finger did until now is a move of its own, and goes out at once.
+    lastMove = type === 'touch' ? 0 : Date.now();
+    sendMouse('mousePressed', p, { button: btn, buttons: buttons, clickCount: count, modifiers: modifiers });
+  }
+
+  function dropWaitingTouch() {
+    if (waitingTouch) clearTimeout(waitingTouch.timer);
+    waitingTouch = null;
+  }
+  function pressWaitingTouch() {
+    var w = waitingTouch;
+    dropWaitingTouch();
+    if (w && inControl()) press(w.id, 'touch', w.p, 'left', 1, w.modifiers);
+  }
+
+  cv.addEventListener('pointerdown', function (e) {
+    var p = pt(e);
+    focusCanvas();
+    if (!inControl()) return;
+    e.preventDefault();
+    try { if (cv.setPointerCapture) cv.setPointerCapture(e.pointerId); } catch (err) {}
+    if (e.pointerType === 'touch') {
+      touches[e.pointerId] = p;
+      touchCount = Object.keys(touches).length;
+      if (touchCount >= 2) {
+        dropWaitingTouch();
+        releaseActivePointer(null, mods(e), 0);
+        twoFinger = touchMidpoint();
+        return;
+      }
+      if (!twoFinger) waitingTouch = { id: e.pointerId, p: p, modifiers: mods(e), timer: setTimeout(pressWaitingTouch, TOUCH_WAIT_MS) };
+      return;
+    }
+    var btn = BTN[e.button];
+    if (btn) press(e.pointerId, e.pointerType, p, btn, e.buttons || BTN_MASK[btn], mods(e));
   });
+
+  cv.addEventListener('pointermove', function (e) {
+    if (!inControl()) return;
+    var p = pt(e);
+    if (e.pointerType === 'touch' && touches[e.pointerId]) {
+      touches[e.pointerId] = p;
+      if (twoFinger) {
+        e.preventDefault();
+        if (touchCount >= 2) {
+          var mid = touchMidpoint();
+          var dx = twoFinger.x - mid.x, dy = twoFinger.y - mid.y;
+          twoFinger = mid;
+          if (dx || dy) sendMouse('mouseWheel', mid, { button: 'none', buttons: 0, clickCount: 0, modifiers: mods(e), deltaX: dx, deltaY: dy });
+        }
+        return;
+      }
+      if (waitingTouch) {
+        if (Math.abs(p.x - waitingTouch.p.x) < TOUCH_SLOP && Math.abs(p.y - waitingTouch.p.y) < TOUCH_SLOP) return;
+        pressWaitingTouch();
+      }
+    }
+    if (activePointer && activePointer.id === e.pointerId) {
+      e.preventDefault();
+      var m = mods(e);
+      var buttons = e.buttons || activePointer.buttons;
+      activePointer.x = p.x;
+      activePointer.y = p.y;
+      activePointer.modifiers = m;
+      var now = Date.now();
+      if (now - lastMove < 33) {
+        pendingMove = { x: p.x, y: p.y, button: activePointer.button, buttons: buttons, modifiers: m };
+        return;
+      }
+      lastMove = now;
+      pendingMove = null;
+      activePointer.lastSentX = p.x;
+      activePointer.lastSentY = p.y;
+      sendMouse('mouseMoved', p, { button: activePointer.button, buttons: buttons, clickCount: 0, modifiers: m });
+      return;
+    }
+    if (e.pointerType === 'touch') return;
+    var nowHover = Date.now();
+    if (nowHover - lastMove < 33) return;
+    lastMove = nowHover;
+    var hBtn = e.buttons & 1 ? 'left' : (e.buttons & 2 ? 'right' : (e.buttons & 4 ? 'middle' : 'none'));
+    sendMouse('mouseMoved', p, { button: hBtn, buttons: e.buttons, clickCount: 0, modifiers: mods(e) });
+  });
+
+  function onPointerEnd(e) {
+    if (e.pointerType === 'touch' && touches[e.pointerId]) {
+      delete touches[e.pointerId];
+      touchCount = Object.keys(touches).length;
+      if (touchCount === 0) twoFinger = null;
+      // A tap. One that the system took away, such as for its own gesture, is none.
+      if (waitingTouch && waitingTouch.id === e.pointerId) {
+        if (e.type === 'pointercancel') dropWaitingTouch();
+        else pressWaitingTouch();
+      }
+    }
+    if (!activePointer || activePointer.id !== e.pointerId) return;
+    if (inControl()) e.preventDefault();
+    var p = pt(e);
+    releaseActivePointer(p, mods(e), e.type === 'pointercancel' ? 0 : e.buttons);
+    try { if (cv.hasPointerCapture && cv.hasPointerCapture(e.pointerId)) cv.releasePointerCapture(e.pointerId); } catch (err) {}
+  }
+  cv.addEventListener('pointerup', onPointerEnd);
+  cv.addEventListener('pointercancel', onPointerEnd);
+  cv.addEventListener('lostpointercapture', function (e) {
+    if (activePointer && activePointer.id === e.pointerId) {
+      releaseActivePointer(null, activePointer.modifiers, 0);
+    }
+  });
+
   cv.addEventListener('wheel', function (e) {
     if (!inControl()) return;
     e.preventDefault();
-    mouse('mouseWheel', e, { button: 'none', deltaX: e.deltaX, deltaY: e.deltaY });
+    sendMouse('mouseWheel', pt(e), { button: 'none', buttons: e.buttons, clickCount: 0, modifiers: mods(e), deltaX: e.deltaX, deltaY: e.deltaY });
   }, { passive: false });
   cv.addEventListener('contextmenu', function (e) { if (inControl()) e.preventDefault(); });
 
@@ -189,7 +334,7 @@ const SCRIPT = `
     if (text) { e.preventDefault(); send({ t: 'text', text: text }); }
   });
 
-  bTake.onclick = function () { send({ t: 'take' }); cv.focus(); };
+  bTake.onclick = function () { send({ t: 'take' }); focusCanvas(); };
   bClose.onclick = function () {
     if (closeArmed) {
       clearTimeout(closeArmed);

@@ -66,7 +66,7 @@ import { handleBtw } from "./btw.js";
 import { handleVoice } from "./voice.js";
 import { handleVoiceSetup, openVoiceSetup, VOICE_SETUP_ID } from "./voice-setup.js";
 import { openThread } from "./open-thread.js";
-import { canFork, forkParent, forkThread, NOTHING_TO_FORK, whyNotTo } from "./fork.js";
+import { canFork, firstMessage, forkParent, forkThread, NOTHING_TO_FORK, whyNotTo } from "./fork.js";
 import { answeringCount, stopAllSideRuns, stopSideRunsUnder } from "../sdk/btw.js";
 import {
   activeSdkChannelIds,
@@ -379,9 +379,11 @@ export const slashCommands: ApplicationCommandData[] = [
     options: [
       {
         name: "prompt",
-        description: "First message in the new thread (optional)",
+        description: "First message in the new thread, or - to write it there",
         type: ApplicationCommandOptionType.String,
-        required: false,
+        // Discord puts what somebody types after the command into a required option only,
+        // and drops it without a word when there is none.
+        required: true,
         max_length: 4000,
       },
       {
@@ -2347,10 +2349,11 @@ async function handleFork(interaction: import("discord.js").ChatInputCommandInte
   const { user, member } = interaction;
   const name = member && "displayName" in member ? (member.displayName as string) : user.displayName ?? user.username;
   try {
-    const prompt = interaction.options.getString("prompt")?.trim() ?? "";
+    const prompt = firstMessage(interaction.options.getString("prompt"));
     const { thread, midTurn } = await forkThread({ source, to, prompt, user: { id: user.id, name } });
     await interaction.editReply(
       `Forked into <#${thread.id}>${moved ? ` in <#${to.id}>` : ""}.` +
+        (prompt ? "" : " It waits for your first message.") +
         (midTurn ? " I was still working here, so the copy stops partway through this turn." : ""),
     );
     console.log(`[bot] /fork ${source.id} -> ${thread.id} by ${user.tag}`);
