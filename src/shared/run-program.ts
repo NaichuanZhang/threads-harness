@@ -72,8 +72,8 @@ const whole = (text: string): string => text.replace(/^[\uDC00-\uDFFF]/, "").rep
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Resolves when all of it has ended. */
-async function stop(pid: number): Promise<void> {
+/** A program with everything it started. Resolves when all of it has ended. */
+export async function stopTree(pid: number): Promise<void> {
   const tree = await treeOf(pid);
   signalAll(tree, "SIGTERM");
   for (const end = Date.now() + GRACE_MS; Date.now() < end; await pause(50)) {
@@ -113,7 +113,7 @@ export function runProgram([program = "", ...args]: readonly string[], env: Reco
     const stopFor = async (why: string) => {
       if (isStopping) return;
       isStopping = true;
-      if (child.pid) await stop(child.pid);
+      if (child.pid) await stopTree(child.pid);
       done({ ok: false, text: [`It ${why} and was stopped.`, detail()].filter(Boolean).join(" ") });
     };
     const limit = setTimeout(() => void stopFor(`took longer than ${timeoutMs / 1000} seconds`), timeoutMs);

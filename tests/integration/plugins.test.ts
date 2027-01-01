@@ -71,7 +71,7 @@ describe("plugin.json", () => {
   it.each<[string, () => string, RegExp]>([
     ["there is none", () => { const dir = make(); rmSync(path.join(dir, "plugin.json")); return dir; }, /There is no plugin\.json/],
     ["it is no JSON", () => make(own, {}, { "plugin.json": "{" }), /not valid JSON/],
-    ["it brings nothing", () => make({ interface: 1 }), /no tools, no skills and no check/],
+    ["it brings nothing", () => make({ interface: 1 }), /no tools, no skills, no check, no server and no services/],
     ["it is made for a later bot", () => make({ ...own, interface: INTERFACE + 1 }), /made for a newer Threads Harness/],
     ["it does not say for which", () => make({ tools: [tool] }), /interface/],
     ["a setting is misspelt", () => make({ ...own, tool: [] }), /Unrecognized key/],

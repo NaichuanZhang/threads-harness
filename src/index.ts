@@ -365,6 +365,7 @@ async function main(): Promise<void> {
     // Kill headless browsers (and their profiles) before their live view goes
     await stopAllBrowsers().catch(() => 0);
     await stopSharedMcpServers();
+    await apps.stopServices();
 
     // Close live view and control socket
     browserView?.close();
@@ -396,6 +397,7 @@ async function main(): Promise<void> {
       endAllCalls();
       await stopAllBrowsers().catch(() => 0);
       await stopSharedMcpServers();
+      await apps.stopServices();
       browserView?.close();
       control.close();
       // process.exit() runs neither SIGTERM nor beforeExit, so the session

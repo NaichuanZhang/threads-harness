@@ -5,12 +5,12 @@ import type { Seat, ToolHooks } from "../sdk/agent-setup.js";
 import { COMMAND_LIMITS, commandServer, factsAbout } from "../sdk/command-server.js";
 import type { CommandTool } from "../shared/command-spec.js";
 import { runCommandTool, type ToolResult } from "../shared/command-tool.js";
+import { programOf } from "./programs.js";
 import type { ListedSkill } from "../skills/service.js";
 import type { Plugin } from "./manifest.js";
+import { serverOf } from "./server.js";
 import { noteRun, skillName, type Ready } from "./service.js";
 
-/** `node` is the one the bot runs with, whatever is first in PATH. */
-export const programOf = ([program = "", ...args]: readonly string[]): string[] => [program === "node" ? process.execPath : program, ...args];
 
 /** Also for `npm run plugin:try`, so that a tool is tried as it will run. */
 export const runPluginTool = (plugin: Plugin, tool: CommandTool, input: unknown, env: Record<string, string>): Promise<ToolResult> =>
@@ -24,9 +24,14 @@ function toolsOf({ plugin, env }: Ready, seat: Seat, hooks: ToolHooks): ToolServ
   });
 }
 
-/** One server for each, under the plugin's name. */
+/** Under the plugin's name its own server, or one for its tools. */
 export const pluginServers = (plugins: readonly Ready[], seat: Seat, hooks: ToolHooks): Record<string, ToolServer> =>
-  Object.fromEntries(plugins.filter(({ plugin }) => plugin.tools.length > 0).map((one) => [one.plugin.name, toolsOf(one, seat, hooks)]));
+  Object.fromEntries(
+    plugins.flatMap((one): [string, ToolServer][] => {
+      if (one.plugin.server) return [[one.plugin.name, serverOf(one, factsAbout(seat, hooks))]];
+      return one.plugin.tools.length > 0 ? [[one.plugin.name, toolsOf(one, seat, hooks)]] : [];
+    }),
+  );
 
 export const pluginSkills = (plugins: readonly Ready[]): ListedSkill[] =>
   plugins.flatMap(({ plugin }) => plugin.skills.map((skill) => ({ name: skillName(plugin, skill), description: skill.description, filePath: `${skill.dir}/SKILL.md` })));

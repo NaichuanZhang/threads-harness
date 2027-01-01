@@ -1,7 +1,7 @@
 // A plugin in a conversation: the operator adds it with /plugins and presses Turn on, and
 // agents in that channel have its tool and its skill, those elsewhere do not. The bot,
 // discord.js and the Claude CLI are real, see helpers/whole-bot.ts.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import type { MessagesRequest } from "../helpers/messages-api.js";
@@ -112,4 +112,29 @@ it("wakes an agent by itself, in a thread of its own, once the operator has seen
     Seen: looked at 7 for  in discord:100000000000000030, undefined, token none
     -# 📊 usage"
   `);
+}, 120_000);
+
+it("brings a server whose tools depend on the thread, and change while the agent is at it", async () => {
+  server = await openServer(({ messages, tools }) => {
+    const all = JSON.stringify(messages), names = (tools ?? []).map(({ name }) => name);
+    if (all.includes("water: ")) return { text: `It says: ${/water: [^"\\]+/.exec(all)![0]}` };
+    if (names.includes("mcp__garden__water")) return { tool: "mcp__garden__water", input: { things: ["roses", "tulips"] } };
+    if (all.includes("You have water now")) return { tool: "mcp__garden__look", input: {} };
+    return all.includes("water the garden") ? { tool: "mcp__garden__grow", input: {} } : { text: "Hello." };
+  });
+  const folder = path.join(server.data, "garden");
+  mkdirSync(folder);
+  copyFileSync("tests/fixtures/place-server.mjs", path.join(folder, "server.mjs"));
+  const own = { interface: 3, server: { command: ["node", "server.mjs"] } };
+  writeFileSync(path.join(folder, "plugin.json"), JSON.stringify({ name: "garden", description: "A garden.", extensions: { "dev.threads-harness": own } }));
+  const { add } = await import("../../src/bot/plugins.js");
+  const { change } = await import("../../src/plugins/store.js");
+  change(add(folder).id, { on: true, places: [CHANNEL] });
+
+  const { id } = await server.mention("water the garden");
+  await vi.waitFor(async () => expect(await server!.shown(id)).toContain("📊"), SOON);
+  expect(await server.shown(id)).toContain(`It says: water: roses and tulips in discord:${id}, undefined, socket true, asked by nobody it knows, keys none`);
+  const [first] = server.requests.filter(isConversation);
+  expect(JSON.stringify(first!.system) + JSON.stringify(first!.messages)).toContain(`You are in discord:${id}.`);
+  expect(first!.tools.find(({ name }) => name === "mcp__garden__look")?.description).toBe(`Looks around in discord:${id}.`);
 }, 120_000);

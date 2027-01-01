@@ -1,4 +1,5 @@
-// The part of a plugin's card about its check: what it found, and where it wakes agents.
+// The part of a plugin's card about what runs by itself: its check, with what it found and where it
+// wakes agents, and its programs that stay on.
 
 import { ButtonStyle, ChannelType, ComponentType, type ButtonInteraction } from "discord.js";
 import { hasThread } from "../interface/check-list.js";
@@ -8,6 +9,7 @@ import { shownItem } from "../interface/wake-text.js";
 import { createLogger } from "../logging/logger.js";
 import type { Begin, CheckService } from "../plugins/check-service.js";
 import type { Found } from "../plugins/service.js";
+import type { ServiceKeeper } from "../plugins/services.js";
 import { change, type PluginId } from "../plugins/store.js";
 import { plain } from "./plugin-text.js";
 
@@ -24,10 +26,25 @@ export function setCheckService(checks: CheckService | undefined): void {
   service = checks;
 }
 
+let keeper: ServiceKeeper | undefined;
+export const setServiceKeeper = (one: ServiceKeeper | undefined): void => void (keeper = one);
+
 /** After every change of a plugin. */
-export const noteChanged = (id: PluginId): void => service?.changed(id);
-export const noteUpdated = (id: PluginId): void => service?.updated(id);
-export const noteRemoved = (id: PluginId): void => service?.removed(id);
+export const noteChanged = (id: PluginId): void => (service?.changed(id), void keeper?.look());
+export const noteUpdated = (id: PluginId): void => (service?.updated(id), void keeper?.look());
+export const noteRemoved = (id: PluginId): void => (service?.removed(id), void keeper?.look());
+
+/** The programs of a plugin that stay on, for its card. */
+export function serviceLines({ id, entry, plugin }: Found): string[] {
+  const names = Object.keys(plugin?.services ?? {});
+  if (!entry.on || names.length === 0) return [];
+  const states = keeper?.statesOf(id) ?? [];
+  return names.map((name) => {
+    const state = states.find((one) => one.name === name);
+    if (state?.since !== undefined) return `🟢 \`${name}\` runs since ${ago(state.since)}`;
+    return state?.problem ? `⚠️ \`${name}\` does not stay on: ${plain(state.problem.slice(-200))}` : `⚪ \`${name}\` is not running yet`;
+  });
+}
 
 // ---------------------------------------------------------------------------
 // The card

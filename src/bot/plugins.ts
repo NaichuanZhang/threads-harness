@@ -28,7 +28,7 @@ import { isGiven, missingSettings, valueFrom, valueOf } from "../plugins/setting
 import { change, EVERYWHERE, forget, isLocal, isOfficial, keyOf, readKeys, writeKeys, type PluginId, type Value } from "../plugins/store.js";
 import { OLD_BUTTON } from "../plugins/versions.js";
 import { profileAt } from "../shared/config.js";
-import { checkButtons, checkLines, isWakeButton, noteChanged, noteRemoved, noteUpdated, wakeClick } from "./plugin-check.js";
+import { checkButtons, checkLines, isWakeButton, noteChanged, noteRemoved, noteUpdated, serviceLines, wakeClick } from "./plugin-check.js";
 import { isVersionButton, keptLines, NOT_REVIEWED, originLines, runsText, updateLines, versionButtons, versionClick, waits } from "./plugin-github.js";
 import { few, plain } from "./plugin-text.js";
 import { mayDecide } from "./skill-offers.js";
@@ -157,6 +157,7 @@ export function showText(one: Found, whole = ""): string {
     ...(plugin.skills.length > 0 ? [`**Skills:** ${plugin.skills.map(({ name }) => `\`${name}\``).join(", ")}`] : []),
     `**Where:** ${placesOf(entry.places)}${entry.on || entry.places.length > 0 ? "" : ". **Turn on** takes this channel and its threads"}`,
     ...(settings.length > 0 ? [`**Settings:** ${settings.join(" · ")}`] : []),
+    ...serviceLines(one),
     ...checkLines(one),
     ...failure(one),
     ...keptLines(one),
