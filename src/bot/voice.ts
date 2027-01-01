@@ -29,6 +29,7 @@ async function join(guild: Guild, userId: string, usualChannelId?: string | null
     prepare: () => secretary.prepare(),
     onToolCall: (name, args) => secretary.run(name, args),
     onSpeechStarted: () => secretary.personSpeaks(),
+    onHeard: (since) => secretary.botWasHeard(since),
     onOver: (reason) => {
       stopWatching();
       if (reason) void channel.send(`-# 🔇 The voice call ended: ${reason}.`).catch(() => {});

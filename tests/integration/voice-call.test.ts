@@ -36,6 +36,8 @@ describe.skipIf(!hasVoice)("a voice call", () => {
   const sessions: Array<{ socket: WebSocket; seen: any[] }> = [];
   let server: WebSocketServer;
   const onOver = vi.fn();
+  /** When each reply began that was heard, and that the person speaks. */
+  let told: (number | "speaks")[] = [];
   const say = (event: object) => sessions.at(-1)!.socket.send(JSON.stringify(event));
   /** The PCM a session of the model was sent. */
   const heard = (session = sessions.at(-1)!) =>
@@ -54,6 +56,7 @@ describe.skipIf(!hasVoice)("a voice call", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     sessions.length = 0;
+    told = [];
     connection = new FakeConnection();
     server = new WebSocketServer({ port: 0, host: "127.0.0.1" });
     await once(server, "listening");
@@ -77,6 +80,7 @@ describe.skipIf(!hasVoice)("a voice call", () => {
   const call = () => startCall({
     channel: { id: "voice", guild: { id: "guild" } } as never,
     userId: PERSON, apiKey: "key", prepare: async () => ({ instructions: "Help.", tools: [] }), onToolCall: async () => ({}), onOver,
+    onSpeechStarted: () => void told.push("speaks"), onHeard: (since) => void told.push(since),
   });
 
   it("hears the person, then the silence after them, and plays the reply", async () => {
@@ -113,6 +117,29 @@ describe.skipIf(!hasVoice)("a voice call", () => {
     reply("r2", 200); // the next one is played
     finish("r2");
     await vi.waitFor(() => expect(loudOnes()).toBeGreaterThanOrEqual(played + 9), { timeout: 4_000 });
+  });
+
+  it("says what was heard before it says that the person answers", async () => {
+    const start = Date.now();
+    await call();
+    const speaks = () => say({ type: "input_audio_buffer.speech_started" });
+    reply("r1", 5_000);
+    await vi.waitFor(() => expect(loudOnes()).toBeGreaterThanOrEqual(5), { timeout: 4_000 });
+    speaks(); // no more than its first word was out
+    await vi.waitFor(() => expect(told).toEqual(["speaks"]));
+
+    reply("r2", 200);
+    finish("r2");
+    await vi.waitFor(() => expect(told).toHaveLength(2), { timeout: 4_000 });
+    speaks();
+    await vi.waitFor(() => expect(told).toEqual(["speaks", expect.any(Number), "speaks"]));
+    expect(told[1]).toBeGreaterThan(start);
+
+    reply("r3", 5_000);
+    const before = loudOnes();
+    await vi.waitFor(() => expect(loudOnes()).toBeGreaterThanOrEqual(before + 90), { timeout: 4_000 });
+    speaks(); // "yes", over its last words
+    await vi.waitFor(() => expect(told.slice(3)).toEqual([expect.any(Number), "speaks"]));
   });
 
   it("stays when the model hangs up after a silence, and goes on where it was", async () => {

@@ -10,11 +10,15 @@ import { pluginsAt, type Ready } from "../plugins/service.js";
 import { runToolIn } from "../plugins/tools.js";
 import { sdkSessionDir } from "../sdk/session-dirs.js";
 import type { CommandTool } from "../shared/command-spec.js";
+import { profileAt } from "../shared/config.js";
 import type { VoiceTool } from "../voice/realtime.js";
 
 const MAX_ANSWER_CHARS = 4_000;
 /** Of a tool's name, in the API of the voice model. */
 const MAX_NAME_CHARS = 64;
+
+/** Two that are long can begin alike. */
+const shortName = (name: string, at: number): string => (name.length > MAX_NAME_CHARS ? `${name.slice(0, MAX_NAME_CHARS - 4)}_${at}` : name);
 
 interface Offered { plugin: Ready; tool: CommandTool; name: string }
 
@@ -25,13 +29,15 @@ export class CallPlugins {
 
   /** With tools that are programs of their own. Looked up each time: one can be turned off during the call. */
   private available(): Ready[] {
+    // As for agents: where a profile says what there is, there are no plugins.
+    if (profileAt(this.channel.id, null)) return [];
     return pluginsAt({ channelId: this.channel.id, parentId: null }).filter(({ plugin }) => plugin.tools.length > 0);
   }
 
   private offered(): Offered[] {
     return this.available()
       .filter(({ plugin }) => this.added.has(plugin.name))
-      .flatMap((plugin) => plugin.plugin.tools.map((tool) => ({ plugin, tool, name: `${plugin.plugin.name}__${tool.name}`.slice(0, MAX_NAME_CHARS) })));
+      .flatMap((plugin) => plugin.plugin.tools.map((tool, at) => ({ plugin, tool, name: shortName(`${plugin.plugin.name}__${tool.name}`, at) })));
   }
 
   tools(): VoiceTool[] {

@@ -108,12 +108,16 @@ export class Secretary {
   }
 
   private tools(): VoiceTool[] {
-    const writable = this.messages.channels().slice(0, MAX_CHANNELS).map(({ name }) => name);
+    const writable = this.messages.names().slice(0, MAX_CHANNELS).map(({ name }) => name);
     return toolsFor(this.channels.slice(0, MAX_CHANNELS), this.usual, { writable, plugins: this.plugins?.tools() });
   }
 
   personSpeaks(): void {
     this.messages.personSpeaks();
+  }
+
+  botWasHeard(since: number): void {
+    this.messages.botWasHeard(since);
   }
 
   /** Report from now on, and say when there are other tools. Returns how to stop. */
