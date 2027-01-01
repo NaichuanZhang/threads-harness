@@ -25,7 +25,7 @@ it("/fork to another channel goes on there with the conversation, and the origin
     "--- from: assistant (bot)
     🍴 Forked from <#original> with its conversation so far. The two are separate from here.
     **someone**: Now build it
-    -# 🔵 running on \`opus-5-5\` · Claude
+    -# 🔵 running on \`opus-5-5\` · Claude (proxy)
     It is built.
     -# 📊 usage"
   `);

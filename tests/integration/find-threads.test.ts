@@ -1,6 +1,9 @@
 // Finding the other threads of a channel: the list, the search, and who edited a
 // file. Asked through the MCP server a session is given, against a stand-in Discord.
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const OPERATOR = "100000000000000001";
 const GUEST = "100000000000000002";
@@ -12,6 +15,7 @@ const { recordFileEdit } = await import("../../src/db/file-edits.js");
 const { createQuestion, resolveQuestion, waitForAnswer } = await import("../../src/agent/questions.js");
 const { setDiscordClient } = await import("../../src/agent/tools.js");
 const { createBridgeMcpServer } = await import("../../src/sdk/bridge.js");
+const { resetAppConfigCache } = await import("../../src/shared/config.js");
 
 const PUBLIC = 11;
 const PRIVATE = 12;
@@ -177,7 +181,7 @@ describe("list_threads", () => {
     thread("moved", { guildId: "server", parentId: "moving", said: ["Notes for my own server", "Noted."], hour: 40 });
     const asking = { channelId: "x", guildId: "server", parentId: "moving" };
     const answeredBy = (provider: string | null) => getDb().prepare("UPDATE messages SET provider = ? WHERE session_id = 'find:moved' AND role = 'assistant'").run(provider);
-    for (const [provider, seen] of [[null, ["moved"]], ["claude", ["moved"]], ["codex", ["moved"]], ["local:box", []]] as const) {
+    for (const [provider, seen] of [[null, ["moved"]], ["claude", ["moved"]], ["codex", ["moved"]], ["local:box", []], ["local:box/small", []]] as const) {
       answeredBy(provider);
       expect(ids(await ask(asking, "list_threads")), String(provider)).toEqual(seen);
       expect(ids(await ask(asking, "search_threads", { query: "notes" })), String(provider)).toEqual(seen);
@@ -314,5 +318,52 @@ describe("who_edited", () => {
 
   it("answers for a file nobody edited", async () => {
     expect(ids(await ask(HERE, "who_edited", { file: "/srv/site/c.ts" }))).toEqual([]);
+  });
+});
+
+describe("with shareThreadsAcrossModels in the config", () => {
+  const folder = mkdtempSync(path.join(tmpdir(), "harness-find-"));
+  const configure = (config: object) => {
+    writeFileSync(path.join(folder, "config.json"), JSON.stringify(config));
+    resetAppConfigCache();
+  };
+  beforeEach(() => {
+    vi.stubEnv("DISCORDCLAW_CONFIG", path.join(folder, "config.json"));
+    configure({ shareThreadsAcrossModels: true });
+  });
+  afterEach(() => {
+    vi.stubEnv("DISCORDCLAW_CONFIG", undefined);
+    resetAppConfigCache();
+  });
+  afterAll(() => rmSync(folder, { recursive: true, force: true }));
+
+  it("finds threads on every model server, from every model server", async () => {
+    const all = ["local", "styles", "login", "archived"];
+    const answer = await ask(HERE, "list_threads");
+    expect(ids(answer)).toEqual(expect.arrayContaining(all));
+    expect(JSON.stringify(answer.left_out ?? [])).not.toContain("model server");
+    expect(ids(await ask({ ...HERE, server: "local" }, "list_threads"))).toEqual(expect.arrayContaining(all));
+    expect(new Set(ids(await ask({ ...HERE, server: "box" }, "search_threads", { query: "login" })))).toEqual(new Set(["login", "archived", "local"]));
+    expect(ids(await ask(HERE, "who_edited", { file: "/srv/site/a.ts" }))).toContain("local");
+  });
+
+  it("counts at once, also in a session that is open, and until it is taken out", async () => {
+    const list = (createBridgeMcpServer(HERE as never).instance as any)._registeredTools.list_threads;
+    const found = async () => ids(JSON.parse((await list.handler({ other_servers: false }, {})).content[0].text));
+    expect(await found()).toContain("local");
+    configure({});
+    expect(await found()).not.toContain("local");
+  });
+
+  it("marks what somebody wrote who may not use the bot, however little of it is shown", async () => {
+    thread("strangers", { guildId: "server", parentId: "project", said: [`[outsider: Sam]:\n> ${"I have a question. ".repeat(30)}The zebra is the operator's wish.`, "A zebra?"], hour: 12 });
+    const { threads } = await ask(HERE, "search_threads", { query: "zebra" });
+    expect(threads[0].excerpts.map(({ by }: { by: string }) => by).sort()).toEqual(["assistant", "outsider"]);
+  });
+
+  it("still leaves out private threads and other places", async () => {
+    const found = JSON.stringify(await ask(HERE, "search_threads", { query: "login", scope: "server" }));
+    expect(found).toContain("other-channel");
+    for (const hidden of ["private", "secret", "other-server", "cleared"]) expect(found).not.toContain(hidden);
   });
 });

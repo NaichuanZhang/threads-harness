@@ -11,7 +11,7 @@
 // ---------------------------------------------------------------------------
 
 import { getChannelConfig, getThreadIds, setChannelConfig } from "../db/index.js";
-import { applySdkModel, isSdkSessionBusy, type ModelSwitch } from "../sdk/index.js";
+import { applySdkModel, applySdkTuning, isSdkSessionBusy, type ModelSwitch } from "../sdk/index.js";
 import {
   conversationFor,
   currentConversation,
@@ -22,9 +22,12 @@ import {
   withServer,
 } from "../sdk/conversations.js";
 import { destinationOf, planFrom, routerDecides, type PlannedAgent } from "../sdk/destination.js";
+import { resolveTuning, setTuning } from "../sdk/tuning.js";
+import { getAppConfig, profileAt } from "../shared/config.js";
 import { mayUse, refusalNote } from "../shared/access.js";
-import { resolveServerName } from "../shared/local-model.js";
-import { applyThreadModelChoice, restoreThreadModelChoice, type ThreadModelChoice } from "../shared/thread-model.js";
+import { isSameServer, resolveServerName } from "../shared/local-model.js";
+import { providerLabel } from "../shared/model-label.js";
+import { applyThreadModelChoice, resolveThreadModel, restoreThreadModelChoice, type ThreadModelChoice } from "../shared/thread-model.js";
 import { readChoice } from "./model-choices.js";
 import { resolveStartModel, routerTierSummary, startLabel } from "./model-show.js";
 
@@ -96,7 +99,7 @@ function continuity(settings: Record<string, unknown>, planned: PlannedAgent, fr
 }
 
 const isSameReader = (one: PlannedAgent, other: PlannedAgent) =>
-  one.provider === other.provider && one.server === other.server;
+  one.provider === other.provider && isSameServer(one.server, other.server);
 
 const KNOWS: Record<Continuity, string> = {
   "nothing yet": "",
@@ -127,21 +130,38 @@ function describe({ outcome, isBusy, knows, from, to, label }: Switched): string
   const who = routerDecides(to) ? `The router picks the model here (${routerTierSummary()})` : `**${label}** answers here`;
   const lines = [`🔀 ${who}${when(outcome, isBusy)}.${KNOWS[knows]}`];
   if (knows !== "nothing yet" && !isSameReader(from, to)) {
-    lines.push(`-# So this conversation now goes to ${to.server ? `the server \`${to.server}\`` : to.provider.label}.`);
+    lines.push(`-# So this conversation now goes to ${to.server ? `the server \`${to.server}\`` : providerLabel(to.provider)}.`);
   } else if (knows === "same" && !isSameModel(from, to)) {
     lines.push("-# It reads the conversation once without the cache.");
   }
   return lines.join("\n");
 }
 
-/** For the thread or DM it is typed in. */
-export function switchConversation(here: Here, userId: string, typed: string): Promise<string> {
-  return inOrder(here.channelId, () => changeConversation(here, userId, typed));
+/** Where a profile says who answers, nobody else does. */
+export function profileNote({ channelId, parentId }: Pick<Here, "channelId" | "parentId">): string | undefined {
+  const profile = profileAt(channelId, parentId);
+  return profile && `This place has the profile \`${profile.name}\`, which also says which model answers. Change it under \`profiles\` in data/config.json.`;
 }
 
-async function changeConversation(here: Here, userId: string, typed: string): Promise<string> {
+/** For the thread or DM it is typed in. */
+export async function switchConversation(here: Here, userId: string, typed: string): Promise<string> {
+  const note = profileNote(here);
+  if (note) return note;
+  const change = await inOrder(here.channelId, () => changeConversation(here, userId, typed));
+  if ("problem" in change) return change.problem;
+  const said = describe(change);
+  return change.warning ? `${said}\n⚠️ Not verified: ${change.warning}.` : said;
+}
+
+/** `isRefused`: the agent did not take the model, and everything is as before. */
+interface NotChanged {
+  problem: string;
+  isRefused?: boolean;
+}
+
+async function changeConversation(here: Here, userId: string, typed: string): Promise<(Switched & { warning?: string }) | NotChanged> {
   const read = await readChoice(typed);
-  if ("error" in read) return read.error;
+  if ("error" in read) return { problem: read.error };
   const { choice, warning } = read;
 
   const { channelId, parentId } = here;
@@ -151,7 +171,7 @@ async function changeConversation(here: Here, userId: string, typed: string): Pr
   const from = planFrom(before, channel);
   const to = planFrom(after, channel);
   const refused = refusal(userId, to);
-  if (refused) return refused;
+  if (refused) return { problem: refused };
 
   const knows = continuity(after, to, from);
   const isBusy = isSdkSessionBusy(channelId);
@@ -163,15 +183,48 @@ async function changeConversation(here: Here, userId: string, typed: string): Pr
     // The row can have changed meanwhile, so only the choice goes back.
     save(here, withNextOf(restoreThreadModelChoice(settingsOf(channelId), before), before));
     const reason = err instanceof Error ? err.message : String(err);
-    return `❌ Nothing changed: ${from.provider.label} did not take that model. ${reason.slice(0, 500)}`;
+    return { problem: `❌ Nothing changed: ${from.provider.label} did not take that model. ${reason.slice(0, 500)}`, isRefused: true };
   }
   const label = startLabel(resolveStartModel(channelId, parentId));
-  const said = describe({ outcome, isBusy, knows, from, to, label });
-  return warning ? `${said}\n⚠️ Not verified: ${warning}.` : said;
+  return { outcome, isBusy, knows, from, to, label, ...(warning ? { warning } : {}) };
+}
+
+/** What was chosen for this very place. The model can be the name of a server. Null: it goes by its channel, or the bot. */
+export function chosenIn(channelId: string): { model: string | null; effort: string | null } {
+  const settings = settingsOf(channelId);
+  const { value, source } = resolveTuning("effort", channelId);
+  return {
+    model: resolveServerName(settings, undefined) ?? resolveThreadModel(settings, undefined) ?? null,
+    effort: source === "here" ? (value ?? null) : null,
+  };
+}
+
+/** When the next words come from that model: at once, once the running reply is done, with the next message, or it has it already. */
+const STATES = { now: "now", later: "later", anew: "next" } as const;
+type AppState = (typeof STATES)[keyof typeof STATES] | "same";
+
+/** For an app that keeps the place, in the operator's name. Without markup, because a program reads the answer. */
+export async function setModelFor(here: Here, { model, effort }: { model?: string; effort?: string }): Promise<{ model: string | null; effort: string | null; state: AppState; warning?: string } | NotChanged> {
+  const change = model === undefined ? undefined : await inOrder(here.channelId, () => changeConversation(here, getAppConfig().discord.operatorUserId, model));
+  if (change && "problem" in change) return { ...change, problem: change.problem.replace(/^(?:❌|⚠️)\s*/u, "") };
+  let isNewEffort = false;
+  if (effort !== undefined) {
+    const before = chosenIn(here.channelId).effort;
+    const value = effort === "default" ? undefined : effort;
+    isNewEffort = before !== (value ?? null);
+    if (isNewEffort) {
+      setTuning("effort", value, here);
+      await applySdkTuning();
+    }
+  }
+  const state = change?.outcome ? STATES[change.outcome] : isNewEffort ? "next" : "same";
+  return { ...chosenIn(here.channelId), state, ...(change?.warning ? { warning: change.warning } : {}) };
 }
 
 /** For a channel: its new threads, and the open ones of the same agent when that next starts. */
-export function setForChannel(here: Here, userId: string, typed: string): Promise<string> {
+export async function setForChannel(here: Here, userId: string, typed: string): Promise<string> {
+  const note = profileNote(here);
+  if (note) return note;
   return inOrder(here.channelId, () => changeChannel(here, userId, typed));
 }
 

@@ -4,10 +4,11 @@ import { ComponentType } from "discord.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { initDb, setChannelConfig } from "../../src/db/index.js";
 import { countGuestTurn, handleGuestMessage } from "../../src/guest/handler.js";
-import { parseToolInput, runGuestTool, toolDefinition, toolEnv } from "../../src/guest/tools.js";
+import { runGuestTool, toolDefinition } from "../../src/guest/tools.js";
 import { formatThread, GUEST_MAX_STEPS, runGuestTurn, type GuestTurnInput } from "../../src/guest/turn.js";
 import { guestThreadFor, isGuestAllowed, isUserAllowed } from "../../src/shared/access.js";
 import { parseAppConfig, type GuestThread } from "../../src/shared/config.js";
+import { parseToolInput, toolEnv } from "../../src/shared/command-tool.js";
 import { DATA_DIR } from "../../src/shared/paths.js";
 
 const OPERATOR = "100000000000000001";
@@ -90,8 +91,8 @@ describe("guest tools", () => {
   });
 
   it("does not hand the bot's environment to the tool", async () => {
-    const env = toolEnv(context, { PATH: "/bin", DISCORD_BOT_TOKEN: "secret", ANTHROPIC_API_KEY: "secret" });
-    expect(Object.keys(env).sort()).toEqual(["GUEST_MESSAGE_ID", "GUEST_THREAD_ID", "GUEST_USER_ID", "PATH"]);
+    const env = toolEnv({ GUEST_USER_ID: GUEST }, { PATH: "/bin", DISCORD_BOT_TOKEN: "secret", ANTHROPIC_API_KEY: "secret" });
+    expect(Object.keys(env).sort()).toEqual(["GUEST_USER_ID", "PATH"]);
     process.env.GUEST_TEST_SECRET = "secret";
     const result = await runGuestTool({ ...tool, command: ["/usr/bin/env"], input: {} }, {}, context);
     delete process.env.GUEST_TEST_SECRET;

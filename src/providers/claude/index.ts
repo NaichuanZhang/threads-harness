@@ -4,13 +4,15 @@ import type { AgentProvider } from "../types.js";
 import { askClaude } from "./ask.js";
 import { claudeAuth, claudeStatus, claudeTuningDefault } from "./auth.js";
 import { claudeCompaction } from "./compaction.js";
-import { builtinModelIds, listClaudeModels } from "./models.js";
+import { builtinModelIds, isBehindProxy, listClaudeModels } from "./models.js";
 import { startClaude } from "./session.js";
 import { forkTranscript } from "./transcripts.js";
+import { shellProblem } from "./walls.js";
 
 export const claude: AgentProvider = {
   id: "claude",
   label: "Claude",
+  via: () => (isBehindProxy() ? "proxy" : undefined),
   modelPrefix: "",
   serverProtocol: "anthropic",
   auth: () => claudeAuth(),
@@ -21,6 +23,8 @@ export const claude: AgentProvider = {
   listModels: listClaudeModels,
   tuningDefault: (kind, scheduled) => claudeTuningDefault(kind, process.env, scheduled),
   reportsCost: true,
+  keepsWalls: true,
+  shellProblem,
   compaction: claudeCompaction,
   start: startClaude,
   fork: forkTranscript,

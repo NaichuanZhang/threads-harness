@@ -70,6 +70,18 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async (original) => ({
           type: "result", subtype: "success", is_error: false, ...base, result: "ok", total_cost_usd: total,
           usage: { input_tokens: 10, output_tokens: 1 }, user_message_uuids: [uuid],
         };
+        // A command it had left running has ended. The turn about that has no message.
+        if (message.content.endsWith("build")) {
+          yield { type: "system", subtype: "init", ...base, model, tools: [], capabilities: [] };
+          yield say("reading the log");
+          await new Promise<void>((resolve) => {
+            claudeState.finish = resolve;
+            options.abortController.signal.addEventListener("abort", () => resolve());
+          });
+          if (options.abortController.signal.aborted) break;
+          yield say("the build is green");
+          yield { type: "result", subtype: "success", is_error: false, ...base, result: "ok", total_cost_usd: total, usage: { input_tokens: 10, output_tokens: 1 } };
+        }
       }
       await claudeState.slow.end;
     })();
@@ -383,6 +395,16 @@ describe("a model of another agent", () => {
     expect(toldCodex()[0]).toMatch(/\[op\]: for the new one$/);
   });
 
+  it("waits as well for a turn that the agent began by itself", async () => {
+    const t = place();
+    await t.say("build");
+    await t.until(/reading the log/);
+    expect(await t.set("codex/gpt-test")).toContain("once the running reply is done");
+    claudeState.finish();
+    await t.until(/the build is green/);
+    expect(await t.ask("and now?")).toMatch(/Codex takes over[\s\S]*answer to/);
+  });
+
   it("takes over at once with /interrupt", async () => {
     const t = place();
     await t.say("wait");
@@ -693,6 +715,118 @@ describe("the list", () => {
     expect((await offered(here, "sonnet-5-5 · Claude")).map(({ value }) => value)).toEqual(["claude-sonnet-5-5"]);
     const t = place();
     expect(await t.set("sonnet-5-5 · Claude")).toContain("**sonnet-5-5 · Claude**");
+  });
+
+  describe("a label that was typed, when two have the same model", () => {
+    beforeEach(async () => {
+      writeFileSync(CONFIG, JSON.stringify({ modelServers: { box: { baseUrl: "http://box:3001", model: "claude-opus-5-5", description: "ours · not private" } } }));
+      resetAppConfigCache();
+      vi.spyOn(claude, "listModels").mockResolvedValue([{ id: "claude-opus-5-5" }, { id: "gpt-test" }]);
+      await models.listModels({ force: true });
+    });
+
+    it.each(["claude-opus-5-5 · box", "● claude-opus-5-5 · Box", "claude-opus-5-5 · box (ours · not private)", "opus · box"])(
+      "keeps to the server: %s",
+      async (label) => {
+        const t = place();
+        expect(await t.set(label)).toContain("**claude-opus-5-5 · box** answers here");
+        expect(t.settings()).toMatchObject({ localModel: "box" });
+      },
+    );
+
+    it("keeps to the agent", async () => {
+      const t = place();
+      await t.set("gpt-test · Codex");
+      expect(t.settings()).toMatchObject({ threadModel: "codex/gpt-test" });
+      await t.set("gpt-test · Claude");
+      expect(t.settings()).toMatchObject({ threadModel: "gpt-test" });
+      expect(await t.set("gpt-other · Claude")).toContain("is not a model this bot can use");
+      expect(t.settings()).toMatchObject({ threadModel: "gpt-test" });
+    });
+
+    it("keeps to the agent for the whole bot, also while its list cannot be read", async () => {
+      const t = place();
+      await t.command({ name: "gpt-test · Codex", where: "everywhere" });
+      expect(models.getSelectedModel()).toBe("codex/gpt-test");
+      models.invalidateModelCache();
+      vi.spyOn(codex, "listModels").mockRejectedValue(new Error("no answer"));
+      await t.command({ name: "gpt-new · Codex", where: "everywhere" });
+      expect(models.getSelectedModel()).toBe("codex/gpt-new");
+    });
+
+    it("knows an agent's own choice, also while its list cannot be read", async () => {
+      const t = place();
+      await t.set("own choice · Codex");
+      expect(t.settings()).toMatchObject({ threadModel: "codex/default" });
+      models.invalidateModelCache();
+      vi.spyOn(codex, "listModels").mockRejectedValue(new Error("no answer"));
+      await t.command({ name: "own choice · Codex", where: "everywhere" });
+      expect(models.getSelectedModel()).toBe("codex/default");
+    });
+
+    it("refuses a line that names two agents", async () => {
+      const t = place();
+      for (const line of ["codex · Claude", "codex/gpt-test · Claude"]) {
+        expect(await t.set(line)).toContain("is not a model this bot can use");
+      }
+      models.invalidateModelCache();
+      vi.spyOn(claude, "listModels").mockRejectedValue(new Error("no answer"));
+      expect(await t.set("codex/gpt-test · Claude")).toContain("is not a model this bot can use");
+      expect(t.settings()).toEqual({});
+    });
+
+    it("says in /thread that the agent it names is not set up", async () => {
+      signIn({});
+      const where = { id: CHANNEL, parentId: null };
+      expect(await slash("thread", { prompt: "hello", model: "gpt-test · Codex" }, where)).toContain("Codex is not set up on this bot");
+    });
+
+    it("does not take a server for a model of the whole bot", async () => {
+      const t = place();
+      expect(await t.command({ name: "claude-opus-5-5 · box", where: "everywhere" })).toContain("`box` is a model server");
+      expect(models.getSelectedModel()).toBeUndefined();
+    });
+
+    it("goes to nobody when it names somebody unknown", async () => {
+      const t = place();
+      expect(await t.set("claude-opus-5-5 · gone")).toContain("`gone` is no agent or model server of this bot");
+      expect(t.settings()).toEqual({});
+    });
+
+    it("follows the channel with the whole line for default", async () => {
+      setChannelConfig(CHANNEL, { settings: { localModel: "box" } });
+      const t = place({ threadModel: "claude-opus-5-5", localModel: false });
+      const line = names(await offered({ id: t.id, parentId: CHANNEL })).find((name) => name.startsWith("default"));
+      expect(line).toContain("claude-opus-5-5 · box");
+      await t.set(line!);
+      expect(t.settings()).not.toHaveProperty("localModel");
+      expect(t.settings()).not.toHaveProperty("threadModel");
+    });
+  });
+
+  it("says when Claude is behind a proxy, wherever it names it", async () => {
+    vi.stubEnv("ANTHROPIC_BASE_URL", "http://127.0.0.1:4000");
+    const t = place();
+    const mine = { id: t.id, parentId: CHANNEL };
+    try {
+      expect(names(await offered(mine, "opus"))).toEqual([
+        "default — as new threads in this channel: opus-5-5 · Claude (proxy)",
+        "● opus-5-5 · Claude (proxy)",
+      ]);
+      expect(names(await offered(mine, "gpt-test"))).toEqual(["gpt-test · Codex"]);
+      expect(names(await offered(mine, "sonnet proxy"))).toEqual(["sonnet-5-5 · Claude (proxy)"]);
+
+      for (const typed of ["sonnet-5-5 · Claude (proxy)", "sonnet-5-5 · Claude"]) {
+        await t.set("default");
+        expect(await t.set(typed)).toContain("**sonnet-5-5 · Claude (proxy)**");
+        expect(t.settings()).toMatchObject({ threadModel: "claude-sonnet-5-5" });
+      }
+      expect(await t.ask("hello")).toContain("running on `sonnet-5-5` · Claude (proxy)");
+      await t.set("codex/gpt-test");
+      expect(await t.set("opus-5-5")).toContain("this conversation now goes to Claude (proxy).");
+    } finally {
+      vi.stubEnv("ANTHROPIC_BASE_URL", "");
+    }
   });
 
   it("has auto and no servers for the whole bot", async () => {

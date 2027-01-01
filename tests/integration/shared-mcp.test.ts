@@ -73,7 +73,7 @@ describe("a shared MCP server", () => {
   });
 
   it("stops when idle, not during a call, and starts again only for a call", async () => {
-    shared = new SharedMcpProcess("notes", config(), 100);
+    shared = new SharedMcpProcess("notes", config(), { idleMs: 100 });
     const first = await session();
     await echo(first, "slow", 400);
     const [pid] = starts();

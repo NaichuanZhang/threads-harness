@@ -195,7 +195,7 @@ describe("session wiring", () => {
 
   it("scaffolds the session folder when a session starts", () => {
     expect(sessionSrc).toContain(
-      "ensureSdkSessionDir(this.channelId, this.parentId, this.logChannelName)",
+      "ensureSdkSessionDir(this.channelId, this.parentId, ",
     );
   });
 

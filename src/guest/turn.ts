@@ -11,7 +11,8 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { hasDirectApi } from "../providers/claude/auth.js";
 import { anthropicClient } from "../providers/claude/client.js";
 import type { GuestThread } from "../shared/config.js";
-import { runGuestTool, toolDefinition, type GuestToolContext, type GuestToolResult } from "./tools.js";
+import type { ToolResult } from "../shared/command-tool.js";
+import { runGuestTool, toolDefinition, type GuestToolContext } from "./tools.js";
 
 /** Model calls per message, tool rounds included. */
 export const GUEST_MAX_STEPS = 4;
@@ -92,6 +93,8 @@ export interface GuestTurnInput {
   messages: readonly GuestThreadMessage[];
   context: GuestToolContext;
   client?: Pick<Anthropic, "messages">;
+  maxTokens?: number;
+  timeoutMs?: number;
   runTool?: typeof runGuestTool;
 }
 
@@ -117,25 +120,27 @@ export async function runGuestTurn(input: GuestTurnInput): Promise<GuestTurnResu
     const res = await client.messages.create(
       {
         model: input.model,
-        max_tokens: MAX_TOKENS,
+        max_tokens: input.maxTokens ?? MAX_TOKENS,
         system: buildGuestSystemPrompt(input.operatorPrompt, input.marked),
         messages,
         ...(tools.length ? { tools: tools.map(toolDefinition) } : {}),
         // The last step has to end in words, not in one more tool call.
         ...(tools.length && last ? { tool_choice: { type: "none" as const } } : {}),
       },
-      { timeout: TIMEOUT_MS },
+      { timeout: input.timeoutMs ?? TIMEOUT_MS },
     );
     const calls = res.content.filter((c): c is Anthropic.ToolUseBlock => c.type === "tool_use");
-    if (calls.length === 0) {
+    // Not every server knows that the last step is to have no tools.
+    if (calls.length === 0 || last) {
       const text = res.content.map((c) => (c.type === "text" ? c.text : "")).join("").trim();
+      if (!text && res.stop_reason === "max_tokens") throw new Error("The model used up its tokens before it had said anything");
       return { text, toolsUsed };
     }
     messages.push({ role: "assistant", content: res.content });
     const results: Anthropic.ToolResultBlockParam[] = [];
     for (const call of calls) {
       const tool = tools.find((t) => t.name === call.name);
-      const result: GuestToolResult = tool
+      const result: ToolResult = tool
         ? await runTool(tool, call.input, input.context)
         : { ok: false, text: "There is no such tool." };
       if (tool && result.ok) toolsUsed.push(tool.name);

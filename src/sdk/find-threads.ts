@@ -14,7 +14,9 @@ import { getChannelConfig, type ConversationScope } from "../db/index.js";
 import { findFileEditors } from "../db/file-edits.js";
 import { findThreads, providersIn, searchThreads, type FoundMessage } from "../db/threads.js";
 import { excerpt } from "../memory/query.js";
+import { getAppConfig } from "../shared/config.js";
 import { channelRefusal, resolveScope, type ConversationPlace } from "../shared/conversation-history.js";
+import { isSameServer } from "../shared/local-model.js";
 import { plannedAgent } from "./destination.js";
 import { canonicalPath } from "./file-edits.js";
 import { git } from "./git.js";
@@ -73,22 +75,26 @@ async function readLimits(input: Record<string, unknown>, session: AskingSession
   const above = here && !here.isThread?.() ? null : session.parentId;
   return {
     scope,
-    ...(everywhere ? {} : { parentId: above ?? session.channelId }),
-    otherServers: input.other_servers === true,
+    // A context is what belongs together, in whatever channels.
+    ...(everywhere || session.context ? {} : { parentId: above ?? session.channelId }),
+    otherServers: areThreadsShared() || input.other_servers === true,
     ...(here?.type === ChannelType.PrivateThread && here.parentId ? { privateIn: here.parentId } : {}),
   };
 }
 
+/** Has the operator said that every model may read every thread? */
+export const areThreadsShared = (): boolean => getAppConfig().shareThreadsAcrossModels;
+
 const SERVER_PROVIDER = "local:";
 
 /**
- * Only on the asking session's model server, or like it on none: the one it would
- * go to next, and each that answered in it before. Another one would get to read
- * what it was never sent.
+ * Only on the asking session's model server, with whichever of its models, or like it
+ * on none: the one it would go to next, and each that answered in it before. Another
+ * one would get to read what it was never sent.
  */
 export function isOnSameServer(thread: Candidate, answeredBy: string[], server: string | undefined): boolean {
   const before = answeredBy.map((provider) => (provider.startsWith(SERVER_PROVIDER) ? provider.slice(SERVER_PROVIDER.length) : undefined));
-  return [plannedAgent(thread.id, thread.parentId).server, ...before].every((other) => other === server);
+  return [plannedAgent(thread.id, thread.parentId).server, ...before].every((other) => isSameServer(other, server));
 }
 
 /** Why a thread is not shown, or undefined when it is. */
@@ -173,7 +179,7 @@ async function answer(name: ToolName, input: Record<string, unknown>, session: A
       const query = String(input.query ?? "");
       const found = byThread(await searchThreads(filter, query, EXCERPTS_PER_THREAD, MAX_LOOKED_UP + 1));
       const excerpts = (messages: FoundMessage[]) =>
-        messages.map(({ role, createdAt, content }) => ({ by: role, at: time(createdAt), text: excerpt(content, query) }));
+        messages.map(({ role, createdAt, content }) => ({ by: isByOutsider(content) ? "outsider" : role, at: time(createdAt), text: excerpt(content, query) }));
       return { ...(await show(found, limit, limits, session, (t) => ({ excerpts: excerpts(t.messages) }))), note: NOTE };
     }
     case "who_edited": {
@@ -184,6 +190,9 @@ async function answer(name: ToolName, input: Record<string, unknown>, session: A
     }
   }
 }
+
+/** Somebody who may not use the bot, but whom a profile lets write to its agent. An excerpt can leave out where it says so. */
+const isByOutsider = (content: string): boolean => content.startsWith("[outsider: ");
 
 export async function handleThreadTool(name: ToolName, input: Record<string, unknown>, session: AskingSession): Promise<string> {
   try {

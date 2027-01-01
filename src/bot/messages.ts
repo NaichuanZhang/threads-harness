@@ -1,4 +1,7 @@
-import { answersEveryMessage, isDirectMention, isMentionOnlyGuild, refusalNote } from "../shared/access.js";
+import { isUserAllowed, answersEveryMessage, answersIn, isDirectMention, refusalNote } from "../shared/access.js";
+import { profileAt } from "../shared/config.js";
+import { isQuiet } from "../shared/profiles.js";
+import { asSaidWithProfile, quoted } from "../sdk/speaker.js";
 import {
   type Client,
   type Message as DiscordMessage,
@@ -44,6 +47,7 @@ import {
 } from "../shared/thread-model.js";
 import { markThreadForTitle } from "../shared/thread-title.js";
 import { knownModelIds, warmModelCache } from "../shared/models.js";
+import { askAboutUnlisted } from "../shared/server-list-refresh.js";
 import type Anthropic from "@anthropic-ai/sdk";
 import {
   forwardChannelLabel,
@@ -346,7 +350,7 @@ export async function createThreadForReply(
       ? existing
       : await message.startThread({
           name: threadName,
-          autoArchiveDuration: 1440, // 24 hours
+          autoArchiveDuration: 10080, // 7 days
         });
 
     // Track this as a bot-created thread
@@ -463,17 +467,23 @@ export function isForBot(message: DiscordMessage): boolean {
     `[bot] Message from ${message.author.tag} isDM=${isDM} isVoice=${isVoiceMessage(message)} attachments=${message.attachments.size} inBotThread=${inBotThread} answersAll=${answersAll} content="${message.content.slice(0, 80)}"`,
   );
 
+  const answers = answersIn({ id: message.channelId, parentId: isThreadChannel(message) ? (message.channel as ThreadChannel).parentId : null, guildId: message.guildId });
+  if (answers?.rule === "never") {
+    console.log(`[bot] Skipping — the app ${answers.app} sees to this place`);
+    return false;
+  }
+
   // 2. Filter: in guild channels, respond to everything, unless the channel or the server is set to mentions
-  if (!isDM) {
+  if (!isDM || answers) {
     const botUser = botClient?.user;
     if (!botUser) {
       console.log("[bot] Skipping — botClient.user is null");
       return false;
     }
-    // Mention-only servers: a direct @mention every time, no exception for
-    // bot-created threads.
-    if (isMentionOnlyGuild(message.guildId) && !isDirectMention(message.content, botUser.id)) {
-      console.log("[bot] Skipping — mention-only server and bot not directly mentioned");
+    // Mention-only servers, and what an app set to mentions: a direct @mention every
+    // time, no exception for bot-created threads.
+    if (answers && !isDirectMention(message.content, botUser.id)) {
+      console.log("[bot] Skipping — only mentions are answered here, and the bot was not directly mentioned");
       return false;
     }
     // A channel set to mentions: they are not needed in threads the bot created there.
@@ -514,7 +524,15 @@ async function passOn(message: DiscordMessage): Promise<boolean> {
   // channel it opens a thread there (6c). Anywhere else it does not switch: that gives
   // the whole conversation to somebody else, which takes a command.
   const shouldCreateThread = !isDM && opensThread(message);
-  const serverPrefix = parseServerPrefix(cleanContent);
+  // Somebody whom only the profile of this place lets in. What they write is said to its
+  // agent, whatever it looks like: they choose no model and copy no conversation.
+  const isOutsider = !isUserAllowed(message.author.id);
+  const serverPrefix = isOutsider ? undefined : parseServerPrefix(cleanContent);
+  const profileHere = profileAt(message.channelId, isThreadChannel(message) ? configChannelId(message) : null);
+  if (serverPrefix && shouldCreateThread && profileHere && plannedAgent(message.channelId).server !== serverPrefix.server) {
+    await message.reply(`⚠️ This channel has the profile \`${profileHere.name}\`, which says who answers. That is not \`${serverPrefix.server}\`, so I did not pass this message on.`);
+    return false;
+  }
   if (serverPrefix && !shouldCreateThread) {
     const { server, rest } = serverPrefix;
     const parentId = isThreadChannel(message) ? configChannelId(message) : null;
@@ -533,7 +551,9 @@ async function passOn(message: DiscordMessage): Promise<boolean> {
   // for an answer must not take these for one. A message that opens a thread has
   // nothing to be next to yet, so it only loses the word.
   const read = (typed: string): ReadMessage =>
-    shouldCreateThread
+    isOutsider
+      ? { text: typed }
+      : shouldCreateThread
       ? { text: parseSuffix(typed)?.text ?? typed }
       : readMessage(message, typed, isThreadChannel(message) ? configChannelId(message) : null);
   let request: ReadMessage["request"];
@@ -641,7 +661,7 @@ async function passOn(message: DiscordMessage): Promise<boolean> {
   // as text, but one that names an agent must not quietly go to another one.
   let threadChoice: ThreadModelChoice | undefined;
   let threadEffort: Effort | undefined;
-  if (shouldCreateThread) {
+  if (shouldCreateThread && !isOutsider && !profileHere) {
     const prefix = parseModelPrefix(cleanContent);
     if (prefix) {
       const problem = notSetUpNote(prefix.token);
@@ -649,6 +669,7 @@ async function passOn(message: DiscordMessage): Promise<boolean> {
         await message.reply(problem);
         return false;
       }
+      await askAboutUnlisted(prefix.token);
       const ids = knownModelIds();
       warmModelCache();
       const choice = resolveThreadModelChoice(prefix.token, ids);
@@ -705,7 +726,8 @@ async function passOn(message: DiscordMessage): Promise<boolean> {
   // dropped. The inbox is per-session, which is also why it has to be passed
   // here: attachments.ts is resolved before the session exists.
   let text = cleanContent;
-  if (forwardBlock) text = text ? `${text}\n\n${forwardBlock}` : forwardBlock;
+  const forwarded = profileHere ? quoted(forwardBlock) : forwardBlock;
+  if (forwarded) text = text ? `${text}\n\n${forwarded}` : forwarded;
   if (allAttachments.length > 0) {
     if ("sendTyping" in message.channel) {
       message.channel.sendTyping().catch(() => {});
@@ -787,10 +809,14 @@ export async function dispatchToSdkSession(input: DispatchInput): Promise<void> 
       (replyTarget as TextChannel | ThreadChannel).send(line).catch(() => {});
     }
   };
+  const profile = profileAt(target.id, target.parentId);
   // The session checks this too. Here it comes before anything is saved.
   const refused = refusedProvider(input.userId, target.id, target.parentId);
   if (refused) {
-    note(`-# ${refusalNote(refused)}`);
+    if (profile && isQuiet(profile)) {
+      log.error("No answer in a place with a profile", refusalNote(refused), { channelId: target.id, profile: profile.name });
+      note(profile.notices.error);
+    } else note(`-# ${refusalNote(refused)}`);
     if (input.discordMessageId) forgetWaiting([input.discordMessageId]);
     return;
   }
@@ -799,7 +825,10 @@ export async function dispatchToSdkSession(input: DispatchInput): Promise<void> 
   // Log the human side into the normal conversation tables so the thread is
   // visible to /history, the archive and get_conversation_history. The assistant
   // side is written by the session itself, once per turn.
-  const { logSessionId, loggedAt } = logUserMessage(input);
+  const isOutsider = profile !== undefined && !isUserAllowed(input.userId);
+  const from = { kind: "person", id: input.userId } as const;
+  // Agents without limits can find it, so it says there whose words these are.
+  const { logSessionId, loggedAt } = logUserMessage(isOutsider ? { ...input, text: asSaidWithProfile({ text, userName: input.userName, from }) } : input);
 
   // 7c. Model routing. It picks a model when an agent is about to start here, or when
   // the user asks for a stronger one, which the running agent then goes on with.
@@ -809,7 +838,8 @@ export async function dispatchToSdkSession(input: DispatchInput): Promise<void> 
   let modelOverride: string | undefined;
   const { provider, server, pinned } = plannedAgent(target.id, target.parentId);
   const live = hasSdkModel(target.id);
-  try {
+  // A profile says which model answers.
+  if (!profile) try {
     const plan = await planSessionModel({
       text,
       channelId: target.id,

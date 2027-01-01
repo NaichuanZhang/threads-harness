@@ -7,7 +7,7 @@
 // onto the settings of that place:
 //
 //   local      → settings.localModel = true        (see shared/local-model.ts)
-//   <server>   → settings.localModel = "<server>"  (a name from `modelServers`)
+//   <server>   → settings.localModel = "<server>"  (a name from `modelServers`, or <server>/<model>)
 //   <model id> → settings.threadModel = <id>, localModel = false
 //   auto       → neither pinned; localModel = false (router decides)
 //   default    → neither: the channel's choice counts, then the bot-wide one
@@ -27,8 +27,8 @@ import { pickByFamily, resolveModelFor } from "./models.js";
 import {
   LOCAL_MODEL_SETTING,
   getModelServer,
-  modelServerNames,
   resolveLocalModelFlag,
+  serverNamed,
   serverProblem,
   serverSetting,
 } from "./local-model.js";
@@ -62,7 +62,8 @@ export function resolveThreadModelChoice(
   if (!t) return undefined;
   // Also a server that cannot be used right now. Taken for plain text, its name would
   // send the message to the cloud.
-  if (modelServerNames().includes(t)) return { kind: "server", name: t };
+  const server = serverNamed(token);
+  if (server) return { kind: "server", name: server };
   if (t === "auto" || t === "router") return { kind: "auto" };
 
   // "claude", "codex": that agent, on the model it would pick itself.
@@ -111,8 +112,9 @@ export function notSetUpNote(token: string): string | undefined {
   return note && `⚠️ I did not pass this message on. ${note} Without \`[${token}]\` the default agent answers.`;
 }
 
+/** Long enough for a server's name with any id that it can list. */
 const PREFIX = new RegExp(
-  `^(?:\\s|<@&\\d+>|@everyone|@here)*\\[([a-z0-9._:/-]{2,80})(?: +(${EFFORTS.join("|")}))?\\]\\s*`,
+  `^(?:\\s|<@&\\d+>|@everyone|@here)*\\[([a-z0-9._:@+/-]{2,140})(?: +(${EFFORTS.join("|")}))?\\]\\s*`,
   "i",
 );
 
@@ -131,8 +133,8 @@ export function parseModelPrefix(text: string): { token: string; effort?: Effort
 /** A leading `[token]` that names a model server, usable or not. */
 export function parseServerPrefix(text: string): { server: string; rest: string } | undefined {
   const prefix = parseModelPrefix(text);
-  const server = prefix?.token.toLowerCase() ?? "";
-  return prefix && modelServerNames().includes(server) ? { server, rest: prefix.rest.trim() } : undefined;
+  const server = prefix && serverNamed(prefix.token);
+  return prefix && server ? { server, rest: prefix.rest.trim() } : undefined;
 }
 
 /** Settings with the choice applied. Never mutates the input. */

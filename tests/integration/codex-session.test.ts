@@ -122,9 +122,39 @@ describe("a Codex thread", () => {
     await t.say("hello");
     await t.until(/📊/);
     const [start] = askedFor("thread/start");
-    expect(start.config).toMatchObject({ project_root_markers: ["sessions"], project_doc_fallback_filenames: ["CLAUDE.md"] });
+    expect(start.config).toMatchObject({ project_root_markers: ["sessions"], project_doc_fallback_filenames: ["CLAUDE.md"], project_doc_max_bytes: 256 * 1024 });
     expect(path.dirname(session.SDK_SESSIONS_DIR)).toBe(session.SDK_WORKSPACE_DIR);
     expect(path.basename(session.SDK_SESSIONS_DIR)).toBe("sessions");
+  });
+
+  it("tells the servers that it starts where they are, because it does not by itself", async () => {
+    const t = thread();
+    const file = path.join(session.SDK_DIR, "servers.json");
+    writeFileSync(file, JSON.stringify({ mcpServers: { notes: { command: "true", env: { COLOUR: "blue" } } } }));
+    vi.stubEnv("DISCORDCLAW_CONFIG", file);
+    try {
+      await t.say("hello");
+      await t.until(/📊/);
+      const start = askedFor("thread/start").at(-1)!;
+      expect(start.config.mcp_servers.notes.env).toEqual({ TH_PLACE: `discord:${t.id}`, COLOUR: "blue" });
+    } finally {
+      vi.stubEnv("DISCORDCLAW_CONFIG", "");
+    }
+  });
+
+  it("is shown only its own notes where those above are for others too", async () => {
+    // Codex takes all of the notes from that folder down, or only the session's own.
+    const t = thread();
+    const file = path.join(session.SDK_DIR, "contexts.json");
+    writeFileSync(file, JSON.stringify({ contexts: { blue: { places: [`discord:${t.id}`] } } }));
+    vi.stubEnv("DISCORDCLAW_CONFIG", file);
+    try {
+      await t.say("hello");
+      await t.until(/📊/);
+    } finally {
+      vi.stubEnv("DISCORDCLAW_CONFIG", undefined);
+    }
+    expect(askedFor("thread/start")[0]).toMatchObject({ config: { project_root_markers: [] } });
   });
 
   it("works in the channel's project, and is shown the notes of that folder only", async () => {
@@ -166,6 +196,19 @@ describe("a Codex thread", () => {
     await t.say("next");
     await t.until(/answer to \[op\]: next/);
     expect(askedFor("thread/start")).toHaveLength(1);
+  });
+
+  it("is not taken for busy after an interrupt that came before Codex was up", async () => {
+    const t = thread();
+    await t.say("never mind");
+    await vi.waitFor(() => expect(askedFor("process/start")).toHaveLength(1), { timeout: 8000, interval: 1 });
+    // Codex says it is ready before it looks for a message, and by then there is none.
+    expect(await session.interruptSdkSession(t.id)).toMatchObject({ dropped: 1 });
+    await t.until(/running on `gpt-test`/);
+    expect(session.isSdkSessionBusy(t.id)).toBe(false);
+    expect(askedFor("turn/start")).toHaveLength(0);
+    await t.say("next");
+    await t.until(/answer to \[op\]: next/);
   });
 
   it("shrinks a full conversation before the next turn, out of sight", async () => {

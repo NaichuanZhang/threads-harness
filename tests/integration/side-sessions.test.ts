@@ -20,7 +20,7 @@ const THREAD = "100000000000000031";
 const CHANNEL = "100000000000000030";
 const one = (id: string, change: Partial<SideSession> = {}): SideSession => ({
   id, channelId: THREAD, parentId: CHANNEL, sdkSessionId: `copy-${id}`, provider: "claude", server: null,
-  model: "claude-opus-5-5", instructionsHash: "hash", costUsd: 0, ...change,
+  model: "claude-opus-5-5", instructionsHash: "hash", profile: null, costUsd: 0, ...change,
 });
 
 beforeAll(() => initDb());
@@ -108,7 +108,7 @@ describe("what a side question starts from", () => {
   it("is the conversation of the thread, on the model it has in the cache", () => {
     expect(sourceHere(place)).toBeUndefined();
     setChannelConfig(THREAD, { settings: talk });
-    expect(sourceHere(place)).toEqual({ sdkSessionId: "s", provider: "claude", server: null, model: "claude-opus-5-5", instructionsHash: "h" });
+    expect(sourceHere(place)).toEqual({ sdkSessionId: "s", provider: "claude", server: null, model: "claude-opus-5-5", instructionsHash: "h", profile: null });
   });
 
   it("is on the model that was chosen for the thread", () => {

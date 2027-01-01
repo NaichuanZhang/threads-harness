@@ -4,11 +4,20 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { isInsideDir } from "../sdk/session-dirs.js";
+import type { Plugin } from "../plugins/manifest.js";
+import { pluginSkill } from "../plugins/service.js";
 import { SKILLS_DIR } from "../shared/paths.js";
 import { getSkillService } from "./service.js";
 
-/** The service knows which one is used when a skill is both bundled and installed. */
-const skillDirOf = (name: string): string => getSkillService()?.getByName(name)?.dirPath ?? path.join(SKILLS_DIR, name);
+/** `within`: what no link in it may lead out of. */
+function findSkill(name: string, plugins: readonly Plugin[]): { dir: string; within: string } {
+  const ofPlugin = pluginSkill(name, plugins);
+  if (ofPlugin) return ofPlugin;
+  // The service knows which one is used when a skill is both bundled and installed.
+  const dir = getSkillService()?.getByName(name)?.dirPath ?? path.join(SKILLS_DIR, name);
+  return { dir, within: dir };
+}
 
 /**
  * A disabled skill is absent from the prompt listing, so a model only reaches
@@ -32,6 +41,8 @@ function disabledSkillError(skillName: string): string | null {
 export function handleSkillTool(
   name: string,
   input: Record<string, unknown>,
+  /** The ones the agent began with: their skills go with the tools it has. */
+  plugins: readonly Plugin[] = [],
 ): string {
   try {
     switch (name) {
@@ -40,7 +51,7 @@ export function handleSkillTool(
         const file = (input.file as string) || "SKILL.md";
 
         // Validate skill directory exists
-        const skillDir = skillDirOf(skillName);
+        const { dir: skillDir, within } = findSkill(skillName, plugins);
         if (!fs.existsSync(skillDir)) {
           return JSON.stringify({ error: `Skill "${skillName}" not found` });
         }
@@ -57,6 +68,11 @@ export function handleSkillTool(
           return JSON.stringify({
             error: `File not found: ${file} in skill "${skillName}"`,
           });
+        }
+
+        // A link in a skill, such as one from GitHub, must not lead to a file outside of it.
+        if (!isInsideDir(fs.realpathSync.native(within), fs.realpathSync.native(resolved))) {
+          return JSON.stringify({ error: `"${file}" is a link out of the skill's folder` });
         }
 
         const stat = fs.statSync(resolved);
@@ -82,7 +98,7 @@ export function handleSkillTool(
 
       case "list_skill_files": {
         const skillName = input.skill_name as string;
-        const skillDir = skillDirOf(skillName);
+        const { dir: skillDir } = findSkill(skillName, plugins);
 
         if (!fs.existsSync(skillDir)) {
           return JSON.stringify({ error: `Skill "${skillName}" not found` });

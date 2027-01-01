@@ -28,19 +28,25 @@ import { createLogger } from "../logging/logger.js";
 import { getProvider } from "../providers/registry.js";
 import { ConversationGoneError, type AgentEvent, type AgentMessage, type AgentProvider, type AgentSession, type TurnUsage } from "../providers/types.js";
 import { isRestarting } from "../restart.js";
-import { mayUse, refusalNote } from "../shared/access.js";
+import { mayUse, refusalNote, roleOf, type Role } from "../shared/access.js";
+import { profileAt } from "../shared/config.js";
 import { splitMessage } from "../shared/discord-utils.js";
 import { getModelServer, hideAddress, type ModelServer } from "../shared/local-model.js";
+import { isQuiet } from "../shared/profiles.js";
+import { contextVersion } from "./context.js";
+import { versionOf } from "./profile-setup.js";
 import { seatDir, setUpAgent } from "./agent-setup.js";
 import { frameSideQuestion, type SideSource } from "./btw-source.js";
 import { editPayload, sendPayloadTo, type SdkChannelTarget } from "./channel-target.js";
+import { threadEvents } from "../shared/thread-events.js";
 import { keepSideCost } from "./conversation-store.js";
 import { turnTimeoutMs } from "./env.js";
 import { dropFileEdits, noteFileEdits } from "./file-edits.js";
 import { rememberPlanUsage } from "./plan-usage.js";
 import { SdkRelayQueue } from "./relay-queue.js";
+import { asSaidWithProfile } from "./speaker.js";
 import { ensureSdkSessionDir } from "./session-dirs.js";
-import { isBilled, turnMetrics } from "./turn-metrics.js";
+import { figuresOf, isBilled, turnMetrics } from "./turn-metrics.js";
 import type { SessionTuning } from "./tuning.js";
 import { openWorkDir, withoutPaths, type WorkDir } from "./work-dir.js";
 
@@ -69,7 +75,7 @@ export interface SideHooks {
   isBusy: (channelId: string) => boolean;
 }
 
-type Handed = AgentMessage & Pick<SideQuestion, "messageId" | "waitingId">;
+type Handed = AgentMessage & Pick<SideQuestion, "messageId" | "waitingId" | "userId">;
 
 /** The key of its questions and its browser, which a session has under its channel. */
 export const sideKey = (id: string): string => `btw:${id}`;
@@ -105,6 +111,10 @@ export class SideRun {
   private activeModel: string | null = null;
   private instructions = "";
 
+  /** The profile of the place when the agent began, as it was then. */
+  private profileThen: string | undefined;
+  /** The context it was in then. */
+  private contextThen: string | undefined;
   private closed = false;
   private readonly abort = new AbortController();
   private wake: (() => void) | undefined;
@@ -137,6 +147,25 @@ export class SideRun {
     return this.side.id;
   }
 
+  private get isQuiet(): boolean {
+    const profile = profileAt(this.side.channelId, this.side.parentId);
+    return profile !== undefined && isQuiet(profile);
+  }
+
+  private profileNow = (): string => versionOf(profileAt(this.side.channelId, this.side.parentId));
+
+  /** Has the profile of the place changed since the agent began? Then it can do what it no longer should. */
+  get hasOldProfile(): boolean {
+    return this.profileThen !== undefined && this.profileThen !== this.profileNow();
+  }
+
+  private contextNow = (): string => contextVersion({ channelId: this.side.channelId, parentId: this.side.parentId, guildId: this.target.guildId });
+
+  /** The same for the context, where a running answer may end first. */
+  get hasOldContext(): boolean {
+    return this.contextThen !== undefined && !this.isAnswering && this.contextThen !== this.contextNow();
+  }
+
   get isClosed(): boolean {
     return this.closed;
   }
@@ -149,6 +178,12 @@ export class SideRun {
   isUnder(channelId: string): boolean {
     return this.side.channelId === channelId || this.side.parentId === channelId;
   }
+
+  /** Whose question it is working on, when all that is open is one person's. */
+  private speaker = (): { id: string; role: Role } | undefined => {
+    const [first, ...others] = new Set([...this.open.values()].map(({ userId }) => userId));
+    return first === undefined || others.length > 0 ? undefined : { id: first, role: roleOf(first) };
+  };
 
   setTarget(target: SdkChannelTarget): void {
     this.target = target;
@@ -163,12 +198,14 @@ export class SideRun {
       return;
     }
     const isFirst = this.source !== undefined && this.loop === undefined;
-    const said = `[${userName}]: ${text}`;
+    const from = { kind: "person", id: userId } as const;
+    const said = profileAt(this.side.channelId, this.side.parentId) ? asSaidWithProfile({ text, userName, from }) : `[${userName}]: ${text}`;
     const handed: Handed = {
       id: randomUUID(),
       text: isFirst ? frameSideQuestion(said, this.hooks.isBusy(this.side.channelId)) : said,
       messageId,
       waitingId,
+      userId,
     };
     this.queue = [...this.queue, handed];
     this.open.set(handed.id, handed);
@@ -240,9 +277,12 @@ export class SideRun {
     const resume = this.side.sdkSessionId ?? this.copyId;
     if (this.closed || resume === undefined) return undefined;
 
+    this.profileThen = this.profileNow();
+    this.contextThen = this.contextNow();
     const { instructionsHash, options } = setUpAgent(seat, {
       isBusy: this.hooks.isBusy,
       getUserId: () => this.lastUserId,
+      getSpeaker: this.speaker,
       openEditable: (payload) => this.outbound.pushEditable(payload),
       submitChat: (text, userId, userName) => this.submit({ text, userId, userName }),
       side: { key: this.key, onPosted: (messageId) => this.notePosted(messageId) },
@@ -296,7 +336,7 @@ export class SideRun {
         return;
       case "text": {
         const text = event.text.trim();
-        if (!text) return;
+        if (!text || (event.isError && this.isQuiet)) return;
         this.keepCopy();
         this.hasOutput = true;
         this.turnText = [...this.turnText, text];
@@ -313,6 +353,10 @@ export class SideRun {
         return;
       case "plan-usage":
         rememberPlanUsage(this.provider.id, event.usage);
+        return;
+      case "key-refused":
+        this.fail(event.problem);
+        this.close(); // it would go on trying for minutes, and a reply starts it again
         return;
       case "taken":
         this.take(event.messages);
@@ -352,7 +396,7 @@ export class SideRun {
 
   private finishTurn({ error, usage }: { error?: string; usage?: TurnUsage }): void {
     // A refused request can arrive as a reply as well. Once is enough.
-    if (error && error.trim() !== this.turnText.at(-1)) this.fail(error);
+    if (error && (this.isQuiet || error.trim() !== this.turnText.at(-1))) this.fail(error);
     else if (!error && !this.hasPosted) this.say("-# btw ended without an answer");
     this.logTurn(usage);
     this.hasPosted = false;
@@ -462,7 +506,11 @@ export class SideRun {
   }
 
   private fail(reason: string): void {
-    this.say(sideFailure(reason.slice(0, MAX_ERROR_CHARS)));
+    const profile = profileAt(this.side.channelId, this.side.parentId);
+    if (profile && isQuiet(profile)) {
+      log.error("No answer on the side in a place with a profile", reason, { channelId: this.side.channelId, profile: profile.name });
+      this.say(profile.notices.error);
+    } else this.say(sideFailure(reason.slice(0, MAX_ERROR_CHARS)));
   }
 
   private failWith(err: unknown): void {
@@ -500,6 +548,7 @@ export class SideRun {
       if (this.logSessionId) {
         addMessage({ sessionId: this.logSessionId, role: "assistant", content, sideSession: this.id, ...(metrics ? { usage: metrics } : {}) });
       }
+      if (metrics) threadEvents.emit("used", { channelId: side.channelId, parentId: this.target.parentId, guildId: this.target.guildId, figures: figuresOf(metrics) });
       if (this.closed) return;
       if (usage?.totalCostUsd) this.keep({ costUsd: usage.totalCostUsd });
       if (metrics?.costUsd && isBilled({ provider, local })) keepSideCost(side, metrics.costUsd);
@@ -535,7 +584,7 @@ export function newSideRun(target: SdkChannelTarget, source: SideSource, hooks: 
 /** The one that has this conversation, started again when it has ended. Undefined when it ended before it had read the question. */
 export function sideRunOf(target: SdkChannelTarget, side: SideSession, hooks: SideHooks): SideRun | undefined {
   const running = runs.get(side.id);
-  if (running && !running.isClosed) {
+  if (running && !running.isClosed && !running.hasOldProfile && !running.hasOldContext) {
     running.setTarget(target);
     return running;
   }

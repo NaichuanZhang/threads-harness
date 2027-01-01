@@ -43,7 +43,8 @@ differ for someone else running this project, it is config.
 | Scheduled tasks and where they post | `data/cron/jobs.json` | No |
 | Per-channel settings and prompts | SQLite `channel_configs` | No |
 | Personality, memory, installed skills | `data/` | No |
-| Skills for everybody | `skills/` | Yes |
+| Added plugins, and the settings, keys and places of all | `data/plugins/` | No |
+| Skills and plugins for everybody | `skills/`, `plugins/` | Yes |
 | Behaviour, limits, protocol constants | `src/` | Yes |
 
 - Read config only through `getAppConfig()` in `src/shared/config.ts`. To add a
@@ -52,6 +53,15 @@ differ for someone else running this project, it is config.
 - Never use a personal value as a default or fallback. Defaults must work for a
   stranger (`http://localhost:8080`) or turn the feature off.
 - Never commit anything from `data/` or a real `.env`.
+
+## Rule 3: others use the bot through its contract
+
+Apps and plugins may rely on `/v0`, the plugin format and the documented settings, and on nothing else
+([why](docs/decisions/0001-only-through-the-contract.md)). So:
+
+- What one install is for never goes into `src/`. Add what is missing to the contract in general words.
+- Only add to what is in the contract. Everything else in the bot is free to change.
+- A decision about the structure that others build on gets a file in `docs/decisions/`.
 
 ## How the rules are checked
 
@@ -73,8 +83,10 @@ installs. Use the new name in anything a user reads.
 - `src/providers/`: the agents behind a conversation (Claude, Codex), all with one interface. Only code in here knows how an agent works.
 - `src/shared/`: config, access control, models and other helpers.
 - `skills/`: the skills that come with the bot. They have to work for a stranger: English, no services or people of your own.
+- `plugins/`: the plugins that come with the bot, see `docs/plugins.md`. Off until the operator switches one on. The same rules as for `skills/`, and each has a test against a stand-in for the service it asks.
 - `tests/integration/`: vitest. Schema changes go in `initDb()` in `src/db/index.ts`, and must be safe to run on every boot.
 - `site/`: the homepage and blog, https://threads-harness.dev. Plain files in `site/public/`, apart from the bot. A post is a folder in `site/public/blog/`, listed by hand in `blog/index.html`. The fonts hold only basic Latin and common punctuation. `.github/workflows/site.yml` publishes them to Cloudflare when they change on `main`.
+- `docs/decisions/`: why the structure is as it is, one file for each decision.
 - `data/`: all runtime state. Gitignored; never commit anything from it.
 
 ## Keep the site up to date
@@ -115,6 +127,7 @@ npm run dev        # run the bot
 npm run typecheck  # tsc --noEmit
 npm test           # vitest
 npm run build      # compile
+npm run plugin:try # read a plugin and run one of its tools, without Discord
 ```
 
 Typecheck and tests must pass before a PR.

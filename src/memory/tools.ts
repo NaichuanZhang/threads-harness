@@ -1,4 +1,5 @@
-import { searchMemory, getMemoryLines } from "./memory.js";
+import type { Context } from "../shared/contexts.js";
+import { getMemoryLines, indexAllFiles, searchMemory } from "./memory.js";
 import { searchMem9, storeMem9, updateMem9, deleteMem9, isMem9Enabled } from "./mem9.js";
 
 // ---------------------------------------------------------------------------
@@ -8,6 +9,7 @@ import { searchMem9, storeMem9, updateMem9, deleteMem9, isMem9Enabled } from "./
 export async function handleMemoryTool(
   name: string,
   input: Record<string, unknown>,
+  context?: Context,
 ): Promise<string> {
   switch (name) {
     case "memory_search": {
@@ -15,10 +17,13 @@ export async function handleMemoryTool(
       const maxResults = (input.max_results as number | undefined) ?? 5;
       console.log(`[memory] search: "${query}" (max ${maxResults})`);
 
-      // Run local and cloud searches in parallel
+      // Nobody watches the folders of contexts, which come and go.
+      if (context) await indexAllFiles();
+
+      // Run local and cloud searches in parallel. The cloud has one memory for everybody.
       const [localResults, cloudResults] = await Promise.all([
-        Promise.resolve(searchMemory(query, maxResults)),
-        searchMem9(query, maxResults),
+        Promise.resolve(searchMemory(query, maxResults, context)),
+        context ? [] : searchMem9(query, maxResults),
       ]);
 
       // Format local results
@@ -60,7 +65,7 @@ export async function handleMemoryTool(
       const lines = input.lines as number | undefined;
       console.log(`[memory] get: ${path} from=${from ?? 1} lines=${lines ?? 50}`);
 
-      return getMemoryLines(path, from, lines);
+      return getMemoryLines(path, from, lines, context);
     }
 
     case "mem9_store": {

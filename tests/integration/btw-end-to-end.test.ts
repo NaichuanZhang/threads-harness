@@ -44,7 +44,7 @@ it("/btw is answered while the work goes on, and a reply goes on with it after a
     "--- from: user (someone)
     <@100000000000000009> build the parser
     --- from: assistant (bot)
-    -# 🔵 running on \`opus-5-5\` · Claude
+    -# 🔵 running on \`opus-5-5\` · Claude (proxy)
     -# ✅ 1 command · Ns
     [user interaction]
     » **someone:** Which grammar?
@@ -61,7 +61,7 @@ it("/btw is answered while the work goes on, and a reply goes on with it after a
     --- from: user (someone)
     Now the tests
     --- from: assistant (bot)
-    -# 🔵 running on \`opus-5-5\` · Claude
+    -# 🔵 running on \`opus-5-5\` · Claude (proxy)
     The tests are written.
     -# 📊 usage"
   `);

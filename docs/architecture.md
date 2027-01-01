@@ -12,7 +12,7 @@ How the pieces fit together. `CLAUDE.md` has the implementation-level notes.
 
 **Cron** — Scheduled tasks with three schedule types: one-shot (`at`), interval (`every`), cron expression (`cron`). `agentTurn` jobs run the agent and deliver results inside threads (the agent handles all delivery via tools — no duplicate top-level messages). Each one gets a fresh session in a thread of its own, so a scheduled run starts with clean context and a per-job `/cron set-model` override actually applies. `systemEvent` jobs deliver results directly to the configured channel. A run that fails because there is no connection is tried again, after 30 seconds and then less often, until the next regular run or for at most a day. This does not move the schedule and does not count as a failure. A run is not tried again once its message is on its way, so it is never posted twice. A one-shot job that fell due while the bot was down runs at the next start. One that failed for good is switched off, and `/cron list` shows why. Other jobs are switched off after 3 failures in a row. Hot-reloads `jobs.json` on each tick cycle (up to every 60s) so externally-added jobs are picked up without a restart.
 
-**Skills** — Modular capabilities defined as SKILL.md files with YAML frontmatter. Install from GitHub URL or upload a SKILL.md; for a skill that is already there, an upload replaces only that file. Uses SDK progressive loading pattern: only skill metadata (name, description, path) is injected into the system prompt; the agent reads full skill content on demand via `read_skill` tool. Skills can include companion files (scripts, references). Managed with the `/skills` command. The ones in `skills/` come with the bot; an installed skill of the same name replaces one.
+**Skills** — Modular capabilities defined as SKILL.md files with YAML frontmatter. Install one from GitHub or upload a SKILL.md; for a skill that is already there, an upload replaces only that file. One from GitHub is shown to the operator first, who decides, and is installed as it was in that commit; what it replaces is kept in `data/skills/.replaced/`. Uses SDK progressive loading pattern: only skill metadata (name, description, path) is injected into the system prompt; the agent reads full skill content on demand via `read_skill` tool. Skills can include companion files (scripts, references). Managed with the `/skills` command. The ones in `skills/` come with the bot; an installed skill of the same name replaces one.
 
 **Browser** — Optional headless Chromium that a session can drive. A live view shows it and lets a person take over, through short-lived links on the only network port this bot opens.
 
@@ -254,6 +254,7 @@ threads-harness/
 │   │   ├── open-thread.ts     # Opens a thread for a task (/thread, voice)
 │   │   ├── thread-target.ts   # Whether somebody can have a thread opened in a channel
 │   │   ├── fork.ts            # /fork and `. fork`
+│   │   ├── wakes.ts           # /wakes, and what a person who stops an agent puts on hold
 │   │   ├── log-message.ts     # Writes what a person said to the conversation tables
 │   │   └── commands.ts        # Slash commands: /ping /config /clear /soul /skills /cron /restart /stop /interrupt
 │   ├── voice/                 # Voice calls
@@ -304,6 +305,7 @@ threads-harness/
 │   │   ├── btw-source.ts      # Which conversation a side question copies, and what it is told
 │   │   ├── channel-target.ts  # What a session needs of a Discord channel
 │   │   ├── turn-metrics.ts    # A turn's usage as it is stored
+│   │   ├── unasked-turn.ts    # Starts a turn that no message asked for: a job's, an app's
 │   │   ├── cron-route.ts      # Routes a cron agentTurn to a session: fresh thread, the thread itself, or the DM
 │   │   ├── env.ts             # Session settings from the environment
 │   │   └── index.ts           # Public surface
@@ -326,11 +328,21 @@ threads-harness/
 │   │   ├── paths.ts           # Project root resolution
 │   │   ├── config.ts          # Loads data/config.json: the only source of ids, hosts and repo URL
 │   │   ├── access.ts          # Who may use the bot
+│   │   ├── contexts.ts        # Places that share memory, notes and threads with each other only, from data/config.json
+│   │   ├── profiles.ts        # What an agent is and may do in a place, from data/config.json
+│   │   ├── command-tool.ts    # Tools that are a program of the operator, for agents without a shell
+│   │   ├── daily-limit.ts     # How often somebody was answered today
+│   │   ├── apps.ts            # Programs that may use the socket, from data/config.json
+│   │   ├── app-places.ts      # What apps keep about their places, laid over the config
+│   │   ├── thread-events.ts   # Tells the rest of the bot when a turn ended or an agent asks
 │   │   ├── mcp-servers.ts     # Extra MCP servers from data/config.json
 │   │   ├── model-servers.ts   # Other model servers from data/config.json
-│   │   ├── model-label.ts     # How a model is shown: `opus-5-5 · Claude`
+│   │   ├── model-label.ts     # How a model is shown: `opus-5-5 · Claude`, or `Claude (proxy)`
 │   │   ├── thread-model.ts    # The model of one thread or channel, and the `[model]` prefix
 │   │   ├── local-model.ts     # Which model server a conversation runs on
+│   │   ├── server-lists.ts    # The models a server lists itself: read and kept
+│   │   ├── server-list-refresh.ts # Asks the servers for those lists
+│   │   ├── current-env.ts     # .env as it is now, for the keys of model servers
 │   │   ├── format.ts          # Token/duration formatting for the -# usage footer
 │   │   ├── prompt-fragments.ts # Memory-recall prompt text
 │   │   ├── discord-utils.ts   # Channel/guild helpers
@@ -344,7 +356,27 @@ threads-harness/
 │   │   └── service.ts         # Timer loop, execution, retry, auto-disable, thread-only delivery for agentTurn
 │   ├── control/
 │   │   ├── health.ts          # Bot health: database, Discord, services
-│   │   └── server.ts          # Local unix socket: health probe, cron and skill requests
+│   │   └── server.ts          # Local unix socket: health probe, cron and skill requests, places of apps, apps under /v0/
+│   ├── interface/             # The interface for apps (docs/interface.md)
+│   │   ├── index.ts           # All of it put together
+│   │   ├── routes.ts          # Who answers a request
+│   │   ├── request.ts         # What requests have in common: the app, checks, refusals
+│   │   ├── wake-routes.ts     # What is open
+│   │   ├── places.ts          # Where an app may wake an agent
+│   │   ├── place-routes.ts    # Where an app works, and who answers there
+│   │   ├── place-store.ts     # The same in the database
+│   │   ├── open-list.ts       # The rules: when to wake, ask again, hold or give up
+│   │   ├── wake-service.ts    # The clock, Discord and the sessions behind them
+│   │   ├── wake-text.ts       # What the agent and the people read
+│   │   ├── store.ts           # The lists in the database
+│   │   ├── chat-routes.ts     # Events, places, messages and clicks
+│   │   ├── events.ts          # Records what happens in the places of apps
+│   │   ├── event-store.ts     # The events in the database, and cursors
+│   │   ├── message-view.ts    # A message as apps get it
+│   │   ├── message-spec.ts    # A message as apps want it
+│   │   ├── outbox.ts          # Posts and changes messages, never one twice
+│   │   ├── message-store.ts   # The messages of apps in the database
+│   │   └── presses.ts         # Clicks on their buttons
 │   ├── daemon/                # Watchdog daemon (standalone process)
 │   │   └── index.ts           # Spawns bot, health monitoring, crash recovery with backoff
 │   └── db/

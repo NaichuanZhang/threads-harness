@@ -9,7 +9,7 @@
 
 import { PermissionFlagsBits, type Message, type ThreadChannel } from "discord.js";
 import { createThreadForReply, isForBot, opensThread } from "../bot/messages.js";
-import { getClearCutoff, getConfig, setConfig } from "../db/index.js";
+import { getClearCutoff } from "../db/index.js";
 import { createLogger } from "../logging/logger.js";
 import { claude } from "../providers/claude/index.js";
 import { isRestarting } from "../restart.js";
@@ -18,7 +18,8 @@ import type { GuestServer } from "../shared/config.js";
 import { historyText } from "../shared/message-text.js";
 import { resolveModelFor } from "../shared/models.js";
 import { parseServerPrefix } from "../shared/thread-model.js";
-import { dayOf, fitted, HISTORY_MESSAGES, limitState, type LimitState, readOperatorPrompt, reply, roleOf, withBotNamed } from "./reply.js";
+import { countToday, type LimitState } from "../shared/daily-limit.js";
+import { fitted, HISTORY_MESSAGES, readOperatorPrompt, reply, roleOf, withBotNamed } from "./reply.js";
 import { runGuestTurn, type GuestThreadMessage } from "./turn.js";
 
 const log = createLogger("bot");
@@ -147,14 +148,6 @@ async function readConversation(asked: readonly Message[]): Promise<Message[]> {
     .slice(-HISTORY_MESSAGES);
 }
 
-/** Count one answer against the person's day in this server. One row per server, that starts again every day. */
-export function countServerGuest(server: GuestServer, userId: string, now: Date = new Date()): LimitState {
-  const key = `guest_usage:${server.guildId}`;
-  const day = dayOf(now);
-  const saved = JSON.parse(getConfig(key) ?? "{}") as { day?: string; counts?: Record<string, number> };
-  const counts = saved.day === day ? (saved.counts ?? {}) : {};
-  const count = counts[userId] ?? 0;
-  const state = limitState(count, server.dailyLimit);
-  if (state !== "over") setConfig(key, JSON.stringify({ day, counts: { ...counts, [userId]: count + 1 } }));
-  return state;
-}
+/** Count one answer against the person's day in this server. */
+export const countServerGuest = (server: GuestServer, userId: string, now?: Date): LimitState =>
+  countToday(`guest_usage:${server.guildId}`, userId, server.dailyLimit, now);

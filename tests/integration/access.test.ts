@@ -73,7 +73,7 @@ describe("access wiring", () => {
 
   it("checks the allowlist before handling messages, DMs and interactions", () => {
     const client = read("src/bot/client.ts");
-    expect(client.match(/isUserAllowed\(/g)?.length).toBeGreaterThanOrEqual(2);
+    expect(client.match(/(isUserAllowed|mayWriteIn)\(/g)?.length).toBeGreaterThanOrEqual(2);
     const commands = read("src/bot/commands.ts");
     const handler = commands.slice(commands.indexOf("export async function handleInteraction"));
     expect(handler.indexOf("isUserAllowed(")).toBeGreaterThan(-1);
@@ -83,9 +83,9 @@ describe("access wiring", () => {
   it("requires a direct mention in mention-only servers before the thread/monitor shortcut", () => {
     const messages = read("src/bot/messages.ts");
     const handler = messages.slice(messages.indexOf("export async function handleMessage"));
-    const gate = handler.indexOf("isMentionOnlyGuild(message.guildId)");
+    const gate = handler.indexOf("if (answers && !isDirectMention(");
     expect(gate).toBeGreaterThan(-1);
     expect(gate).toBeLessThan(handler.indexOf("!inBotThread &&"));
-    expect(read("src/sdk/session.ts")).toContain("isMentionOnlyGuild(session.guildId)");
+    expect(read("src/sdk/session.ts")).toContain("answersIn(session.spot)");
   });
 });

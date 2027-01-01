@@ -12,14 +12,19 @@
 
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { keepWithin, type Within } from "./within.js";
 import { formFieldSchema, MAX_FORM_FIELDS } from "../agent/forms.js";
 import { handleDiscordTool } from "../agent/tools.js";
 import { isMem9Enabled } from "../memory/mem9.js";
 import { handleMemoryTool } from "../memory/tools.js";
+import type { Context } from "../shared/contexts.js";
+import type { Plugin } from "../plugins/manifest.js";
 import { handleSkillTool } from "../skills/tools.js";
 import { handleConversationHistoryTool, type ConversationPlace } from "../shared/conversation-history.js";
 import { handleBrowserTool } from "../browser/tools.js";
 import { browserFeatureEnabled } from "../browser/launch.js";
+import { getDiscordClient } from "../agent/tools.js";
+import { keepThread } from "./context.js";
 import { handleThreadTool, type AskingSession } from "./find-threads.js";
 import { discordBridgeTools } from "./bridge-discord.js";
 import type { EditableHandle } from "./relay-queue.js";
@@ -33,6 +38,8 @@ export interface SdkBridgeOptions {
   dmUserId?: string | null;
   /** The channel its thread is in. */
   parentId?: string | null;
+  /** When it shares what it knows with some places only. It can change while the agent runs, so ask for it at each use. */
+  readonly context?: Context;
   /** The model server its agent runs on. Unset for a provider's own. */
   server?: string;
   /** Is this thread's session in the middle of a turn? */
@@ -59,6 +66,10 @@ export interface SdkBridgeOptions {
    * a small context window cannot hold every schema).
    */
   onlyTools?: readonly string[];
+  /** That this agent began with, for `read_skill`. */
+  plugins?: readonly Plugin[];
+  /** For an agent with a profile: this place, its folder and its skills only. */
+  within?: Within;
 }
 
 export interface SideSeat {
@@ -95,9 +106,10 @@ async function runDiscordTool(
 async function runMemoryTool(
   name: string,
   input: Record<string, unknown>,
+  context?: Context,
 ): Promise<{ content: Array<{ type: "text"; text: string }> }> {
   try {
-    const result = await handleMemoryTool(name, input);
+    const result = await handleMemoryTool(name, input, context);
     return textResult(result);
   } catch (err) {
     return textResult(
@@ -111,9 +123,10 @@ async function runMemoryTool(
 function runSkillTool(
   name: string,
   input: Record<string, unknown>,
+  { plugins }: Pick<SdkBridgeOptions, "plugins">,
 ): { content: Array<{ type: "text"; text: string }> } {
   try {
-    return textResult(handleSkillTool(name, input));
+    return textResult(handleSkillTool(name, input, plugins));
   } catch (err) {
     return textResult(
       JSON.stringify({
@@ -178,7 +191,10 @@ function threadBridgeTools(session: AskingSession) {
 }
 
 /** mem9 cloud memory, only when data/skills/mem9/auth.json configures it. */
-function mem9BridgeTools() {
+/** One memory for everybody, so not for an agent in a context, also when it got into one since it started. */
+function mem9BridgeTools(options: SdkBridgeOptions) {
+  const run = async (name: string, input: Record<string, unknown>) =>
+    options.context ? textResult(JSON.stringify({ error: "This conversation has a memory of its own now. Write what should last into files there." })) : runMemoryTool(name, input);
   return [
     tool(
       "mem9_store",
@@ -191,7 +207,7 @@ function mem9BridgeTools() {
           .describe("Optional metadata, e.g. { topic: 'project-x' }"),
       },
       async (args) =>
-        runMemoryTool("mem9_store", {
+        run("mem9_store", {
           content: args.content,
           metadata: args.metadata,
         }),
@@ -205,7 +221,7 @@ function mem9BridgeTools() {
         content: z.string().describe("New content for the memory"),
       },
       async (args) =>
-        runMemoryTool("mem9_update", {
+        run("mem9_update", {
           memory_id: args.memory_id,
           content: args.content,
         }),
@@ -217,7 +233,7 @@ function mem9BridgeTools() {
       {
         memory_id: z.string().describe("ID of the memory to delete"),
       },
-      async (args) => runMemoryTool("mem9_delete", { memory_id: args.memory_id }),
+      async (args) => run("mem9_delete", { memory_id: args.memory_id }),
     ),
   ];
 }
@@ -271,6 +287,28 @@ function postedMessage(result: string | undefined): string | undefined {
     return success === true && typeof message_id === "string" ? message_id : undefined;
   } catch {
     return undefined; // words, for a tool that posts nothing
+  }
+}
+
+/** For an agent in a context: a thread that it opens is in the same one. Not on another server, where others read along. */
+function keepingThreads(options: SdkBridgeOptions, run: typeof runDiscordTool): typeof runDiscordTool {
+  return async (name, input, place) => {
+    const result = await run(name, input, place);
+    const threadId = options.context && openedThread(result.content[0]?.text);
+    if (threadId) {
+      const thread = await getDiscordClient()?.channels.fetch(threadId).catch(() => null);
+      if (thread?.isThread() && thread.guildId === options.guildId) keepThread(threadId, thread.parentId ?? undefined, options);
+    }
+    return result;
+  };
+}
+
+function openedThread(result: string | undefined): string | undefined {
+  try {
+    const { success, thread_id } = JSON.parse(result ?? "") as { success?: unknown; thread_id?: unknown };
+    return success === true && typeof thread_id === "string" ? thread_id : undefined;
+  } catch {
+    return undefined; // words, for a tool that opens nothing
   }
 }
 
@@ -370,7 +408,7 @@ function browserBridgeTools(options: SdkBridgeOptions) {
  */
 export function createBridgeMcpServer(options: SdkBridgeOptions) {
   const { channelId, side } = options;
-  const runTool = side ? notingPosts(side) : runDiscordTool;
+  const runTool = keepingThreads(options, side ? notingPosts(side) : runDiscordTool);
   /** What a question needs to know that the model does not say. */
   const asking = (askedIn: string) => ({ asked_from: side?.key ?? channelId, aside: askedIn === channelId ? side : undefined });
 
@@ -392,7 +430,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
       "is the main observation, and browser_request_human hands control to the user " +
       "for logins, CAPTCHAs or anything you must not do yourself.",
     alwaysLoad: true,
-    tools: filterBridgeTools([
+    tools: forSession([
       tool(
         "send_message",
         "Send a message to a Discord channel. Defaults to the current channel.",
@@ -482,7 +520,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
           user_id: z
             .string()
             .optional()
-            .describe("User ID to mention (defaults to the current user)"),
+            .describe("Only to ask somebody else than the current user. They have to be allowed to write to you here: nobody else can answer, a customer or guest neither"),
         },
         async (args) =>
           runTool("ask_user", {
@@ -494,6 +532,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             channel_id: args.channel_id ?? channelId,
             ...asking(args.channel_id ?? channelId),
             user_id: args.user_id ?? options.getUserId?.(),
+            is_named: args.user_id !== undefined,
           }),
       ),
 
@@ -564,7 +603,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
           runMemoryTool("memory_search", {
             query: args.query,
             max_results: args.max_results,
-          }),
+          }, options.context),
       ),
 
       tool(
@@ -580,7 +619,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             path: args.path,
             from: args.from,
             lines: args.lines,
-          }),
+          }, options.context),
       ),
 
       tool(
@@ -601,7 +640,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
           runSkillTool("read_skill", {
             skill_name: args.skill_name,
             file: args.file,
-          }),
+          }, options),
       ),
 
       tool(
@@ -611,10 +650,10 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
           skill_name: z.string().describe("Name of the skill"),
         },
         async (args) =>
-          runSkillTool("list_skill_files", { skill_name: args.skill_name }),
+          runSkillTool("list_skill_files", { skill_name: args.skill_name }, options),
       ),
 
-      ...(isMem9Enabled() ? mem9BridgeTools() : []),
+      ...(isMem9Enabled() && !options.context ? mem9BridgeTools(options) : []),
 
       // ---------------------------------------------------------------------
       // Read-only context tools — so a session can look past its own SDK transcript (older scrollback, other
@@ -713,8 +752,13 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
       ...threadBridgeTools(options),
 
       ...browserBridgeTools(options),
-    ], options.onlyTools),
+    ], options),
   });
+}
+
+function forSession<T extends { name: string; handler: (...args: any[]) => Promise<any> }>(tools: T[], { onlyTools, within, channelId }: SdkBridgeOptions): T[] {
+  const those = filterBridgeTools(tools, onlyTools);
+  return within ? keepWithin(those, channelId, within) : those;
 }
 
 function filterBridgeTools<T extends { name: string }>(

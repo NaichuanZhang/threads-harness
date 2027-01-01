@@ -15,9 +15,10 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { getChannelConfig, setChannelConfig } from "../db/index.js";
-import { hasConversation } from "./conversations.js";
+import { hasUnlimitedConversation } from "./conversations.js";
 import { git } from "./git.js";
 import { findRepository, readProject, type Project } from "./project.js";
+import { profileAt } from "../shared/config.js";
 import { safeSegment, sdkSessionDir } from "./session-dirs.js";
 
 const WORK_DIR_SETTING = "workDir";
@@ -215,10 +216,12 @@ async function isWorktreeOf(repo: string, root: string): Promise<boolean> {
  * (`isWanted`), the choice is not stored, or it would undo a `/clear`.
  */
 export async function openWorkDir(place: Place, isWanted: () => boolean = () => true): Promise<{ work?: WorkDir; isNew: boolean }> {
+  // An agent with a profile works in its own folder, whatever the channel or the thread had before.
+  if (profileAt(place.channelId, place.parentId)) return { isNew: false };
   const settings = getChannelConfig(place.channelId)?.settings;
   const kept = readWorkDir(settings);
   // From before the channel had a project.
-  if (!kept && hasConversation(settings)) return { isNew: false };
+  if (!kept && hasUnlimitedConversation(settings)) return { isNew: false };
   const project = readProject(settings) ?? (place.parentId ? readProject(getChannelConfig(place.parentId)?.settings) : undefined);
   const wanted = kept ?? (project && (await planWorkDir(project, place)));
   if (!wanted) return { isNew: false };

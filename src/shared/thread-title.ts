@@ -15,7 +15,7 @@
 import { z } from "zod";
 import { getChannelConfig, setChannelConfig } from "../db/index.js";
 import { createLogger } from "../logging/logger.js";
-import { isMentionOnlyGuild } from "./access.js";
+import { answersIn } from "./access.js";
 import type { AgentProvider, Question } from "../providers/types.js";
 import { resolveLocalModelFlag } from "./local-model.js";
 
@@ -93,7 +93,7 @@ export function markThreadForTitle(input: {
 }): boolean {
   try {
     if (!isAutoTitleEnabled()) return false;
-    if (isMentionOnlyGuild(input.guildId)) return false;
+    if (answersIn({ id: input.threadId, parentId: input.parentId, guildId: input.guildId })) return false;
     if (isDateName(input.name)) return false;
     if (isLocal(input.threadId, input.parentId)) return false;
     const pending: PendingTitle = { name: input.name, ask: input.ask.slice(0, ASK_CHARS) };

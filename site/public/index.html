@@ -551,7 +551,7 @@
         </div>
         <div>
           <dt>Skills</dt>
-          <dd>A few for Discord come with it. Add your own as a <code>SKILL.md</code> folder, or install one from GitHub.</dd>
+          <dd>A few for Discord come with it. Add your own as a <code>SKILL.md</code> folder. From GitHub it installs one only after you have seen what is in it.</dd>
           <dd class="bit"><code>---</code><code>name: release-notes</code><code>description: Write release notes</code><code>---</code></dd>
         </div>
         <div>
@@ -566,7 +566,7 @@
         </div>
         <div>
           <dt>Choice of model</dt>
-          <dd>One model for everything, one per thread, or picked automatically. Codex, local llama.cpp and other model servers work too.</dd>
+          <dd>One model for everything, one per thread, or picked automatically. Codex, local llama.cpp and hosted open models work too. The bot can read a provider’s list of models itself, and you can add or change them while it runs.</dd>
           <dd class="bit"><code>/model set name:opus-5-5</code><code>/model set name:auto where:everywhere</code><code>[opus high] fix the slow query</code></dd>
         </div>
         <div>
@@ -580,9 +580,14 @@
           <dd class="bit says">🍴 Forked from <span class="at">Flaky login test</span> with its conversation so far. The two are separate from here.</dd>
         </div>
         <div>
-          <dt>MCP servers</dt>
-          <dd>Add your own tools by listing MCP servers in the config file. Keys stay in <code>.env</code>.</dd>
-          <dd class="bit"><code>"docs": {</code><code>  "type": "http",</code><code>  "url": "https://example.com/mcp"</code><code>}</code></dd>
+          <dt>Plugins and MCP servers</dt>
+          <dd>Switch on more tools for a channel, and Discord asks for their settings. A plugin can also look for work every few minutes and wake an agent, bring an MCP server, or keep a program of yours running. One for failed GitHub builds comes with it. Get others from GitHub by their address: nobody has reviewed those, so you see what they run before you turn them on. Or <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/docs/plugins.md">write and publish your own</a> in any language.</dd>
+          <dd class="bit"><code>/plugins show name:ci-watch</code><code>/plugins add from:https://github.com/…</code><code>"mcpServers": { "docs": … }</code></dd>
+        </div>
+        <div>
+          <dt>Your own programs</dt>
+          <dd>A script on the same machine can wake it when something needs doing. It is asked again while the script says it is still open. If nothing helps, you are told. It can also post in a thread, ask you with buttons, and open threads that stay in your list until the work is done.</dd>
+          <dd class="bit says">🔔 build-watch · 2 open items</dd>
         </div>
         <div>
           <dt>Long conversations</dt>
@@ -590,8 +595,18 @@
           <dd class="bit says">📊 … context 120k of 1M (12%) · summarises at 30%</dd>
         </div>
         <div>
+          <dt>Work that must not mix</dt>
+          <dd>Its threads share one memory and can find each other. Put those of a customer in a context, and they keep to themselves.</dd>
+          <dd class="bit"><code>"contexts": { "blue-cafe": … }</code></dd>
+        </div>
+        <div>
+          <dt>Agents with limits</dt>
+          <dd>A profile gives the agent in a channel only what you list: no shell or a walled one, no notes, no keys. People who may not use the bot can talk to it.</dd>
+          <dd class="bit"><code>"shell": "none",</code><code>"tools": ["app:library"]</code></dd>
+        </div>
+        <div>
           <dt>Guests</dt>
-          <dd>Let others chat with it in one thread or one server. They get no shell, no files and none of your other conversations.</dd>
+          <dd>Let others chat with it in one thread or one server. They get no shell, no files and none of your other conversations. Another model provider can answer them.</dd>
           <dd class="bit"><code>"guestThreads": [],</code><code>"guestServers": []</code></dd>
         </div>
       </dl>
@@ -609,6 +624,7 @@
             <div><dt>/interrupt</dt><dd>Stop this turn, keep the context</dd></div>
             <div><dt>/stop, /stopall</dt><dd>End the sessions here, or everywhere</dd></div>
             <div><dt>/clear</dt><dd>Forget this conversation</dd></div>
+            <div><dt>/wakes</dt><dd>What your programs and plugins want done, with Pause and Go on</dd></div>
             <div><dt class="menu">Right-click, Apps</dt><dd>Ask about any message, whoever wrote it</dd></div>
           </dl>
         </div>
@@ -630,6 +646,7 @@
             <div><dt>/config</dt><dd>Project, prompt and rules for a channel</dd></div>
             <div><dt>/soul</dt><dd>Read or replace its personality</dd></div>
             <div><dt>/skills</dt><dd>Add, turn off or remove skills</dd></div>
+            <div><dt>/plugins</dt><dd>Get tools from GitHub, and turn them on for a channel</dd></div>
             <div><dt>/cron</dt><dd>Manage scheduled tasks</dd></div>
             <div><dt>/voice</dt><dd>Call it into your voice channel</dd></div>
             <div><dt>/ping, /logs</dt><dd>Status and recent errors</dd></div>
@@ -657,6 +674,7 @@
           <div><dt>data/SOUL.md</dt><dd>Its personality</dd></div>
           <div><dt>data/memory/</dt><dd>Its notes</dd></div>
           <div><dt>data/skills/</dt><dd>What you taught it</dd></div>
+          <div><dt>data/plugins/</dt><dd>Plugins you added, and their keys</dd></div>
           <div><dt>data/cron/</dt><dd>Scheduled tasks and their runs</dd></div>
           <div><dt>data/discordclaw.db</dt><dd>Conversations and settings</dd></div>
         </dl>

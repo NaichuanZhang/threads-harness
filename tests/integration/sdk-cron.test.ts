@@ -96,7 +96,7 @@ describe("cron service agent-turn context", () => {
 describe("cron agent-turn router", () => {
   it("routes every agent turn through an SDK session", () => {
     expect(routerBody).toContain("planSdkCronRoute(");
-    expect(routerBody).toContain("submitToSdkSession(");
+    expect(routerBody).toContain("submitUnasked(target, {");
   });
 
   it("creates a thread only when the target is not already one", () => {
@@ -137,15 +137,10 @@ describe("cron agent-turn router", () => {
     expect(routerBody).toContain('userId = context?.userId || getAppConfig().discord.operatorUserId || "cron"');
   });
 
-  it("keeps what a job said and used, and does not pay for an hour of cache nobody uses", () => {
-    expect(routerBody).toContain("logSessionId: jobSessionId(target, userId)");
+  // What it does with these: unasked-turn.test.ts
+  it("does not pay for an hour of cache nobody uses, and passes on the job's own model", () => {
     expect(routerBody).toContain("scheduled: true");
-  });
-
-  it("forwards a per-job model override to the session", () => {
-    // A fresh thread means a fresh session, so the job's model is honoured for
-    // real rather than logged and dropped.
-    expect(routerBody).toMatch(/modelOverride:\s*model \?\?\s*pinnedModel\(/);
+    expect(routerBody).toMatch(/^\s+model,$/m);
   });
 });
 

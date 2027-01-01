@@ -2,14 +2,12 @@
 
 import { ChannelFlags, ChannelType, MessageFlags, type Client } from "discord.js";
 import { registerBotThread } from "../bot/messages.js";
-import { ensureThread, generateThreadName, isGuildTextChannel, MAX_THREAD_NAME_LENGTH, sendChunked, splitMessage } from "../shared/discord-utils.js";
+import { ensureThread, generateThreadName, isForum, isGuildTextChannel, MAX_THREAD_NAME_LENGTH, sendChunked, splitMessage } from "../shared/discord-utils.js";
 
 type Result = Record<string, unknown>;
 
 /** Discord's limit for the tags of one forum post. */
 const MAX_TAGS = 5;
-
-const isForum = (channel: any): boolean => channel.type === ChannelType.GuildForum || channel.type === ChannelType.GuildMedia;
 
 export async function sendText(client: Pick<Client, "channels">, input: Result): Promise<Result> {
   const channelId = String(input.channel_id ?? "");
@@ -65,7 +63,7 @@ export async function openThread(client: Pick<Client, "channels">, input: Result
 
   if (!isForum(channel)) {
     if (tagNames(input).length > 0) return { error: "Only posts in a forum have tags" };
-    const thread = await channel.threads.create({ name, type: ChannelType.PublicThread });
+    const thread = await channel.threads.create({ name, type: ChannelType.PublicThread, autoArchiveDuration: 10080 });
     registerBotThread(thread.id);
     if (message) await sendChunked(thread, message);
     return opened(thread, channelId);

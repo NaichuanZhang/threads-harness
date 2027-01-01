@@ -11,5 +11,10 @@
     "model": "local-model"
   },
   "modelServers": {},
-  "modelWindows": {}
+  "shareThreadsAcrossModels": false,
+  "modelWindows": {},
+  "keepMessagesDays": 30,
+  "apps": {},
+  "profiles": {},
+  "contexts": {}
 }

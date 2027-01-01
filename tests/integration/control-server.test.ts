@@ -25,16 +25,22 @@ const services = {
   },
   skillService: {
     list: vi.fn(() => [{ id: "s1", name: "demo" }]),
-    installFromGitHub: vi.fn(async () => ({ id: "gh" })),
     installFromUpload: vi.fn(async () => ({ id: "up" })),
     update: vi.fn(async (id: string) => (id === "s1" ? { id } : null)),
     remove: vi.fn((id: string) => id === "s1"),
   },
+  askForSkill: vi.fn(async ({ url }: { url: string }) => {
+    if (url.includes("nowhere")) throw new Error("There is no SKILL.md in it");
+  }),
+  apps: {
+    handle: vi.fn(async ({ body, query, ...request }: { method: string; query: URLSearchParams; body: () => Promise<unknown> }) =>
+      ({ status: 200, body: { ...request, query: query.toString() || undefined, body: request.method === "PUT" ? await body() : undefined } })),
+  },
 };
 
-function call(method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
+function call(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: any }> {
   return new Promise((resolve, reject) => {
-    const req = request({ socketPath: sock, method, path }, (res) => {
+    const req = request({ socketPath: sock, method, path, headers }, (res) => {
       let raw = "";
       res.on("data", (c) => (raw += c));
       res.on("end", () => resolve({ status: res.statusCode ?? 0, body: JSON.parse(raw) }));
@@ -83,6 +89,28 @@ describe("control socket", () => {
     expect(await call("GET", "/health")).toEqual({ status: 200, body: { status: "ok" } });
   });
 
+  it("hands what apps ask for to their interface, with who asks", async () => {
+    await start();
+    expect((await call("PUT", "/v0/open/red%20builds", { items: [] }, { "TH-App": "ci" })).body).toEqual({
+      method: "PUT", path: ["open", "red builds"], app: "ci", body: { items: [] },
+    });
+    expect((await call("GET", "/v0/open")).body).toEqual({ method: "GET", path: ["open"] });
+    expect((await call("GET", "/v0/events?after=a%201&wait=30")).body).toEqual({ method: "GET", path: ["events"], query: "after=a+1&wait=30" });
+    expect((await call("PUT", "/v0/open/red", "no json")).status).toBe(400);
+    expect((await call("GET", "/v0/open/%E0%A4%A")).status).toBe(400);
+  });
+
+  it("shows where apps work, and takes it back", async () => {
+    const { saveKept } = await import("../../src/interface/place-store.js");
+    initDb();
+    saveKept("inbox", { places: ["discord:100000000000000001"], contexts: {}, answers: {}, keepOpen: [] });
+    await start();
+    expect((await call("GET", "/places")).body).toEqual({ apps: { inbox: { places: ["discord:100000000000000001"], contexts: {}, answers: {}, keepOpen: [], problems: [] } } });
+    expect((await call("DELETE", "/places/inbox")).status).toBe(200);
+    expect((await call("DELETE", "/places/inbox")).status).toBe(404);
+    expect((await call("GET", "/places")).body).toEqual({ apps: {} });
+  });
+
   it("lists, creates, changes and removes cron jobs", async () => {
     await start();
     expect((await call("GET", "/cron")).body).toEqual({ jobs: [{ id: "j1" }] });
@@ -105,7 +133,9 @@ describe("control socket", () => {
     await start();
     expect((await call("GET", "/skills")).body.skills).toHaveLength(1);
     expect((await call("POST", "/skills", { source: "upload", content: "# hi", name: "hi" })).body).toEqual({ id: "up" });
-    expect((await call("POST", "/skills", { source: "github", url: "https://github.com/a/b" })).body).toEqual({ id: "gh" });
+    expect((await call("POST", "/skills", { source: "github", url: "https://github.com/a/b" }))).toMatchObject({ status: 202, body: { state: "asked" } });
+    expect(services.askForSkill).toHaveBeenCalledWith({ url: "https://github.com/a/b", name: undefined }); // the operator decides, not whoever is on the socket
+    expect(await call("POST", "/skills", { source: "github", url: "https://github.com/a/nowhere" })).toMatchObject({ status: 400, body: { error: "There is no SKILL.md in it" } });
     expect((await call("POST", "/skills", { source: "upload" })).status).toBe(400);
     expect((await call("POST", "/skills", { source: "ftp" })).status).toBe(400);
     expect((await call("PUT", "/skills/s1", { enabled: false })).status).toBe(200);

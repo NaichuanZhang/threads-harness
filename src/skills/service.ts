@@ -1,23 +1,24 @@
 import fs from "node:fs";
 import path from "node:path";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { mkdtemp, rm, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { SKILLS_DIR } from "../shared/paths.js";
+import { filesOf, fingerprintOf } from "./folder.js";
+import { parseFrontmatter } from "./frontmatter.js";
+import { parseGitHubAddress } from "./github-address.js";
+import { fetchFolder, folderWith } from "./github.js";
 import { SkillStore } from "./store.js";
 import type {
   Skill,
   SkillSummary,
   SkillMeta,
-  SkillFrontmatter,
   SkillInstallGitHub,
   SkillInstallUpload,
+  SkillOffer,
   SkillPatch,
   SkillSource,
 } from "./types.js";
 
-const execFileAsync = promisify(execFile);
+/** What a prompt says of one. */
+export type ListedSkill = Pick<Skill, "name" | "description" | "filePath">;
 
 // ---------------------------------------------------------------------------
 // Module-level singleton accessor (for agent.ts to import)
@@ -37,140 +38,11 @@ function log(...args: unknown[]): void {
   console.log("[skills]", ...args);
 }
 
-/**
- * Parse YAML-like frontmatter from a SKILL.md file.
- * No external YAML dependency — only handles simple `key: value` lines.
- */
-function parseFrontmatter(content: string): {
-  frontmatter: SkillFrontmatter;
-  body: string;
-} {
-  const lines = content.split("\n");
+/** The bot writes its own, with whether the skill is on and where it is from. */
+const isOurs = (file: string): boolean => /^\.meta\.json(\/|$)/i.test(file);
 
-  // Must start with ---
-  if (lines[0]?.trim() !== "---") {
-    return {
-      frontmatter: {} as SkillFrontmatter,
-      body: content,
-    };
-  }
-
-  // Find the closing ---
-  let closingIndex = -1;
-  for (let i = 1; i < lines.length; i++) {
-    if (lines[i]?.trim() === "---") {
-      closingIndex = i;
-      break;
-    }
-  }
-
-  if (closingIndex === -1) {
-    return {
-      frontmatter: {} as SkillFrontmatter,
-      body: content,
-    };
-  }
-
-  // Parse key: value lines between the fences
-  const frontmatter: Record<string, string> = {};
-  for (let i = 1; i < closingIndex; i++) {
-    const line = lines[i]!.trim();
-    if (!line || line.startsWith("#")) continue;
-
-    const colonIdx = line.indexOf(":");
-    if (colonIdx === -1) continue;
-
-    const key = line.slice(0, colonIdx).trim();
-    let value = line.slice(colonIdx + 1).trim();
-
-    // Strip surrounding quotes
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
-    }
-
-    frontmatter[key] = value;
-  }
-
-  const body = lines.slice(closingIndex + 1).join("\n");
-
-  return { frontmatter: frontmatter as SkillFrontmatter, body };
-}
-
-// ---------------------------------------------------------------------------
-// GitHub URL parser
-// ---------------------------------------------------------------------------
-
-type GitHubUrlInfo =
-  | { type: "repo"; owner: string; repo: string; branch?: string; path?: string }
-  | { type: "raw"; url: string };
-
-function parseGitHubUrl(url: string): GitHubUrlInfo {
-  const parsed = new URL(url);
-
-  // raw.githubusercontent.com/* -> { type: "raw", url }
-  if (parsed.hostname === "raw.githubusercontent.com") {
-    return { type: "raw", url };
-  }
-
-  // github.com/owner/repo[/tree/branch/path]
-  const segments = parsed.pathname.split("/").filter(Boolean);
-
-  if (segments.length < 2) {
-    throw new Error(`Invalid GitHub URL: ${url}`);
-  }
-
-  const owner = segments[0]!;
-  let repo = segments[1]!;
-
-  // Strip .git suffix
-  if (repo.endsWith(".git")) {
-    repo = repo.slice(0, -4);
-  }
-
-  // github.com/owner/repo/tree/branch/path...
-  if (segments.length >= 4 && segments[2] === "tree") {
-    const branch = segments[3]!;
-    const subPath = segments.length > 4 ? segments.slice(4).join("/") : undefined;
-    return { type: "repo", owner, repo, branch, path: subPath };
-  }
-
-  return { type: "repo", owner, repo };
-}
-
-// ---------------------------------------------------------------------------
-// SKILL.md finder
-// ---------------------------------------------------------------------------
-
-/**
- * Recursively look for SKILL.md in a directory.
- * Checks the root first, then one level deep.
- */
-function findSkillMd(dir: string): string | null {
-  // Check dir/SKILL.md first
-  const rootPath = path.join(dir, "SKILL.md");
-  if (fs.existsSync(rootPath)) {
-    return rootPath;
-  }
-
-  // Then check dir/*/SKILL.md one level deep
-  try {
-    const entries = fs.readdirSync(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const nestedPath = path.join(dir, entry.name, "SKILL.md");
-      if (fs.existsSync(nestedPath)) {
-        return nestedPath;
-      }
-    }
-  } catch {
-    // Directory might not exist or be unreadable
-  }
-
-  return null;
-}
+/** Every agent reads it, in every conversation. The format of skills allows 1024, and some that are in use have a few more. */
+const MOST_DESCRIPTION = 1200;
 
 // ---------------------------------------------------------------------------
 // Service
@@ -220,22 +92,6 @@ export class SkillService {
   }
 
   /**
-   * Remove an existing skill by name (metadata + directory), or clean up an
-   * orphan directory that has no metadata. This allows reinstalling a skill
-   * without hitting "already exists" errors.
-   */
-  private removeIfExists(name: string): void {
-    const existing = this.getByName(name);
-    if (existing && existing.source.type !== "bundled") {
-      this.remove(existing.id);
-    } else if (this.store.skillDirExists(name)) {
-      // Orphan directory with no metadata — clean it up
-      fs.rmSync(this.store.getSkillDir(name), { recursive: true, force: true });
-      log(`Cleaned up orphan skill directory: ${name}`);
-    }
-  }
-
-  /**
    * Install an uploaded SKILL.md. Of a skill that is already there it replaces
    * that one file: an upload cannot bring the others back, and whoever switched
    * the skill off did not ask for it to be on again. A bundled skill is not
@@ -263,72 +119,59 @@ export class SkillService {
     return this.added(meta, opts.content);
   }
 
-  async installFromGitHub(opts: SkillInstallGitHub): Promise<Skill> {
-    const info = parseGitHubUrl(opts.url);
-    let content: string;
-    let detectedName: string | undefined;
-    let meta: SkillMeta;
-
-    if (info.type === "raw") {
-      // Fetch raw content directly (single file — no companion files)
-      const resp = await fetch(info.url);
-      if (!resp.ok)
-        throw new Error(`Failed to fetch: ${resp.status} ${resp.statusText}`);
-      content = await resp.text();
-
-      const { frontmatter } = parseFrontmatter(content);
-      const name = SkillStore.sanitizeName(
-        opts.name || frontmatter.name || "unnamed-skill",
-      );
-      if (!SkillStore.validateName(name))
-        throw new Error(`Invalid skill name: ${name}`);
-      this.removeIfExists(name);
-
-      const source: SkillSource = { type: "github", url: opts.url };
-      meta = this.store.addSkill(name, content, source);
-    } else {
-      // Clone repo to temp dir, copy FULL skill directory (not just SKILL.md)
-      const tmpDir = await mkdtemp(path.join(tmpdir(), "skill-"));
-      try {
-        const cloneArgs = ["clone", "--depth", "1"];
-        if (info.branch) cloneArgs.push("--branch", info.branch);
-        cloneArgs.push(
-          `https://github.com/${info.owner}/${info.repo}.git`,
-          tmpDir,
-        );
-
-        await execFileAsync("git", cloneArgs, { timeout: 30_000 });
-
-        // Look for SKILL.md in the specified path or root
-        const searchDir = info.path ? path.join(tmpDir, info.path) : tmpDir;
-        const skillMdPath = findSkillMd(searchDir);
-        if (!skillMdPath) throw new Error("No SKILL.md found in repository");
-
-        // The skill directory is the parent of SKILL.md
-        const skillDir = path.dirname(skillMdPath);
-        content = await readFile(skillMdPath, "utf-8");
-        detectedName = info.repo;
-
-        const { frontmatter } = parseFrontmatter(content);
-        const name = SkillStore.sanitizeName(
-          opts.name || frontmatter.name || detectedName || "unnamed-skill",
-        );
-        if (!SkillStore.validateName(name))
-          throw new Error(`Invalid skill name: ${name}`);
-        this.removeIfExists(name);
-
-        const source: SkillSource = { type: "github", url: opts.url };
-        // Copy the full directory (scripts, references, etc.)
-        meta = this.store.addSkillFromDir(name, skillDir, source);
-      } finally {
-        await rm(tmpDir, { recursive: true, force: true });
-      }
+  /**
+   * Fetch a skill from GitHub for somebody to decide about. Nothing is installed: pass the
+   * offer to `accept` or `discard`. `from`: where repositories are, for tests.
+   */
+  async offerFromGitHub(opts: SkillInstallGitHub, from?: string): Promise<SkillOffer> {
+    const address = parseGitHubAddress(opts.url);
+    const { dir, folder, commit, committedAt, isOnlyNumber } = await fetchFolder(address, (tree, start) => folderWith(tree, start, "SKILL.md", "skills"), isOurs, from);
+    try {
+      const files = filesOf(dir);
+      const { frontmatter } = parseFrontmatter(fs.readFileSync(path.join(dir, "SKILL.md"), "utf-8"));
+      const name = SkillStore.sanitizeName(opts.name || frontmatter.name || path.posix.basename(folder) || address.repo);
+      if (!SkillStore.validateName(name)) throw new Error(`"${name}" cannot be the name of a skill. Give it another one with \`name\``);
+      const description = frontmatter.description ?? "";
+      if (description.length > MOST_DESCRIPTION) throw new Error(`Its description has ${description.length} characters. More than ${MOST_DESCRIPTION} are not allowed, because every agent reads it`);
+      const replaces = this.inPlaceOf(name);
+      return {
+        name, commit, committedAt, isOnlyNumber, files, dir, folder, description,
+        url: opts.url, owner: address.owner, repo: address.repo,
+        fingerprint: fingerprintOf(dir),
+        ...(replaces ? { replaces } : {}),
+      };
+    } catch (err) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      throw err;
     }
+  }
 
-    // Read the installed content and parse
-    const installedContent =
-      this.store.readSkillContent(meta.name) || content;
-    return this.added(meta, installedContent);
+  /** The skill of this name that is there now. Throws when it is something else, which can hold a key. */
+  private inPlaceOf(name: string): SkillOffer["replaces"] {
+    this.store.load(); // somebody may have put a folder there a moment ago
+    this.reloadAll();
+    const found = this.store.getMetaByName(name);
+    if (this.store.skillDirExists(name) && (!found || found.source.type === "bundled")) throw new Error(`data/skills/${name} is there and is not a skill the bot uses, so nothing takes its place. Give this skill another name with \`name\``);
+    return found && { id: found.id, source: found.source };
+  }
+
+  /** Install what was offered, and only that. `keptIn`: where the folder of the one before is. */
+  accept(offer: SkillOffer): { skill: Skill; keptIn?: string } {
+    const { name, dir, url, commit, fingerprint, replaces } = offer;
+    try {
+      // Any program of this user can change the files meanwhile.
+      if (!fs.existsSync(dir) || fingerprintOf(dir) !== fingerprint) throw new Error("The files are not the ones you were shown any more. Ask for it again");
+      if (this.inPlaceOf(name)?.id !== replaces?.id) throw new Error("Another skill of this name was installed or removed since you were asked. Ask for it again");
+      // Whoever switched it off did not ask for it to be on again.
+      const { meta, keptIn } = this.store.installDir(name, dir, { type: "github", url, commit }, this.getByName(name)?.enabled !== false);
+      return { skill: this.added(meta, this.store.readSkillContent(name) ?? ""), keptIn };
+    } finally {
+      this.discard(offer);
+    }
+  }
+
+  discard({ dir }: SkillOffer): void {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 
   private added(meta: SkillMeta, content: string): Skill {
@@ -384,8 +227,9 @@ export class SkillService {
   // System prompt
   // ---------------------------------------------------------------------------
 
-  buildSkillsPromptSection(): string {
-    const enabled = this.getEnabledSkills();
+  /** `only`: of these, and without where they are, which is nothing for strangers. `more`: of plugins, for this place. */
+  buildSkillsPromptSection(only?: readonly string[], more: readonly ListedSkill[] = []): string {
+    const enabled: ListedSkill[] = [...this.getEnabledSkills().filter(({ name }) => !only || only.includes(name)), ...more];
     if (enabled.length === 0) return "";
 
     // SDK pattern: metadata-only listing with on-demand loading via read_skill tool
@@ -403,7 +247,7 @@ export class SkillService {
       if (skill.description) {
         lines.push(`    <description>${skill.description}</description>`);
       }
-      lines.push(`    <location>${skill.filePath}</location>`);
+      if (!only) lines.push(`    <location>${skill.filePath}</location>`);
       lines.push("  </skill>");
     }
 

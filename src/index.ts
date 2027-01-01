@@ -1,12 +1,12 @@
 import "dotenv/config";
 
-import { getChannelConfig, initDb } from "./db/index.js";
+import { initDb } from "./db/index.js";
 import {
   initSdk,
   planSdkCronRoute,
   stopAllSdkSessions,
-  submitToSdkSession,
 } from "./sdk/index.js";
+import { submitUnasked } from "./sdk/unasked-turn.js";
 import { expireStalePendingQuestions } from "./agent/questions.js";
 import { setCronService } from "./agent/tools.js";
 import { initSoul, stopSoulWatcher } from "./soul/soul.js";
@@ -16,16 +16,19 @@ import { checkChannel, deliverText } from "./cron/deliver.js";
 import { CronService, type CronAgentTurnContext } from "./cron/service.js";
 import { SkillService } from "./skills/service.js";
 import { createClient, startBot, stopBot } from "./bot/client.js";
+import { askOperator, setOfferService } from "./bot/skill-offers.js";
 import { endAllCalls } from "./voice/call.js";
 import { setCommandsSkillService, setCommandsCronService } from "./bot/commands.js";
 import { noticeRemovedDashboard } from "./bot/dashboard-notice.js";
+import { guestServerWarnings } from "./guest/answered-by.js";
 import { startControlServer } from "./control/server.js";
+import { AppInterface } from "./interface/index.js";
 import { browserFeatureEnabled, browserRequested } from "./browser/launch.js";
 import { stopSharedMcpServers } from "./sdk/shared-mcp.js";
 import { stopAllBrowsers, sweepOrphanBrowserProcesses } from "./browser/manager.js";
 import { viewHost, viewPort } from "./browser/view-config.js";
 import { startBrowserView } from "./browser/view.js";
-import { cleanExpiredSessions, sessionForTarget } from "./agent/sessions.js";
+import { cleanExpiredSessions } from "./agent/sessions.js";
 import { goingDown, setRestartHandler } from "./restart.js";
 import { readLeftBehind, recoverMessages } from "./bot/recovery.js";
 import { setHealthDiscordClient, setServicesReady } from "./control/health.js";
@@ -36,13 +39,18 @@ import { pruneMessageIndex } from "./db/threads.js";
 import { ensureThread } from "./shared/discord-utils.js";
 import { createLogger } from "./logging/logger.js";
 import { listModels, warmModelCache } from "./shared/models.js";
+import { warmServerLists } from "./shared/server-list-refresh.js";
 import { compactionReport } from "./sdk/compaction.js";
+import { profileReport } from "./sdk/profile-setup.js";
 import { hasDirectApi } from "./providers/claude/auth.js";
 import { startupReport } from "./providers/registry.js";
 import { accessWarnings } from "./shared/access.js";
 import { serverNotModelNote } from "./shared/local-model.js";
-import { pinnedModel } from "./shared/thread-model.js";
 import { getAppConfig } from "./shared/config.js";
+
+// Said about the agent that started the bot, when one did. Not about those that the bot starts.
+delete process.env.TH_CONTEXT;
+delete process.env.TH_PLACE;
 
 /** What ends the bot. SIGHUP: the terminal was closed. */
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -53,16 +61,6 @@ let discordClient: any = null;
 // ---------------------------------------------------------------------------
 // Cron agent turns
 // ---------------------------------------------------------------------------
-
-/** Undefined when it cannot be had: the job must run, logged or not. */
-function jobSessionId(target: any, userId: string): string | undefined {
-  try {
-    return sessionForTarget(target, userId).id;
-  } catch (err) {
-    console.error(`[cron] Cannot log the turns of ${target.id}:`, err instanceof Error ? err.message : err);
-    return undefined;
-  }
-}
 
 /**
  * Run a cron `agentTurn` job on a Claude Agent SDK session.
@@ -134,23 +132,13 @@ async function runCronAgentTurn(
   // Not always the operator: the session refuses an agent this person may not
   // use, whatever changed since they added the job.
   const userId = context?.userId || getAppConfig().discord.operatorUserId || "cron";
-  submitToSdkSession(target, {
+  submitUnasked(target, {
     text: message,
     userId,
     userName: "cron",
     scheduled: true,
-    // So that what the job said and used is kept, as for a typed message.
-    logSessionId: jobSessionId(target, userId),
     channelName: context?.jobName ? `cron:${context.jobName}` : "cron",
-    // The job's own model, else the one pinned to the thread, as for a typed
-    // message. Without the pin, a thread first woken by a job would start on
-    // the default model and stay on it.
-    modelOverride:
-      model ??
-      pinnedModel(
-        getChannelConfig(target.id)?.settings,
-        target.parentId ? getChannelConfig(target.parentId)?.settings : undefined,
-      ),
+    model,
   });
   console.log(
     `[cron] Routed agentTurn "${context?.jobName}" to SDK session ${target.id}`,
@@ -182,6 +170,7 @@ async function main(): Promise<void> {
   // has real data. Never awaited — must not delay or fail boot.
   console.log("[discordclaw] Warming model catalog...");
   warmModelCache();
+  warmServerLists();
 
   // 2. Load soul + start file watcher
   console.log("[discordclaw] Loading soul...");
@@ -197,6 +186,7 @@ async function main(): Promise<void> {
   await skillService.init();
 
   setCommandsSkillService(skillService);
+  setOfferService(skillService);
 
   // From here to the end of the start, a signal ends the bot like this; then
   // shutdown() takes over.
@@ -222,6 +212,9 @@ async function main(): Promise<void> {
   console.log("[discordclaw] Connecting to Discord...");
   const client = createClient();
   discordClient = client;
+  // For the programs on this machine that use the bot. Commands come in as soon as it connects,
+  // and a /stop has to hold what they say is open. Nobody is woken before startWaking() below.
+  const apps = new AppInterface(client);
   // Before it connects: from then on, new messages are in there too.
   const leftBehind = readLeftBehind();
   await startBot(client);
@@ -269,7 +262,13 @@ async function main(): Promise<void> {
 
   // Local socket for the daemon's health probe and the skills. Rejects (and so
   // stops this boot) when another bot already answers on it.
-  const control = await startControlServer({ cronService, skillService });
+  const control = await startControlServer({
+    cronService,
+    skillService,
+    askForSkill: (request) => askOperator(client, request, "an agent or a program on this machine"),
+    apps: apps.routes,
+  });
+  apps.startWaking();
 
   // Mark services as ready for health check
   setServicesReady(true);
@@ -287,6 +286,7 @@ async function main(): Promise<void> {
       pruneFileEdits();
       pruneSideSessions();
       pruneMessageIndex();
+      apps.prune();
     } catch (err) {
       console.error("[discordclaw] Log cleanup error:", err);
     }
@@ -306,11 +306,13 @@ async function main(): Promise<void> {
   const warnings = [
     ...providers.warnings,
     ...accessWarnings(config),
-    ...(config.discord.guestThreads.length + config.discord.guestServers.length && !hasDirectApi()
+    ...guestServerWarnings(config.discord.guestThreads),
+    ...(config.discord.guestThreads.filter((t) => !t.server).length + config.discord.guestServers.length && !hasDirectApi()
       ? ["Guest threads and guest servers need a Claude API key. They answer with their error notice."]
       : []),
   ];
   for (const warning of warnings) console.warn(`[discordclaw] ${warning}`);
+  for (const problem of profileReport()) createLogger("sdk").error("Nobody gets an answer in the places of a profile", problem);
   console.log("[discordclaw] ========================================");
   console.log(`[discordclaw] Bot online as ${client.user?.tag}`);
   for (const summary of providers.summaries) console.log(`[discordclaw] ${summary}`);
@@ -346,12 +348,14 @@ async function main(): Promise<void> {
     // Stop periodic cleanup
     clearInterval(cleanupInterval);
 
-    // Stop cron first (prevents new jobs from firing)
+    // Stop cron and the apps first (prevents new work from starting)
     cronService.stop();
+    apps.stop();
 
     // Stop file watchers
     stopSoulWatcher();
     stopMemoryWatcher();
+    setOfferService(undefined);
     skillService.stop();
     endAllCalls();
 
@@ -360,7 +364,7 @@ async function main(): Promise<void> {
 
     // Kill headless browsers (and their profiles) before their live view goes
     await stopAllBrowsers().catch(() => 0);
-    await stopSharedMcpServers();
+    await Promise.all([stopSharedMcpServers(), apps.stopServices()]); // each can take seconds, and the watchdog waits ten
 
     // Close live view and control socket
     browserView?.close();
@@ -384,12 +388,14 @@ async function main(): Promise<void> {
     (async () => {
       clearInterval(cleanupInterval);
       cronService.stop();
+      apps.stop();
       stopSoulWatcher();
       stopMemoryWatcher();
+      setOfferService(undefined);
       skillService.stop();
       endAllCalls();
       await stopAllBrowsers().catch(() => 0);
-      await stopSharedMcpServers();
+      await Promise.all([stopSharedMcpServers(), apps.stopServices()]);
       browserView?.close();
       control.close();
       // process.exit() runs neither SIGTERM nor beforeExit, so the session

@@ -43,6 +43,8 @@ export interface AppServerOptions {
   modelServer?: ModelServer;
   /** How long an answer may take. Default: a minute. */
   answerWithinMs?: number;
+  /** Variables besides those of the bot. */
+  env?: Readonly<Record<string, string>>;
 }
 
 interface Incoming {
@@ -71,7 +73,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const child = spawn(bin, ARGS, {
     cwd: options.cwd,
     // The whole environment, like every session.
-    env: { ...process.env, ...gatewayEnv(options.modelServer), CODEX_HOME, DISCORDCLAW_SDK: "1" },
+    env: { ...process.env, ...options.env, ...gatewayEnv(options.modelServer), CODEX_HOME, DISCORDCLAW_SDK: "1" },
     stdio: ["pipe", "pipe", "pipe"],
     detached: true,
   });

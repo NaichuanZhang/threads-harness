@@ -50,6 +50,9 @@ beforeAll(async () => {
   archived.run("a1", "thread:by-archive", "chan", "in the server", now);
   archived.run("a2", "thread:by-folder", "by-folder", "in the server too", now);
   archived.run("a3", "dm:u", "dm-channel", "in a DM", now);
+  // Side questions came later, and without the profile of their agent.
+  old.exec("CREATE TABLE side_sessions (id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, parent_id TEXT, sdk_session_id TEXT, provider TEXT NOT NULL, server TEXT, model TEXT, instructions_hash TEXT, cost_usd REAL NOT NULL DEFAULT 0, used_at INTEGER NOT NULL)");
+  old.prepare("INSERT INTO side_sessions (id, channel_id, provider, used_at) VALUES ('side', 'by-row', 'claude', ?)").run(now);
   old.close();
   // The folder a thread's session works in is named after both.
   mkdirSync(path.join(DIR, "sdk", "workspace", "sessions", "chan", "threads", "by-folder"), { recursive: true });
@@ -90,6 +93,11 @@ it("gives logged turns room for what they ran on and cost", () => {
     const columns = (db.getDb().prepare("SELECT name FROM pragma_table_info(?)").all(table) as Array<{ name: string }>).map((c) => c.name);
     expect(columns, table).toEqual(expect.arrayContaining(["provider", "effort", "cost_usd", "duration_ms", "forked_from", "side_session"]));
   }
+});
+
+it("knows no profile for the side questions from before there were any", () => {
+  const side = db.getDb().prepare("SELECT profile FROM side_sessions").all();
+  expect(side).toEqual([{ profile: null }]);
 });
 
 it("so /clear in the channel reaches threads that last ran before the upgrade", async () => {

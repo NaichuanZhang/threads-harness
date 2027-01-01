@@ -59,19 +59,25 @@ A script or monitor that called `/api/...` on the dashboard's port can use the
 
 | Field | Description |
 |---|---|
-| `discord.operatorUserId` | You. Always allowed; also receives cron DM fallbacks, and is the only one who can have the bot read every server and DM (`scope: "all"`, from their own DM). **The bot answers nobody until this or `allowedUserIds` is set** |
+| `discord.operatorUserId` | You. Always allowed; also receives cron DM fallbacks, decides about [skills from GitHub](../SECURITY.md), and is the only one who can have the bot read every server and DM (`scope: "all"`, from their own DM). **The bot answers nobody until this or `allowedUserIds` is set** |
 | `discord.allowedUserIds` | Other people who may use the bot. Each one gets full shell access: see [SECURITY.md](../SECURITY.md) |
 | `discord.mentionOnlyGuildIds` | Servers where the bot only answers a direct @mention, also in its own threads. Elsewhere it answers every message of the people above, in all channels it can see. For one channel: `/config answer-all enabled:false` |
 | `discord.guestThreads` | Threads where people who are *not* on the allowlist get a limited assistant, see below. Empty = off |
 | `discord.guestServers` | Servers where listed members who are *not* on the allowlist can chat with the bot, see below. Empty = off |
 | `localLlm.baseUrl`, `localLlm.model` | Local llama.cpp server, called `local` in the list of models |
 | `modelServers` | Other model servers a thread can run on, see below |
+| `shareThreadsAcrossModels` | `true`: agents find all threads, whichever model server they ran on, and so do voice calls. Default `false`. See [How threads find each other](#how-threads-find-each-other) |
 | `modelWindows` | How many tokens a model takes, by id, when the list of your proxy is wrong. See [Long conversations](#long-conversations) |
+| `keepMessagesDays` | For how many days the bot keeps old messages in its database, where agents look up what was said before. Default `30`. It is about the bot's own copy only: Discord keeps its messages, and [Claude's records](#how-long-conversations-are-kept) have a setting of their own |
 | `mcpServers` | Extra tools for every session, see below |
+| `apps` | Programs on this machine that may use the bot, what for, and where. Empty = none. See [The interface for apps](interface.md) |
+| `profiles` | What an agent is and may do in a place: without a shell, or in a walled one, and also for people who may not use the bot. Empty = every agent may do everything. See [Profiles](profiles.md) |
+| `contexts` | Places that share memory, notes and other threads with each other only, for work that must not mix. Empty = everything is shared. See [Work that must not mix](#work-that-must-not-mix-contexts) |
 
-Ids are strings, in quotes. Edits apply without a restart, but the bot reads `.env` only
-when it starts: after adding a key there, restart it. An invalid edit is logged and the
-previous config stays in use.
+Ids are strings, in quotes. Edits apply without a restart. So do the keys in `.env` that
+`modelServers` refers to, but the bot reads everything else in `.env` only when it starts:
+after a change there, restart it. An invalid edit is logged and the previous config stays
+in use.
 
 ### Guest threads (`discord.guestThreads`)
 
@@ -107,6 +113,7 @@ or access to other conversations. Slash commands and other channels stay closed.
 |---|---|
 | `threadId` | The one thread or channel this applies to |
 | `userIds` | Who may use it there, besides people already on the allowlist |
+| `server` | A model server from `modelServers` (or `local`) that answers here instead of the bot's own connection. It must speak the Anthropic API, and it reads what the guests write. When it can't be used, guests get the error notice; nothing is sent anywhere else. It has 5 minutes and at most 8,000 tokens for an answer, thinking included. Not together with `model`: another model of a server is `<server>/<model>` |
 | `promptFile` | Your instructions, a path relative to `data/`. Read for every message; without it the bot does not answer |
 | `model` | Default: the bot's normal model |
 | `dailyLimit` | Messages answered per day in that thread (default: `30`) |
@@ -136,8 +143,9 @@ or access to other conversations. Slash commands and other channels stay closed.
   program edit the message (mark the picked options as `default`).
 - **Everyone is a guest in that thread, you included.** Guests can read what is
   said there, so your own @mention gets the limited assistant too.
-- It calls the Anthropic API directly, with `ANTHROPIC_API_KEY` or
-  `ANTHROPIC_AUTH_TOKEN` from `.env`. A cloud account is not enough.
+- Without `server`, it calls the Anthropic API directly, with `ANTHROPIC_API_KEY` or
+  `ANTHROPIC_AUTH_TOKEN` from `.env`. A cloud account is not enough. With `server`, that server
+  gets its own key and nothing of yours.
 
 ### Guest servers (`discord.guestServers`)
 
@@ -236,9 +244,73 @@ The name is yours: 2 to 32 lowercase letters, digits or `-`. To use the server:
 - **New thread:** `/thread model:free`, or start a message in a channel with `[free]`.
 - **Open thread or DM, or all new threads of a channel:** [`/model set name:free`](#choosing-the-model-model-set) there.
 
+None of this needs a restart, also not for a server or key you have just added. A session
+that is running keeps the key it started with. When a server refuses its key, the thread
+says so: correct the key, then `/stop` and write again.
+
+**Several models on one server** go under `models`. This is [Telnyx](https://developers.telnyx.com/docs/inference/anthropic),
+which hosts open models, with its key in `.env` as `TELNYX_API_KEY`:
+
+```json
+"modelServers": {
+  "telnyx": {
+    "baseUrl": "https://api.telnyx.com/v2/ai/anthropic",
+    "apiKey": "${TELNYX_API_KEY}",
+    "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    "contextTokens": 1000000,
+    "maxOutputTokens": 64000,
+    "description": "hosted open models",
+    "models": {
+      "glm-5.3": { "model": "zai-org/GLM-5.3", "maxOutputTokens": 32000 },
+      "kimi-k2.6": { "model": "moonshotai/Kimi-K2.6", "contextTokens": 256000, "maxOutputTokens": 32000 }
+    }
+  }
+}
+```
+
+`telnyx` is then the first model, and the others are `telnyx/glm-5.3` and `telnyx/kimi-k2.6`,
+everywhere a server's name goes: `/model set name:telnyx/glm-5.3`, `[telnyx/kimi-k2.6] …`. A
+thread that changes from one to another starts a new conversation with the text of the
+thread, as between servers.
+
+**The server's own list** saves you from writing them down. With `modelList` the bot asks the
+server which models it has and offers those too, as `<server>/<id>`:
+
+```json
+"modelServers": {
+  "telnyx": {
+    "baseUrl": "https://api.telnyx.com/v2/ai/anthropic",
+    "apiKey": "${TELNYX_API_KEY}",
+    "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    "contextTokens": 1000000,
+    "maxOutputTokens": 64000,
+    "description": "hosted open models",
+    "modelList": { "url": "https://api.telnyx.com/v2/ai/models", "ownedBy": "Telnyx" }
+  }
+}
+```
+
+- `"modelList": true` is enough when the list is at the usual place, `/v1/models` at `baseUrl`.
+  Telnyx has it elsewhere.
+- `ownedBy` offers only the models with that `owned_by` in the list. Telnyx also lists models of
+  OpenAI, Anthropic, Google and others, which it only runs with a key of yours for each.
+- **Names:** the whole id, such as `/model set name:telnyx/zai-org/GLM-5.3`, or its last part when
+  only one model has it: `[telnyx/glm-5.3] …`. Capitals do not matter.
+- **Left out:** models that the list describes as something other than text, such as voice
+  or images. One that it does not describe is offered.
+- **Limits** come from the list. What it does not say is as for the server, and a reply gets at
+  most a quarter of what the model can hold. To set them yourself, put the model under `models`.
+- **When it asks:** at the start, then when you open the list of models and the last answer is
+  more than five minutes old, and before it refuses a name it does not know. If the server
+  cannot be asked, the last list stays, also after a restart, and `/logs all:true` says why.
+- **A model that the server no longer lists** stops: its threads say so, and go on once you
+  choose another one.
+
 | Field | Description |
 |---|---|
 | `baseUrl`, `model` | Required. A `/v1` at the end of the address may be there or not |
+| `models` | More models of the same server, by a short name: up to 32 lowercase letters, digits, dots or `-`. Each has a `model`, and can have its own `contextTokens`, `maxOutputTokens`, `lean` and `description`. The rest is as for the server |
+| `modelList` | Also offer the models the server lists itself, see above. `true`, or an object with `url`, `ownedBy` or both. Default: off |
 | `protocol` | See above |
 | `apiKey` | Keep the key in `.env` and refer to it as `${NAME}`. Leave the field out if the server needs no key |
 | `contextTokens`, `maxOutputTokens` | How much the model can hold and write, in tokens. Default: 32768 and 8192. Codex has no setting for the second |
@@ -247,8 +319,9 @@ The name is yours: 2 to 32 lowercase letters, digits or `-`. To use the server:
 
 - **A message that starts with a name in this list never goes to your main model.** In a
   thread or DM that is not on that server, the bot does not pass it on, and tells you how to
-  get there. But a name that is not in the list is plain text, and that message goes wherever
-  the others go. Only the start of a message counts, not the `prompt:` of a command.
+  get there. If the server has `models` or a `modelList`, that includes one it does not have, such as
+  `[telnyx/typo]`. But a name that is not in the list is plain text, and that message goes
+  wherever the others go. Only the start of a message counts, not the `prompt:` of a command.
 - **A server that cannot be used is never replaced by your main model.** While its key is
   missing, `/thread` and `/model set` refuse and name the variable, and a thread started with
   `[free]` says what is missing instead of answering. The same goes for a thread whose
@@ -256,7 +329,8 @@ The name is yours: 2 to 32 lowercase letters, digits or `-`. To use the server:
 - **This is no wall between conversations.** With the history tools, a conversation on
   another model can read what was said elsewhere in the same Discord server, also what the
   bot did not pass on. The tools that [find threads](#how-threads-find-each-other) leave out
-  those that are or were on another server unless you ask for them.
+  those that are or were on another server, unless you ask for them or set
+  [`shareThreadsAcrossModels`](#how-threads-find-each-other). All models of one entry count as the same server.
 - **A scheduled job runs on a server when the thread or channel it posts in does:** use
   a thread on it, such as one opened with `/thread model:free`. A job cannot have a server
   as its `model:`. If one in `jobs.json` does, it fails, and `/cron show` says why.
@@ -272,12 +346,16 @@ The name is yours: 2 to 32 lowercase letters, digits or `-`. To use the server:
 - **Everybody on the allowlist can use a server**, also while Codex itself is on your ChatGPT
   plan. But a bot that has no API key, proxy or cloud account of its own answers only the
   operator, on a server too.
+- **A server with `models` or a `modelList` takes every name that starts with its own and a `/`.** If your proxy
+  lists models such as `openai/gpt-x`, call the server something else than `openai`.
 - A version of the bot from before this setting refuses a config that has it, and then
-  answers nobody. Remove `modelServers` before you go back to one.
+  answers nobody. Remove `modelServers` before you go back to one. The same goes for `models` and `modelList`.
 
 `localLlm` is one such server. It is always called `local`.
 
 ### Extra tools (`mcpServers`)
+
+For tools of your own, or ones that only some channels should have, see [Plugins](plugins.md).
 
 Each entry is an [MCP](https://modelcontextprotocol.io) server that every session
 can use: a command to run, or a URL. Keep keys in `.env` and refer to them as
@@ -313,7 +391,8 @@ model server, do not get these tools.
 ## Choosing the model: `/model set`
 
 All models are in one list, whoever runs them. The label says who that is: `opus-5-5 · Claude`,
-`gpt-6.1-sol · Codex`, `my-model · big-box`. Type part of a model or of a name to search it.
+`gpt-6.1-sol · Codex`, `my-model · big-box`. Claude behind [a proxy](#what-claude-runs-on) is
+`opus-5-5 · Claude (proxy)`. Type part of a model or of a name to search it.
 
 | Where you type `/model set name:…` | What it changes |
 |---|---|
@@ -356,7 +435,8 @@ Set one of these in `.env`. If only [Codex](#using-codex) should answer, you nee
 
 - **An API key:** `ANTHROPIC_API_KEY`.
 - **A proxy:** `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`. If the proxy asks for
-  no token, set any text: Claude does not start without one.
+  no token, set any text: Claude does not start without one. Discord then shows its models as
+  `Claude (proxy)`.
 - **A cloud account**, such as Amazon Bedrock, Google Cloud or Microsoft Foundry: the
   [settings that Claude Code has for it](https://code.claude.com/docs/en/third-party-integrations),
   for example `CLAUDE_CODE_USE_BEDROCK=1` and `AWS_REGION`. It is used even if a key
@@ -516,12 +596,65 @@ give each other work.
 
 - **Only the channel, unless you ask for the whole Discord server.** Other servers and DMs
   stay out. Only you, the operator, can search everything, in your own DM with the bot.
+- **Threads on another [model server](#other-model-servers-modelservers) are left out, unless you ask
+  for them**, because the model that reads them would get what was never sent to it. The agent sees how many were left
+  out. If you do not mind which model reads what, put `"shareThreadsAcrossModels": true` in
+  `data/config.json`: then none is left out for this reason, and
+  [voice calls](#voice-calls) can use them too. The other limits here still apply.
+- **A [lean](#other-model-servers-modelservers) session cannot look for threads.** It has only a few tools. Its own
+  thread can be found.
 - **What `/clear` hides is not found**, neither messages nor edits.
 - **Private threads are not found**, except when you ask in a private thread of the same
   channel. An agent that already has the id of one, or reads the history of the whole
   Discord server, can still read it.
 - **Only edits made with the agent's edit tools are known**, not those made by a shell
   command, by git or by you.
+
+### Work that must not mix (`contexts`)
+
+All threads normally share one memory and one set of notes, and can find each other. When
+you work for several customers, put the threads of each in a context:
+
+```json
+"contexts": {
+  "blue-cafe": { "places": ["discord:100000000000000010", "discord:100000000000000011"] },
+  "red-shop": { "places": ["discord:100000000000000020"] },
+  "new-requests": { "places": ["discord:100000000000000030"], "threadsApart": true }
+}
+```
+
+[An app can keep contexts too](interface.md#keep-your-own-places), for the threads it opens.
+
+`places` are whole servers, channels with their threads, single threads and DMs, each in
+one context only. A thread's own entry counts before that of its channel, and that before
+the server's. With `threadsApart`, every thread in there is on its own. When it gets a context
+to share later, what its agent wrote into its memory goes along.
+
+| An agent in a context | |
+|---|---|
+| Memory | Has its own, in `data/memory/contexts/<name>/`. It gets neither the shared one nor mem9 |
+| Other threads and history | Finds and reads those of its context, in whatever channels, and no others |
+| Notes | Is not given `data/sdk/workspace/CLAUDE.md`, nor the notes of a channel that is not all in its context. Codex gets only those of the thread itself |
+| Forks and threads that it opens | Stay in the context. A thread cannot be forked into a channel of another one |
+| Programs it runs | Find the context in `TH_CONTEXT`, so that a script of yours can keep to it. With `threadsApart` it is `<name>.<id of the thread>`. The programs of every agent without a profile find the thread in `TH_PLACE`, as `discord:<id>` |
+
+- **You still see everything.** Threads outside of any context work as before, and find
+  those in one.
+- **Channel prompts, `SOUL.md`, skills and their descriptions are for everybody.** Keep
+  names of customers out of them.
+- **A new setting counts at once for the tools of an agent that is running.** The agent itself is
+  ended before its next message, unless it is at work, and the next one goes on with the conversation
+  without the shared notes. What was said there stays: use `/clear` when it is about others.
+- **Forks from before you set it up** are in no context. List them if they should be.
+- **It is no wall.** It keeps out what would get in by itself, and tells the agent not to
+  look further. An agent with a shell can still open any file. For people you do not
+  trust, use a [profile](profiles.md).
+- **`/config show` names the context** of a place, and the app that keeps it.
+- **A name is also the folder of the memory.** Use it again for somebody else, and they get
+  what is in there. Where threads are apart it is `<name>.<id of the thread>`, since 2027-01-01
+  also for a thread or DM that is listed itself: before, that was `<name>`, so rename the folder.
+- **Before you go back to an older version, take `contexts` out.** An older bot does not
+  know the setting and refuses the file.
 
 **When the folder is missing**, or git cannot make the worktree, the thread says so and
 does nothing. It never works in another folder instead.
@@ -673,6 +806,18 @@ To leave it to the agents, set both to `0`. Set both, not one: with only the win
 tokens, or 367,000 behind a proxy, and a 200K one when the API refuses the message. Codex
 decides itself.
 
+## How long conversations are kept
+
+| What | How long | To keep it longer |
+|---|---|---|
+| The bot's copy of what was said, in `data/discordclaw.db`. Agents look up earlier conversations there | 30 days after it was said, once the session has ended | `keepMessagesDays` in `data/config.json`, such as `3650` for ten years. It counts from the next hourly cleanup on, without a restart |
+| Claude's own record of each conversation, with every prompt and tool call, in `~/.claude/projects` | The bot deletes none. But when you run `claude` yourself as the same user, that deletes what is older than 30 days, the bot's conversations too. A thread that goes on after that starts again with the text of the thread | `"cleanupPeriodDays": 3650` in `~/.claude/settings.json` |
+
+A mistake in `data/config.json` never shortens this: the last good version goes on counting, and when there
+is none since the start, no messages are deleted. When you add the setting, look into the bot's log for
+`[config] Cannot use`, because until the file is right the old number counts. Longer means more disk space:
+the messages are small, Claude's records are not.
+
 ## Voice calls
 
 Join a voice channel and the bot comes too, as your secretary. Ask it what is going on in the threads,
@@ -690,7 +835,7 @@ count the open threads of the server, and search the bot's memory.
 - You can also put the key into `.env` as `BOSON_API_KEY` and run `/restart`. The one from `/voice setup` comes first.
 - It does not come by itself to the AFK channel, stage channels, or servers in `discord.mentionOnlyGuildIds`.
 - It hears only the person it came for, but everybody in the channel hears what it says. It leaves out private threads, and threads that person cannot see.
-- Threads on a [model server](#other-model-servers-modelservers) of your own stay out of it too, because what it reads goes to Boson. Use those in writing.
+- Threads on a [model server](#other-model-servers-modelservers) of your own stay out of it too, because what it reads goes to Boson. Use those in writing, or set [`shareThreadsAcrossModels`](#how-threads-find-each-other).
 - What you say goes to Boson, whose Higgs Realtime model answers. So do `SOUL.md`, the names of channels, projects and recent threads, and what it reads in threads and memory for you. What it finds in memory is said aloud, so mind who else is in the channel.
 - New threads go to the channel you name, or else to the one used last. With `/voice join`, to the one you typed it in.
 - Name a model for a new thread if you like ("use Opus"). Otherwise it picks one for the task: Haiku for small things, Sonnet for everyday work, Opus for hard work. It leaves that alone where a model is set, for the channel or everywhere, and when the router picks (`/model set name:auto`).
@@ -755,3 +900,6 @@ The other fields are `name`, `description`, `enabled`, `payload`, `delivery`,
 `deleteAfterRun` and `timeoutMs`. Each one you send replaces the old value as a
 whole, and the rest stays. The answer is the changed task, or an error that says
 what is wrong with it.
+
+To let a program wake an agent when something needs doing, post messages or ask people with buttons, use
+[the interface for apps](interface.md).

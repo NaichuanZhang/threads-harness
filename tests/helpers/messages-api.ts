@@ -17,8 +17,10 @@ export interface MessagesRequest {
 /**
  * What the model answers: text, or a tool it wants to use. `tokens`: the size it says
  * the request had. `late`: only at the end of the reply, as LiteLLM does with cached ones.
+ * `refuse`: no answer but this status. The CLI tries again after 500 and more.
  */
-export type Answer = ({ text: string } | { tool: string; input: object }) & { tokens?: number; late?: boolean };
+export type Answer = { refuse: number } | Said;
+type Said = ({ text: string } | { tool: string; input: object }) & { tokens?: number; late?: boolean };
 
 const usage = { input_tokens: 1, output_tokens: 1 };
 const reply = { type: "message", role: "assistant", model: "stand-in", stop_sequence: null, usage };
@@ -27,7 +29,7 @@ const reply = { type: "message", role: "assistant", model: "stand-in", stop_sequ
 const newId = (kind: "msg" | "toolu"): string => `${kind}_${randomUUID().replaceAll("-", "")}`;
 
 /** One streamed reply. */
-function stream(res: http.ServerResponse, answer: Answer): void {
+function stream(res: http.ServerResponse, answer: Said): void {
   const [content, delta, stop_reason] =
     "text" in answer
       ? [{ type: "text", text: "" }, { type: "text_delta", text: answer.text }, "end_turn"]
@@ -62,17 +64,26 @@ function answerProbe(res: http.ServerResponse, isKnown: boolean, model: string):
 
 /**
  * `answer` gets each request as sent, and says what the model does with it. `knows`
- * says which models there are, for the CLI's question before it changes to one.
+ * says which models there are, for the CLI's question before it changes to one. `at`:
+ * the path it is under, and the only bearer token it takes.
  */
-export function messagesApi(answer: (body: string) => Answer | Promise<Answer>, knows: (model: string) => boolean = () => true) {
+export function messagesApi(
+  answer: (body: string) => Answer | Promise<Answer>,
+  knows: (model: string) => boolean = () => true,
+  at: { path?: string; token?: string } = {},
+) {
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => (body += chunk));
     req.on("end", async () => {
-      if (req.method !== "POST" || !req.url?.startsWith("/v1/messages?")) return void res.writeHead(404).end("{}");
+      if (at.token && req.headers.authorization !== `Bearer ${at.token}`) return void res.writeHead(401).end("{}");
+      if (req.method !== "POST" || !req.url?.startsWith(`${at.path ?? ""}/v1/messages?`)) return void res.writeHead(404).end("{}");
       const { model, stream: isStreamed } = JSON.parse(body) as MessagesRequest;
       if (!isStreamed) return answerProbe(res, knows(model), model);
-      stream(res, await answer(body));
+      const said = await answer(body);
+      if (!("refuse" in said)) return stream(res, said);
+      res.writeHead(said.refuse, { "content-type": "application/json" });
+      res.end(JSON.stringify({ type: "error", error: said.refuse < 500 ? { type: "invalid_request_error", message: "Your credit balance is too low" } : { type: "overloaded_error", message: "Overloaded" } }));
     });
   });
   return {

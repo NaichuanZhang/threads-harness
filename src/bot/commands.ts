@@ -1,6 +1,7 @@
 import {
   type Interaction,
   type ButtonInteraction,
+  type ModalSubmitInteraction,
   type StringSelectMenuInteraction,
   type ApplicationCommandData,
   type AutocompleteInteraction,
@@ -13,7 +14,7 @@ import {
   describeThreadModelChoice,
   setUpNote,
 } from "../shared/thread-model.js";
-import { modelLabel, withoutLabel } from "../shared/model-label.js";
+import { modelLabel, readLabel } from "../shared/model-label.js";
 import {
   choiceNamed,
   choicesEverywhere,
@@ -23,14 +24,16 @@ import {
   validateModelOption,
   type Choice,
 } from "./model-choices.js";
-import { setForChannel, switchConversation } from "./model-switch.js";
+import { profileNote, setForChannel, switchConversation } from "./model-switch.js";
 import { setUpProviders } from "../providers/registry.js";
 import type { AgentProvider } from "../providers/types.js";
 import { describeProject, handleClearProject, handleSetProject, projectOptions } from "./project-config.js";
 import {
+  isUnlisted,
   listModelServers,
   serverProblem,
 } from "../shared/local-model.js";
+import { askAboutUnlisted } from "../shared/server-list-refresh.js";
 import { clearSession, resolveSession } from "../agent/sessions.js";
 import {
   buildConversationView,
@@ -42,13 +45,16 @@ import {
   routerTierSummary,
   startLabel,
 } from "./model-show.js";
+import { handlePluginClick, handlePlugins, isPluginAutocomplete, pluginChoices, pluginClick, pluginsCommand } from "./plugins.js";
+import { askOperator, handleSkillOffer, isSkillOfferId, mayDecide, offerSkill } from "./skill-offers.js";
 import { buildSkillListPages } from "./skills-list.js";
 import { getChannelConfig, setChannelConfig, getDb } from "../db/index.js";
 import { getSoul, setSoul } from "../soul/soul.js";
 import { getRecentLogs } from "../logging/queries.js";
 import { formatLogs } from "./logs-list.js";
 import { triggerRestart } from "../restart.js";
-import { answersEveryMessage, isMentionOnlyGuild, isUserAllowed, mayScheduleJobs, refusalNote, whyRefused } from "../shared/access.js";
+import { appOfContext, profileAt } from "../shared/config.js";
+import { answersEveryMessage, answersIn, isUserAllowed, mayScheduleJobs, mayWriteIn, refusalNote, whyRefused } from "../shared/access.js";
 import { guestButtonThread, handleGuestButton } from "../guest/buttons.js";
 import { parseFormCustomId } from "../agent/forms.js";
 import { handleFormInteraction } from "./form-interactions.js";
@@ -74,11 +80,13 @@ import {
   sdkSessionChannelIdsUnder,
   stopSdkSessionsUnder,
 } from "../sdk/index.js";
+import { contextOf } from "../sdk/context.js";
 import { TUNING, resolveTuning, setTuning, type TuningKind, type TuningValue } from "../sdk/tuning.js";
 import {
   parseQuestionCustomId,
   resolveQuestionByIndex,
   getLiveQuestionOptions,
+  wasAsked,
 } from "../agent/questions.js";
 import {
   cleanModelName,
@@ -107,6 +115,8 @@ import type { CronService } from "../cron/service.js";
 import type { CronJob, CronSchedule, CronPayload, CronDelivery } from "../cron/types.js";
 import { handleSubagentInteraction, isSubagentCustomId } from "./subagent-interactions.js";
 import { handleBrowserInteraction, isBrowserCustomId } from "./browser-interactions.js";
+import { appPress, handleAppPress } from "../interface/presses.js";
+import { handleWakes, handleWakesClick, holdWakes, isWakesCustomId, stopWakes, wakesCommand } from "./wakes.js";
 
 // ---------------------------------------------------------------------------
 // Service references (set from index.ts after init)
@@ -325,6 +335,8 @@ export const slashCommands: ApplicationCommandData[] = [
     ],
   },
   autocompactCommand,
+  wakesCommand,
+  pluginsCommand,
   {
     name: "thread",
     description: "Start a new thread on a chosen model and effort",
@@ -429,12 +441,12 @@ export const slashCommands: ApplicationCommandData[] = [
       },
       {
         name: "add-github",
-        description: "Install a skill from a GitHub repository",
+        description: "Look at a skill on GitHub, then install it",
         type: ApplicationCommandOptionType.Subcommand,
         options: [
           {
             name: "url",
-            description: "GitHub repository URL",
+            description: "The repository, or the skill's folder in it",
             type: ApplicationCommandOptionType.String,
             required: true,
           },
@@ -681,6 +693,22 @@ async function denyInteraction(interaction: Interaction): Promise<void> {
   }
 }
 
+type Click = ButtonInteraction | StringSelectMenuInteraction | ModalSubmitInteraction;
+
+/**
+ * An answer to what an agent with a profile asks, by button, menu or form. Whoever may write
+ * to it may answer, also somebody who may not use the bot. But only who was asked: the agent
+ * takes it for theirs. Undefined for everything else.
+ */
+function answerInProfile(interaction: Interaction): { click: Click; isTheirs: boolean } | undefined {
+  if (!interaction.isButton() && !interaction.isStringSelectMenu() && !interaction.isModalSubmit()) return undefined;
+  const id = (parseQuestionCustomId(interaction.customId) ?? parseFormCustomId(interaction.customId))?.questionId;
+  const { channel, channelId, user } = interaction;
+  const parentId = channel?.isThread() ? channel.parentId : null;
+  if (id === undefined || channelId === null || !profileAt(channelId, parentId) || !mayWriteIn(user.id, channelId, parentId)) return undefined;
+  return { click: interaction, isTheirs: wasAsked(id, user.id) };
+}
+
 export async function handleInteraction(interaction: Interaction): Promise<void> {
   // A guest's button or menu in a guest thread; everything else goes on to the allowlist.
   // Checked without an await: /clear must take effect before the next message.
@@ -690,8 +718,20 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
     return;
   }
 
+  // An app's button says itself who may use it.
+  const press = appPress(interaction);
+  if (press) {
+    await handleAppPress(press);
+    return;
+  }
+
   // Access control: every command, button, select, modal and autocomplete.
-  if (!isUserAllowed(interaction.user?.id)) {
+  const answer = answerInProfile(interaction);
+  if (answer && !answer.isTheirs) {
+    await answer.click.reply({ content: "This question is for somebody else.", ephemeral: true });
+    return;
+  }
+  if (!answer && !isUserAllowed(interaction.user?.id)) {
     await denyInteraction(interaction);
     return;
   }
@@ -715,6 +755,25 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
   // Browser board buttons and the hand-back modal they open.
   if ((interaction.isButton() || interaction.isModalSubmit()) && isBrowserCustomId(interaction.customId)) {
     await handleBrowserInteraction(interaction);
+    return;
+  }
+
+  // The card of /plugins, its menu and its pop-up.
+  const onPlugin = pluginClick(interaction);
+  if (onPlugin) {
+    await handlePluginClick(onPlugin, sessionSkillsNote);
+    return;
+  }
+
+  // Install or not, for a skill from GitHub.
+  if (interaction.isButton() && isSkillOfferId(interaction.customId)) {
+    await handleSkillOffer(interaction, sessionSkillsNote);
+    return;
+  }
+
+  // Pause and Go on in /wakes.
+  if ((interaction.isButton() || interaction.isStringSelectMenu()) && isWakesCustomId(interaction.customId)) {
+    await handleWakesClick(interaction);
     return;
   }
 
@@ -778,6 +837,9 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
       case "model":
         await handleModel(interaction);
         break;
+      case "plugins":
+        await handlePlugins(interaction, sessionSkillsNote);
+        break;
       case "skills":
         await handleSkills(interaction);
         break;
@@ -813,6 +875,9 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
         break;
       case "effort":
         await handleTuning(interaction, "effort", interaction.options.getString("level"));
+        break;
+      case "wakes":
+        await handleWakes(interaction);
         break;
       case "autocompact":
         await handleAutocompact(interaction);
@@ -856,6 +921,7 @@ async function handleAutocomplete(interaction: AutocompleteInteraction): Promise
 function choicesFor(interaction: AutocompleteInteraction): Choice[] {
   const { name, value } = interaction.options.getFocused(true);
   const { commandName, channelId } = interaction;
+  if (isPluginAutocomplete(interaction)) return pluginChoices(value);
   if (commandName === "thread" && name === "model") return choicesForThread(value);
   if (commandName === "cron" && name === "model") return choicesForJob(value);
   const everywhere = interaction.options.getString("where") === "everywhere";
@@ -943,7 +1009,7 @@ async function setModel(name: string): Promise<string> {
     );
   }
 
-  if (withoutLabel(cleanModelName(name)).toLowerCase() === AUTO_MODEL_VALUE) {
+  if (readLabel(cleanModelName(name)).name.toLowerCase() === AUTO_MODEL_VALUE) {
     enableAutoMode();
     const envPin = getSdkModelPin();
     return (
@@ -1065,10 +1131,28 @@ function settingsChannelId(interaction: import("discord.js").ChatInputCommandInt
   return parentId ?? interaction.channelId;
 }
 
+/** Only where it shares what it knows with some places alone. */
+function describeContext({ channelId, guildId }: Pick<import("discord.js").ChatInputCommandInteraction, "channelId" | "guildId">, parentId: string): { name: string; value: string; inline: true }[] {
+  const context = contextOf({ channelId, guildId, parentId: parentId === channelId ? null : parentId });
+  if (!context) return [];
+  const app = appOfContext(context.name);
+  return [{ name: "Kept apart", value: `Shares memory and threads only within "${context.name}"${app ? `, which the app \`${app}\` keeps` : ""}`, inline: true }];
+}
+
+/** What an app said about a place, or the config about its server. */
+const ANSWERS = { never: "Nobody", mentions: "Mentions" } as const;
+const whoSaidIt = (app: string | undefined): string => (app ? `set by the app \`${app}\`` : "set for the whole server");
+
+const answersHere = (interaction: import("discord.js").ChatInputCommandInteraction) => {
+  const parentId = settingsChannelId(interaction);
+  return answersIn({ id: interaction.channelId, parentId: parentId === interaction.channelId ? null : parentId, guildId: interaction.guildId });
+};
+
 /** Which messages get an answer here, by the same rules as messages.ts. */
 function describeAnswers(interaction: import("discord.js").ChatInputCommandInteraction): string {
+  const answers = answersHere(interaction);
+  if (answers) return `${ANSWERS[answers.rule]} (${whoSaidIt(answers.app)})`;
   if (!interaction.guildId) return "Every message";
-  if (isMentionOnlyGuild(interaction.guildId)) return "Mentions (set for the whole server)";
   return answersEveryMessage(getChannelConfig(settingsChannelId(interaction))?.settings) ? "Every message" : "Mentions";
 }
 
@@ -1110,6 +1194,7 @@ async function handleConfig(
             value: describeAnswers(interaction),
             inline: true,
           },
+          ...describeContext(interaction, settingsChannelId(interaction)),
           {
             name: "Project",
             value: fitEmbedField(describeProject(channelId, settingsChannelId(interaction))),
@@ -1171,15 +1256,18 @@ async function handleConfig(
     }
 
     case "answer-all": {
-      if (!interaction.guildId) {
-        await interaction.reply({ content: "I already answer every direct message.", ephemeral: true });
-        return;
-      }
-      if (isMentionOnlyGuild(interaction.guildId)) {
+      const answers = answersHere(interaction);
+      if (answers) {
         await interaction.reply({
-          content: "In this server I only answer mentions. That is set by `discord.mentionOnlyGuildIds` in `data/config.json`.",
+          content: answers.app
+            ? `Here I answer ${answers.rule === "never" ? "nobody" : "mentions only"}, which is ${whoSaidIt(answers.app)}.`
+            : "In this server I only answer mentions. That is set by `discord.mentionOnlyGuildIds` in `data/config.json`.",
           ephemeral: true,
         });
+        return;
+      }
+      if (!interaction.guildId) {
+        await interaction.reply({ content: "I already answer every direct message.", ephemeral: true });
         return;
       }
       const monitor = interaction.options.getBoolean("enabled", true);
@@ -1233,6 +1321,7 @@ async function handleClear(
   // threads, so /clear in the parent channel resets the channel *and* the
   // threads under it, running or idle, which otherwise kept their context while
   // this reported success.
+  const held = holdWakes(interaction.channelId);
   const { stopped, idle } = await resetSdkSessionScope(interaction.channelId);
 
   // Our own rows are still what /history and the archive read, so clear them
@@ -1254,9 +1343,9 @@ async function handleClear(
 
   await interaction.reply({
     content:
-      stopped > 0 || idle > 0
+      (stopped > 0 || idle > 0
         ? `Dropped the context of ${stopped} running and ${idle} idle session(s). The next message starts fresh.`
-        : "No session here — cleared the conversation rows, so the next message starts fresh.",
+        : "No session here — cleared the conversation rows, so the next message starts fresh.") + held,
     ephemeral: true,
   });
   console.log(
@@ -1274,6 +1363,7 @@ const stoppedSides = (count: number): string => (count > 0 ? ` Stopped **${count
 async function handleStop(
   interaction: import("discord.js").ChatInputCommandInteraction,
 ): Promise<void> {
+  const held = holdWakes(interaction.channelId);
   const scoped = sdkSessionChannelIdsUnder(interaction.channelId);
   const [count, sides] = await Promise.all([
     stopSdkSessionsUnder(interaction.channelId),
@@ -1281,7 +1371,7 @@ async function handleStop(
   ]);
   if (scoped.length === 0) {
     await interaction.reply({
-      content: sides > 0 ? `🛑${stoppedSides(sides)}` : "No active session here to stop. (`/stopall` stops every session.)",
+      content: (sides > 0 ? `🛑${stoppedSides(sides)}` : "No active session here to stop. (`/stopall` stops every session.)") + held,
       ephemeral: true,
     });
     return;
@@ -1289,7 +1379,7 @@ async function handleStop(
   await interaction.reply({
     content: `🛑 Stopped **${count}** session(s) here:\n${scoped
       .map((id) => `\`${id}\``)
-      .join("\n")}${sides > 0 ? `\n${stoppedSides(sides).trim()}` : ""}`,
+      .join("\n")}${sides > 0 ? `\n${stoppedSides(sides).trim()}` : ""}${held}`,
     ephemeral: true,
   });
   console.log(`[bot] ${count} session(s) stopped in ${interaction.channelId} by ${interaction.user.tag}`);
@@ -1298,12 +1388,13 @@ async function handleStop(
 async function handleStopAll(
   interaction: import("discord.js").ChatInputCommandInteraction,
 ): Promise<void> {
+  const stopped = stopWakes();
   const sdkChannels = activeSdkChannelIds();
   const sides = await stopAllSideRuns();
 
   if (sdkChannels.length === 0) {
     await interaction.reply({
-      content: sides > 0 ? `🛑${stoppedSides(sides)}` : "No active sessions to stop.",
+      content: (sides > 0 ? `🛑${stoppedSides(sides)}` : "No active sessions to stop.") + stopped,
       ephemeral: true,
     });
     return;
@@ -1316,7 +1407,7 @@ async function handleStopAll(
   await interaction.reply({
     content: `🛑 Stopped **${sdkCount}** active session(s):\n${sdkChannels
       .map((channelId) => `\`${channelId}\``)
-      .join("\n")}${sides > 0 ? `\n${stoppedSides(sides).trim()}` : ""}`,
+      .join("\n")}${sides > 0 ? `\n${stoppedSides(sides).trim()}` : ""}${stopped}`,
     ephemeral: true,
   });
   console.log(`[bot] ${sdkCount} session(s) stopped by ${interaction.user.tag}`);
@@ -1335,15 +1426,16 @@ async function handleInterrupt(
   const channelId = interaction.channelId;
   // Sessions are keyed to threads, so in the parent channel this means the ones
   // under it.
+  const held = holdWakes(channelId);
   const isIdle = sdkSessionChannelIdsUnder(channelId).length === 0;
   if (isIdle && answeringCount(channelId) === 0) {
-    await interaction.reply({ content: "No active session here.", ephemeral: true });
+    await interaction.reply({ content: `No active session here.${held}`, ephemeral: true });
     return;
   }
   // A turn can take longer to end than Discord waits for an answer.
   await interaction.deferReply();
   // They are ended for good: a reply starts them again with what they had.
-  const sides = stoppedSides(await stopSideRunsUnder(channelId));
+  const sides = stoppedSides(await stopSideRunsUnder(channelId)) + held;
   if (isIdle) {
     await interaction.editReply(`⏹️${sides || " No active session here."}`);
     return;
@@ -1363,7 +1455,7 @@ async function handleInterrupt(
     result = under[0]?.result ?? null;
   }
   if (!result) {
-    await interaction.editReply("No active session here.");
+    await interaction.editReply(`No active session here.${held}`);
     return;
   }
 
@@ -1487,11 +1579,12 @@ async function handleSkills(
       await interaction.deferReply({ ephemeral: true });
 
       try {
-        const skill = await skillService.installFromGitHub({ url, name });
-        await interaction.editReply({
-          content: `Skill **${skill.name}** installed from GitHub.` + sessionSkillsNote(),
-        });
-        console.log(`[bot] Skill installed via /skills add-github: ${skill.name}`);
+        if (mayDecide(interaction.user.id)) {
+          await offerSkill({ url, name }, "you", true, (card) => interaction.editReply(card));
+        } else {
+          await askOperator(interaction.client, { url, name }, `<@${interaction.user.id}>`);
+          await interaction.editReply("I asked the operator of this bot. The skill is there once they agree.");
+        }
       } catch (err) {
         await interaction.editReply({
           content: `Failed to install skill: ${err instanceof Error ? err.message : String(err)}`,
@@ -2158,25 +2251,38 @@ async function handleThread(
     return;
   }
 
+  const refuse = (content: string) =>
+    interaction.deferred ? interaction.editReply(content) : interaction.reply({ content, ephemeral: true });
+
   warmModelCache();
-  const choice = choiceNamed(typed);
+  let choice = choiceNamed(typed);
+  if (choice?.kind === "server" && isUnlisted(choice.name)) {
+    // Asking the server can take longer than Discord waits for a first answer.
+    await interaction.deferReply({ ephemeral: true });
+    await askAboutUnlisted(choice.name);
+    choice = choiceNamed(typed);
+  }
   if (!choice) {
     const servers = listModelServers().map(({ name }) => `\`${name}\``).join(", ");
-    await interaction.reply({
-      content: setUpNote(typed) ?? `Unknown model \`${typed}\`. Try ${servers}, \`auto\`, a family (\`opus\`, \`sonnet\`) or pick from the list.`,
-      ephemeral: true,
-    });
+    await refuse(
+      setUpNote(readLabel(typed).who ?? typed) ?? `Unknown model \`${typed}\`. Try ${servers}, \`auto\`, a family (\`opus\`, \`sonnet\`) or pick from the list.`,
+    );
+    return;
+  }
+  const profile = choice.kind === "default" ? undefined : profileNote({ channelId: channel.id });
+  if (profile) {
+    await refuse(profile);
     return;
   }
   const usual = resolveStartModel(channel.id);
   const server = choice.kind === "server" ? choice.name : choice.kind === "default" ? usual.server : undefined;
   const problem = server && serverProblem(server);
   if (problem) {
-    await interaction.reply({ content: `⚠️ ${problem}`, ephemeral: true });
+    await refuse(`⚠️ ${problem}`);
     return;
   }
 
-  await interaction.deferReply({ ephemeral: true });
+  if (!interaction.deferred) await interaction.deferReply({ ephemeral: true });
   const user = interaction.user;
   const displayName = interaction.member && "displayName" in interaction.member
     ? (interaction.member.displayName as string)
@@ -2282,6 +2388,10 @@ async function handleTuning(
     return;
   }
   const everywhere = interaction.options.getString("where") === "everywhere";
+  if (!everywhere && resolveTuning(kind, channelId, parentId).source === "profile") {
+    await interaction.reply({ content: `${tuningReply(kind, resolveTuning(kind, channelId, parentId), provider, channelId)} Change it under \`profiles\` in data/config.json.`, ephemeral: true });
+    return;
+  }
   await interaction.deferReply({ ephemeral: true });
   setTuning(kind, picked === "default" ? undefined : picked, everywhere ? "everywhere" : { channelId, guildId: interaction.guildId });
   const { updated, reopened, later } = await applySdkTuning();

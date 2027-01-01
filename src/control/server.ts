@@ -10,9 +10,13 @@
 //   PUT    /cron/:id      change a job
 //   DELETE /cron/:id      remove a job
 //   GET    /skills        list skills        
-//   POST   /skills        install from { source: "upload" | "github", ... }
+//   POST   /skills        install { source: "upload", ... }, or ask the operator for one
+//                         from { source: "github", ... }
 //   PUT    /skills/:id    { enabled?, content? }
 //   DELETE /skills/:id    remove a skill
+//   GET    /places        where apps with the need "places" work
+//   DELETE /places/:app   take back what one said, also what it kept apart
+//   *      /v0/...        the interface for apps, see interface/routes.ts
 //
 // Try it: curl -s --unix-socket data/control.sock http://bot/health
 // ---------------------------------------------------------------------------
@@ -23,9 +27,12 @@ import { connect } from "node:net";
 import { join } from "node:path";
 import type { CronService } from "../cron/service.js";
 import { parseCronJobCreate, parseCronJobPatch } from "../cron/validate.js";
+import { allKept, forgetPlaces } from "../interface/place-store.js";
+import type { AppRoutes } from "../interface/routes.js";
 import { getHealth } from "./health.js";
 import { DATA_DIR } from "../shared/paths.js";
 import type { SkillService } from "../skills/service.js";
+import type { SkillInstallGitHub } from "../skills/types.js";
 
 /** The daemon and the skills build this same path; keep them in step. */
 export const CONTROL_SOCKET_PATH = join(DATA_DIR, "control.sock");
@@ -34,10 +41,10 @@ const MAX_BODY_BYTES = 2 * 1024 * 1024;
 
 export interface ControlServices {
   cronService: Pick<CronService, "list" | "add" | "update" | "remove">;
-  skillService: Pick<
-    SkillService,
-    "list" | "installFromGitHub" | "installFromUpload" | "update" | "remove"
-  >;
+  skillService: Pick<SkillService, "list" | "installFromUpload" | "update" | "remove">;
+  /** Shows the operator a skill from GitHub, who decides. */
+  askForSkill: (request: SkillInstallGitHub) => Promise<void>;
+  apps: Pick<AppRoutes, "handle">;
 }
 
 interface Reply {
@@ -70,6 +77,14 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   return parsed as Record<string, unknown>;
 }
 
+function decoded(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    throw new BadRequest("the address is not encoded as it should be");
+  }
+}
+
 /** Run a check on the request body; what it throws is the caller's mistake. */
 function checked<T>(parse: (body: unknown) => T, body: unknown): T {
   try {
@@ -80,8 +95,12 @@ function checked<T>(parse: (body: unknown) => T, body: unknown): T {
 }
 
 async function handle(req: IncomingMessage, services: ControlServices): Promise<Reply> {
-  const { cronService, skillService } = services;
-  const { pathname } = new URL(req.url ?? "/", "http://bot");
+  const { cronService, skillService, apps } = services;
+  const { pathname, searchParams: query } = new URL(req.url ?? "/", "http://bot");
+  if (pathname.startsWith("/v0/")) {
+    const path = pathname.slice("/v0/".length).split("/").map(decoded);
+    return apps.handle({ method: req.method ?? "", path, query, app: req.headers["th-app"]?.toString(), body: () => readJson(req) });
+  }
   const [resource, rawId, ...extra] = pathname.split("/").filter(Boolean);
   const id = rawId === undefined ? undefined : decodeURIComponent(rawId);
   const route = extra.length ? "" : `${req.method} ${resource}${id === undefined ? "" : "/:id"}`;
@@ -110,7 +129,10 @@ async function handle(req: IncomingMessage, services: ControlServices): Promise<
       const { source, content, url, name } = (await readJson(req)) as Record<string, string | undefined>;
       if (source === "github") {
         if (!url) throw new BadRequest("url is required for a GitHub install");
-        return ok(await skillService.installFromGitHub({ url, name }), 201);
+        await services.askForSkill({ url, name }).catch((err: unknown) => {
+          throw new BadRequest(err instanceof Error ? err.message : String(err));
+        });
+        return ok({ state: "asked", message: "The operator was asked in a direct message. The skill is there once they agree, not before." }, 202);
       }
       if (source === "upload") {
         if (!content) throw new BadRequest("content is required for an upload");
@@ -125,6 +147,11 @@ async function handle(req: IncomingMessage, services: ControlServices): Promise<
     }
     case "DELETE skills/:id":
       return checked(() => skillService.remove(id!), undefined) ? ok({ ok: true }) : notFound("skill");
+
+    case "GET places":
+      return ok({ apps: allKept() });
+    case "DELETE places/:id":
+      return forgetPlaces(id!) ? ok({ ok: true }) : notFound("app with places of its own");
 
     default:
       return notFound("route");

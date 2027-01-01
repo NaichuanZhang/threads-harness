@@ -3,6 +3,7 @@
 // message splitting
 // ---------------------------------------------------------------------------
 
+import { ChannelType } from "discord.js";
 import { registerBotThread } from "../bot/messages.js";
 
 // ---------------------------------------------------------------------------
@@ -129,6 +130,9 @@ export async function ensureThread(
   registerBotThread(thread.id);
   return thread;
 }
+
+/** It has posts and no messages of its own. */
+export const isForum = ({ type }: { type: ChannelType }): boolean => type === ChannelType.GuildForum || type === ChannelType.GuildMedia;
 
 // ---------------------------------------------------------------------------
 // Uploads

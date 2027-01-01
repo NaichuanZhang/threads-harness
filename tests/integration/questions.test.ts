@@ -14,7 +14,9 @@ import {
   expireStalePendingQuestions,
   liveQuestionCount,
   noAnswerNote,
+  cancelQuestionsFor,
 } from "../../src/agent/questions.js";
+import { threadEvents } from "../../src/shared/thread-events.js";
 
 beforeAll(() => {
   initDb();
@@ -118,6 +120,26 @@ describe("answering questions", () => {
     expect(getQuestion(q.id)?.status).toBe("timeout");
     expect(resolveQuestion(q.id, "Yep", "button")).toBeNull();
     expect(findLiveQuestionForMessage("chan-4", "anyone")).toBeNull();
+  });
+});
+
+describe("whoever listens", () => {
+  it("hears once how each question ended", async () => {
+    const heard: string[] = [];
+    const note = ({ askedIn, how }: { askedIn: string; how: string }) => void heard.push(`${askedIn} ${how}`);
+    threadEvents.on("settled", note);
+    const ask = (channelId: string) => createQuestion({ channelId, userId: "user-1", question: "Ship it?", options: ["Yes", "No"] });
+    try {
+      const [answered, late, stopped] = ["100000000000000041", "100000000000000042", "100000000000000043"].map(ask);
+      const waiting = [waitForAnswer(answered, 60), waitForAnswer(late, 1), waitForAnswer(stopped, 60)];
+      resolveQuestionByIndex(answered.id, [0], "button");
+      expect(resolveQuestion(answered.id, "No", "button")).toBeNull();
+      cancelQuestionsFor("100000000000000043");
+      await Promise.all(waiting);
+      expect(heard).toEqual(["100000000000000041 answered", "100000000000000043 cancelled", "100000000000000042 timeout"]);
+    } finally {
+      threadEvents.off("settled", note);
+    }
   });
 });
 

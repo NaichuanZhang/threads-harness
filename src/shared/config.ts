@@ -10,46 +10,28 @@
 // the bot starts, says so loudly, and answers nobody (fail closed). A bad edit
 // while running keeps the last good config.
 //
+// Apps with the need `places` keep some of it themselves (app-places.ts). That comes from
+// the database, is handed in with `setKept`, and lies over the file for everybody who asks.
+//
 // No db, no Discord, no network. `parseAppConfig` is pure.
 // ---------------------------------------------------------------------------
 
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { layOver, type KeptBy } from "./app-places.js";
+import { appsSchema } from "./apps.js";
+import { commandToolSchema } from "./command-spec.js";
+import { contextProblems, contextsSchema, findContext, type Context, type Spot } from "./contexts.js";
 import { mcpServersSchema } from "./mcp-servers.js";
 import { modelServersSchema } from "./model-servers.js";
 import { DATA_DIR } from "./paths.js";
+import { findProfile, profileProblems, profilesSchema, type Profile } from "./profiles.js";
 
 type Env = Record<string, string | undefined>;
 
 const snowflake = z.string().regex(/^\d{15,22}$/, "must be a Discord id (15-22 digits, as a string)");
 const optionalSnowflake = z.union([snowflake, z.literal("")]).default("");
-
-/** One input of a guest tool. Deliberately small: enough to validate what the model sends. */
-const guestToolInput = z.discriminatedUnion("type", [
-  z.strictObject({
-    type: z.literal("string"),
-    description: z.string().default(""),
-    enum: z.array(z.string().min(1)).min(1).optional(),
-    maxLength: z.number().int().positive().max(4000).default(500),
-    optional: z.boolean().default(false),
-  }),
-  z.strictObject({
-    type: z.literal("integer"),
-    description: z.string().default(""),
-    min: z.number().int().default(0),
-    max: z.number().int().default(1_000_000),
-    optional: z.boolean().default(false),
-  }),
-]);
-
-const guestTool = z.strictObject({
-  name: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/, "lowercase letters, digits and _"),
-  description: z.string().min(1),
-  /** Program and fixed arguments. Never a shell line; the model's input arrives as JSON on stdin. */
-  command: z.array(z.string().min(1)).min(1),
-  input: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/), guestToolInput).default({}),
-});
 
 const guestThread = z.strictObject({
   /** The one thread (or channel) this applies to. */
@@ -60,6 +42,8 @@ const guestThread = z.strictObject({
   promptFile: z.string().min(1),
   /** Empty = the bot's normal model. */
   model: z.string().default(""),
+  /** A model server from `modelServers` (or `local`) that answers here instead. It reads the conversation. */
+  server: z.string().default(""),
   dailyLimit: z.number().int().positive().default(30),
   /** Fixed replies, so they can be in the guests' language. */
   notices: z
@@ -72,9 +56,12 @@ const guestThread = z.strictObject({
       inputLabel: z.string().min(1).max(45).default("Your message"),
     })
     .prefault({}),
-  tools: z.array(guestTool).default([]),
+  tools: z.array(commandToolSchema).default([]),
   /** Program to run when a guest clicks a `guest:<value>` button or picks from a `guest-select:<value>` menu. */
   buttonCommand: z.array(z.string().min(1)).min(1).optional(),
+}).refine((t) => !(t.server && t.model), {
+  message: "A guest thread takes a `model` or a `server`, not both. Another model of a server is `<server>/<model>`.",
+  path: ["model"],
 });
 
 /** Members of a server who may chat with the bot, wherever it answers there. No tools: they are not one thread's. */
@@ -101,7 +88,6 @@ const guestServer = z.strictObject({
 
 export type GuestThread = z.infer<typeof guestThread>;
 export type GuestServer = z.infer<typeof guestServer>;
-export type GuestTool = z.infer<typeof guestTool>;
 
 const schema = z.strictObject({
   discord: z
@@ -126,10 +112,20 @@ const schema = z.strictObject({
     .prefault({}),
   /** More servers a conversation can run on, by name. `${NAME}` in a value is read from the environment. */
   modelServers: modelServersSchema,
+  /** Threads on one model server may be found from those on another, and from a voice call, without anybody asking. */
+  shareThreadsAcrossModels: z.boolean().default(false),
   /** How many tokens a model takes, by id, where the provider's list is wrong about it. */
   modelWindows: z.record(z.string().min(1), z.number().int().positive()).default({}),
+  /** For how many days after it was said a message is kept, once its session has ended. */
+  keepMessagesDays: z.number().int().positive().default(30),
   /** Extra tools for every session. `${NAME}` in a value is read from the environment. */
   mcpServers: mcpServersSchema,
+  /** Programs that may use the bot over its local socket, by name. Nobody when empty. */
+  apps: appsSchema,
+  /** What an agent is and may do in a place, by name. Without one it may do everything. */
+  profiles: profilesSchema,
+  /** Places that share memory, notes and other threads with each other only, by name. */
+  contexts: contextsSchema.default({}),
 });
 
 export type AppConfig = z.infer<typeof schema>;
@@ -156,6 +152,8 @@ function withoutRetiredSettings(raw: unknown): unknown {
 /** Validate a parsed config file and lay the env overrides on top. Throws on an invalid file. */
 export function parseAppConfig(raw: unknown, env: Env = {}): AppConfig {
   const cfg = schema.parse(withoutRetiredSettings(raw ?? {}));
+  const problems = [...profileProblems(cfg), ...contextProblems(cfg)];
+  if (problems.length > 0) throw new z.ZodError(problems.map((problem) => ({ code: "custom", input: undefined, ...problem })));
   const id = (name: string, current: string) => idList(env[name] ?? "")[0] ?? current;
   const ids = (name: string, current: string[]) => (env[name]?.trim() ? idList(env[name]!) : current);
   const { discord } = cfg;
@@ -171,6 +169,25 @@ export function getConfigPath(env: Env = process.env): string {
 }
 
 let cached: { key: string; config: AppConfig } | null = null;
+let unread: "with limits" | "without limits" | undefined;
+
+/**
+ * Set while the file cannot be read, with no earlier version to go by. When it has
+ * profiles or contexts, nobody knows which places they are for, so no place may get an agent.
+ */
+export function unreadConfig(): typeof unread {
+  getAppConfig();
+  return unread;
+}
+
+/** A file that cannot even be opened may have some. */
+function mentionsLimits(path: string): boolean {
+  try {
+    return /"(?:profiles|contexts)"\s*:\s*\{\s*"/.test(readFileSync(path, "utf8")); // not the empty one of the example
+  } catch {
+    return true;
+  }
+}
 
 function fileKey(path: string): string {
   try {
@@ -181,8 +198,31 @@ function fileKey(path: string): string {
   }
 }
 
-/** Current config. Costs one stat() when nothing changed. Never throws. */
+/** What apps keep, and the names of those of which it could not all be read. */
+let kept: { all: readonly KeptBy[]; unread: readonly string[] } = { all: [], unread: [] };
+let laid: { file: AppConfig; kept: typeof kept; config: AppConfig } | null = null;
+
+export function setKept(all: readonly KeptBy[], unread: readonly string[] = []): void {
+  kept = { all, unread };
+}
+
+export const keptByApps = (): typeof kept => kept;
+
+/** The app that keeps this context, by itself or together with the config. */
+export function appOfContext(name: string): string | undefined {
+  const [whole] = name.split("."); // what comes after it is the thread, where each is on its own
+  return kept.all.find(({ contexts }) => Object.hasOwn(contexts, whole!))?.app;
+}
+
+/** What counts now: the file, and over it what apps keep. Costs one stat() when nothing changed. Never throws. */
 export function getAppConfig(): AppConfig {
+  const file = getFileConfig();
+  if (laid?.file !== file || laid.kept !== kept) laid = { file, kept, config: layOver(file, kept.all) };
+  return laid.config;
+}
+
+/** The file alone, for whoever has to know what the operator wrote. */
+export function getFileConfig(): AppConfig {
   const path = getConfigPath();
   const key = fileKey(path);
   if (cached?.key === key) return cached.config;
@@ -192,6 +232,7 @@ export function getAppConfig(): AppConfig {
     const missing = key.endsWith(":missing");
     if (missing && cached) throw new Error("file disappeared");
     config = parseAppConfig(missing ? {} : JSON.parse(readFileSync(path, "utf8")), process.env);
+    unread = undefined;
     if (!config.discord.operatorUserId) {
       console.error(
         `[config] No operator configured — only discord.allowedUserIds (possibly nobody) can use the bot. ` +
@@ -204,13 +245,21 @@ export function getAppConfig(): AppConfig {
       `[config] Cannot use ${path}: ${detail}\n[config] ` +
         (cached ? "Keeping the previous config." : "Starting with an empty config; only env overrides apply."),
     );
+    if (!cached || unread) unread = mentionsLimits(path) ? "with limits" : "without limits";
     config = cached?.config ?? parseAppConfig({}, process.env);
   }
   cached = { key, config };
   return config;
 }
 
+/** The profile of a place. For a thread always with its channel, see `findProfile`. */
+export const profileAt = (channelId: string, parentId?: string | null): Profile | undefined => findProfile(getAppConfig(), channelId, parentId);
+
+/** The context of a place by the config alone, see sdk/context.ts. For a thread always with its channel. */
+export const contextAt = (spot: Spot): Context | undefined => findContext(getAppConfig(), spot);
+
 /** Test hook: forget the cached file. */
 export function resetAppConfigCache(): void {
   cached = null;
+  unread = undefined;
 }

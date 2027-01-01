@@ -98,7 +98,7 @@ describe("create_thread", () => {
   it("still makes a plain thread in a channel, which has no tags", async () => {
     const { createThread, send } = discord({ type: ChannelType.GuildText });
     expect(await call("create_thread", { name: "Plan", message: "Hello" })).toMatchObject({ thread_id: NEW });
-    expect(createThread).toHaveBeenCalledWith({ name: "Plan", type: ChannelType.PublicThread });
+    expect(createThread).toHaveBeenCalledWith({ name: "Plan", type: ChannelType.PublicThread, autoArchiveDuration: 10080 });
     expect(send).toHaveBeenCalledWith("Hello");
     expect(await call("create_thread", { name: "Plan", tags: ["Bug"] })).toHaveProperty("error");
   });

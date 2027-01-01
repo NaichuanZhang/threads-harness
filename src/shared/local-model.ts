@@ -11,17 +11,20 @@
 // local channel (`false` on the thread wins).
 //
 // The same setting can name any other server from `modelServers` in
-// data/config.json: `settings.localModel === "<name>"`. Each has its own address,
-// key and limits. One that cannot be used is an error, never a quiet return to the
-// cloud: that would change who gets to read the conversation, and what it costs.
+// data/config.json: `settings.localModel === "<name>"`, or "<name>/<model>" for one of
+// its `models`, or of those it lists itself (`modelList`). Each has its own address, key
+// and limits. One that cannot be used is an error, never a quiet return to the cloud: that
+// would change who gets to read the conversation, and what it costs.
 //
-// Pure apart from reading process.env and data/config.json — no db import, so it is testable and
-// importable from the session without widening its module graph.
+// Pure apart from reading process.env, .env and data/config.json — no db import, so it
+// is testable and importable from the session without widening its module graph.
 // ---------------------------------------------------------------------------
 
 import { getAppConfig, type AppConfig } from "./config.js";
 import { fillVariables, mapStrings, missingVariable } from "./config-variables.js";
+import { currentEnv } from "./current-env.js";
 import type { ServerProtocol } from "./model-servers.js";
+import { lastList, type ListedModel } from "./server-lists.js";
 import { serverProvider } from "../providers/registry.js";
 import type { AgentProvider } from "../providers/types.js";
 
@@ -68,7 +71,7 @@ function positiveInt(raw: string | undefined, fallback: number): number {
 }
 
 /** The CLI appends /v1/messages itself; tolerate an OpenAI-style …/v1 value. */
-function serverRoot(url: string): string {
+export function serverRoot(url: string): string {
   return url.replace(/\/+$/, "").replace(/\/v1$/, "");
 }
 
@@ -85,24 +88,139 @@ export function getLocalModelConfig(
   };
 }
 
-/** Every server that can be named, usable or not, the local one first. */
-export function modelServerNames(): string[] {
-  return [LOCAL_SERVER, ...Object.keys(getAppConfig().modelServers)];
+const MODEL_SEPARATOR = "/";
+
+export const serverOf = (name: string): string => name.split(MODEL_SEPARATOR)[0];
+
+const modelOf = (name: string): string => name.slice(serverOf(name).length + MODEL_SEPARATOR.length);
+
+/** The entry of a server in the config, for its own name or that of one of its models. */
+function configOf(name: string) {
+  const { modelServers } = getAppConfig();
+  const owner = serverOf(name);
+  return Object.hasOwn(modelServers, owner) ? modelServers[owner] : undefined;
+}
+
+/** Do the same people read what both get? All models of a server have one address and one key. Undefined is the cloud. */
+export function isSameServer(one: string | undefined, other: string | undefined): boolean {
+  return (one && serverOf(one)) === (other && serverOf(other));
+}
+
+/** By its id, or by the last part of it when only one has that. The case does not matter. */
+function findListed(list: readonly ListedModel[], typed: string): ListedModel | undefined {
+  const wanted = typed.toLowerCase();
+  const exact = list.find(({ id }) => id.toLowerCase() === wanted);
+  if (exact || !wanted) return exact;
+  const [short, ...more] = list.filter(({ id }) => id.toLowerCase().endsWith(`/${wanted}`));
+  return more.length === 0 ? short : undefined;
+}
+
+/** Of a window at most this share is for the reply, or it leaves none for the conversation. */
+const REPLY_SHARE = 1 / 4;
+
+/**
+ * What a server says of a model that is not in the config. Until it has said anything,
+ * the name is taken as it is, with the server's own limits: a conversation there must
+ * not stop because the list is missing.
+ */
+function listedEntry(name: string, server: { contextTokens: number; maxOutputTokens: number }) {
+  const list = lastList(serverOf(name), configOf(name)!);
+  if (!list) return modelOf(name) ? { model: modelOf(name) } : undefined;
+  const listed = findListed(list, modelOf(name));
+  if (!listed) return undefined;
+  const contextTokens = listed.contextTokens ?? server.contextTokens;
+  const maxOutputTokens = Math.min(listed.maxOutputTokens ?? server.maxOutputTokens, Math.floor(contextTokens * REPLY_SHARE));
+  return { model: listed.id, contextTokens, maxOutputTokens };
+}
+
+/** What the config says about a server, or about one of its models. */
+function serverEntry(name: string) {
+  const config = configOf(name);
+  if (!config) return undefined;
+  const { models, modelList, ...server } = config;
+  if (name === serverOf(name)) return server;
+  if (Object.hasOwn(models, modelOf(name))) return { ...server, ...models[modelOf(name)] };
+  const listed = modelList && listedEntry(name, server);
+  return listed && { ...server, ...listed };
+}
+
+/** The server's entry when the name is that of a model which is not in the config, so that only its list can have it. */
+function configOfListed(name: string) {
+  const config = configOf(name);
+  return config?.modelList && name !== serverOf(name) && !Object.hasOwn(config.models, modelOf(name)) ? config : undefined;
+}
+
+/** Is this a model that only its server's list could vouch for, and does not, or not yet? */
+export function isUnlisted(name: string): boolean {
+  const config = configOfListed(name);
+  return config !== undefined && !findListed(lastList(serverOf(name), config) ?? [], modelOf(name));
+}
+
+/** A server's name for people. That of a listed model has the model in it, which is said next to it. */
+export function serverTitle(name: string): string {
+  return configOfListed(name) ? serverOf(name) : name;
+}
+
+/** Every server that can be named, usable or not, the local one first. Each is followed by its other models. */
+function modelServerNames(): string[] {
+  const names = Object.entries(getAppConfig().modelServers).flatMap(([server, { models }]) => [
+    server,
+    ...Object.keys(models).map((model) => `${server}${MODEL_SEPARATOR}${model}`),
+  ]);
+  return [LOCAL_SERVER, ...names];
+}
+
+/**
+ * Does this mean a server, also with a model it does not have? Then it must not be taken
+ * for anything else. Only where the server has more than one model: a proxy can list
+ * `openai/gpt-x` next to a server called `openai`.
+ */
+export function namesServer(name: string): boolean {
+  if (name === LOCAL_SERVER) return true;
+  const config = configOf(name);
+  if (!config) return false;
+  return name === serverOf(name) || config.modelList !== undefined || Object.keys(config.models).length > 0;
+}
+
+/** The same for what somebody typed: the name as it is stored. Undefined when it means no server. */
+export function serverNamed(typed: string): string | undefined {
+  const name = typed.trim().toLowerCase();
+  if (!namesServer(name)) return undefined;
+  const config = configOfListed(name);
+  if (!config) return name;
+  const owner = serverOf(name);
+  // The id of a model can have capitals, and then it needs them.
+  const id = findListed(lastList(owner, config) ?? [], modelOf(name))?.id ?? modelOf(typed.trim());
+  // One that the config has is that one, with its limits and its conversations.
+  const isIt = ({ model }: { model: string }) => model.toLowerCase() === id.toLowerCase();
+  if (isIt(config)) return owner;
+  const inConfig = Object.entries(config.models).find(([, each]) => isIt(each))?.[0];
+  return `${owner}${MODEL_SEPARATOR}${inConfig ?? id}`;
+}
+
+/** The server that a line of the list means: that of a listed model ends with the server's name alone. */
+export function serverOnLine(who: string, model: string): string {
+  const config = configOf(who);
+  return config?.modelList && who === serverOf(who) ? `${who}${MODEL_SEPARATOR}${model}` : who;
 }
 
 /** Who answers on a server. For one that is not in the config that does not matter: nothing starts on it. */
 export function serverAgent(name: string): AgentProvider {
-  return serverProvider(getAppConfig().modelServers[name]?.protocol ?? "anthropic");
+  return serverProvider(serverEntry(name)?.protocol ?? "anthropic");
 }
 
 /** Why a server cannot be used, in words for the channel. Undefined when it can. */
 export function serverProblem(name: string): string | undefined {
   if (name === LOCAL_SERVER) return undefined;
-  if (!modelServerNames().includes(name)) {
-    return `Model server \`${name}\` is not in \`modelServers\` in data/config.json.`;
+  const entry = serverEntry(name);
+  if (!entry) {
+    if (!namesServer(name)) return `Model server \`${name}\` is not in \`modelServers\` in data/config.json.`;
+    return configOf(name)?.modelList
+      ? `Model server \`${serverOf(name)}\` does not list a model \`${modelOf(name)}\`.`
+      : `Model server \`${serverOf(name)}\` has no \`${modelOf(name)}\` under \`models\` in data/config.json.`;
   }
-  const variable = missingVariable(getAppConfig().modelServers[name], process.env);
-  if (variable) return `Model server \`${name}\` needs \`${variable}\` in .env. Add it there, then restart the bot.`;
+  const variable = missingVariable(entry, currentEnv());
+  if (variable) return `Model server \`${name}\` needs \`${variable}\` in .env.`;
   const problem = serverAgent(name).serverProblem?.();
   return problem && `Model server \`${name}\` ${problem}`;
 }
@@ -110,7 +228,7 @@ export function serverProblem(name: string): string | undefined {
 /** What to say when a server is given where a model of the main connection belongs. Undefined for any other name. */
 export function serverNotModelNote(model: string): string | undefined {
   const name = model.trim().toLowerCase();
-  if (!modelServerNames().includes(name)) return undefined;
+  if (!namesServer(name)) return undefined;
   return (
     `\`${name}\` is a model server, and only a thread, a DM or a channel can be on one: ` +
     `\`/model set name:${name}\` there, or \`/thread model:${name}\` for a new thread.`
@@ -129,10 +247,11 @@ export function getModelServer(name: string): ModelServer {
       description: "your own hardware, private and free",
     };
   }
+  const entry = serverEntry(name);
   const problem = serverProblem(name);
-  if (problem) throw new Error(problem);
+  if (!entry || problem) throw new Error(problem);
 
-  const { lean, apiKey, baseUrl, ...rest } = fillVariables(getAppConfig().modelServers[name], process.env);
+  const { lean, apiKey, baseUrl, ...rest } = fillVariables(entry, currentEnv());
   return {
     ...rest,
     name,
@@ -142,9 +261,21 @@ export function getModelServer(name: string): ModelServer {
   };
 }
 
-/** Every server that can be used now. */
+/** Every server that can be used now, with the models the config gives it. */
 export function listModelServers(): ModelServer[] {
   return modelServerNames().filter((name) => !serverProblem(name)).map(getModelServer);
+}
+
+/** More models of them: those they list themselves and the config does not have. */
+export function listListedServers(): Pick<ModelServer, "name" | "model" | "description">[] {
+  return Object.entries(getAppConfig().modelServers).flatMap(([server, config]) => {
+    if (!config.modelList || serverProblem(server)) return [];
+    const { model, models, description } = config;
+    const inConfig = new Set([model, ...Object.values(models).map((each) => each.model)]);
+    return (lastList(server, config) ?? [])
+      .filter(({ id }) => !inConfig.has(id))
+      .map(({ id }) => ({ name: `${server}${MODEL_SEPARATOR}${id}`, model: id, description }));
+  });
 }
 
 /** The same without the local one when nothing about it was set: it can always be named, but may not exist. */
@@ -219,7 +350,7 @@ export function hideAddress<T>(said: T, { baseUrl, apiKey = NO_KEY }: Pick<Model
 
 /** What a turn cost. Only the local server is known to be free, and the CLI counts with Claude's prices. */
 export function serverCost(name: string): string {
-  return name === LOCAL_SERVER ? "local, $0" : `${name}, cost not tracked`;
+  return name === LOCAL_SERVER ? "local, $0" : `${serverOf(name)}, cost not tracked`;
 }
 
 /**

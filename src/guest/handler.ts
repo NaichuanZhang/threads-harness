@@ -10,10 +10,10 @@ import { getChannelConfig, setChannelConfig } from "../db/index.js";
 import { createLogger } from "../logging/logger.js";
 import { isRestarting } from "../restart.js";
 import { isDirectMention, isGuestAllowed } from "../shared/access.js";
-import { claude } from "../providers/claude/index.js";
 import type { GuestThread } from "../shared/config.js";
-import { resolveModelFor } from "../shared/models.js";
-import { dayOf, HISTORY_MESSAGES, limitState, type LimitState, readOperatorPrompt, reply, roleOf, withBotNamed } from "./reply.js";
+import { answeredBy } from "./answered-by.js";
+import { dayOf, limitState, type LimitState } from "../shared/daily-limit.js";
+import { HISTORY_MESSAGES, readOperatorPrompt, reply, roleOf, withBotNamed } from "./reply.js";
 import { runGuestTurn, type GuestThreadMessage } from "./turn.js";
 
 const log = createLogger("bot");
@@ -22,8 +22,11 @@ const USAGE_SETTING = "guestUsage";
 
 type Turn = typeof runGuestTurn;
 
+/** A message, and the thread's entry when it came: who reads it can have changed since the one before. */
+type Asked = { message: Message; thread: GuestThread };
+
 /** Threads with a turn running, and the newest message that arrived meanwhile. */
-const running = new Map<string, Message | null>();
+const running = new Map<string, Asked | null>();
 
 /** Count one turn against today's limit. */
 export function countGuestTurn(thread: GuestThread, now: Date = new Date()): LimitState {
@@ -73,12 +76,11 @@ async function answer(message: Message, thread: GuestThread, botId: string, turn
   const messages = [...history.values()]
     .sort((a, b) => a.createdTimestamp - b.createdTimestamp)
     .map((m) => describe(m, thread, botId));
-  const result = await turn({
-    thread,
-    model: thread.model || resolveModelFor(claude),
-    operatorPrompt,
-    messages,
-    context: { threadId: thread.threadId, userId: message.author.id, messageId: message.id },
+  const { clean, ...by } = await answeredBy(thread);
+  const context = { threadId: thread.threadId, userId: message.author.id, messageId: message.id };
+  const result = await turn({ thread, ...by, operatorPrompt, messages, context }).catch((err: unknown) => {
+    // The log too: /logs shows it in Discord.
+    throw thread.server ? Object.assign(new Error(clean(String((err as Error)?.message ?? err))), { stack: clean(String((err as Error)?.stack ?? "")) }) : err;
   });
   log.info("Answered in a guest thread", {
     threadId: thread.threadId,
@@ -87,7 +89,7 @@ async function answer(message: Message, thread: GuestThread, botId: string, turn
   });
   // Silence is fine after a tool that posted something, not after a refusal.
   const text = result.text || (result.toolsUsed.length ? "" : thread.notices.noAnswer);
-  if (text) await reply(message, text);
+  if (text) await reply(message, clean(text));
 }
 
 /**
@@ -107,19 +109,19 @@ export async function handleGuestMessage(
   // One turn at a time. Messages that arrive meanwhile are answered together,
   // since the next turn reads the whole thread again.
   if (running.has(thread.threadId)) {
-    running.set(thread.threadId, message);
+    running.set(thread.threadId, { message, thread });
     return;
   }
-  let next: Message | null = message;
+  let next: Asked | null = { message, thread };
   try {
     while (next) {
-      const current: Message = next;
+      const current: Asked = next;
       running.set(thread.threadId, null);
       try {
-        await answer(current, thread, botId, turn);
+        await answer(current.message, current.thread, botId, turn);
       } catch (err) {
         log.error("Guest thread turn failed", err, { threadId: thread.threadId });
-        await reply(current, thread.notices.error).catch(() => {});
+        await reply(current.message, current.thread.notices.error).catch(() => {});
       }
       next = running.get(thread.threadId) ?? null;
     }

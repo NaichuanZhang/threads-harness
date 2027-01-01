@@ -79,9 +79,9 @@ export interface ChannelConfig {
 
 /**
  * Which stored conversations a query may read: one server, one channel, thread
- * or DM, or all of them. Required everywhere, so no caller reads all by accident.
+ * or DM, the places of one context (shared/contexts.ts), or all of them. Required everywhere, so no caller reads all by accident.
  */
-export type ConversationScope = { guildId: string } | { channelId: string } | "all";
+export type ConversationScope = { guildId: string } | { channelId: string } | { within: string[]; except: string[] } | "all";
 
 // ---------------------------------------------------------------------------
 // Database path
@@ -232,6 +232,7 @@ export function initDb(): void {
       server TEXT,
       model TEXT,
       instructions_hash TEXT,
+      profile TEXT,
       cost_usd REAL NOT NULL DEFAULT 0,
       used_at INTEGER NOT NULL
     );
@@ -240,6 +241,66 @@ export function initDb(): void {
       side_id TEXT NOT NULL REFERENCES side_sessions(id) ON DELETE CASCADE
     );
     CREATE INDEX IF NOT EXISTS idx_side_messages_side ON side_messages(side_id);
+
+    -- What apps say is open. list is an OpenList as JSON, see interface/open-list.ts
+    CREATE TABLE IF NOT EXISTS open_lists (
+      app TEXT NOT NULL,
+      name TEXT NOT NULL,
+      list TEXT NOT NULL,
+      PRIMARY KEY (app, name)
+    );
+
+    -- Where an app works, which it keeps itself. kept is a Kept as JSON, see shared/app-places.ts.
+    -- upgrade.ts adds keep_open.
+    CREATE TABLE IF NOT EXISTS app_places (
+      app TEXT PRIMARY KEY,
+      kept TEXT NOT NULL,
+      at INTEGER NOT NULL
+    );
+
+    -- Threads that apps have opened, each under an id of the app's own, see interface/thread-maker.ts.
+    -- state: 'making' while nobody knows whether Discord has made it, 'there', 'failed', 'deleted'.
+    CREATE TABLE IF NOT EXISTS app_threads (
+      app TEXT NOT NULL,
+      id TEXT NOT NULL,
+      place_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      state TEXT NOT NULL,
+      thread_id TEXT,
+      at INTEGER NOT NULL,
+      PRIMARY KEY (app, id)
+    );
+
+    -- What happened in the places of apps, see interface/events.ts. A number is never used twice.
+    CREATE TABLE IF NOT EXISTS app_events (
+      n INTEGER PRIMARY KEY AUTOINCREMENT,
+      place_id TEXT NOT NULL,
+      parent_id TEXT,
+      guild_id TEXT,
+      app TEXT,
+      at INTEGER NOT NULL,
+      event TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_app_events_at ON app_events(at);
+
+    -- What apps have posted, see interface/outbox.ts. The buttons of a message carry its number.
+    -- in_doubt: Discord may show something else than what the row says.
+    CREATE TABLE IF NOT EXISTS app_messages (
+      n INTEGER PRIMARY KEY AUTOINCREMENT,
+      app TEXT NOT NULL,
+      id TEXT NOT NULL,
+      spec TEXT NOT NULL,
+      state TEXT NOT NULL,
+      nonce TEXT NOT NULL UNIQUE,
+      message_id TEXT UNIQUE,
+      channel_id TEXT,
+      thread_id TEXT,
+      used TEXT,
+      in_doubt INTEGER NOT NULL DEFAULT 0,
+      error TEXT,
+      at INTEGER NOT NULL,
+      UNIQUE (app, id)
+    );
   `);
 
   // ---------------------------------------------------------------------------
@@ -507,6 +568,12 @@ export function messageLoggedAt(sessionId: string, discordMessageId: string): nu
 // Cross-session message queries (for the history tools)
 // ---------------------------------------------------------------------------
 
+/** SQL for `isInContext()`, over the places in `scopeParams()`: the first of the three that is in a context decides. */
+export function inContext(place: string, parent: string, guild: string): string {
+  const isIn = (id: string, list: "within" | "except") => `${id} IN (SELECT value FROM json_each(@${list}))`;
+  return `CASE ${[place, parent, guild].map((id) => `WHEN ${isIn(id, "within")} THEN 1 WHEN ${isIn(id, "except")} THEN 0`).join(" ")} ELSE 0 END`;
+}
+
 /**
  * `readable`: every logged message, live or archived, that is newer than @since,
  * inside the scope, and not hidden by a /clear in its channel, thread or DM or in
@@ -539,17 +606,20 @@ export const READABLE_MESSAGES = `
     FROM placed
     LEFT JOIN channel_configs own ON own.channel_id = placed.place_id
     LEFT JOIN channel_configs parent ON parent.channel_id = COALESCE(own.parent_id, placed.channel_id)
-    WHERE (@all = 1 OR placed.guild_id = @guildId OR placed.place_id = @channelId)
+    WHERE (@all = 1 OR placed.guild_id = @guildId OR placed.place_id = @channelId
+           OR ${inContext("placed.place_id", "COALESCE(own.parent_id, NULLIF(placed.channel_id, placed.place_id))", "placed.guild_id")})
       AND placed.created_at > MAX(COALESCE(own.cleared_at, 0), COALESCE(parent.cleared_at, 0))
       -- A turn that only used tools is logged for its usage, with nothing to read.
       AND placed.content <> ''
   )
 `;
 
-export function scopeParams(scope: ConversationScope): { all: number; guildId: string | null; channelId: string | null } {
-  if (scope === "all") return { all: 1, guildId: null, channelId: null };
+export function scopeParams(scope: ConversationScope): { all: number; guildId: string | null; channelId: string | null; within: string; except: string } {
+  if (scope === "all") return { all: 1, guildId: null, channelId: null, within: "[]", except: "[]" };
   return {
     all: 0,
+    within: JSON.stringify("within" in scope ? scope.within : []),
+    except: JSON.stringify("within" in scope ? scope.except : []),
     guildId: "guildId" in scope ? scope.guildId : null,
     channelId: "channelId" in scope ? scope.channelId : null,
   };
@@ -610,12 +680,9 @@ export function getConversationStats(scope: ConversationScope, sinceMs?: number)
     }) as ConversationStats;
 }
 
-/**
- * Prune archived messages older than a retention period.
- * Default retention: 30 days.
- */
-export function pruneMessageHistory(retentionMs?: number): number {
-  const cutoff = Date.now() - (retentionMs ?? 30 * 24 * 60 * 60 * 1000);
+/** Prune archived messages older than a retention period. */
+export function pruneMessageHistory(retentionMs: number): number {
+  const cutoff = Date.now() - retentionMs;
   const result = getDb()
     .prepare("DELETE FROM message_history WHERE created_at < ?")
     .run(cutoff);

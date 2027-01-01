@@ -12,7 +12,10 @@
 
 import { PROVIDERS, setUpProviders } from "../providers/registry.js";
 import { isPersonal, type AgentProvider } from "../providers/types.js";
-import { getAppConfig, type AppConfig, type GuestServer, type GuestThread } from "./config.js";
+import type { AnswerRule } from "./app-places.js";
+import type { Whereabouts } from "./apps.js";
+import { getAppConfig, keptByApps, type AppConfig, type GuestServer, type GuestThread } from "./config.js";
+import { findProfile } from "./profiles.js";
 
 /**
  * Is this Discord user allowed to trigger the bot? The operator always is, so a
@@ -30,6 +33,25 @@ export function isUserAllowed(
   if (!userId) return false;
   const { operatorUserId, allowedUserIds } = config.discord;
   return userId === operatorUserId || (allowedUserIds.includes(userId) && servesOthers(providers));
+}
+
+/**
+ * Who somebody is to this bot, from the id and never from the name: who runs it, who may
+ * use it as well, or anybody else, other bots included.
+ */
+export type Role = "operator" | "allowed" | "outsider";
+
+export function roleOf(userId: string | null | undefined, config: AppConfig = getAppConfig()): Role {
+  if (userId && userId === config.discord.operatorUserId) return "operator";
+  return isUserAllowed(userId, config) ? "allowed" : "outsider";
+}
+
+/**
+ * May this person write to the agent of a place: as somebody who may use the bot, or
+ * because its profile lets them? They get that profile and nothing else of the bot.
+ */
+export function mayWriteIn(userId: string | null | undefined, channelId: string, parentId?: string | null, config: AppConfig = getAppConfig()): boolean {
+  return isUserAllowed(userId, config) || (userId != null && findProfile(config, channelId, parentId)?.people.includes(userId) === true);
 }
 
 /** Everybody isUserAllowed() lets in. */
@@ -146,6 +168,33 @@ export function isMentionOnlyGuild(
 ): boolean {
   if (!guildId) return false;
   return config.discord.mentionOnlyGuildIds.includes(guildId);
+}
+
+export interface Answers {
+  /** `mentions`: who mentions it directly gets an answer, in threads the bot opened too. `never`: nobody. */
+  rule: AnswerRule;
+  /** The app that said so. Unset when it is the config. */
+  app?: string;
+}
+
+/**
+ * How far the bot answers people there by itself. Undefined: as the channel is set. The strictest
+ * counts of what the config says about the server, and apps about the thread, its channel and its
+ * server. `but`: what that app said is left out.
+ */
+export function answersIn({ id, parentId, guildId }: Partial<Whereabouts>, { but }: { but?: string } = {}): Answers | undefined {
+  const { all, unread } = keptByApps();
+  const said = all.flatMap(({ app, answers }): Answers[] =>
+    app === but ? [] : [id, parentId, guildId].flatMap((one) => {
+      const rule = one ? answers[`discord:${one}`] : undefined;
+      return rule ? [{ rule, app }] : [];
+    }),
+  );
+  const never = said.find(({ rule }) => rule === "never");
+  if (never) return never;
+  // While nobody knows what apps said, the bot rather says too little where others read along.
+  if (isMentionOnlyGuild(guildId) || (guildId && unread.length > 0)) return { rule: "mentions" };
+  return said[0];
 }
 
 /**

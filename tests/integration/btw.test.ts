@@ -1,10 +1,14 @@
 // Side questions through the real message path, sessions and database. Discord and
 // the Agent SDK's query() and forkSession() are stand-ins. A "boot" loads every
 // module again, so nothing but the database survives it.
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ChannelType } from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DATA_DIR } from "../../src/shared/paths.js";
 import { BOT, FakeDiscord, GUILD, type FakeChannel, type FakeMessage } from "../helpers/fake-discord.js";
 
 const OPERATOR = "100000000000000001";
@@ -169,12 +173,13 @@ async function working(): Promise<Bot> {
 }
 
 /** Call one of the bot's own tools, as the agent does. */
-async function callTool(child: Child, name: string, args: Record<string, unknown>): Promise<string> {
+async function callTool(child: Child, name: string, args: Record<string, unknown>, server = "discordclaw"): Promise<string> {
   const [ours, theirs] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "agent", version: "1" });
-  await child.options.mcpServers.discordclaw.instance.connect(theirs);
+  await child.options.mcpServers[server].instance.connect(theirs);
   await client.connect(ours);
   const result = (await client.callTool({ name, arguments: args })) as { content: { text: string }[] };
+  await client.close(); // so that it can be asked again
   return result.content[0].text;
 }
 
@@ -231,11 +236,15 @@ describe("a message that ends with btw", () => {
 
   it("shows no tool lines and no footer, and is logged with its cost but not as the thread's own", async () => {
     const bot = await working();
+    const { threadEvents } = await import("../../src/shared/thread-events.js");
+    const used: object[] = [];
+    threadEvents.on("used", ({ channelId, guildId, figures }) => used.push({ channelId, guildId, costUsd: figures.costUsd }));
     const before = thread.said.length;
     write("why? btw");
     await until(() => thread.said.length > before);
     await quiet();
     expect(thread.said.slice(before)).toEqual(["side answer 1"]);
+    expect(used).toEqual([{ channelId: thread.id, guildId: GUILD, costUsd: 0.25 }]);
     const logged = bot.db.getRecentMessages({ scope: "all" }).filter((m) => m.sideSession);
     expect(logged.map((m) => [m.role, m.content]).sort()).toEqual([["assistant", "side answer 1"], ["user", "why?"]]);
     expect(bot.db.getDb().prepare("SELECT cost_usd FROM messages WHERE side_session IS NOT NULL AND role = 'assistant'").all()).toEqual([{ cost_usd: 0.25 }]);
@@ -313,6 +322,26 @@ describe("a reply to a side question", () => {
     // The framing is for the first one only.
     expect(copies()[0].heard[1]).toBe("[someone]: and in short?");
     expect(main().heard).toHaveLength(1);
+  });
+
+  it("tells a plugin who is asking, and nobody while two people wait for an answer", async () => {
+    const other = "100000000000000008";
+    vi.stubEnv("ALLOWED_USER_IDS", other);
+    const dir = mkdtempSync(path.join(tmpdir(), "th-btw-plugin-"));
+    const tool = { name: "who", description: "Who asks.", command: ["node", "-p", "`${process.env.TH_USER_ID}/${process.env.TH_USER_ROLE}`"] };
+    writeFileSync(path.join(dir, "plugin.json"), JSON.stringify({ name: "who", description: "Who asks.", extensions: { "dev.threads-harness": { interface: 1, tools: [tool] } } }));
+    const { change } = await import("../../src/plugins/store.js");
+    change(`local:${dir}`, { dir, on: true, places: [channel.id] });
+    await working();
+    agents.copy = "work"; // it does not get to its answer
+    const question = thread.write(other, "publish it. btw", undefined);
+    await until(() => copies()[0]?.heard.length === 1);
+    expect(await callTool(copies()[0], "who", {}, "who")).toBe(`${other}/allowed`);
+    write("what is this about?", question.id);
+    // It is on its way to the agent, which is still at the first one.
+    await vi.waitFor(async () => expect(await callTool(copies()[0], "who", {}, "who")).toBe("/"), { timeout: 5_000 });
+    rmSync(path.join(DATA_DIR, "plugins"), { recursive: true });
+    rmSync(dir, { recursive: true });
   });
 
   it("goes on with it after a restart, and also after a crash", async () => {
