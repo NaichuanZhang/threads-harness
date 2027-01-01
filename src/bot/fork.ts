@@ -46,6 +46,12 @@ const NOT_ASIDE_ANY_MORE =
 export const NO_FORK_HERE = "Forking works inside a thread of a server text channel.";
 export const NOTHING_TO_FORK = "There is no conversation here to fork yet.";
 
+/** What `/fork` got as its first message. A `-` or a dot means that somebody wants to write it in the new thread. */
+export function firstMessage(typed: string | null): string {
+  const text = typed?.trim() ?? "";
+  return /^[-–—.]$/.test(text) ? "" : text;
+}
+
 /** The channel a fork of this thread goes in when nobody names one. Null where there is no forking. */
 export function forkParent(channel: Channel | null): TextChannel | null {
   const parent = channel?.isThread() ? channel.parent : null;
