@@ -881,6 +881,7 @@ What you type there goes through a process that the agent controls. Sign in only
 
 It is a browser and not the desktop: an app that is installed on your computer, or a browser in which you are
 signed in, is out of its reach.
+
 ## Voice messages
 
 The bot can turn voice messages into text on its own machine, with
