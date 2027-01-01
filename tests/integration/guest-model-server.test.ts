@@ -18,7 +18,7 @@ vi.stubEnv("ANTHROPIC_CUSTOM_HEADERS", "X-Proxy-Key: cloud-secret-2\nauthorizati
 const { getDb, initDb, setChannelConfig } = await import("../../src/db/index.js");
 const { handleGuestMessage } = await import("../../src/guest/handler.js");
 const { parseAppConfig, resetAppConfigCache } = await import("../../src/shared/config.js");
-const { guestServerWarnings } = await import("../../src/guest/answered-by.js");
+const { guestWarnings } = await import("../../src/guest/answered-by.js");
 const { DATA_DIR } = await import("../../src/shared/paths.js");
 
 const requests: Array<{ url?: string; headers: IncomingHttpHeaders; body: { model: string; max_tokens: number } }> = [];
@@ -165,7 +165,7 @@ describe("a guest thread on a model server", () => {
   });
 
   it("tells the operator at the start what would not work", () => {
-    const warnings = guestServerWarnings(["", "hosted", "local", "gone", "responses", "keyless"].map((server) => threadWith({ server })));
+    const warnings = guestWarnings({ guestThreads: ["hosted", "local", "gone", "responses", "keyless"].map((server) => threadWith({ server })), guestServers: [] });
     expect(warnings).toEqual([
       expect.stringContaining("`gone` is not in `modelServers`"),
       expect.stringContaining("`responses` does not speak the Anthropic API"),

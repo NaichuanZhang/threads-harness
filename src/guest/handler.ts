@@ -11,7 +11,7 @@ import { createLogger } from "../logging/logger.js";
 import { isRestarting } from "../restart.js";
 import { isDirectMention, isGuestAllowed } from "../shared/access.js";
 import type { GuestThread } from "../shared/config.js";
-import { answeredBy } from "./answered-by.js";
+import { answeredBy, cleanError } from "./answered-by.js";
 import { dayOf, limitState, type LimitState } from "../shared/daily-limit.js";
 import { HISTORY_MESSAGES, readOperatorPrompt, reply, roleOf, withBotNamed } from "./reply.js";
 import { runGuestTurn, type GuestThreadMessage } from "./turn.js";
@@ -79,8 +79,7 @@ async function answer(message: Message, thread: GuestThread, botId: string, turn
   const { clean, ...by } = await answeredBy(thread);
   const context = { threadId: thread.threadId, userId: message.author.id, messageId: message.id };
   const result = await turn({ thread, ...by, operatorPrompt, messages, context }).catch((err: unknown) => {
-    // The log too: /logs shows it in Discord.
-    throw thread.server ? Object.assign(new Error(clean(String((err as Error)?.message ?? err))), { stack: clean(String((err as Error)?.stack ?? "")) }) : err;
+    throw cleanError(err, { clean });
   });
   log.info("Answered in a guest thread", {
     threadId: thread.threadId,

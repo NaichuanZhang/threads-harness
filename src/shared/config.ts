@@ -33,6 +33,9 @@ type Env = Record<string, string | undefined>;
 const snowflake = z.string().regex(/^\d{15,22}$/, "must be a Discord id (15-22 digits, as a string)");
 const optionalSnowflake = z.union([snowflake, z.literal("")]).default("");
 
+/** As the `server` of an entry for guests: the bot's own connection to Claude. No model server can have this name. */
+export const OWN_CONNECTION = "claude";
+
 const guestThread = z.strictObject({
   /** The one thread (or channel) this applies to. */
   threadId: snowflake,
@@ -74,6 +77,11 @@ const guestServer = z.strictObject({
   promptFile: z.string().min(1),
   /** Empty = the bot's normal model. */
   model: z.string().default(""),
+  /**
+   * Who answers the members, wherever they write: a model server, or `claude` for the bot's own
+   * connection. Empty = that one, and only where no other model reads the conversation anyway.
+   */
+  server: z.string().default(""),
   /** Answers per person and day, in the whole server. */
   dailyLimit: z.number().int().positive().default(30),
   /** Fixed replies, so they can be in the members' language. */
@@ -84,6 +92,9 @@ const guestServer = z.strictObject({
       noAnswer: z.string().min(1).default("Sorry, I can't help with that here."),
     })
     .prefault({}),
+}).refine((t) => !t.model || !t.server || t.server === OWN_CONNECTION, {
+  message: "A guest server takes a `model` or a model server as its `server`, not both. Another model of a server is `<server>/<model>`.",
+  path: ["model"],
 });
 
 export type GuestThread = z.infer<typeof guestThread>;

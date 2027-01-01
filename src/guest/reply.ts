@@ -15,8 +15,8 @@ const DISCORD_CHARS = 2000;
 /** As much of a text as fits in one Discord message. */
 export const fitted = (text: string): string => (text.length > DISCORD_CHARS ? `${text.slice(0, DISCORD_CHARS - 1)}…` : text);
 
-export async function reply(message: Message, content: string): Promise<void> {
-  await message.reply({
+export async function reply(message: Message, content: string): Promise<Message> {
+  return message.reply({
     content: fitted(content),
     // Model text must not be able to ping anyone but the person it answers.
     allowedMentions: { parse: [], repliedUser: true },
