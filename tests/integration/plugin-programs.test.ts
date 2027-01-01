@@ -126,9 +126,12 @@ describe("a plugin's server", () => {
   it("has nothing in its environment but what the docs say", async () => {
     change(add(make({ server: { command: ["node", "env.mjs"] } }, { "env.mjs": small(`[{ name: "env", inputSchema: { type: "object" }, description: Object.keys(process.env).filter((name) => !name.startsWith("__CF")).sort().join(" ") }]`) })).id, { on: true, places: [EVERYWHERE] });
     vi.stubEnv("TERM", "xterm");
+    writeFileSync(path.join(DATA_DIR, "config.json"), JSON.stringify({ discord: { operatorUserId: OPERATOR }, contexts: { red: { places: [`discord:${CHANNEL}`] } } }));
+    resetAppConfigCache();
     const { client, close } = await open();
     const { tools } = await client.listTools();
-    for (const name of tools[0]!.description!.split(" ")) expect(["PATH", "HOME", "LANG", "TZ", "TH_DATA", "TH_FOLDER", "TH_PARENT", "TH_PLACE", "TH_PLUGIN", "TH_SOCKET"]).toContain(name);
+    expect(tools[0]!.description).toContain("TH_CONTEXT");
+    for (const name of tools[0]!.description!.split(" ")) expect(["PATH", "HOME", "LANG", "TZ", "TH_CONTEXT", "TH_DATA", "TH_FOLDER", "TH_PARENT", "TH_PLACE", "TH_PLUGIN", "TH_SOCKET"]).toContain(name);
     await close();
   });
 

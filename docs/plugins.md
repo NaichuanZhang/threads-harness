@@ -323,6 +323,7 @@ A program that the bot keeps running while the plugin is on, wherever that is:
 | `TH_DATA` | A folder of its own for what it wants to keep. It survives updates. The plugin's own folder does not, so write nothing there |
 | `TH_PLUGIN` | The plugin's name |
 | `TH_PLACE`, `TH_PARENT` | `discord:` and the id of the thread or channel, and of the channel above it |
+| `TH_CONTEXT` | The name of the [context](configuration.md#work-that-must-not-mix-contexts) that the thread is in. Missing when it is in none. Keep to it when you have records about several customers |
 | `TH_FOLDER` | The agent's folder, with uploaded files in `inbox/` |
 | `TH_SOCKET` | For a server and a service: the socket of [the interface for apps](interface.md) |
 | `TH_USER_ID`, `TH_USER_ROLE` | For a tool: whose message the agent is working on, and `operator`, `allowed` or `outsider`. Empty when that is nobody, or more than one person at once |
