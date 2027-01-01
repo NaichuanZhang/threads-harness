@@ -1,5 +1,5 @@
 import { isUserAllowed, answersEveryMessage, answersIn, isDirectMention, refusalNote } from "../shared/access.js";
-import { profileAt } from "../shared/config.js";
+import { getAppConfig, profileAt } from "../shared/config.js";
 import { isQuiet } from "../shared/profiles.js";
 import { asSaidWithProfile, quoted } from "../sdk/speaker.js";
 import {
@@ -24,6 +24,7 @@ import {
 import { isRestarting } from "../restart.js";
 import { sideKey } from "../sdk/btw.js";
 import { transcribeAudio, getLastTranscriptionFailureSummary } from "../audio/transcribe.js";
+import { transcriptionProblem } from "../audio/whispercpp-transcribe.js";
 import { createLogger } from "../logging/logger.js";
 import {
   applySdkModel,
@@ -639,8 +640,13 @@ async function passOn(message: DiscordMessage): Promise<boolean> {
         attachmentCount: message.attachments.size,
       });
 
+      const problem = transcriptionProblem();
+      // Only the operator can do something about it.
+      const isOperator = message.author.id === getAppConfig().discord.operatorUserId;
       await message.reply(
-        "🎤 I couldn't transcribe that voice message, so please type it instead. If this always happens, voice messages may not be set up on this bot.",
+        problem && isOperator
+          ? `🎤 I can't transcribe voice messages: ${problem.short}. ${problem.advice}, then send it again. Or type it.`
+          : "🎤 I couldn't transcribe that voice message, so please type it instead. If this always happens, voice messages may not be set up on this bot.",
       );
       return false;
     }

@@ -6,7 +6,7 @@ change the bot token, the operator or the Anthropic key:
 - **`data/config.json`** says who and where: the operator, allowed users,
   servers and local LLM host. Copy `config.example.json`.
 - **`.env`** holds secrets and runtime tuning. Copy `.env.example`, which also
-  lists the less common settings (model router, browser, whisper.cpp).
+  lists the less common settings (model router, browser).
 
 ## Setting it up by hand
 
@@ -859,6 +859,40 @@ A mistake in `data/config.json` never shortens this: the last good version goes 
 is none since the start, no messages are deleted. When you add the setting, look into the bot's log for
 `[config] Cannot use`, because until the file is right the old number counts. Longer means more disk space:
 the messages are small, Claude's records are not.
+
+## Voice messages
+
+The bot can turn voice messages into text on its own machine, with
+[whisper.cpp](https://github.com/ggml-org/whisper.cpp). No key is needed, and no sound leaves the
+machine. It is off until you set it up: say yes in `npm run setup`, or run this once:
+
+```bash
+npm run transcribe:setup -- small
+```
+
+It needs `git`, `cmake`, `make`, a C++ compiler and `ffmpeg`, and says how to install what is missing. It
+then builds whisper.cpp in `data/asr`, downloads the model and tries it. The bot uses it from the
+next voice message on. To change the model, run it again with another one: the last one counts.
+
+| Model | Languages | |
+|---|---|---|
+| `tiny.en`, `base.en`, `small.en` | English only. They write down everything as English | From fast to exact. `base.en` is what you get without a name |
+| `tiny`, `base`, `small` | About 100 languages | From fast to exact. Take `small` for anything but English |
+| `medium`, `large-v3-turbo` | About 100 languages | More exact, and slow without a fast machine |
+
+**To see whether it works:** `/config show` has a line "Voice messages", and so has the log at the
+start. When something is missing, both say what, and so does the reply to a voice message of yours.
+
+In `.env`, all optional:
+
+| Variable | Description |
+|---|---|
+| `WHISPER_CPP_LANG` | The language that is spoken, such as `de`. Default: `auto`, found out for each message |
+| `WHISPER_CPP_ALLOWED_LANGS` | With `auto`: a message in a language outside this list, such as `en,zh`, is tried again as the first one |
+| `WHISPER_CPP_PROMPT` | A text that shows the spelling and punctuation you want, such as names |
+| `WHISPER_CPP_THREADS` | Default: 4 |
+| `WHISPER_CPP_MODEL`, `WHISPER_CPP_BIN` | Another model file, or another `whisper-cli`, than those in `data/asr` |
+| `WHISPER_CPP_VAD`, `WHISPER_CPP_VAD_MODEL` | `0` turns off splitting at silences. The second is the file of the model for that |
 
 ## Voice calls
 
