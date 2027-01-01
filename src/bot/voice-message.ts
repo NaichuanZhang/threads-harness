@@ -44,7 +44,7 @@ export class VoiceMessages {
     if (!channel) return { error: `There is no channel ${channelName} in which the person and I can both write` };
     const found = await this.find(plain(person));
     if (found.length === 0) return { error: `Nobody called ${person} is on this server. Ask how the name is written` };
-    if (found.length > 1) return { several_people: found.slice(0, MAX_MATCHES).map((one) => ({ name: nameOf(one), username: one.user.username })), next: "Ask which one is meant. Do not guess" };
+    if (found.length > 1) return { several_people: found.slice(0, MAX_MATCHES).map((one) => ({ name: nameOf(one), username: one.user.username })), next: "Ask which one is meant, do not guess. Then call write_message again with that username" };
     const [to] = found;
     if (!channel.permissionsFor(to).has("ViewChannel")) return { error: `${nameOf(to)} cannot see ${channel.name}` };
     this.draft = { channel, to, message, at: Date.now(), spokenBefore: this.spoken };
