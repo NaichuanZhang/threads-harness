@@ -4,7 +4,8 @@
 // Listed members of a server chat with the bot wherever it answers there, by the
 // same rules as for everybody else: every message, or only mentions where a channel
 // or the server is set to that. They get the limited assistant of the guest threads,
-// without any tools, and never an agent, also when one works in the same thread.
+// without any tools, and never an agent, also when one works in the same thread. Who
+// answers them can be somebody else than that agent, and then only gets what members wrote.
 // ---------------------------------------------------------------------------
 
 import { PermissionFlagsBits, type Message, type ThreadChannel } from "discord.js";
@@ -15,10 +16,11 @@ import { claude } from "../providers/claude/index.js";
 import { isRestarting } from "../restart.js";
 import { plannedAgent } from "../sdk/index.js";
 import type { GuestServer } from "../shared/config.js";
+import { isSameServer } from "../shared/local-model.js";
 import { historyText } from "../shared/message-text.js";
-import { resolveModelFor } from "../shared/models.js";
 import { parseServerPrefix } from "../shared/thread-model.js";
 import { countToday, type LimitState } from "../shared/daily-limit.js";
+import { answeredBy, cleanError, serverFor } from "./answered-by.js";
 import { fitted, HISTORY_MESSAGES, readOperatorPrompt, reply, roleOf, withBotNamed } from "./reply.js";
 import { runGuestTurn, type GuestThreadMessage } from "./turn.js";
 
@@ -34,7 +36,7 @@ export async function handleGuestServerMessage(message: Message, server: GuestSe
   if (isRestarting() || !isForBot(message)) return;
   // A sticker, say. There is nothing to answer.
   if (!historyText(message)) return;
-  if (!isForClaude(message)) return;
+  if (!mayRead(message, server)) return;
 
   // A thread has the id of the message it was opened on.
   const place = opensThread(message) ? message.id : message.channelId;
@@ -56,21 +58,38 @@ function takeNext(place: string): readonly Asked[] {
   return all.filter(isNext);
 }
 
-/**
- * The answer comes from Anthropic's API, so it must not be given where somebody else was
- * chosen to read the conversation: a model server, or another agent.
- */
-function isForClaude(message: Message): boolean {
+/** Does whoever answers the members read everything that is said there anyway? */
+function isTheSame(message: Message, entry: GuestServer): boolean {
   const { provider, server } = plannedAgent(message.channelId, parentIdOf(message));
-  if (provider === claude && server === undefined && !namesServer(message)) return true;
-  log.info("Did not answer a server guest: this is not for Claude's own API", { channelId: message.channelId, messageId: message.id });
-  return false;
+  return provider === claude && isSameServer(server, serverFor(entry));
+}
+
+/**
+ * What of a place the answerer may be given. Somebody was chosen to read the conversation:
+ * the bot's own connection, a model server or another agent. An answer from anybody else would
+ * hand it on, so then it is made of what members wrote, if the operator has said who answers
+ * them, and there is none if not. A message that names a server is for nobody else.
+ */
+function mayRead(message: Message, entry: GuestServer): "everything" | "members" | undefined {
+  const isTheirs = isTheSame(message, entry);
+  if (!isForOther(message, entry) && (isTheirs || entry.server)) return isTheirs ? "everything" : "members";
+  log.info("Did not answer a server guest: somebody else was chosen to read this", { channelId: message.channelId, messageId: message.id });
+  return undefined;
 }
 
 const withoutMentions = (message: Message): string => message.content.replace(/<@!?\d+>/g, "").trim();
 
 /** `[<server>] …` says who may read a message, whoever wrote it. */
-const namesServer = (message: Message): boolean => parseServerPrefix(withoutMentions(message)) !== undefined;
+function isForOther(message: Message, entry: GuestServer): boolean {
+  const named = parseServerPrefix(withoutMentions(message));
+  return named !== undefined && !isSameServer(named.server, serverFor(entry));
+}
+
+/** A member wrote it, or the bot to one of them. An agent here can also mention a member in passing. */
+function isWithMembers(message: Message, { userIds }: GuestServer, botId: string): boolean {
+  if (message.author.id !== botId) return userIds.includes(message.author.id);
+  return userIds.some((id) => message.content.startsWith(`<@${id}>`) || (message.reference !== null && message.mentions.repliedUser?.id === id));
+}
 
 const isCleared = (message: Message): boolean =>
   message.createdTimestamp <= (getClearCutoff(message.channelId, parentIdOf(message)) ?? 0);
@@ -81,15 +100,15 @@ async function answerOrApologize(asked: readonly Asked[]): Promise<void> {
   const { message, server } = asked.at(-1)!;
   try {
     // They may have waited, and meanwhile the model was changed or the conversation cleared.
-    if (isCleared(message) || !isForClaude(message)) return;
-    await answer(asked.map((one) => one.message), server);
+    const scope = isCleared(message) ? undefined : mayRead(message, server);
+    if (scope) await answer(asked.map((one) => one.message), server, scope);
   } catch (err) {
     log.error("Could not answer a server guest", err, { channelId: message.channelId });
     await reply(message, server.notices.error).catch(() => {});
   }
 }
 
-async function answer(asked: readonly Message[], server: GuestServer): Promise<void> {
+async function answer(asked: readonly Message[], server: GuestServer, scope: "everything" | "members"): Promise<void> {
   const message = asked.at(-1)!;
   const userId = message.author.id;
   const limit = countServerGuest(server, userId);
@@ -103,16 +122,20 @@ async function answer(asked: readonly Message[], server: GuestServer): Promise<v
   if ("sendTyping" in message.channel) message.channel.sendTyping().catch(() => {});
 
   // What else is said in a channel is not part of a conversation that starts here.
-  const conversation = opensThread(message) ? asked : await readConversation(asked);
+  const isForIt = (one: Message) => !isForOther(one, server) && (scope === "everything" || isWithMembers(one, server, botId));
+  const conversation = opensThread(message) ? asked : await readConversation(asked, isForIt);
+  const { clean, ...by } = await answeredBy(server);
   const { text } = await runGuestTurn({
     thread: { tools: [] },
     marked: true,
-    model: server.model || resolveModelFor(claude),
+    ...by,
     operatorPrompt,
     messages: conversation.map((m) => ({ ...describe(m, server, botId), ...(asked.some(({ id }) => id === m.id) ? { answerThis: true } : {}) })),
     context: { threadId: message.channelId, userId, messageId: message.id },
+  }).catch((err: unknown) => {
+    throw cleanError(err, { clean });
   });
-  const said = text || server.notices.noAnswer;
+  const said = clean(text) || server.notices.noAnswer;
   // Only now, so that a failure leaves no empty thread.
   const thread = opensThread(message) ? await createThreadForReply(message, withoutMentions(message)) : null;
   await (thread ? openWith(thread, userId, said) : reply(message, said));
@@ -135,7 +158,7 @@ function describe(message: Message, server: GuestServer, botId: string): GuestTh
 }
 
 /** The newest messages with those to answer, oldest first: what the member can read there, and `/clear` left. */
-async function readConversation(asked: readonly Message[]): Promise<Message[]> {
+async function readConversation(asked: readonly Message[], isForIt: (message: Message) => boolean): Promise<Message[]> {
   const { channel, author } = asked.at(-1)!;
   if (channel.isDMBased() || !channel.permissionsFor(author)?.has(PermissionFlagsBits.ReadMessageHistory)) return asked.slice(-HISTORY_MESSAGES);
   const recent = [...(await channel.messages.fetch({ limit: HISTORY_MESSAGES })).values()];
@@ -143,7 +166,7 @@ async function readConversation(asked: readonly Message[]): Promise<Message[]> {
   const starter = channel.isThread() && recent.length < HISTORY_MESSAGES ? await channel.fetchStarterMessage().catch(() => null) : null;
   const all = new Map([...(starter ? [starter] : []), ...recent, ...asked].map((message) => [message.id, message]));
   return [...all.values()]
-    .filter((message) => !message.system && !isCleared(message) && !namesServer(message))
+    .filter((message) => !message.system && !isCleared(message) && isForIt(message))
     .sort((a, b) => a.createdTimestamp - b.createdTimestamp)
     .slice(-HISTORY_MESSAGES);
 }

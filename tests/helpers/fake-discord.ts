@@ -361,7 +361,7 @@ export class FakeChannel {
       id, content, replies, channel, channelId: this.id, createdTimestamp: SnowflakeUtil.timestampFrom(id), createdAt: new Date(SnowflakeUtil.timestampFrom(id)), guildId: this.guildId, embeds: [], system: false, partial: false,
       reference: replyTo ? { messageId: replyTo, type: 0 } : null,
       author: { id: authorId, bot: authorId === BOT, tag: "someone", username: "someone", displayName: "someone" },
-      attachments: new Collection(), mentions: { has: () => content.includes(`<@${BOT}>`) },
+      attachments: new Collection(), mentions: { has: () => content.includes(`<@${BOT}>`), repliedUser: this.messageList.find((m) => m.id === replyTo)?.author ?? null },
       flags: { has: (flag: number) => flag === MessageFlags.HasThread && discord.channels.has(id) },
       get hasThread() { return discord.channels.has(id); },
       get client() { return discord.client; },

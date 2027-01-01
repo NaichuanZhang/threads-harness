@@ -175,6 +175,88 @@ describe("where a member gets an answer", () => {
   });
 });
 
+describe("with somebody of their own to answer members", () => {
+  const host = { baseUrl: "https://models.example.com", model: "org/Flash" };
+  /** `server` answers the members, and the operator's own work goes wherever the place is set to. */
+  const answeredBy = (server: string) =>
+    getAppConfig.mockReturnValue(parseAppConfig({
+      modelServers: { host: { ...host, models: { small: { model: "org/Small" } } }, other: host },
+      discord: { operatorUserId: OPERATOR, guestServers: [{ guildId: GUILD, ...entry, server }] },
+    }));
+  const workOn = (settings: object) => setChannelConfig(channel.id, { settings: { ...settings } });
+  const CODEX = { threadModel: "codex/default", localModel: false };
+  const texts = (n = 0) => given(n).map((line) => line.text);
+
+  /** An agent at work for the operator, with a member next to it. */
+  async function busyThread() {
+    thread.write(OPERATOR, "the plan is secret");
+    thread.write(BOT, "I have read the secret plan");
+    const asked = thread.write(BOT, `As <@${MEMBER}> said, it is secret`);
+    thread.write(BOT, "Should I go on with the secret plan?", undefined, asked.id);
+    await settled();
+    runGuestTurn.mockClear();
+  }
+
+  it("answers where the operator works with Codex or on another server, in a new thread", async () => {
+    answeredBy("host");
+    for (const settings of [CODEX, { localModel: "other" }, {}]) {
+      workOn(settings);
+      const message = await write(channel, MEMBER, "hi");
+      expect(discord.channels.get(message.id)?.said, JSON.stringify(settings)).toEqual([`<@${MEMBER}> hello`]);
+    }
+    expect(runGuestTurn.mock.calls[0]![0]).toMatchObject({ model: "org/Flash", client: expect.anything() });
+    expect(runAgent).not.toHaveBeenCalled();
+  });
+
+  it("can be the bot's own connection", async () => {
+    answeredBy("claude");
+    workOn(CODEX);
+    await write(channel, MEMBER, "hi");
+    expect(runGuestTurn).toHaveBeenCalledTimes(1);
+    expect(runGuestTurn.mock.calls[0]![0].client).toBeUndefined();
+  });
+
+  it("gives them only what members wrote and were told, in a thread of somebody else's agent", async () => {
+    answeredBy("host");
+    workOn(CODEX);
+    await busyThread();
+    const first = await write(thread, MEMBER, "what is this?");
+    thread.write(BOT, "a thread", undefined, first.id);
+    await write(thread, FRIEND, "and that?");
+    expect(texts(0)).toEqual(["what is this?"]);
+    expect(texts(1)).toEqual(["what is this?", "a thread", "and that?"]);
+  });
+
+  it("gives them everything where the same server reads it anyway", async () => {
+    answeredBy("host/small");
+    workOn({ localModel: "host" });
+    await busyThread();
+    await write(thread, MEMBER, "what is this?");
+    expect(texts()[0]).toBe("the plan is secret");
+  });
+
+  it("does not take a message that is meant for another server", async () => {
+    answeredBy("host");
+    await write(thread, MEMBER, "[other] something private");
+    expect(runGuestTurn).not.toHaveBeenCalled();
+    await write(thread, MEMBER, "[host] hi");
+    expect(runGuestTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("apologizes when that server is not there, and never asks somebody else instead", async () => {
+    answeredBy("gone");
+    const message = await write(thread, MEMBER, "hi");
+    expect(message.replies).toEqual(["Sorry, something went wrong. Please try again later."]);
+    expect(runGuestTurn).not.toHaveBeenCalled();
+  });
+
+  it("takes a model only for the bot's own connection", () => {
+    const withModel = (server: string) => () => configWith([{ guildId: GUILD, ...entry, server, model: "claude-haiku-5-5" }]);
+    expect(withModel("claude")).not.toThrow();
+    expect(withModel("host")).toThrow("not both");
+  });
+});
+
 it("keeps a message back that names a model server", async () => {
   // `[local] …` says who may read it.
   await write(channel, MEMBER, `<@${BOT}> [local] something private`);
