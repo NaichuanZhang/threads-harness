@@ -94,6 +94,8 @@ function mountViewer() {
     }
   }
 
+  const timers = new Map<number, () => void>();
+  let lastTimer = 0;
   let now = 10_000;
   const FakeDate = { now: () => now };
 
@@ -109,8 +111,11 @@ function mountViewer() {
     },
     window: {},
     setInterval: () => 0,
-    setTimeout: () => 0,
-    clearTimeout: () => {},
+    setTimeout: (run: () => void) => {
+      timers.set(++lastTimer, run);
+      return lastTimer;
+    },
+    clearTimeout: (id: number) => void timers.delete(id),
   });
 
   vm.runInContext(script, context);
@@ -161,6 +166,12 @@ function mountViewer() {
     cv: elements.get("cv")!,
     advanceTime: (ms: number) => {
       now += ms;
+    },
+    /** Long enough for whatever waits. */
+    wait: () => {
+      const due = [...timers.values()];
+      timers.clear();
+      for (const run of due) run();
     },
     setShiftTopOnFocus: (dy: number) => {
       shiftTopOnFocus = dy;
@@ -255,9 +266,39 @@ describe("live view pointer and touch input", () => {
     expect(wheels.length).toBeGreaterThan(0);
     const totalDy = wheels.reduce((sum, e) => sum + (e.t === "mouse" ? e.deltaY : 0), 0);
     expect(totalDy).toBeGreaterThan(0);
-    // First-finger press was cleanly released when the second finger landed.
-    expect(inputs.filter((e) => e.t === "mouse" && e.type === "mousePressed")).toHaveLength(1);
-    expect(inputs.filter((e) => e.t === "mouse" && e.type === "mouseReleased")).toHaveLength(1);
+    // A press and a release would click what is below the first finger.
+    expect(inputs.filter((e) => e.t === "mouse" && e.type !== "mouseWheel")).toEqual([]);
+  });
+
+  const types = (v: ReturnType<typeof mountViewer>) => v.parsedInputs().map((e) => (e.t === "mouse" ? e.type : e.t));
+  const finger = (pointerId: number, clientX: number) => ({ pointerId, pointerType: "touch", clientX, clientY: 200, button: 0, buttons: 1 });
+
+  it("clicks on a tap, and presses for a finger that stays where it is", () => {
+    const v = mountViewer();
+    v.dispatch("pointerdown", finger(31, 200));
+    v.dispatch("pointermove", finger(31, 202)); // a finger is never quite still
+    expect(types(v)).toEqual([]);
+    v.dispatch("pointerup", { ...finger(31, 202), buttons: 0 });
+    expect(types(v)).toEqual(["mouseMoved", "mousePressed", "mouseMoved", "mouseReleased"]);
+
+    const held = mountViewer();
+    held.dispatch("pointerdown", finger(32, 200));
+    held.wait();
+    expect(types(held)).toEqual(["mouseMoved", "mousePressed"]);
+    held.dispatch("pointerdown", finger(33, 300));
+    expect(types(held)).toEqual(["mouseMoved", "mousePressed", "mouseReleased"]);
+  });
+
+  it("does nothing for a touch that the system takes away, or after control has ended", () => {
+    const v = mountViewer();
+    v.dispatch("pointerdown", finger(41, 200));
+    v.dispatch("pointercancel", { ...finger(41, 200), buttons: 0 });
+    v.wait();
+    v.dispatch("pointerdown", finger(42, 200));
+    v.setState("running");
+    v.setState("human-control");
+    v.wait();
+    expect(types(v)).toEqual([]);
   });
 
   it("reads press coordinates before focusing and focuses with preventScroll", () => {

@@ -56,13 +56,16 @@ const SCRIPT = `
   var ws = null, state = 'connecting', retry = 0, seq = 0, drawn = 0, lastMove = 0;
   var activePointer = null, pendingMove = null, touches = {}, touchCount = 0, twoFinger = null;
   var lastClick = { time: 0, x: 0, y: 0, button: '', count: 0 };
+  // A finger that has just come down. Until it moves, is lifted or stays for a while it
+  // may be the first of two, and a press would click what is below it.
+  var waitingTouch = null, TOUCH_WAIT_MS = 120, TOUCH_SLOP = 10;
   var optionsKey = '', choice = null, pending = false, closeArmed = null;
   var LABEL = { running: 'Agent driving', paused: 'Paused', 'needs-human': 'Needs you', 'human-control': 'Human in control', closed: 'Closed' };
 
   function inControl() { return state === 'human-control'; }
   function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
   function setConn(kind, text) { dot.className = kind; if (text) note.textContent = text; }
-  function resetPointerState() { activePointer = null; pendingMove = null; touches = {}; touchCount = 0; twoFinger = null; }
+  function resetPointerState() { dropWaitingTouch(); activePointer = null; pendingMove = null; touches = {}; touchCount = 0; twoFinger = null; }
   function focusCanvas() { try { cv.focus({ preventScroll: true }); } catch (err) { cv.focus(); } }
 
   function applyState(m) {
@@ -195,6 +198,26 @@ const SCRIPT = `
     sendMouse('mouseReleased', endPos, { button: ap.button, buttons: buttons, clickCount: ap.clickCount, modifiers: modifiers });
   }
 
+  function press(id, type, p, btn, buttons, modifiers) {
+    var count = nextClickCount(p, btn);
+    if (type === 'touch') sendMouse('mouseMoved', p, { button: 'none', buttons: 0, clickCount: 0, modifiers: modifiers });
+    activePointer = { id: id, button: btn, buttons: buttons, x: p.x, y: p.y, lastSentX: p.x, lastSentY: p.y, modifiers: modifiers, clickCount: count };
+    pendingMove = null;
+    // What a finger did until now is a move of its own, and goes out at once.
+    lastMove = type === 'touch' ? 0 : Date.now();
+    sendMouse('mousePressed', p, { button: btn, buttons: buttons, clickCount: count, modifiers: modifiers });
+  }
+
+  function dropWaitingTouch() {
+    if (waitingTouch) clearTimeout(waitingTouch.timer);
+    waitingTouch = null;
+  }
+  function pressWaitingTouch() {
+    var w = waitingTouch;
+    dropWaitingTouch();
+    if (w && inControl()) press(w.id, 'touch', w.p, 'left', 1, w.modifiers);
+  }
+
   cv.addEventListener('pointerdown', function (e) {
     var p = pt(e);
     focusCanvas();
@@ -205,22 +228,16 @@ const SCRIPT = `
       touches[e.pointerId] = p;
       touchCount = Object.keys(touches).length;
       if (touchCount >= 2) {
+        dropWaitingTouch();
         releaseActivePointer(null, mods(e), 0);
         twoFinger = touchMidpoint();
         return;
       }
-      if (twoFinger) return;
+      if (!twoFinger) waitingTouch = { id: e.pointerId, p: p, modifiers: mods(e), timer: setTimeout(pressWaitingTouch, TOUCH_WAIT_MS) };
+      return;
     }
-    var btn = e.pointerType === 'touch' ? 'left' : (BTN[e.button] || 'none');
-    if (btn === 'none') return;
-    var buttons = e.buttons || BTN_MASK[btn] || 1;
-    var m = mods(e);
-    var count = nextClickCount(p, btn);
-    if (e.pointerType === 'touch') sendMouse('mouseMoved', p, { button: 'none', buttons: 0, clickCount: 0, modifiers: m });
-    activePointer = { id: e.pointerId, button: btn, buttons: buttons, x: p.x, y: p.y, lastSentX: p.x, lastSentY: p.y, modifiers: m, clickCount: count, pointerType: e.pointerType };
-    pendingMove = null;
-    lastMove = Date.now();
-    sendMouse('mousePressed', p, { button: btn, buttons: buttons, clickCount: count, modifiers: m });
+    var btn = BTN[e.button];
+    if (btn) press(e.pointerId, e.pointerType, p, btn, e.buttons || BTN_MASK[btn], mods(e));
   });
 
   cv.addEventListener('pointermove', function (e) {
@@ -237,6 +254,10 @@ const SCRIPT = `
           if (dx || dy) sendMouse('mouseWheel', mid, { button: 'none', buttons: 0, clickCount: 0, modifiers: mods(e), deltaX: dx, deltaY: dy });
         }
         return;
+      }
+      if (waitingTouch) {
+        if (Math.abs(p.x - waitingTouch.p.x) < TOUCH_SLOP && Math.abs(p.y - waitingTouch.p.y) < TOUCH_SLOP) return;
+        pressWaitingTouch();
       }
     }
     if (activePointer && activePointer.id === e.pointerId) {
@@ -271,6 +292,11 @@ const SCRIPT = `
       delete touches[e.pointerId];
       touchCount = Object.keys(touches).length;
       if (touchCount === 0) twoFinger = null;
+      // A tap. One that the system took away, such as for its own gesture, is none.
+      if (waitingTouch && waitingTouch.id === e.pointerId) {
+        if (e.type === 'pointercancel') dropWaitingTouch();
+        else pressWaitingTouch();
+      }
     }
     if (!activePointer || activePointer.id !== e.pointerId) return;
     if (inControl()) e.preventDefault();
