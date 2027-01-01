@@ -23,8 +23,12 @@ const host = {
   },
 };
 const plain = { baseUrl: "https://plain.example.com", model: "org/Plain" };
-const lists = { ...plain, contextTokens: 200_000, maxOutputTokens: 32_000, thinkingTokens: 16_000, modelList: true };
-writeFileSync(join(dir, "config.json"), JSON.stringify({ modelServers: { host, plain, lists } }));
+const lists = {
+  ...plain, contextTokens: 200_000, maxOutputTokens: 32_000, thinkingTokens: 16_000, modelList: true,
+  models: { plain: { model: "org/Plain-2", thinkingTokens: 0 }, short: { model: "org/Short-2", maxOutputTokens: 4_096 } },
+};
+const own = { baseUrl: "https://responses.example.com", model: "org/Own", protocol: "openai-responses" };
+writeFileSync(join(dir, "config.json"), JSON.stringify({ modelServers: { host, plain, lists, own } }));
 
 const { initDb, setChannelConfig } = await import("../../src/db/index.js");
 const { handleInteraction } = await import("../../src/bot/commands.js");
@@ -94,8 +98,17 @@ describe("the config", () => {
     expect(refused({ efforts: ["hard"] })).toContain("modelServers.host.efforts");
     expect(refused({ thinkingTokens: 8_192 })).toContain("less than maxOutputTokens, which is 8192");
     expect(refused({ thinkingTokens: 100 })).toContain("modelServers.host.thinkingTokens");
-    const small = { small: { model: "org/Small", maxOutputTokens: 4_096 } };
-    expect(refused({ maxOutputTokens: 32_000, thinkingTokens: 16_000, models: small })).toContain("modelServers.host.models.small.thinkingTokens");
+    const small = (own: object) => ({ maxOutputTokens: 32_000, thinkingTokens: 16_000, models: { small: { model: "org/Small", maxOutputTokens: 4_096, ...own } } });
+    expect(refused(small({ thinkingTokens: 4_096 }))).toContain("modelServers.host.models.small.thinkingTokens");
+    // It did not say that itself, so it gets what fits.
+    expect(refused(small({}))).toBe("");
+  });
+
+  it("can turn thinking off for one model of a server that has it on", () => {
+    const thinks = (name: string) => getModelServer(`lists/${name}`).thinkingTokens;
+    expect([thinks("plain"), thinks("short")]).toEqual([0, 2_048]);
+    // The same model by the id that the server lists, in a thread from before it was written down.
+    expect(thinks("org/Plain-2")).toBe(0);
   });
 
   it("has neither for Codex, which was never tried with them", () => {
@@ -130,6 +143,14 @@ describe("what people see", () => {
     expect(defaults.find(({ name }) => name === "Effort")!.value).toBe(view().Effort);
   });
 
+  it("is no advice that the config would refuse", async () => {
+    vi.stubEnv("CODEX_BIN", process.execPath);
+    for (const server of [true, "own"]) {
+      setChannelConfig(channelId, { settings: { localModel: server } });
+      expect(await slash("effort", { level: "low" })).toMatch(/has no effect here: the model server `\w+` answers\.$/m);
+    }
+  });
+
   it("is that it does nothing, and how to change that", async () => {
     on("plain", "max");
     expect(view().Effort).toBe("not used by plain models");
@@ -144,10 +165,15 @@ describe("what people see", () => {
 
   it("is what to do when a server refuses the level", () => {
     const refusal = "API Error: 400 reasoning_effort 'high' is not supported for org/Plain. Supported values: none, low.";
-    const result = { type: "result", subtype: "success", is_error: true, result: refusal, session_id: "x" };
-    const said = (server?: string) => JSON.stringify(claudeEvents(result as never, { server: server ? getModelServer(server) : undefined }));
-    expect(said("plain")).toContain(`${refusal} · Write the levels that this model takes under \`efforts\` of \`plain\``);
-    expect(said()).not.toContain("efforts");
+    const said = (server?: string, text = refusal) => {
+      const result = { type: "result", subtype: "success", is_error: true, result: text, session_id: "x" };
+      return JSON.stringify(claudeEvents(result as never, { server: server ? getModelServer(server) : undefined }));
+    };
+    expect(said("plain")).toContain(`${refusal} · List the levels it takes as \`efforts\` of \`plain\` in data/config.json`);
+    expect(said("host/none")).toContain("`efforts` of this model, under `models` of `host`");
+    for (const server of [undefined, "local"]) expect(said(server)).not.toContain("efforts");
+    const noThinking = "API Error: 400 \"thinking.type.enabled\" is not supported for this model. Use \"output_config.effort\".";
+    expect(said("host/thinks", noThinking)).toContain("Set `thinkingTokens` to 0 for this model, under `models` of `host`");
   });
 });
 

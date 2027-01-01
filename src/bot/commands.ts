@@ -28,6 +28,7 @@ import { profileNote, setForChannel, switchConversation } from "./model-switch.j
 import { setUpProviders } from "../providers/registry.js";
 import { describeProject, handleClearProject, handleSetProject, projectOptions } from "./project-config.js";
 import {
+  LOCAL_SERVER,
   getModelServer,
   isUnlisted,
   listModelServers,
@@ -2371,9 +2372,12 @@ const TUNING_TITLE: Record<TuningKind, string> = { cache: "🧊 Cache time", eff
 function serverTuningReply(kind: TuningKind, now: TuningValue, name: string): string {
   const problem = serverProblem(name);
   if (problem) return `⚠️ ${problem}`;
-  const text = describeServerTuning(kind, now, getModelServer(name));
+  const server = getModelServer(name);
+  const text = describeServerTuning(kind, now, server);
   if (text) return `${TUNING_TITLE[kind]} is **${text.words}** here (${text.source}).`;
-  const how = kind === "effort" ? " The levels that its model takes go under `efforts` of that server in data/config.json." : "";
+  // The config takes them nowhere else.
+  const canHave = kind === "effort" && name !== LOCAL_SERVER && server.protocol === "anthropic" && !server.efforts;
+  const how = canHave ? " The levels that its model takes go under `efforts` of that server in data/config.json." : "";
   return `${TUNING_TITLE[kind]} has no effect here: the model server \`${name}\` answers.${how}`;
 }
 

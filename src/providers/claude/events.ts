@@ -2,6 +2,8 @@
 
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { TaskEvent } from "../../sdk/subagent-board.js";
+import type { ModelServer } from "../../shared/local-model.js";
+import { LOCAL_SERVER } from "../../shared/model-servers.js";
 import type { AgentEvent, RunsOn, TurnUsage } from "../types.js";
 import { signInProblem } from "./auth.js";
 import { isThrashing, thrashingText } from "./compaction.js";
@@ -145,16 +147,20 @@ const contentOf = (message: SDKMessage): Fields[] => {
 const SIGN_IN_ADVICE =
   /(?<!\S)\/login\b|claude auth login|setup-token|claude\.ai account|to use your subscription|\b(?:log|sign) in again\b/i;
 
-/** A model server that does not take the level it was sent. */
-const isRefusedEffort = (text: string) => /\b400\b/.test(text) && /effort/i.test(text);
-
-const effortAdvice = (server: string) =>
-  `Write the levels that this model takes under \`efforts\` of \`${server}\`, in \`modelServers\` in data/config.json. An empty list sends none.`;
+/** What to change when a model server refuses how it was asked to think. The local one has no entry to change. */
+function thinkingAdvice(text: string, { name, thinkingTokens }: ModelServer): string | undefined {
+  if (!/\b400\b/.test(text) || name === LOCAL_SERVER) return undefined;
+  const [server, ...model] = name.split("/");
+  const where = `${model.length > 0 ? `this model, under \`models\` of \`${server}\`` : `\`${server}\``} in data/config.json`;
+  if (thinkingTokens && /thinking|budget_tokens/i.test(text)) return `Set \`thinkingTokens\` to 0 for ${where}, then write again.`;
+  return /effort/i.test(text) ? `List the levels it takes as \`efforts\` of ${where}, or \`[]\` to send none. Then write again.` : undefined;
+}
 
 /** The CLI's own words for an error, with what the bot needs in place of its advice. */
 function errorText(text: string, on: RunsOn): string {
   if (isThrashing(text)) return thrashingText(on);
-  if (on.server && isRefusedEffort(text)) return `${text} · ${effortAdvice(on.server.name)}`;
+  const advice = on.server && thinkingAdvice(text, on.server);
+  if (advice) return `${text} · ${advice}`;
   const parts = text.split(/(?<= · |\. )/);
   const others = parts.filter((part) => !SIGN_IN_ADVICE.test(part));
   if (others.length === parts.length) return text;

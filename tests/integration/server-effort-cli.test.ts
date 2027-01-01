@@ -38,7 +38,10 @@ beforeAll(async () => {
   const model = { model: "org/Flash" };
   const host = {
     baseUrl: api.url(), ...model, contextTokens: 200_000,
-    models: { levels: { ...model, efforts: ["low", "high", "max"] }, none: { ...model, efforts: [] }, thinks: { ...model, thinkingTokens: 4_000 } },
+    models: {
+      levels: { ...model, efforts: ["low", "high", "max"] }, ends: { ...model, efforts: ["low", "max"] }, none: { ...model, efforts: [] },
+      thinks: { ...model, thinkingTokens: 4_000 }, opus: { model: "anthropic/claude-opus-5-5" },
+    },
   };
   writeFileSync(join(home, "config.json"), JSON.stringify({ modelServers: { host } }));
   vi.stubEnv("DISCORDCLAW_CONFIG", join(home, "config.json"));
@@ -61,12 +64,15 @@ afterAll(() => {
   rmSync(home, { recursive: true, force: true, maxRetries: 5 }); // the CLI may still be writing
 });
 
+/** What a project has from when another model worked there. */
+const LEFT_BEHIND = { effortLevel: "low" };
+
 /** One message after another, each once the one before is answered. `between` runs before the second. */
-async function talk(server: string, tuning: StartOptions["tuning"] = {}, between?: (session: AgentSession) => Promise<unknown>): Promise<void> {
+async function talk(server: string, tuning: StartOptions["tuning"] = {}, between?: (session: AgentSession) => Promise<unknown>, settings: object = LEFT_BEHIND): Promise<void> {
   const cwd = join(home, randomUUID());
-  mkdirSync(join(cwd, ".claude"), { recursive: true });
-  // Left there by a conversation with another model.
-  writeFileSync(join(cwd, ".claude", "settings.json"), JSON.stringify({ effortLevel: "medium" }));
+  mkdirSync(join(cwd, ".claude", "agents"), { recursive: true });
+  writeFileSync(join(cwd, ".claude", "settings.json"), JSON.stringify(settings));
+  writeFileSync(join(cwd, ".claude", "agents", "careful.md"), "---\nname: careful\ndescription: Looks twice\neffort: medium\n---\nLook twice.");
   const abort = new AbortController();
   const local = getModelServer(server);
   let answered = () => {};
@@ -93,11 +99,23 @@ async function talk(server: string, tuning: StartOptions["tuning"] = {}, between
 
 const efforts = () => [...new Set(requests.map(({ output_config }) => output_config?.effort))];
 
-it("says a level every time, so that the settings file of a project does not choose it", async () => {
+it("does not go by the settings file of a project, but by what the CLI does for the model", async () => {
   await talk("host");
   expect(requests.some(isSubagent)).toBe(true);
   expect(efforts()).toEqual(["high"]);
   expect(JSON.stringify(requests)).not.toContain("the bot");
+  requests = [];
+  await talk("host/opus");
+  expect(efforts()).toEqual(["medium"]);
+}, 60_000);
+
+it("sends nothing but a level that the model takes, whatever the project says", async () => {
+  plan = [{ ...SUBAGENT, input: { ...SUBAGENT.input, subagent_type: "careful" } }];
+  const env = { CLAUDE_CODE_EFFORT_LEVEL: "xhigh", CLAUDE_CODE_EXTRA_BODY: '{"from":"elsewhere-5"}' };
+  await talk("host/levels", {}, undefined, { ...LEFT_BEHIND, env });
+  expect(requests.some(isSubagent)).toBe(true);
+  expect(efforts()).toEqual(["high"]);
+  expect(JSON.stringify(requests)).not.toContain("elsewhere-5");
 }, 60_000);
 
 it("goes by the level that was chosen, and by a new one while it runs", async () => {
@@ -110,15 +128,23 @@ it("goes by the level that was chosen, and by a new one while it runs", async ()
 }, 60_000);
 
 it("goes back to the usual level when the chosen one is taken away", async () => {
-  await talk("host/levels", { effort: "max" }, async (session) => {
+  await talk("host/ends", { effort: "max" }, async (session) => {
     requests = [];
     await session.retune({});
   });
-  expect(efforts()).toEqual(["high"]);
+  expect(efforts()).toEqual(["low"]); // the nearest to `high`
+}, 60_000);
+
+it("keeps the level when something else is changed while it runs", async () => {
+  await talk("host/levels", { effort: "max" }, async (session) => {
+    requests = [];
+    await session.retune({ effort: "max", compactAt: 50 });
+  });
+  expect(efforts()).toEqual(["max"]);
 }, 60_000);
 
 it("says no level to a model that takes none", async () => {
-  await talk("host/none");
+  await talk("host/none", {}, undefined, { ...LEFT_BEHIND, env: { CLAUDE_CODE_EFFORT_LEVEL: "max" } });
   expect(requests.length).toBeGreaterThan(1);
   expect(efforts()).toEqual([undefined]);
 }, 60_000);

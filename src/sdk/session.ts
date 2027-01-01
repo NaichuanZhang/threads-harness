@@ -105,6 +105,7 @@ import {
   serverTitle,
   serverHost,
   type ModelServer,
+  isUpToDate,
 } from "../shared/local-model.js";
 
 // ---------------------------------------------------------------------------
@@ -498,6 +499,8 @@ export class SdkSession {
    */
   async applyTuning(): Promise<"updated" | "reopen" | "later" | null> {
     if (this.closed || !this.agent) return null;
+    // Only the next agent gets what the config says now.
+    if (this.local && !isUpToDate(this.local)) return this.isWorking ? "later" : "reopen";
     const want = wantedTuning(this.seat());
     const { tuning } = this;
     if (want.cache === tuning.cache && want.effort === tuning.effort && want.compactAt === tuning.compactAt) return null;
@@ -533,7 +536,7 @@ export class SdkSession {
     }
 
     const to = destinationOf(planned, chosen);
-    const isSameAgent = to.provider === at.provider && to.server === at.server;
+    const isSameAgent = to.provider === at.provider && to.server === at.server && (!this.local || isUpToDate(this.local));
     // The router picks for the next message, and only when an agent starts.
     if (isSameAgent && agent && (chosen || !routerDecides(planned))) {
       if (to.model === at.model) {
@@ -1685,7 +1688,16 @@ export class SdkSession {
    * go by the new one already, but not what the agent was told. What it was given and has not done, it does first.
    */
   get hasOldContext(): boolean {
-    if (this.contextThen === undefined || this.contextThen === contextVersion(this.spot)) return false;
+    return this.contextThen !== undefined && this.contextThen !== contextVersion(this.spot) && this.isWaiting;
+  }
+
+  /** Has the config something else to say about its model server by now, such as a new limit, level or key? It was started with the old. */
+  get hasOldServer(): boolean {
+    return this.local !== undefined && this.isWaiting && !isUpToDate(this.local);
+  }
+
+  /** Nothing is cut off, and nothing gets lost, when it ends now. */
+  private get isWaiting(): boolean {
     return !this.isWorking && !this.moving && this.queue.length + this.pendingReplay.length === 0;
   }
 
@@ -1795,8 +1807,8 @@ export function submitToSdkSession(
   // Whoever a new profile lets in must never reach the agent from before it. Not even for one
   // message: it goes on with the work of somebody else, and with all it could do.
   if (session && !session.isClosed && session.hasOldProfile) session.endWithOldProfile();
-  const before = session && !session.isClosed && session.hasOldContext ? session : undefined;
-  if (before) void before.stop("its context has changed");
+  const before = session && !session.isClosed && (session.hasOldContext || session.hasOldServer) ? session : undefined;
+  if (before) void before.stop(before.hasOldContext ? "its context has changed" : "its model server has changed");
   if (!session || session.isClosed) {
     session = new SdkSession(target);
     if (before) session.followOn(before);

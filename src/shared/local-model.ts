@@ -23,7 +23,7 @@
 import { getAppConfig, type AppConfig } from "./config.js";
 import { fillVariables, mapStrings, missingVariable } from "./config-variables.js";
 import { currentEnv } from "./current-env.js";
-import { LEAST_THINKING, type ServerProtocol } from "./model-servers.js";
+import { LOCAL_SERVER, thinkingFor, type ServerProtocol } from "./model-servers.js";
 import type { EffortLevel } from "./server-effort.js";
 import { lastList, type ListedModel } from "./server-lists.js";
 import { serverProvider } from "../providers/registry.js";
@@ -38,8 +38,7 @@ export const DEFAULT_LOCAL_LLM_MAX_OUTPUT = 8192;
 /** Settings key on `channel_configs.settings`: true (local), a server's name, or false. */
 export const LOCAL_MODEL_SETTING = "localModel";
 
-/** The server from `localLlm`, which needs no entry in `modelServers`. */
-export const LOCAL_SERVER = "local";
+export { LOCAL_SERVER };
 
 /** Sent to a server without a key, because the CLI does not start without one. */
 const NO_KEY = "sk-local";
@@ -135,9 +134,7 @@ function listedEntry(name: string, server: { contextTokens: number; maxOutputTok
   if (!listed) return undefined;
   const contextTokens = listed.contextTokens ?? server.contextTokens;
   const maxOutputTokens = Math.min(listed.maxOutputTokens ?? server.maxOutputTokens, Math.floor(contextTokens * REPLY_SHARE));
-  // Its reply can be shorter than that of the server's own model.
-  const thinkingTokens = server.thinkingTokens && Math.min(server.thinkingTokens, Math.floor(maxOutputTokens / 2));
-  return { model: listed.id, contextTokens, maxOutputTokens, thinkingTokens: thinkingTokens && thinkingTokens >= LEAST_THINKING ? thinkingTokens : undefined };
+  return { model: listed.id, contextTokens, maxOutputTokens, thinkingTokens: thinkingFor(server.thinkingTokens, maxOutputTokens) };
 }
 
 /** What the config says about a server, or about one of its models. */
@@ -146,9 +143,16 @@ function serverEntry(name: string) {
   if (!config) return undefined;
   const { models, modelList, ...server } = config;
   if (name === serverOf(name)) return server;
-  if (Object.hasOwn(models, modelOf(name))) return { ...server, ...models[modelOf(name)] };
+  const withOwn = (own: (typeof models)[string]) => ({
+    ...server,
+    thinkingTokens: thinkingFor(server.thinkingTokens, own.maxOutputTokens ?? server.maxOutputTokens),
+    ...own,
+  });
+  if (Object.hasOwn(models, modelOf(name))) return withOwn(models[modelOf(name)]);
   const listed = modelList && listedEntry(name, server);
-  return listed && { ...server, ...listed };
+  // Somebody can have written it into the config since this name was chosen.
+  const own = listed && Object.values(models).find(({ model }) => model === listed.model);
+  return own ? withOwn(own) : listed && { ...server, ...listed };
 }
 
 /** The server's entry when the name is that of a model which is not in the config, so that only its list can have it. */
@@ -266,6 +270,15 @@ export function getModelServer(name: string): ModelServer {
     apiKey: apiKey ?? NO_KEY,
     lean: lean ?? rest.contextTokens < LEAN_CONTEXT_THRESHOLD,
   };
+}
+
+/** Does the config still say the same about it? One that cannot be used any more has changed as well. */
+export function isUpToDate(server: ModelServer): boolean {
+  try {
+    return JSON.stringify(getModelServer(server.name)) === JSON.stringify(server);
+  } catch {
+    return false;
+  }
 }
 
 /** Every server that can be used now, with the models the config gives it. */

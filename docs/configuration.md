@@ -244,9 +244,9 @@ The name is yours: 2 to 32 lowercase letters, digits or `-`. To use the server:
 - **New thread:** `/thread model:free`, or start a message in a channel with `[free]`.
 - **Open thread or DM, or all new threads of a channel:** [`/model set name:free`](#choosing-the-model-model-set) there.
 
-None of this needs a restart, also not for a server or key you have just added. A session
-that is running keeps the key it started with. When a server refuses its key, the thread
-says so: correct the key, then `/stop` and write again.
+None of this needs a restart, also not for a server or key you have just added or changed: a
+thread goes by it from your next message on, and one that is working finishes first. When a
+server refuses its key, the thread says so: correct the key, then `/stop` and write again.
 
 **Several models on one server** go under `models`. This is [Telnyx](https://developers.telnyx.com/docs/inference/anthropic),
 which hosts open models, with its key in `.env` as `TELNYX_API_KEY`:
@@ -315,8 +315,8 @@ server which models it has and offers those too, as `<server>/<id>`:
 | `protocol` | See above |
 | `apiKey` | Keep the key in `.env` and refer to it as `${NAME}`. Leave the field out if the server needs no key |
 | `contextTokens`, `maxOutputTokens` | How much the model can hold and write, in tokens. Default: 32768 and 8192. Codex has no setting for the second |
-| `efforts` | The levels of `/effort` that the model takes, see [below](#how-hard-a-servers-model-thinks). Default: none is known, and `/effort` does nothing there |
-| `thinkingTokens` | Asks the model to think, with at most so many tokens of a reply. At least 1024, and less than `maxOutputTokens`. Default: off |
+| `efforts` | The levels of `/effort` that the model takes, see [below](#how-hard-a-servers-model-thinks). Default: nothing is known, and `/effort` does nothing there |
+| `thinkingTokens` | Asks the model to think, with at most so many tokens of a reply. At least 1024, and less than `maxOutputTokens`. `0` is off. Default: off |
 | `lean` | `true` = short prompt and a few tools, `false` = everything. Default: `true` below 128000 tokens of context, where everything would leave [too little room](#long-conversations) |
 | `emoji`, `description` | Shown in Discord. Say in the description when the server is not private |
 
@@ -347,17 +347,30 @@ server which models it has and offers those too, as `<server>/<id>`:
 - The footer shows no price, because the bot does not know it.
 - **With Codex** the server gets no `/effort`, and Codex's web search is off. `efforts` and
   `thinkingTokens` are not for such a server.
+- **Everybody on the allowlist can use a server**, also while Codex itself is on your ChatGPT
+  plan. But a bot that has no API key, proxy or cloud account of its own answers only the
+  operator, on a server too.
+- **A server with `models` or a `modelList` takes every name that starts with its own and a `/`.** If your proxy
+  lists models such as `openai/gpt-x`, call the server something else than `openai`.
+- A version of the bot from before this setting refuses a config that has it, and then
+  answers nobody. Remove `modelServers` before you go back to one. The same goes for `models`, `modelList`, `efforts`
+  and `thinkingTokens`.
+
+`localLlm` is one such server. It is always called `local`.
 
 #### How hard a server's model thinks
 
-Every model takes other levels, and some refuse a request with one they do not know. So the bot
-only offers `/effort` where `efforts` says what the model takes:
+Every model takes other levels, and some refuse a request with one they do not know. So
+`/effort` only works where `efforts` says what the model takes:
 
 - **A level it does not take** is replaced by the next lower one, or by its lowest. With
   `["low", "high", "max"]`, `xhigh` becomes `high`. `/effort` and `/model show` say so.
-- **Nothing set** means `high`, also without `efforts`. An `effortLevel` in the
-  `.claude/settings.json` of a project does not count on a server: it was written for another model.
+- **Nothing set** means `high`, or the nearest to it. Without `efforts` it is up to Claude's agent,
+  which also says `high` for a model it does not know.
 - **`"efforts": []`** sends no level at all, for a server that refuses all of them.
+- **The level counts for everything there**, also for subagents and skills that name their own. An
+  `effortLevel` in the `.claude/settings.json` of a project never counts on a server: it was
+  written for another model.
 
 Some models never think unless a request asks for it in so many words. `thinkingTokens` does:
 
@@ -366,18 +379,9 @@ Some models never think unless a request asks for it in so many words. `thinking
 ```
 
 Replies then take longer and cost more, and whether they get better depends on the model, so try it
-with your own work. It counts for every request, those of subagents and summaries too. On Telnyx,
-DeepSeek V4.1 Flash thinks only with it. Its thinking does not show in the count of tokens by
-itself, only as part of the reply's.
-- **Everybody on the allowlist can use a server**, also while Codex itself is on your ChatGPT
-  plan. But a bot that has no API key, proxy or cloud account of its own answers only the
-  operator, on a server too.
-- **A server with `models` or a `modelList` takes every name that starts with its own and a `/`.** If your proxy
-  lists models such as `openai/gpt-x`, call the server something else than `openai`.
-- A version of the bot from before this setting refuses a config that has it, and then
-  answers nobody. Remove `modelServers` before you go back to one. The same goes for `models` and `modelList`.
-
-`localLlm` is one such server. It is always called `local`.
+with your own work. It counts for every request, those of subagents and summaries too. Other models
+of the server have it as well, unless theirs is `0`. On Telnyx, DeepSeek V4.1 Flash thinks only with
+it. What it thought is not shown, and counts as part of the reply.
 
 ### Extra tools (`mcpServers`)
 
