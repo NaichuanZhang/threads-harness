@@ -5,16 +5,13 @@
  *
  * Audio never leaves the machine.
  *
- * Setup (one-time, no root required — see scripts/setup-whispercpp.sh):
- *   git clone --depth 1 https://github.com/ggml-org/whisper.cpp data/asr/whisper.cpp
- *   cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
- *   ./models/download-ggml-model.sh small
+ * Setup (one-time, no root required): `npm run transcribe:setup`, which is
+ * scripts/setup-whispercpp.sh.
  *
  * Overrides:
  *   WHISPER_CPP_BIN    — path to the whisper-cli binary
- *   WHISPER_CPP_MODEL  — path to the .bin GGML model. Defaults to the
- *                         multilingual ggml-small.bin when present, else
- *                         falls back to the English-only ggml-base.en.bin.
+ *   WHISPER_CPP_MODEL  — path to the .bin GGML model (default: the one that
+ *                         was installed last, see whisper-model.ts).
  *   WHISPER_CPP_LANG   — language code passed to whisper-cli's `-l` flag
  *                         (default: "auto" — detected per message).
  *                         Only meaningful with a multilingual model; the
@@ -42,7 +39,6 @@ import { writeFileSync, unlinkSync, existsSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { randomBytes } from "crypto";
-import { DATA_DIR } from "../shared/paths.js";
 import {
   buildWhisperArgs,
   collapseRepeats,
@@ -50,14 +46,13 @@ import {
   parseAllowedLangs,
   parseDetectedLanguage,
 } from "./whisper-args.js";
+import { ASR_DIR, installedModel, isEnglishOnly, modelName } from "./whisper-model.js";
 
 export { buildWhisperArgs, collapseRepeats };
 
-const ASR_DIR = join(DATA_DIR, "asr", "whisper.cpp");
-
 const DEFAULT_BIN = join(ASR_DIR, "build", "bin", "whisper-cli");
-const MULTILINGUAL_MODEL = join(ASR_DIR, "models", "ggml-small.bin");
-const ENGLISH_ONLY_MODEL = join(ASR_DIR, "models", "ggml-base.en.bin");
+/** Named when there is no model at all. */
+const USUAL_MODEL = join(ASR_DIR, "models", "ggml-base.en.bin");
 const DEFAULT_LANG = "auto";
 const DEFAULT_VAD_MODEL = join(ASR_DIR, "models", "ggml-silero-v6.2.0.bin");
 
@@ -71,16 +66,8 @@ function binPath(): string {
   return process.env.WHISPER_CPP_BIN || DEFAULT_BIN;
 }
 
-/**
- * The multilingual model when it is on disk, else the English-only one, so
- * either download works without an env override.
- */
-function defaultModelPath(): string {
-  return existsSync(MULTILINGUAL_MODEL) ? MULTILINGUAL_MODEL : ENGLISH_ONLY_MODEL;
-}
-
 function modelPath(): string {
-  return process.env.WHISPER_CPP_MODEL || defaultModelPath();
+  return process.env.WHISPER_CPP_MODEL || installedModel() || USUAL_MODEL;
 }
 
 function langCode(): string {
@@ -163,93 +150,71 @@ function shortDetail(res: CommandResult, maxLen = 300): string {
 // Readiness check (cached)
 // ---------------------------------------------------------------------------
 
-let setupChecked = false;
-let setupAvailable = false;
-let setupPromise: Promise<boolean> | null = null;
-let setupFailureReason: string | null = null;
+/** What is missing. `short` is for people in Discord, so it has no paths of this machine. */
+export interface NotReady {
+  short: string;
+  reason: string;
+  /** Nobody has set it up yet, rather than something being broken. */
+  isOff?: boolean;
+}
+
+let isReady = false;
+let checking: Promise<NotReady | undefined> | undefined;
+let lastProblem: NotReady | undefined;
+
+async function findProblem(): Promise<NotReady | undefined> {
+  const bin = binPath();
+  const model = modelPath();
+  if (!existsSync(bin)) {
+    const isOff = !process.env.WHISPER_CPP_BIN && !existsSync(model);
+    return { short: isOff ? "they are not set up" : "the whisper.cpp program is missing", reason: `whisper.cpp binary missing at ${bin}. Run npm run transcribe:setup, or set WHISPER_CPP_BIN.`, isOff };
+  }
+  if (!existsSync(model)) {
+    return { short: "the model is missing", reason: `whisper.cpp model missing at ${model}. Run npm run transcribe:setup, or set WHISPER_CPP_MODEL.` };
+  }
+  const ffmpeg = await runCommand("ffmpeg", ["-version"], { timeoutMs: 5_000 });
+  if (ffmpeg.code !== 0) {
+    return { short: "`ffmpeg` is missing", reason: `ffmpeg not found on PATH (${shortDetail(ffmpeg)}). Install it, e.g. 'apt-get install -y ffmpeg' or 'brew install ffmpeg'.` };
+  }
+  // A bad build, a missing shared library or another architecture.
+  const help = await runCommand(bin, ["--help"], { timeoutMs: 10_000 });
+  if (help.code !== 0) {
+    return { short: "whisper.cpp does not start", reason: `whisper.cpp binary at ${bin} is present but failed to execute (${shortDetail(help)}). Try rebuilding it.` };
+  }
+  return undefined;
+}
 
 /**
- * Check whether the whisper.cpp backend is usable: ffmpeg on PATH, the
- * native binary present and executable, and the model file present.
- * Result is cached for the process lifetime.
+ * Can this machine transcribe? Undefined when it can, which is remembered. What is missing
+ * is looked for again each time, so that nobody has to restart the bot after the setup.
  */
-export async function ensureWhisperCppReady(): Promise<boolean> {
-  if (setupChecked) return setupAvailable;
-  if (setupPromise) return setupPromise;
-
-  setupPromise = (async () => {
-    const finish = (ok: boolean, reason: string | null) => {
-      setupChecked = true;
-      setupAvailable = ok;
-      setupFailureReason = reason;
-      if (!ok) console.error(`[whispercpp] unavailable: ${reason}`);
-      return ok;
-    };
-
-    const ffmpegCheck = await runCommand("ffmpeg", ["-version"], {
-      timeoutMs: 5_000,
-    });
-    if (ffmpegCheck.code !== 0) {
-      return finish(
-        false,
-        `ffmpeg not found on PATH (${shortDetail(ffmpegCheck)}). Install it, e.g. 'apt-get install -y ffmpeg'.`,
-      );
-    }
-
-    const bin = binPath();
-    if (!existsSync(bin)) {
-      return finish(
-        false,
-        `whisper.cpp binary missing at ${bin}. Run scripts/setup-whispercpp.sh (needs cmake + g++, no root) or set WHISPER_CPP_BIN.`,
-      );
-    }
-
-    const model = modelPath();
-    if (!existsSync(model)) {
-      return finish(
-        false,
-        `whisper.cpp model missing at ${model}. Run scripts/setup-whispercpp.sh or set WHISPER_CPP_MODEL.`,
-      );
-    }
-
-    // Confirm the binary actually executes on this arch (catches a bad
-    // build, missing shared libs, wrong architecture, etc).
-    const help = await runCommand(bin, ["--help"], { timeoutMs: 10_000 });
-    if (help.code !== 0) {
-      return finish(
-        false,
-        `whisper.cpp binary at ${bin} is present but failed to execute (${shortDetail(help)}). Try rebuilding it.`,
-      );
-    }
-
+export async function whyNotReady(): Promise<NotReady | undefined> {
+  if (isReady) return undefined;
+  checking ??= findProblem().finally(() => (checking = undefined));
+  lastProblem = await checking;
+  if (!lastProblem && !isReady) {
+    isReady = true;
     console.log(
-      `[whispercpp] ready — bin=${bin} model=${model} lang=${langCode()} threads=${threadCount()} allowed=${allowedLangs().join(",") || "any"} prompt=${promptText() ? "on" : "off"} vad=${vadModelPath() ?? "off"}`,
+      `[whispercpp] ready — bin=${binPath()} model=${modelPath()} lang=${langCode()} threads=${threadCount()} allowed=${allowedLangs().join(",") || "any"} prompt=${promptText() ? "on" : "off"} vad=${vadModelPath() ?? "off"}`,
     );
-    return finish(true, null);
-  })();
-
-  return setupPromise;
+  }
+  return lastProblem;
 }
 
-/**
- * Diagnostic snapshot of whisper.cpp readiness, so callers can log *why*
- * the backend was skipped rather than just "transcription failed".
- */
-export function getWhisperCppStatus(): {
-  checked: boolean;
-  ready: boolean;
-  reason: string | null;
-  bin: string;
-  model: string;
-} {
-  return {
-    checked: setupChecked,
-    ready: setupAvailable,
-    reason: setupFailureReason,
-    bin: binPath(),
-    model: modelPath(),
-  };
+/** The command that sets it up, as people are told. */
+export const TRANSCRIBE_SETUP = "npm run transcribe:setup";
+
+/** Whether voice messages are transcribed, and how, in a line for people. */
+export async function describeTranscription(): Promise<string> {
+  const problem = await whyNotReady();
+  if (problem) return `${problem.isOff ? "off" : `not working: ${problem.short}`}. To set them up, run \`${TRANSCRIBE_SETUP}\` on the bot's machine`;
+  const lang = langCode();
+  const languages = isEnglishOnly(modelPath()) ? "English only" : lang !== DEFAULT_LANG ? lang : allowedLangs().join(", ") || "any language";
+  return `on, model ${modelName(modelPath())}, ${languages}`;
 }
+
+/** Why the last voice message could not be transcribed, when that was not about the message. */
+export const transcriptionProblem = (): NotReady | undefined => lastProblem;
 
 // ---------------------------------------------------------------------------
 // Download helper
@@ -369,13 +334,7 @@ export async function transcribeAudioWhisperCpp(
   url: string,
   filename?: string,
 ): Promise<string | null> {
-  const ready = await ensureWhisperCppReady();
-  if (!ready) {
-    console.log(
-      `[whispercpp] backend unavailable — skipping. Reason: ${setupFailureReason || "unknown"}`,
-    );
-    return null;
-  }
+  if (await whyNotReady()) return null;
 
   const audioBuffer = await downloadFile(url);
   const ext = filename?.split(".").pop() || "ogg";

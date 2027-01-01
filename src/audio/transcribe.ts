@@ -11,7 +11,7 @@
 
 import {
   transcribeAudioWhisperCpp,
-  getWhisperCppStatus,
+  transcriptionProblem,
 } from "./whispercpp-transcribe.js";
 
 /**
@@ -43,7 +43,7 @@ export async function transcribeAudio(
       lastFailureSummary = null;
       return text;
     }
-    reason = getWhisperCppStatus().reason || "no transcript produced (silent or non-speech audio?)";
+    reason = transcriptionProblem()?.reason || "no transcript produced (silent or non-speech audio?)";
   } catch (err) {
     console.error("[audio] whisper.cpp transcription attempt failed:", err);
     reason = err instanceof Error ? err.message : String(err);

@@ -26,7 +26,7 @@ How the pieces fit together. `CLAUDE.md` has the implementation-level notes.
 
 **Voice Messages** — Discord voice DMs and audio attachments are automatically detected and transcribed, entirely on-device:
 
-- **whisper.cpp** — fully local, a native binary plus a GGML model. Needs no Python, pip, or root, which makes it the only local option on hosts with a broken/absent Python packaging stack. One-time setup: `./scripts/setup-whispercpp.sh` (requires `git`, `cmake`, `g++`, `ffmpeg`). Override paths with `WHISPER_CPP_BIN` / `WHISPER_CPP_MODEL`, thread count with `WHISPER_CPP_THREADS` (default 4).
+- **whisper.cpp** — fully local, a native binary plus a GGML model. Needs no Python, pip, or root, which makes it the only local option on hosts with a broken/absent Python packaging stack. One-time setup: `npm run transcribe:setup` (see [Voice messages](configuration.md#voice-messages)). Override paths with `WHISPER_CPP_BIN` / `WHISPER_CPP_MODEL`, thread count with `WHISPER_CPP_THREADS` (default 4).
 
 The transcribed text is passed to the agent as the message content. If whisper.cpp is unavailable the user gets a friendly message and the logs record why (e.g. `whisper.cpp: binary missing at ...`). Supports OGG, MP3, WAV, M4A, WebM, FLAC, and other common audio formats.
 

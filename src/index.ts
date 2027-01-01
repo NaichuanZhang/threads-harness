@@ -43,6 +43,7 @@ import { warmServerLists } from "./shared/server-list-refresh.js";
 import { compactionReport } from "./sdk/compaction.js";
 import { profileReport } from "./sdk/profile-setup.js";
 import { hasDirectApi } from "./providers/claude/auth.js";
+import { describeTranscription } from "./audio/whispercpp-transcribe.js";
 import { startupReport } from "./providers/registry.js";
 import { accessWarnings } from "./shared/access.js";
 import { serverNotModelNote } from "./shared/local-model.js";
@@ -321,6 +322,7 @@ async function main(): Promise<void> {
   console.log(`[discordclaw] Skills: ${skillService.list().length}`);
   console.log(`[discordclaw] mem9: ${mem9Ready ? "enabled (cloud memory)" : "disabled (local only)"}`);
   console.log(`[discordclaw] Browser: ${browserStatus}`);
+  console.log(`[discordclaw] Voice messages: ${await describeTranscription()}`);
   console.log("[discordclaw] ========================================");
   // The sizes of the models come from their providers, which the start does not wait for.
   void listModels()
