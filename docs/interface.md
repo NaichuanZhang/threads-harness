@@ -487,8 +487,8 @@ curl -s --unix-socket data/control.sock -X DELETE http://bot/places/inbox
 ```
 
 **Before you go back to an older version,** copy `contexts` from there into the config, without the places
-under `problems`, and into the context of the same name where there is one. Servers with `mentions` go into
-`mentionOnlyGuildIds`. Then take out the need.
+under `problems`, and into the context of the same name where there is one. `places` go into the app's entry, and servers with
+`mentions` into `mentionOnlyGuildIds`. Then take out the need.
 
 ### Choose who answers
 
