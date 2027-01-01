@@ -449,6 +449,21 @@ A thread can also start on a model, with an effort if you like:
 - `/thread prompt:… model:… effort:…`
 - `[opus] …` or `[opus high] …` at the start of a message in a channel
 
+**It is tried out first.** Before anything changes, the bot asks the new model one short question, over the
+same connection and with the same effort and thinking that your conversation would get, and the answer has
+to be an OK. If it is not, the reply says what went wrong and everything stays as it was:
+
+```
+❌ Nothing changed: **org/Flash · big-box** with high effort did not pass a short test. API Error: 400 …
+```
+
+- It takes a few seconds, up to one minute, and up to three on a model server, which may have to load the model first.
+- The question is not part of your conversation, leaves no record, and costs next to nothing.
+- What has answered within the last hour, there or in a conversation, is not asked again.
+- The same goes for [`/effort`](#cost-and-depth-cache-and-effort), for the model of a `/cron` job, for the two models behind `auto`, and for an
+  [app](interface.md) that chooses a model. A new thread on a model of its own (`/thread model:`, `[opus] …`) is not
+  tried first: its first answer shows at once whether it works. Neither is what you write into `data/config.json`.
+
 **What happens to the conversation** when you change its model:
 
 - **Another model of the same agent** goes on with the same conversation. Claude changes at once,
@@ -735,7 +750,7 @@ Codex only knows `/effort`.
   minutes with `FORCE_PROMPT_CACHING_5M=1` in `.env`. Scheduled jobs that open
   their own thread, and subagents, use 5 minutes: nobody goes on with those.
 - **`/effort level:low|medium|high|xhigh|max`**: how hard the model thinks. Not
-  every model has every level. Default: the model's own.
+  every model has every level, so a new one is [tried out first](#choosing-the-model-model-set). Default: the model's own.
 
 Changing either makes an open session read its conversation once without the cache. A new
 effort counts at once in Claude, and from the next reply on in Codex.

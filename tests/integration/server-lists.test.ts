@@ -20,6 +20,8 @@ for (const name of ["BASE_URL", "MODEL", "CONTEXT", "MAX_OUTPUT", "LEAN"]) vi.st
 
 /** The environment of every child that was started. */
 const started: Array<Record<string, string>> = [];
+/** Every change of a model is tried out first, see model-check.test.ts. Here each of them works. */
+vi.mock("../../src/sdk/try-model.js", async (original) => ({ ...(await original<object>()), firstFailure: async () => undefined }));
 vi.mock("@anthropic-ai/claude-agent-sdk", async (orig) => ({
   ...((await orig()) as object),
   query: ({ prompt, options }: { prompt: AsyncIterable<unknown>; options: { env: Record<string, string> } }) => {
@@ -341,10 +343,10 @@ describe("choosing a listed model", () => {
     expect(setting()).toBe("host/org/New-1");
   });
 
-  it("says when nobody could check the name", async () => {
+  it("takes a name that no list could confirm, because it was tried out", async () => {
     lists = { [LIST]: new Error("down") };
     const { type, setting } = place();
-    expect(await type("host/org/Pro-5.3")).toContain("⚠️ Not verified");
+    expect(await type("host/org/Pro-5.3")).toContain("answers here");
     expect(setting()).toBe("host/org/Pro-5.3");
   });
 

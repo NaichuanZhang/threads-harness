@@ -175,6 +175,25 @@ describe("a Codex thread", () => {
     expect(askedFor("thread/start")).toEqual([expect.objectContaining({ ephemeral: true, config: { project_doc_max_bytes: 0 } })]);
   });
 
+  it("is tried out with one question, which leaves no record and sees no notes", async () => {
+    const { firstFailure } = await import("../../src/sdk/try-model.js");
+    expect(await firstFailure([{ provider: codex, model: "codex/gpt-test", effort: "high" }])).toBeUndefined();
+    const [start] = askedFor("thread/start");
+    expect(start).toMatchObject({ model: "gpt-test", ephemeral: true, sandbox: "read-only", config: { project_doc_max_bytes: 0, mcp_servers: {} } });
+    expect(start).not.toHaveProperty("developerInstructions");
+    expect(askedFor("turn/start")).toEqual([expect.objectContaining({ effort: "high", input: [expect.objectContaining({ text: "Reply with the single word OK." })] })]);
+  });
+
+  it("is not tried out while a conversation runs on it", async () => {
+    const { firstFailure, forgetWorking } = await import("../../src/sdk/try-model.js");
+    forgetWorking();
+    const t = thread();
+    await t.say("hello");
+    await t.until(/📊/);
+    expect(await firstFailure([{ provider: codex, model: "codex/gpt-test" }])).toBeUndefined();
+    expect(askedFor("thread/start")).toHaveLength(1);
+  });
+
   it("adds a message to the running turn, and starts a new one when that turn is just over", async () => {
     const t = thread();
     await t.say("please wait");

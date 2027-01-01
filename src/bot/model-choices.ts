@@ -200,7 +200,7 @@ export function choiceNamed(typed: string): ThreadModelChoice | undefined {
   return provider && choice?.kind === "model" && providerOf(choice.id) !== provider ? undefined : choice;
 }
 
-export type ModelOption = { ok: true; model?: string; warning?: string } | { ok: false; error: string };
+export type ModelOption = { ok: true; model?: string } | { ok: false; error: string };
 
 /**
  * A model of the bot's own connections, checked against the lists. No model: a word
@@ -227,9 +227,9 @@ export async function validateModelOption(typed: string): Promise<ModelOption> {
   const short = ids.filter((each) => shortModelName(each).toLowerCase() === name.toLowerCase());
   if (short.length > 0) return { ok: true, model: short[0] };
 
-  // Not a reason to block a model that may well be there, but worth saying.
+  // Not a reason to block a model that may well be there. Whoever asks tries it out before it is used.
   if (list.source === "fallback" && (!provider || providerOf(id) === provider)) {
-    return { ok: true, model: id, warning: NOT_VERIFIED };
+    return { ok: true, model: id };
   }
   const suggestions = rankModelIds(ids, name).slice(0, 8);
   const hint = suggestions.length
@@ -238,16 +238,14 @@ export async function validateModelOption(typed: string): Promise<ModelOption> {
   return { ok: false, error: `❌ \`${name}\` is not a model this bot can use.${hint}` };
 }
 
-export type ReadChoice = { choice: ThreadModelChoice; warning?: string } | { error: string };
-
-const NOT_VERIFIED = "the model list could not be read, so this is not verified";
+export type ReadChoice = { choice: ThreadModelChoice } | { error: string };
 
 async function readServer(typed: string): Promise<ReadChoice> {
   await askAboutUnlisted(typed);
   const name = serverNamed(typed) ?? typed;
   const problem = serverProblem(name);
   if (problem) return { error: `⚠️ ${problem}` };
-  return { choice: { kind: "server", name }, ...(isUnlisted(name) ? { warning: NOT_VERIFIED } : {}) };
+  return { choice: { kind: "server", name } };
 }
 
 /** The same as `choiceNamed`, but it asks the agents for a name that is not known yet, and says what is wrong with it. */
@@ -258,5 +256,5 @@ export async function readChoice(typed: string): Promise<ReadChoice> {
   const checked = await validateModelOption(known?.id ?? typed);
   if (!checked.ok) return { error: checked.error };
   if (!checked.model) return { error: "❌ Say which model." };
-  return { choice: { kind: "model", id: checked.model }, ...(checked.warning ? { warning: checked.warning } : {}) };
+  return { choice: { kind: "model", id: checked.model } };
 }

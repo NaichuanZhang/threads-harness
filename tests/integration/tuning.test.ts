@@ -14,6 +14,8 @@ let hold: Promise<void> | undefined;
 /** Tokens the conversation has after a turn. */
 let filled = 0;
 
+/** Every change of a model is tried out first, see model-check.test.ts. Here each of them works. */
+vi.mock("../../src/sdk/try-model.js", async (original) => ({ ...(await original<object>()), firstFailure: async () => undefined }));
 vi.mock("@anthropic-ai/claude-agent-sdk", async (orig) => ({
   ...((await orig()) as object),
   query: ({ prompt, options }: { prompt: AsyncIterable<unknown>; options: Record<string, any> }) => {

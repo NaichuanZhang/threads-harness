@@ -24,6 +24,7 @@ import {
   validateModelOption,
   type Choice,
 } from "./model-choices.js";
+import { sayTrying, whyNotEffort, whyNotEffortEverywhere, whyNotJobModel, whyNotModelEverywhere } from "./model-check.js";
 import { profileNote, setForChannel, switchConversation } from "./model-switch.js";
 import { setUpProviders } from "../providers/registry.js";
 import { describeTranscription } from "../audio/whispercpp-transcribe.js";
@@ -988,34 +989,32 @@ async function handleModel(
 
   const name = interaction.options.getString("name", true);
   const here = { channelId, parentId: parentOf(interaction), guildId };
-  const content = isSwitch
-    ? await switchConversation(here, user.id, name)
-    : isHere
-      ? await setForChannel(here, user.id, name)
-      : await setModel(name);
-  await interaction.editReply({ content });
+  const change = isSwitch ? switchConversation(here, user.id, name) : isHere ? setForChannel(here, user.id, name) : setModel(user.id, name);
+  await interaction.editReply({ content: await sayTrying(interaction, change) });
   console.log(`[bot] /model set "${name}" (${isHere ? channelId : "everywhere"}) by ${user.tag}`);
 }
 
 /** `/model set where:everywhere`: pin a model, hand over to the router (`auto`), or neither (`default`). */
-async function setModel(name: string): Promise<string> {
+async function setModel(userId: string, name: string): Promise<string> {
   const result = await validateModelOption(name);
   if (!result.ok) return result.error;
+  const isAuto = !result.model && readLabel(cleanModelName(name)).name.toLowerCase() === AUTO_MODEL_VALUE;
+  const failed = await whyNotModelEverywhere(userId, result.model, isAuto);
+  if (failed) return failed.problem;
 
   const running = "\n-# Open conversations without a model of their own get it when their agent next starts. `/model set` in a thread changes that one now.";
 
   if (result.model) {
     setSelectedModel(result.model);
     return (
-      `${result.warning ? "⚠️" : "✅"} Model set to \`${modelLabel(result.model)}\` everywhere` +
-      `${result.warning ? `, but ${result.warning}` : ""}.` +
+      `✅ Model set to \`${modelLabel(result.model)}\` everywhere.` +
       (isModelRouterEnabled() ? " The router stands down until `/model set name:auto where:everywhere`." : "") +
       running +
       (setUpProviders().length > 1 ? "\n-# One with another agent stays with that agent." : "")
     );
   }
 
-  if (readLabel(cleanModelName(name)).name.toLowerCase() === AUTO_MODEL_VALUE) {
+  if (isAuto) {
     enableAutoMode();
     const envPin = getSdkModelPin();
     return (
@@ -1908,7 +1907,6 @@ async function handleCron(
       }
 
       let model: string | undefined;
-      let modelWarning: string | undefined;
       if (modelInput) {
         const result = await validateModelOption(modelInput);
         if (!result.ok) {
@@ -1916,13 +1914,18 @@ async function handleCron(
           return;
         }
         model = result.model;
-        modelWarning = result.warning;
       }
 
       const payload: CronPayload = { kind: "agentTurn", message, model };
       const refusal = jobRefusal(interaction.user.id, payload, deliveryChannelId);
       if (refusal) {
         await interaction.editReply({ content: refusal });
+        return;
+      }
+
+      const failed = model && (await sayTrying(interaction, whyNotJobModel(interaction.user.id, model, deliveryChannelId)));
+      if (failed) {
+        await interaction.editReply({ content: failed.problem });
         return;
       }
 
@@ -1943,9 +1946,7 @@ async function handleCron(
         ? `<t:${Math.floor(job.state.nextRunAtMs / 1000)}:R>`
         : "not scheduled";
 
-      const modelNote = model
-        ? `\nModel: \`${model}\`${modelWarning ? ` (⚠️ ${modelWarning})` : ""}`
-        : "";
+      const modelNote = model ? `\nModel: \`${model}\`` : "";
 
       const agentNote = isAgentJob(job)
         ? "\n-# Each run gets its own thread and session."
@@ -1993,6 +1994,12 @@ async function handleCron(
         return;
       }
 
+      const failed = result.model && (await sayTrying(interaction, whyNotJobModel(interaction.user.id, result.model, cronService.resolveDelivery(job)?.channelId)));
+      if (failed) {
+        await interaction.editReply({ content: failed.problem });
+        return;
+      }
+
       const updated = cronService.update(id, { payload });
 
       if (!updated) {
@@ -2007,8 +2014,7 @@ async function handleCron(
       await interaction.editReply({
         content:
           (result.model
-            ? `${result.warning ? "⚠️" : "✅"} Job **${job.name}** will now run on \`${result.model}\`` +
-              `${result.warning ? ` — ${result.warning}` : ""}.`
+            ? `✅ Job **${job.name}** will now run on \`${result.model}\`.`
             : `✅ Job **${job.name}** now inherits the global model (\`${resolveModel()}\`).`) +
           setModelNote,
       });
@@ -2415,7 +2421,13 @@ async function handleTuning(
     return;
   }
   await interaction.deferReply({ ephemeral: true });
-  setTuning(kind, picked === "default" ? undefined : picked, everywhere ? "everywhere" : { channelId, guildId: interaction.guildId });
+  const value = picked === "default" ? undefined : picked;
+  if (kind === "effort") {
+    const here = { channelId, parentId };
+    const failed = await sayTrying(interaction, everywhere ? whyNotEffortEverywhere(interaction.user.id, here, value) : whyNotEffort(interaction.user.id, here, value));
+    if (failed) return void (await interaction.editReply({ content: failed.problem }));
+  }
+  setTuning(kind, value, everywhere ? "everywhere" : { channelId, guildId: interaction.guildId });
   const { updated, reopened, later } = await applySdkTuning();
   const now = resolveTuning(kind, channelId, parentId);
   const lines = [tuningReply(kind, now, planned, channelId)];

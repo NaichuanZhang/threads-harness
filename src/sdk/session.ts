@@ -95,6 +95,7 @@ import { createLogger } from "../logging/logger.js";
 import { formatPlanUsage, latestPlanUsage, rememberPlanUsage } from "./plan-usage.js";
 import { computeTurnCost } from "./turn-cost.js";
 import { figuresOf, turnMetrics } from "./turn-metrics.js";
+import { noteWorking } from "./try-model.js";
 import { compactAtNow, type SessionTuning } from "./tuning.js";
 import { describeWorkDir, forgetWorkDir, openWorkDir, withoutPaths, type WorkDir } from "./work-dir.js";
 import {
@@ -1443,6 +1444,7 @@ export class SdkSession {
     this.pendingReplay = this.saysWhatItSaw ? this.pendingReplay.filter(({ id }) => !this.seen.has(id)) : [];
     // A refused request can arrive as a reply as well. Once is enough.
     if (event.error && (this.isQuiet || event.error.trim() !== lastText)) this.sayProblem(`⚠️ Turn ended with an error: ${event.error.slice(0, 500)}`);
+    this.noteWorking(event, ranOn);
     // Before the footer, which counts with it. After a change of model in the turn, Codex still reports the window of the one before.
     if (event.usage?.window && this.at && ranOn.earlierModels.length === 0) noteWindow(this.at, event.usage.window);
     const footer = foldSubagentReport(event.usage ? this.formatUsage(event.usage, ranOn) : null, subagents);
@@ -1451,6 +1453,14 @@ export class SdkSession {
     this.keepTotals(event);
     // Before it begins with a message that came too late for this turn.
     if (this.moving) this.endAgent();
+  }
+
+  /** So that a change to what is in use here is not tried out first. Not when another model stood in. */
+  private noteWorking({ error, usage }: { error?: string; usage?: TurnUsage }, { turnModels, earlierModels }: { turnModels: readonly string[]; earlierModels: readonly string[] }): void {
+    const { at, provider, local, tuning, activeModel } = this;
+    if (error || !usage || !at?.model || earlierModels.length > 0) return;
+    if (decideTurnModel({ activeModel, turnModels, usageModel: null }).failoverFrom) return;
+    noteWorking({ provider, local, model: at.model, effort: tuning.effort });
   }
 
   /** What is kept of a turn: what it cost, how full the conversation is, and that the agent has caught up. */

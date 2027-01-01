@@ -10,6 +10,8 @@ vi.stubEnv("ANTHROPIC_MODEL", "");
 vi.stubEnv("SDK_ANTHROPIC_MODEL", "");
 vi.stubEnv("ENABLE_PROMPT_CACHING_1H", "");
 
+/** Every change of a model is tried out first, see model-check.test.ts. Here each of them works. */
+vi.mock("../../src/sdk/try-model.js", async (original) => ({ ...(await original<object>()), firstFailure: async () => undefined }));
 vi.mock("@anthropic-ai/claude-agent-sdk", async (orig) => ({
   ...((await orig()) as object),
   query: ({ prompt }: { prompt: AsyncIterable<unknown> }) => {

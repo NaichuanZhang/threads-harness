@@ -232,6 +232,10 @@ The agents do it themselves. The bot decides when, shows that, and says when it 
 - **When the CLI gives up** (`terminal_reason: "rapid_refill_breaker"`, three summaries in a row with fewer than three requests in between), `thrashingText()` replaces its hint and names the setting to raise. The CLI says it twice, as a reply and as the result; both get the same words, so the channel gets it once.
 - **`fits()`** compares a conversation with `Destination.takesUpTo`, 70% of the model's own window. What people set counts for every model alike, so it is no reason to leave a conversation. Neither is what an agent reported, or it would depend on which models have run since the start.
 
+### Trying a model out
+
+Every command that changes a model or an effort asks `bot/model-check.ts` first, which has `sdk/try-model.ts` put one question to what would answer then (`candidatesFor()`; with the router both of its models). Only an OK counts: a proxy can answer 200 with an error in words. Nothing is saved before that, and the settings are read again after it, because it takes a while. What is in use already is not tried (`isSameCandidate()`: agent, entry of the server, model and the effort as it would really be sent), nor what worked within the hour, which a finished turn says as well (`noteWorking()` in `finishTurn()`, not after a failover). `StartOptions.isTrial` is a start like any other, so that the connection, effort and thinking are those of a conversation, minus our tools, notes, settings files and the record. One built-in tool stays in, because some models refuse any. `canPass()` tells an overload from a wrong name, by the words: for an app that is a 503 and not a 502. In other tests `firstFailure` is a stand-in.
+
 ### Changing the model of a conversation
 
 `/model set` in a thread or DM (`bot/model-switch.ts#switchConversation()`) saves the choice and calls `applySdkModel()`, which compares where the running agent is (`SdkSession.at`, a `Destination`) with where the settings point now:

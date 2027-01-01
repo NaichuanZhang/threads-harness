@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BOT, FakeDiscord, GUILD, type FakeChannel } from "../helpers/fake-discord.js";
 
 const { agent } = vi.hoisted(() => ({ agent: { outcome: "anew" as string | null, refuses: false, retuned: 0 } }));
+/** Every change of a model is tried out first, see model-check.test.ts. Here each of them works. */
+vi.mock("../../src/sdk/try-model.js", async (original) => ({ ...(await original<object>()), firstFailure: async () => undefined }));
 vi.mock("../../src/sdk/index.js", async (original) => ({
   ...((await original()) as object),
   applySdkModel: async () => {
@@ -348,9 +350,9 @@ describe("who answers in one of its places", () => {
     expect(getChannelConfig(one.id)?.settings).toMatchObject({ localModel: "work" });
   });
 
-  it("says when it could not be looked up", async () => {
+  it("can be one that no list could confirm, because it was tried out", async () => {
     vi.stubGlobal("fetch", async () => Promise.reject(new Error("no network")));
-    expect((await set({ model: "claude-next-9" })).body).toMatchObject({ model: "claude-next-9", warning: expect.stringContaining("not verified") });
+    expect((await set({ model: "claude-next-9" })).body).toMatchObject({ model: "claude-next-9" });
     vi.unstubAllGlobals();
   });
 

@@ -6,6 +6,8 @@ import path from "node:path";
 import { ChannelType } from "discord.js";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+/** Every change of a model is tried out first, see model-check.test.ts. Here each of them works. */
+vi.mock("../../src/sdk/try-model.js", async (original) => ({ ...(await original<object>()), firstFailure: async () => undefined }));
 vi.mock("../../src/shared/paths.js", async (original) => {
   const { mkdtempSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");

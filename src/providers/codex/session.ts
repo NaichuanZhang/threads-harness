@@ -95,8 +95,8 @@ async function threadParams(options: StartOptions, sockets: ToolSocket[]): Promi
     cwd: options.cwd,
     // Unguarded by operator choice, like every session.
     approvalPolicy: "never",
-    sandbox: "danger-full-access",
-    developerInstructions: options.instructions,
+    sandbox: options.isTrial ? "read-only" : "danger-full-access",
+    ...(options.isTrial ? { ephemeral: true, baseInstructions: options.instructions } : { developerInstructions: options.instructions }),
     config: {
       ...gateway?.config,
       ...(local ? { model_context_window: local.contextTokens } : {}),
@@ -107,7 +107,7 @@ async function threadParams(options: StartOptions, sockets: ToolSocket[]): Promi
       // some of those above are for others: Codex takes all of them or none.
       project_doc_fallback_filenames: ["CLAUDE.md"],
       // For all of them together. Its usual 32 KB would cut off the thread's own, which come last.
-      project_doc_max_bytes: 256 * 1024,
+      project_doc_max_bytes: options.isTrial ? 0 : 256 * 1024,
       project_root_markers: isInsideDir(options.workspace, options.cwd) && !options.foreignNotes?.length ? ["sessions"] : [],
     },
   };

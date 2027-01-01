@@ -251,11 +251,17 @@ export function summaryFailure(message: SDKMessage): string | undefined {
  */
 function refusedKey(message: SDKMessage, { server }: RunsOn): AgentEvent | undefined {
   const { subtype, attempt, error } = message as Fields;
-  if (subtype !== "api_retry" || attempt !== 1 || error !== "authentication_failed") return undefined;
+  if (subtype !== "api_retry" || attempt !== 1 || error !== "authentication_failed") return retrying(message);
   const problem = server
     ? `Model server \`${server.name}\` refused the key. Check its \`apiKey\` in data/config.json and .env.`
     : signInProblem();
   return { type: "key-refused", problem };
+}
+
+/** For whoever waits for an answer and gives up before the CLI does. */
+function retrying(message: SDKMessage): AgentEvent | undefined {
+  const { subtype, error, error_status: status } = message as Fields;
+  return subtype === "api_retry" ? { type: "retrying", problem: [status, str(error)?.replaceAll("_", " ")].filter(Boolean).join(" ") || "no connection" } : undefined;
 }
 
 function translate(message: SDKMessage, on: RunsOn): AgentEvent[] {

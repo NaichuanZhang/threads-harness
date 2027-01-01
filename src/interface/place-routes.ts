@@ -107,7 +107,7 @@ export class PlaceRoutes {
     if (profile) throw new Refusal(409, `the profile "${profile.name}" says who answers there`);
 
     const done = await setModelFor({ channelId: id, parentId, guildId: channel.guildId }, { model, effort });
-    if ("problem" in done) throw new Refusal(done.isRefused ? 502 : 400, done.problem);
+    if ("problem" in done) throw new Refusal(done.canPass ? 503 : done.isRefused ? 502 : 400, done.problem);
     log.info("An app said who answers in a place", { app: name, channelId: id, ...done });
     return { status: 200, body: done };
   }
