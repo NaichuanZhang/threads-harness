@@ -153,6 +153,7 @@ function checked<T>(schema: z.ZodType<T>, value: unknown, at: string): T {
 function problemOf(plugin: Plugin): string | undefined {
   const { dir, requires, settings, tools, services } = plugin;
   if (Object.keys(settings).length > MOST_SETTINGS) return `more than ${MOST_SETTINGS} settings`;
+  if (plugin.server && tools.length > 0) return "with a server, all tools come from there. Leave out tools, or make two plugins of it";
   if (Object.keys(services).length > MOST_SERVICES) return `more than ${MOST_SERVICES} services`;
   const twice = tools.find((tool, n) => tools.findIndex(({ name }) => name === tool.name) !== n);
   if (twice) return `two tools have the name ${twice.name}`;

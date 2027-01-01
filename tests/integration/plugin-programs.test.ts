@@ -54,6 +54,7 @@ describe("plugin.json", () => {
   it("needs the interface that has them, and shows what it runs", () => {
     expect(readPlugin(make({ server: { command }, services: { pump: { command } } }))).toMatchObject({ tools: [], server: { command }, services: { pump: { command } } });
     for (const own of [{ server: { command } }, { services: { pump: { command } } }]) expect(() => readPlugin(make({ ...own, interface: 2 }))).toThrow(/a server and services need "interface": 3/);
+    expect(() => readPlugin(make({ server: { command }, tools: [{ name: "look", description: "Looks.", command }] }))).toThrow(/all tools come from there/);
     expect(() => readPlugin(make({ services: { pump: { command: ["node", "pump.mjs"] } } }))).toThrow(/the service pump runs pump\.mjs, which is not in the folder/);
     expect(() => readPlugin(make({ services: Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [`p${n}`, { command }])) }))).toThrow(/more than 5 services/);
     const card = showText(add(make({ server: { command }, services: { pump: { command } } })));

@@ -2,7 +2,8 @@
 
 A plugin is a folder with things that belong together. A **tool** is a program the agent can call. A **skill** is a
 text that tells it how to do something. A **check** is a program that looks for work every few minutes and wakes an
-agent when there is some. You switch a plugin on for a channel, and its settings and keys are asked for in Discord.
+agent when there is some. A **server** is an MCP server that comes with it, and a **service** a program that stays on.
+You switch a plugin on for a channel, and its settings and keys are asked for in Discord.
 
 Which one do I need?
 
@@ -10,9 +11,9 @@ Which one do I need?
 |---|---|
 | Agents that know how to do something | A [skill](../README.md#make-it-yours): one text file |
 | Agents that can do something new, with settings, in some channels | A plugin |
-| A server that somebody else wrote for MCP | [`mcpServers`](configuration.md#extra-tools-mcpservers) |
+| A server that somebody else wrote for MCP | [`mcpServers`](configuration.md#extra-tools-mcpservers), or a plugin with a [server](#a-server) when it is to have settings, or to be in some channels only |
 | Something that is looked at every few minutes, and wakes an agent | A plugin with a [check](#a-check) |
-| Your own program that stays on, posts in threads, or asks with buttons | [The interface for apps](interface.md) |
+| Your own program that posts in threads, or asks with buttons | [The interface for apps](interface.md). A plugin can [keep it running](#a-service) |
 | An agent that others can talk to, with little it can do | A [profile](profiles.md) |
 
 ## Use one
@@ -43,7 +44,7 @@ The address of a repository is enough when there is one plugin in it. For one of
 [`threads-harness-plugin`](https://github.com/topics/threads-harness-plugin).
 
 - **It is off at first.** The card shows who it is from, the very commit the bot has with a link to its files, and the command line of each
-  of its tools and of its check. A skill can tell agents to run anything else, so read its files. Then press **Turn on**:
+  of its tools and of everything that runs by itself. A skill can tell agents to run anything else, so read its files. Then press **Turn on**:
   it is on in this channel and its threads. If you do not want it: `/plugins remove`.
 - **Nobody has reviewed it,** whatever its page says. You trust its author with everything your bot can reach. Only the
   ones marked `official` are from this project.
@@ -260,6 +261,53 @@ npm run plugin:try -- /home/bot/disk --check --set limit=10
 
 Say in `text` which tool to begin with, when the plugin has any. `plugins/ci-watch` is a larger example.
 
+### A server
+
+Tools in `plugin.json` are the same everywhere. When yours depend on the thread, take lists, need more than a
+minute, or are more than ten, bring an [MCP](https://modelcontextprotocol.io) server instead:
+
+```json
+"dev.threads-harness": {
+  "interface": 3,
+  "requires": ["python3"],
+  "server": { "command": ["python3", "server.py"] }
+}
+```
+
+- It speaks MCP over stdin and stdout. What it prints to stderr goes into the log of the bot.
+- **Each agent has one of its own**, which starts and ends with it. `TH_PLACE` says in which thread it is, so it can have
+  other tools in each, or none.
+- **Tools can change while the agent is there.** Send `notifications/tools/list_changed`. Claude's CLI takes new tools
+  that way, but keeps the inputs of one that it knows: give a changed tool a new name.
+- **It is not told who is asking**, because that changes. What depends on `TH_USER_ROLE` has to be a tool in `plugin.json`.
+  A plugin with a server has no such tools beside it, so that is a plugin of its own.
+- Other programs of the folder run as for a tool, and none of the limits below count for its tools. Be short all the
+  same: names, descriptions and inputs are part of every conversation.
+
+`npm run plugin:try -- <folder> --server` starts it and lists its tools, `--server look '{"id": "7"}'` calls one, and
+`--place discord:<id>` says where.
+
+### A service
+
+A program that the bot keeps running while the plugin is on, wherever that is:
+
+```json
+"services": {
+  "inbox": { "command": ["node", "inbox.mjs"] }
+}
+```
+
+- **It talks to the bot over `TH_SOCKET`**, with [the interface for apps](interface.md). For that the operator has to list
+  it under `apps` in `data/config.json`, with a name of its own: say in your README which needs it has.
+- **When it ends, it is started again**, after a second at first and five minutes at last. When it does not stay on for
+  ten minutes, the operator is told. So just end when something is wrong, and say on stderr why.
+- **It is ended and started again** when its settings or the version change, and with the bot. It gets `SIGTERM`, and has three
+  seconds. Keep what you have to know in `TH_DATA`.
+- **What it prints** is in `services/<name>.log` in the plugin's folder below `data/plugins/`. The card says whether it runs.
+- It runs for nobody and in no thread, so it finds the same as a check, and `TH_SOCKET`. A plugin can have five.
+
+`npm run plugin:try -- <folder> --service inbox` runs it in front of you.
+
 ### What a program finds in its environment
 
 | Variable | Meaning |
@@ -269,9 +317,10 @@ Say in `text` which tool to begin with, when the plugin has any. `plugins/ci-wat
 | `TH_PLUGIN` | The plugin's name |
 | `TH_PLACE`, `TH_PARENT` | `discord:` and the id of the thread or channel, and of the channel above it |
 | `TH_FOLDER` | The agent's folder, with uploaded files in `inbox/` |
-| `TH_USER_ID`, `TH_USER_ROLE` | Whose message the agent is working on, and `operator`, `allowed` or `outsider`. Empty when that is nobody, or more than one person at once |
+| `TH_SOCKET` | For a server and a service: the socket of [the interface for apps](interface.md) |
+| `TH_USER_ID`, `TH_USER_ROLE` | For a tool: whose message the agent is working on, and `operator`, `allowed` or `outsider`. Empty when that is nobody, or more than one person at once |
 
-A check runs for nobody and in no thread, so it has the first three only.
+A check and a service run for nobody and in no thread, so they have no `TH_PLACE` and what comes after it.
 
 Besides these there are only `PATH`, `HOME`, `LANG` and `TZ`. The agent cannot set or change any of them, so a
 program can trust who is asking.
@@ -338,3 +387,4 @@ such as hooks, are never run.
 |---|---|
 | 1 | Tools, skills and settings |
 | 2 | A `check` |
+| 3 | A `server`, and `services` |
