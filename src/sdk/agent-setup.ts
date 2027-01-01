@@ -18,6 +18,7 @@ import { LOCAL_BRIDGE_TOOLS, type ModelServer } from "../shared/local-model.js";
 import { findProfile, profileForAll, type Profile } from "../shared/profiles.js";
 import { resolveMcpServers } from "../shared/mcp-servers.js";
 import { modelWindows, resolveFallbackModel } from "../shared/models.js";
+import { effortTaken } from "../shared/server-effort.js";
 import { pluginsAt, type Ready } from "../plugins/service.js";
 import { pluginServers, pluginSkills } from "../plugins/tools.js";
 import { BRIDGE_MCP_SERVER_NAME, createBridgeMcpServer, type SdkBridgeOptions } from "./bridge.js";
@@ -65,8 +66,8 @@ export const seatDir = ({ channelId, parentId, work }: Place & Pick<Seat, "work"
 /** The current `/cache`, `/effort` and limit of a conversation, without what this agent has no setting for. */
 export function wantedTuning({ channelId, parentId, provider, local }: Place & Pick<Seat, "provider" | "local">): SessionTuning {
   const { cache, effort, compactAt } = sessionTuning(channelId, parentId);
-  // Other model servers know neither of the first two.
-  if (local) return { compactAt };
+  // A model server knows no cache time, and takes an effort only where its entry says which.
+  if (local) return { effort: effort && effortTaken(local, effort), compactAt };
   return {
     cache: provider.tuningDefault("cache") && cache,
     effort: provider.tuningDefault("effort") && effort,

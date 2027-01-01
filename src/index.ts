@@ -20,7 +20,7 @@ import { askOperator, setOfferService } from "./bot/skill-offers.js";
 import { endAllCalls } from "./voice/call.js";
 import { setCommandsSkillService, setCommandsCronService } from "./bot/commands.js";
 import { noticeRemovedDashboard } from "./bot/dashboard-notice.js";
-import { guestServerWarnings } from "./guest/answered-by.js";
+import { guestWarnings } from "./guest/answered-by.js";
 import { startControlServer } from "./control/server.js";
 import { AppInterface } from "./interface/index.js";
 import { browserFeatureEnabled, browserRequested } from "./browser/launch.js";
@@ -42,7 +42,7 @@ import { listModels, warmModelCache } from "./shared/models.js";
 import { warmServerLists } from "./shared/server-list-refresh.js";
 import { compactionReport } from "./sdk/compaction.js";
 import { profileReport } from "./sdk/profile-setup.js";
-import { hasDirectApi } from "./providers/claude/auth.js";
+import { describeTranscription } from "./audio/whispercpp-transcribe.js";
 import { startupReport } from "./providers/registry.js";
 import { accessWarnings } from "./shared/access.js";
 import { serverNotModelNote } from "./shared/local-model.js";
@@ -306,10 +306,7 @@ async function main(): Promise<void> {
   const warnings = [
     ...providers.warnings,
     ...accessWarnings(config),
-    ...guestServerWarnings(config.discord.guestThreads),
-    ...(config.discord.guestThreads.filter((t) => !t.server).length + config.discord.guestServers.length && !hasDirectApi()
-      ? ["Guest threads and guest servers need a Claude API key. They answer with their error notice."]
-      : []),
+    ...guestWarnings(config.discord),
   ];
   for (const warning of warnings) console.warn(`[discordclaw] ${warning}`);
   for (const problem of profileReport()) createLogger("sdk").error("Nobody gets an answer in the places of a profile", problem);
@@ -321,6 +318,7 @@ async function main(): Promise<void> {
   console.log(`[discordclaw] Skills: ${skillService.list().length}`);
   console.log(`[discordclaw] mem9: ${mem9Ready ? "enabled (cloud memory)" : "disabled (local only)"}`);
   console.log(`[discordclaw] Browser: ${browserStatus}`);
+  console.log(`[discordclaw] Voice messages: ${await describeTranscription()}`);
   console.log("[discordclaw] ========================================");
   // The sizes of the models come from their providers, which the start does not wait for.
   void listModels()

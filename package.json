@@ -20,7 +20,8 @@
     "daemon": "tsx src/daemon/index.ts",
     "start:mac": "/bin/bash scripts/mac/start.sh",
     "plugin:try": "tsx scripts/plugin-try.ts",
-    "codex:setup": "tsx scripts/setup-codex.ts"
+    "codex:setup": "tsx scripts/setup-codex.ts",
+    "transcribe:setup": "bash scripts/setup-whispercpp.sh"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.337",

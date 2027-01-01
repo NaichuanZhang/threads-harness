@@ -6,9 +6,14 @@
 
 import { z } from "zod";
 
+import { EFFORT_LEVELS } from "./server-effort.js";
+
+/** The server from `localLlm`, which needs no entry in `modelServers`, and can have none. */
+export const LOCAL_SERVER = "local";
+
 /** Words that already mean something where a server's name can be typed. A test compares them with the providers. */
 const RESERVED_NAMES = [
-  "local", "auto", "router", "cloud", "claude", "codex",
+  LOCAL_SERVER, "auto", "router", "cloud", "claude", "codex",
   "opus", "sonnet", "haiku", "fable", "mythos",
 ];
 
@@ -16,11 +21,25 @@ const RESERVED_NAMES = [
 const SERVER_PROTOCOLS = ["anthropic", "openai-responses"] as const;
 export type ServerProtocol = (typeof SERVER_PROTOCOLS)[number];
 
+/** The least that Anthropic's API takes. */
+export const LEAST_THINKING = 1024;
+
+const DEFAULT_MAX_OUTPUT = 8192;
+
+/** How a model thinks. Left out, the request says what Claude's agent says by itself for it, and no level can be chosen. */
+const thinking = {
+  /** The levels of `/effort` that the model takes. None: it is never sent one. */
+  efforts: z.array(z.enum(EFFORT_LEVELS)).optional(),
+  /** Asks for thinking, with so many tokens of a reply at most. Some models never think without. 0: off, for a model of a server that has it on. */
+  thinkingTokens: z.union([z.literal(0), z.number().int().min(LEAST_THINKING)]).optional(),
+};
+
 /** Another model of a server. What it leaves out is as for the server. */
 const serverModel = z.strictObject({
   model: z.string().min(1),
   contextTokens: z.number().int().positive().optional(),
   maxOutputTokens: z.number().int().positive().optional(),
+  ...thinking,
   lean: z.boolean().optional(),
   description: z.string().max(200).optional(),
 });
@@ -50,12 +69,26 @@ const modelServer = z.strictObject({
   /** `${NAME}` is read from `.env`. Leave it out for a server without a key. */
   apiKey: z.string().min(1).optional(),
   contextTokens: z.number().int().positive().default(32768),
-  maxOutputTokens: z.number().int().positive().default(8192),
+  maxOutputTokens: z.number().int().positive().default(DEFAULT_MAX_OUTPUT),
+  ...thinking,
   /** Short prompt and few tools. Unset: decided by the context size. */
   lean: z.boolean().optional(),
   emoji: z.string().min(1).default("🔌"),
   /** For people choosing a model. */
   description: z.string().max(200).default(""),
+}).superRefine(({ models, ...server }, { addIssue }) => {
+  const { protocol } = server;
+  // What a model has from the server is made to fit, see thinkingFor().
+  const entries = [{ path: [] as string[], ...server }, ...Object.entries(models).map(([name, model]) => ({ maxOutputTokens: server.maxOutputTokens, ...model, path: ["models", name] }))];
+  for (const { path, efforts, thinkingTokens, maxOutputTokens } of entries) {
+    const problem = (field: string, message: string) => addIssue({ code: "custom", path: [...path, field], message });
+    if (protocol !== "anthropic") {
+      if (efforts) problem("efforts", "only works with the protocol anthropic");
+      if (thinkingTokens) problem("thinkingTokens", "only works with the protocol anthropic");
+    } else if (thinkingTokens && thinkingTokens >= maxOutputTokens) {
+      problem("thinkingTokens", `has to be less than maxOutputTokens, which is ${maxOutputTokens} there: thinking is a part of the reply`);
+    }
+  }
 });
 
 export const modelServersSchema = z
@@ -68,3 +101,13 @@ export const modelServersSchema = z
     error: `these names are taken: ${RESERVED_NAMES.join(", ")}`,
   })
   .default({});
+
+/**
+ * How much of its reply a model can think, when only its server says something about that.
+ * Less where its reply is shorter than that of the server's own model, and maybe nothing.
+ */
+export function thinkingFor(ofServer: number | undefined, maxOutputTokens: number): number | undefined {
+  if (!ofServer || ofServer < maxOutputTokens) return ofServer;
+  const half = Math.floor(maxOutputTokens / 2);
+  return half >= LEAST_THINKING ? half : undefined;
+}
