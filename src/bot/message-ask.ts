@@ -137,7 +137,7 @@ async function placeFor(channel: TextBasedChannel, message: Message, question: s
     if (existing?.isThread()) return { target: existing, isNew: false };
   }
   const about = question || messageText(message) || "A message";
-  const thread = await message.startThread({ name: generateThreadName(about, nameOfAuthor(message)), autoArchiveDuration: 1440 });
+  const thread = await message.startThread({ name: generateThreadName(about, nameOfAuthor(message)), autoArchiveDuration: 10080 });
   registerBotThread(thread.id);
   return { target: thread, isNew: true };
 }

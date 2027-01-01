@@ -350,7 +350,7 @@ export async function createThreadForReply(
       ? existing
       : await message.startThread({
           name: threadName,
-          autoArchiveDuration: 1440, // 24 hours
+          autoArchiveDuration: 10080, // 7 days
         });
 
     // Track this as a bot-created thread

@@ -29,7 +29,7 @@ export async function openThread(request: ThreadRequest): Promise<ThreadChannel>
   // attributed to the user. Mentions are inert.
   const shown = prompt.length > 1800 ? `${prompt.slice(0, 1800)}…` : prompt;
   const starter = await channel.send({ content: `**${userName}** (${note}): ${shown}`, allowedMentions: { parse: [] } });
-  const thread = await starter.startThread({ name: generateThreadName(prompt, userName), autoArchiveDuration: 1440 });
+  const thread = await starter.startThread({ name: generateThreadName(prompt, userName), autoArchiveDuration: 10080 });
   registerBotThread(thread.id);
   const { settings } = getChannelConfig(thread.id) ?? {};
   setChannelConfig(thread.id, { guildId, settings: choice ? applyThreadModelChoice(settings, choice) : settings });
