@@ -64,6 +64,9 @@ export class FakeDiscord {
   afterThread: () => Promise<void> = async () => {};
   /** What was asked of Discord's API without a method for it, besides lists of messages. */
   restCalls: string[] = [];
+  /** Discord refuses to make a channel, or makes it and the answer gets lost. */
+  noNewChannel: Error | undefined;
+  losesAnswer = false;
   private clock = Date.now() - HOUR;
 
   /** A new id. They grow with time, as Discord's do. */
@@ -91,6 +94,12 @@ export class FakeDiscord {
         await where.messages.edit(id, payload as Payload);
       },
       openAgain: async (channelId) => void (this.channels.get(channelId)!.archived = false),
+      makeChannel: async (server, { name, topic, categoryId }) => {
+        if (this.noNewChannel) throw this.noNewChannel;
+        const made = Object.assign(this.channel(ChannelType.GuildText, { guildId: server, parentId: categoryId }), { name, topic });
+        if (this.losesAnswer) throw new Error("socket hang up");
+        return { id: made.id };
+      },
       makeThread: async (channel, name) => {
         const { id } = await channel.threads.create({ name });
         const lost = channel.lostReceipts.shift();
@@ -116,11 +125,12 @@ export class FakeDiscord {
       if (!found) throw refused(404, 10008);
       return rawOf(found);
     }
-    const [, server, what, who] = /^\/guilds\/(\d+)\/(threads\/active|members)(?:\/(\d+))?$/.exec(route) ?? [];
+    const [, server, what, who] = /^\/guilds\/(\d+)\/(threads\/active|channels|members)(?:\/(\d+))?$/.exec(route) ?? [];
     if (what === "threads/active") {
       const open = [...this.channels.values()].filter((c) => c.isThread() && c.guildId === server && !c.archived);
       return { threads: open.map((c) => ({ id: c.id, name: c.name, parent_id: c.parentId, owner_id: c.ownerId, last_message_id: c.lastMessageId })) };
     }
+    if (what === "channels") return [...this.channels.values()].filter((c) => !c.isThread() && c.guildId === server).map(({ id, name, type }) => ({ id, name, type }));
     const person = this.people.get(`${server}/${who}`);
     if (!person) throw refused(404, 10007);
     return person;

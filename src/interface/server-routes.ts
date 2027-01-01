@@ -6,13 +6,16 @@
 //   GET /v0/servers/<place>                   its channels
 //   GET /v0/servers/<place>/threads           the open ones
 //   GET /v0/servers/<place>/members/<user>    one person there
+//   PUT /v0/servers/<place>/channels/<name>   a text channel with this name is there
 
 import { ChannelType, Routes } from "discord.js";
 import { getAppConfig } from "../shared/config.js";
 import { inviteUrl } from "../shared/invite.js";
+import { channelSchema, ChannelMaker } from "./channel-maker.js";
 import { roleOf } from "./message-view.js";
 import { isRefusal, reasonOf } from "./places.js";
-import { appWith, placeInPath, placeOf, Refusal, requireApp, type AppReply, type AppRequest } from "./request.js";
+import type { Poster } from "./post.js";
+import { appWith, checked, placeInPath, placeOf, Refusal, requireApp, type AppReply, type AppRequest } from "./request.js";
 
 const TYPES: Partial<Record<ChannelType, string>> = {
   [ChannelType.GuildText]: "text",
@@ -39,12 +42,21 @@ interface RawMember {
 }
 
 export class ServerRoutes {
-  constructor(private readonly client: any) {}
+  private readonly channels: ChannelMaker;
+
+  constructor(private readonly client: any, discord: Poster) {
+    this.channels = new ChannelMaker(client, discord);
+  }
 
   /** Undefined: not a request for this. */
-  async handle({ method, path }: AppRequest, app: string): Promise<AppReply | undefined> {
+  async handle({ method, path, body }: AppRequest, app: string): Promise<AppReply | undefined> {
     const [resource, server, what, who, ...more] = path;
-    if (method !== "GET" || more.length > 0) return undefined;
+    if (more.length > 0) return undefined;
+    if (method === "PUT" && resource === "servers" && what === "channels" && who !== undefined) {
+      requireApp(app, "places");
+      return { status: 200, body: { name: who, ...(await this.channels.put(this.server(placeInPath(server)).id, who, checked(channelSchema, await body()))) } };
+    }
+    if (method !== "GET") return undefined;
     if (resource === "bot" && server === undefined) {
       if (!appWith(app, "places")) requireApp(app, "chat");
       return { status: 200, body: this.bot() };

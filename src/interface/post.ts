@@ -1,4 +1,4 @@
-// The requests to Discord that post and change what apps say, and make and name their threads.
+// The requests to Discord that post and change what apps say, and make their threads and channels.
 
 import { ChannelType, MessagePayload, REST, Routes } from "discord.js";
 import { isForum } from "../shared/discord-utils.js";
@@ -19,6 +19,8 @@ export interface Poster {
   openAgain(channelId: string): Promise<void>;
   /** A thread without a message above it. One request, once. */
   makeThread(channel: any, name: string): Promise<{ id: string }>;
+  /** A text channel. One request, once. */
+  makeChannel(server: string, channel: { name: string; topic?: string; categoryId?: string }): Promise<{ id: string }>;
   /** Opens a closed thread, which cannot be changed. Discord allows two new names in ten minutes. Then this throws instead of waiting (`retryAfter`). */
   rename(threadId: string, name: string): Promise<void>;
 }
@@ -56,6 +58,10 @@ export function posterFor(client: any): Poster {
       once ??= new REST({ ...client.rest.options, retries: 0 }).setToken(client.token);
       const type = channel.type === ChannelType.GuildAnnouncement ? ChannelType.AnnouncementThread : ChannelType.PublicThread;
       return (await once.post(Routes.threads(channel.id), { body: { name, type, auto_archive_duration: LONGEST_OPEN_MIN } })) as { id: string };
+    },
+    async makeChannel(server, { name, topic, categoryId }) {
+      once ??= new REST({ ...client.rest.options, retries: 0 }).setToken(client.token);
+      return (await once.post(Routes.guildChannels(server), { body: { name, type: ChannelType.GuildText, topic, parent_id: categoryId } })) as { id: string };
     },
     async rename(threadId, name) {
       now ??= new REST({ ...client.rest.options, rejectOnRateLimit: () => true }).setToken(client.token);

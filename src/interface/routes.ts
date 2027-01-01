@@ -31,7 +31,7 @@ export class AppRoutes {
   private readonly routes: ReadonlyArray<{ handle(request: AppRequest, app: string): Promise<AppReply | undefined> }>;
 
   constructor(client: any, { wakes, events, outbox, presses, threads, open, discord }: AppServices) {
-    this.routes = [new WakeRoutes(client, wakes), new PlaceRoutes(client, discord, open), new ServerRoutes(client), new ChatRoutes(client, events, outbox, presses, threads)];
+    this.routes = [new WakeRoutes(client, wakes), new PlaceRoutes(client, discord, open), new ServerRoutes(client, discord), new ChatRoutes(client, events, outbox, presses, threads)];
   }
 
   async handle(request: AppRequest): Promise<AppReply> {
