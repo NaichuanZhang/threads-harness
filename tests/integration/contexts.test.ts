@@ -89,7 +89,7 @@ it("goes by a context that comes while the agent runs: its threads stay in it, a
   mkdirSync(path.join(dataDir, "skills", "mem9"), { recursive: true });
   writeFileSync(path.join(dataDir, "skills", "mem9", "auth.json"), JSON.stringify({ api_key: "none" }));
   let context: ReturnType<typeof contextOf>;
-  const server = createBridgeMcpServer({ ...place(MINE), get context() { return context; } } as never);
+  const server = createBridgeMcpServer({ ...place(RED_1), get context() { return context; } } as never);
   const tools = (server.instance as any)._registeredTools;
   const threads = { create: async () => ({ id: OPENED, guildId: SERVER, parentId: SHARED, name: "n", isThread: () => true, send: async () => ({ id: "1" }) }) };
   const open = async () => {
