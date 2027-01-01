@@ -17,11 +17,16 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
-# The bot reads DISCORDCLAW_DATA_DIR from .env, so look there too.
-if [ -z "${DISCORDCLAW_DATA_DIR:-}" ] && [ -f .env ]; then
-  DISCORDCLAW_DATA_DIR="$(sed -n 's/^DISCORDCLAW_DATA_DIR=//p' .env | tail -1)"
-fi
-DATA_DIR="${DISCORDCLAW_DATA_DIR:-data}"
+# What the bot will have: from here, or else from .env, read as the bot reads it.
+setting() {
+  if [ -n "${!1:-}" ]; then echo "${!1}"; return; fi
+  [ -f .env ] || return 0
+  node -p 'require("dotenv").parse(require("fs").readFileSync(".env"))[process.argv[1]] ?? ""' "$1"
+}
+DATA_DIR="$(setting DISCORDCLAW_DATA_DIR)"
+DATA_DIR="${DATA_DIR:-data}"
+OWN_MODEL="$(setting WHISPER_CPP_MODEL)"
+OWN_BIN="$(setting WHISPER_CPP_BIN)"
 mkdir -p "$DATA_DIR"
 ASR_DIR="$(cd "$DATA_DIR" && pwd)/asr/whisper.cpp"
 CHOSEN_FILE="$(dirname "$ASR_DIR")/model"
@@ -67,30 +72,47 @@ if [ ! -x "$BIN" ]; then
   exit 1
 fi
 
+# What whisper.cpp's scripts download goes into a folder of its own until it has worked: they
+# leave half a file when they are cut off, and the bot would take that for a model.
+NEW_DIR="$(mktemp -d "$ASR_DIR/models/.new.XXXXXX")"
+trap 'rm -rf "$NEW_DIR"' EXIT
+
 MODEL_FILE="$ASR_DIR/models/ggml-${MODEL}.bin"
-if [ ! -f "$MODEL_FILE" ]; then
-  echo "==> Downloading model $MODEL"
-  ./models/download-ggml-model.sh "$MODEL"
-else
-  echo "==> Model already present: $MODEL_FILE"
-fi
-
 VAD_FILE="$ASR_DIR/models/ggml-silero-v6.2.0.bin"
-if [ ! -f "$VAD_FILE" ]; then
-  echo "==> Downloading Silero VAD model (used to skip silence / prevent repetition loops)"
-  ./models/download-vad-model.sh silero-v6.2.0 || echo "WARN: VAD model download failed; transcription will run without VAD."
+SMOKE="$ASR_DIR/build/smoke.wav"
+ffmpeg -y -loglevel error -i samples/jfk.wav -ar 16000 -ac 1 -c:a pcm_s16le "$SMOKE"
+# works <model> [more flags]: does it transcribe the sample?
+works() { local model="$1"; shift; "$BIN" -m "$model" -f "$SMOKE" -nt -np "$@"; }
+
+if [ -f "$MODEL_FILE" ] && works "$MODEL_FILE" >/dev/null 2>&1; then
+  echo "==> Model already present: $MODEL_FILE"
 else
-  echo "==> VAD model already present: $VAD_FILE"
+  echo "==> Downloading model $MODEL"
+  ./models/download-ggml-model.sh "$MODEL" "$NEW_DIR"
+  echo "==> Trying it"
+  works "$NEW_DIR/ggml-${MODEL}.bin"
+  mv -f "$NEW_DIR/ggml-${MODEL}.bin" "$MODEL_FILE"
 fi
 
-echo "==> Smoke test"
-ffmpeg -y -loglevel error -i samples/jfk.wav -ar 16000 -ac 1 -c:a pcm_s16le build/smoke.wav
-"$BIN" -m "$MODEL_FILE" -f build/smoke.wav -nt -np
-rm -f build/smoke.wav
+if [ -f "$VAD_FILE" ] && works "$MODEL_FILE" --vad -vm "$VAD_FILE" >/dev/null 2>&1; then
+  echo "==> VAD model already present: $VAD_FILE"
+else
+  echo "==> Downloading Silero VAD model (used to skip silence / prevent repetition loops)"
+  rm -f "$VAD_FILE"
+  if ./models/download-vad-model.sh silero-v6.2.0 "$NEW_DIR" && works "$MODEL_FILE" --vad -vm "$NEW_DIR/ggml-silero-v6.2.0.bin" >/dev/null 2>&1; then
+    mv -f "$NEW_DIR/ggml-silero-v6.2.0.bin" "$VAD_FILE"
+  else
+    echo "WARN: no VAD model, so transcription runs without. Run this again to try it once more."
+  fi
+fi
+rm -f "$SMOKE"
 echo "$MODEL" > "$CHOSEN_FILE"
 
 echo
-echo "==> Done. The bot uses it from the next voice message on."
+if [ -n "$OWN_MODEL$OWN_BIN" ]; then
+  echo "==> Done. But WHISPER_CPP_MODEL or WHISPER_CPP_BIN is set, and the bot goes by that. Take it out of .env to use this one."
+else
+  echo "==> Done. The bot uses it from the next voice message on."
+fi
 echo "    bin:   $BIN"
 echo "    model: $MODEL_FILE"
-echo "    Override with WHISPER_CPP_BIN / WHISPER_CPP_MODEL if needed."

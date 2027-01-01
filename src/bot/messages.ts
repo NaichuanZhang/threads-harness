@@ -24,7 +24,7 @@ import {
 import { isRestarting } from "../restart.js";
 import { sideKey } from "../sdk/btw.js";
 import { transcribeAudio, getLastTranscriptionFailureSummary } from "../audio/transcribe.js";
-import { TRANSCRIBE_SETUP, transcriptionProblem } from "../audio/whispercpp-transcribe.js";
+import { transcriptionProblem } from "../audio/whispercpp-transcribe.js";
 import { createLogger } from "../logging/logger.js";
 import {
   applySdkModel,
@@ -645,7 +645,7 @@ async function passOn(message: DiscordMessage): Promise<boolean> {
       const isOperator = message.author.id === getAppConfig().discord.operatorUserId;
       await message.reply(
         problem && isOperator
-          ? `🎤 I can't transcribe voice messages: ${problem.short}. Run \`${TRANSCRIBE_SETUP}\` on my machine, then send it again. Or type it.`
+          ? `🎤 I can't transcribe voice messages: ${problem.short}. ${problem.advice}, then send it again. Or type it.`
           : "🎤 I couldn't transcribe that voice message, so please type it instead. If this always happens, voice messages may not be set up on this bot.",
       );
       return false;

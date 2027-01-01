@@ -1,6 +1,7 @@
 // Voice messages: what is set up, what people are told about it, and the setup step.
-// whisper-cli and ffmpeg are small stand-ins; the script itself needs a network.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// whisper-cli, ffmpeg and the downloads are small stand-ins.
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -76,7 +77,7 @@ describe("what people are told", () => {
   const said = async () => (await bot()).describeTranscription();
 
   it("is that it is off, and how to change that", async () => {
-    expect(await said()).toBe("off. To set them up, run `npm run transcribe:setup` on the bot's machine");
+    expect(await said()).toBe("off. Run `npm run transcribe:setup` on the bot's machine");
   });
 
   it("is what is missing, without a path of this machine", async () => {
@@ -104,6 +105,25 @@ describe("what people are told", () => {
     expect(await said()).toBe("on, model small, de");
   });
 
+  it("is which file of .env is not there, as the setup cannot help with that", async () => {
+    vi.stubEnv("WHISPER_CPP_MODEL", join(dir, "gone.bin"));
+    expect(await said()).toBe("not working: the file that `WHISPER_CPP_MODEL` names is missing. Correct that in `.env`, or take it out, and restart the bot");
+  });
+
+  it("is what broke since it worked", async () => {
+    whisper();
+    model("small");
+    const { describeTranscription, transcribeAudioWhisperCpp, transcriptionProblem } = await bot();
+    expect(await describeTranscription()).toContain("on,");
+    vi.stubGlobal("fetch", async () => new Response("sound"));
+    rmSync(join(bin, "ffmpeg"));
+    vi.stubEnv("PATH", bin);
+    await expect(transcribeAudioWhisperCpp("http://127.0.0.1/a.ogg", "a.ogg")).rejects.toThrow("ffmpeg");
+    vi.unstubAllGlobals();
+    expect(transcriptionProblem()).toMatchObject({ short: "`ffmpeg` is missing" });
+    expect(await describeTranscription()).toContain("not working: `ffmpeg` is missing. Install it");
+  });
+
   it("is right again after the setup, without a restart", async () => {
     const { describeTranscription, whyNotReady } = await bot();
     expect(await describeTranscription()).toContain("off.");
@@ -126,7 +146,7 @@ describe("the setup step", () => {
       return answers.shift();
     };
     const prompts = { say: (text) => void said.push(text), ask: next, confirm: next, secret: next } as Prompts;
-    await offerTranscription({ prompts, env: env() }, { isInstalled: () => isInstalled, install: (name) => (installed.push(name), works) });
+    await offerTranscription({ prompts, env: env() }, { isInstalled: async () => isInstalled, install: (name) => (installed.push(name), works) });
     expect(answers).toEqual([]);
     return { said: said.join("\n"), installed };
   }
@@ -154,13 +174,81 @@ describe("the setup step", () => {
 
   it("knows a language from a typo", () => {
     expect(readLanguages("en,de  zh,en")).toEqual(["en", "de", "zh"]);
-    for (const typo of ["xq", "english", "e", "en;de"]) expect(readLanguages(typo), typo).toBeUndefined();
+    expect(readLanguages("nb,fil")).toEqual(["no", "tl"]); // as whisper.cpp calls them
+    for (const typo of ["xq", "ga", "english", "e", "en;de"]) expect(readLanguages(typo), typo).toBeUndefined();
     expect(planFor(["en", "de"])).toMatchObject({ model: "small" });
   });
 });
 
-it("the script is what both commands run", () => {
+describe("the script", () => {
   const root = join(import.meta.dirname, "../..");
-  expect(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts["transcribe:setup"]).toBe("bash scripts/setup-whispercpp.sh");
-  expect(existsSync(join(root, "scripts", "setup-whispercpp.sh"))).toBe(true);
+  const data = join(dir, "with a space");
+  const inAsr = (file: string) => join(data, "asr", file);
+  const models = (file = "") => inAsr(join("whisper.cpp", "models", file));
+
+  /** whisper.cpp with downloads that end as told. Its program takes only whole files. */
+  function offline(download: "works" | "breaks", vad: "works" | "breaks" = "works") {
+    const get = (name: string, how: string) =>
+      program(models(name), how === "works" ? 'echo whole > "$2/ggml-$1.bin"' : 'echo half > "$2/ggml-$1.bin"; exit 1');
+    get("download-ggml-model.sh", download);
+    get("download-vad-model.sh", vad);
+    mkdirSync(inAsr("whisper.cpp/.git"), { recursive: true });
+    mkdirSync(inAsr("whisper.cpp/samples"), { recursive: true });
+    program(inAsr("whisper.cpp/build/bin/whisper-cli"), 'for file in "$@"; do case "$file" in *.bin) grep -q whole "$file" || exit 3;; esac; done; echo text');
+    for (const tool of ["git", "cmake", "make", "c++"]) program(join(bin, tool));
+  }
+  const run = (model?: string, env: Record<string, string> = {}) => {
+    const { DISCORDCLAW_DATA_DIR: _own, ...rest } = process.env;
+    const { status, stdout, stderr } = spawnSync("bash", [join(root, "scripts", "setup-whispercpp.sh"), ...(model ? [model] : [])], {
+      env: { ...rest, DISCORDCLAW_DATA_DIR: data, ...env }, encoding: "utf8",
+    });
+    return { status, text: stdout + stderr };
+  };
+  const files = () => readdirSync(models()).filter((file) => file.endsWith(".bin") || file.startsWith(".new")).sort();
+  beforeEach(() => rmSync(data, { recursive: true, force: true }));
+
+  it("leaves nothing of a download that was cut off, so the next try works", () => {
+    offline("breaks");
+    expect(run("small").status).not.toBe(0);
+    expect(files()).toEqual([]);
+    expect(existsSync(inAsr("model"))).toBe(false);
+    offline("works");
+    expect(run("small").text).toContain("The bot uses it from the next voice message on");
+    expect(files()).toEqual(["ggml-silero-v6.2.0.bin", "ggml-small.bin"]);
+    expect(readFileSync(inAsr("model"), "utf8")).toBe("small\n");
+    // Without a name it is the same one again.
+    expect(run().text).toContain("model: small");
+  });
+
+  it("does without the model that finds speech, rather than with half of it", () => {
+    offline("works", "breaks");
+    const { status, text } = run("base");
+    expect(status).toBe(0);
+    expect(text).toContain("WARN: no VAD model");
+    expect(files()).toEqual(["ggml-base.bin"]);
+  });
+
+  it("repairs half a file from before", () => {
+    offline("works");
+    for (const file of ["ggml-small.bin", "ggml-silero-v6.2.0.bin"]) writeFileSync(models(file), "half");
+    expect(run("small").status).toBe(0);
+    for (const file of ["ggml-small.bin", "ggml-silero-v6.2.0.bin"]) expect(readFileSync(models(file), "utf8"), file).toBe("whole\n");
+  });
+
+  it("says when a setting wins over it", () => {
+    offline("works");
+    expect(run("small", { WHISPER_CPP_MODEL: "/opt/other.bin" }).text).toContain("the bot goes by that");
+  });
+
+  it("names all that is missing at once", () => {
+    offline("works");
+    for (const tool of ["cmake", "c++", "ffmpeg"]) rmSync(join(bin, tool), { force: true });
+    const { status, text } = run("small", { PATH: [bin, "/usr/bin", "/bin"].filter((one) => one === bin || !existsSync(join(one, "cmake"))).join(delimiter) });
+    expect(status).toBe(1);
+    expect(text).toMatch(/not found on PATH: .*cmake/);
+  });
+
+  it("is what both commands run", () => {
+    expect(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts["transcribe:setup"]).toBe("bash scripts/setup-whispercpp.sh");
+  });
 });

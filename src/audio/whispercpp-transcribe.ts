@@ -156,37 +156,53 @@ export interface NotReady {
   reason: string;
   /** Nobody has set it up yet, rather than something being broken. */
   isOff?: boolean;
+  /** What to do about it. */
+  advice: string;
 }
+
+/** The command that sets it up, as people are told. */
+export const TRANSCRIBE_SETUP = "npm run transcribe:setup";
+const RUN_SETUP = `Run \`${TRANSCRIBE_SETUP}\` on the bot's machine`;
 
 let isReady = false;
 let checking: Promise<NotReady | undefined> | undefined;
 let lastProblem: NotReady | undefined;
+let lastSetup = "";
+
+/** A file that .env names. The setup does not put it there. */
+const namedIn = (name: string, file: string): NotReady =>
+  ({ short: `the file that \`${name}\` names is missing`, reason: `${name} is ${file}, which does not exist.`, advice: "Correct that in `.env`, or take it out, and restart the bot" });
 
 async function findProblem(): Promise<NotReady | undefined> {
   const bin = binPath();
   const model = modelPath();
+  for (const name of ["WHISPER_CPP_BIN", "WHISPER_CPP_MODEL"]) {
+    const file = process.env[name];
+    if (file && !existsSync(file)) return namedIn(name, file);
+  }
   if (!existsSync(bin)) {
-    const isOff = !process.env.WHISPER_CPP_BIN && !existsSync(model);
-    return { short: isOff ? "they are not set up" : "the whisper.cpp program is missing", reason: `whisper.cpp binary missing at ${bin}. Run npm run transcribe:setup, or set WHISPER_CPP_BIN.`, isOff };
+    const isOff = !existsSync(model);
+    return { short: isOff ? "they are not set up" : "the whisper.cpp program is missing", reason: `whisper.cpp binary missing at ${bin}. Run ${TRANSCRIBE_SETUP}, or set WHISPER_CPP_BIN.`, advice: RUN_SETUP, isOff };
   }
   if (!existsSync(model)) {
-    return { short: "the model is missing", reason: `whisper.cpp model missing at ${model}. Run npm run transcribe:setup, or set WHISPER_CPP_MODEL.` };
+    return { short: "the model is missing", reason: `whisper.cpp model missing at ${model}. Run ${TRANSCRIBE_SETUP}, or set WHISPER_CPP_MODEL.`, advice: RUN_SETUP };
   }
   const ffmpeg = await runCommand("ffmpeg", ["-version"], { timeoutMs: 5_000 });
   if (ffmpeg.code !== 0) {
-    return { short: "`ffmpeg` is missing", reason: `ffmpeg not found on PATH (${shortDetail(ffmpeg)}). Install it, e.g. 'apt-get install -y ffmpeg' or 'brew install ffmpeg'.` };
+    return { short: "`ffmpeg` is missing", reason: `ffmpeg not found on PATH (${shortDetail(ffmpeg)}). Install it, e.g. 'apt-get install -y ffmpeg' or 'brew install ffmpeg'.`, advice: "Install it on the bot's machine" };
   }
   // A bad build, a missing shared library or another architecture.
   const help = await runCommand(bin, ["--help"], { timeoutMs: 10_000 });
   if (help.code !== 0) {
-    return { short: "whisper.cpp does not start", reason: `whisper.cpp binary at ${bin} is present but failed to execute (${shortDetail(help)}). Try rebuilding it.` };
+    return { short: "whisper.cpp does not start", reason: `whisper.cpp binary at ${bin} is present but failed to execute (${shortDetail(help)}). Try rebuilding it.`, advice: RUN_SETUP };
   }
   return undefined;
 }
 
 /**
- * Can this machine transcribe? Undefined when it can, which is remembered. What is missing
- * is looked for again each time, so that nobody has to restart the bot after the setup.
+ * Can this machine transcribe? Undefined when it can, which is remembered until it fails.
+ * What is missing is looked for again each time, so that nobody has to restart the bot
+ * after the setup.
  */
 export async function whyNotReady(): Promise<NotReady | undefined> {
   if (isReady) return undefined;
@@ -194,20 +210,18 @@ export async function whyNotReady(): Promise<NotReady | undefined> {
   lastProblem = await checking;
   if (!lastProblem && !isReady) {
     isReady = true;
-    console.log(
-      `[whispercpp] ready — bin=${binPath()} model=${modelPath()} lang=${langCode()} threads=${threadCount()} allowed=${allowedLangs().join(",") || "any"} prompt=${promptText() ? "on" : "off"} vad=${vadModelPath() ?? "off"}`,
-    );
+    const setup = `bin=${binPath()} model=${modelPath()} lang=${langCode()} threads=${threadCount()} allowed=${allowedLangs().join(",") || "any"} prompt=${promptText() ? "on" : "off"} vad=${vadModelPath() ?? "off"}`;
+    if (setup !== lastSetup) console.log(`[whispercpp] ready — ${setup}`);
+    lastSetup = setup;
   }
   return lastProblem;
 }
 
-/** The command that sets it up, as people are told. */
-export const TRANSCRIBE_SETUP = "npm run transcribe:setup";
-
 /** Whether voice messages are transcribed, and how, in a line for people. */
 export async function describeTranscription(): Promise<string> {
+  isReady = false; // it can have broken since
   const problem = await whyNotReady();
-  if (problem) return `${problem.isOff ? "off" : `not working: ${problem.short}`}. To set them up, run \`${TRANSCRIBE_SETUP}\` on the bot's machine`;
+  if (problem) return `${problem.isOff ? "off" : `not working: ${problem.short}`}. ${problem.advice}`;
   const lang = langCode();
   const languages = isEnglishOnly(modelPath()) ? "English only" : lang !== DEFAULT_LANG ? lang : allowedLangs().join(", ") || "any language";
   return `on, model ${modelName(modelPath())}, ${languages}`;
@@ -377,6 +391,11 @@ export async function transcribeAudioWhisperCpp(
       wavPath,
       `${filename || "voice message"} (${audioBuffer.length} bytes)`,
     );
+  } catch (err) {
+    // The message may be at fault, or what it takes is gone: then the next one is told.
+    isReady = false;
+    await whyNotReady();
+    throw err;
   } finally {
     for (const p of [rawPath, wavPath]) {
       try {
