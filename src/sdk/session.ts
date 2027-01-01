@@ -1124,7 +1124,9 @@ export class SdkSession {
     // The marker goes with the conversation, so a cleared fork no longer counts as one.
     this.forkedFrom = resume ? readForkOrigin(getChannelConfig(this.channelId)?.settings)?.channelId ?? null : null;
     this.profileThen = versionOf(this.profile);
-    if (!this.profile) bringMemoryAlong(cameFrom(this.spot), contextOf(this.spot));
+    // Not from a thread whose agent is still there: it writes where it was told to.
+    const quiet = cameFrom(this.spot).filter((id) => id === this.channelId || !hasLiveSdkSession(id));
+    if (!this.profile) bringMemoryAlong(quiet, contextOf(this.spot));
     this.contextThen = contextVersion(this.spot);
     const { instructionsHash, options } = setUpAgent(this.seat(), {
       isBusy: isSdkSessionBusy,
@@ -1133,8 +1135,12 @@ export class SdkSession {
       getUserId: this.currentUserId,
       getSpeaker: this.speaker,
       openEditable: (payload) => this.outbound.pushEditable(payload),
-      submitChat: (text, userId, userName) =>
-        void submitToSdkSession(this.target, { text, userId, userName, logSessionId: this.logSessionId, channelName: this.logChannelName }),
+      submitChat: (text, userId, userName) => {
+        const message = { text, userId, userName, logSessionId: this.logSessionId, channelName: this.logChannelName };
+        // A browser that was handed back is this agent's, and goes with it.
+        if (this.closed || this.hasOldProfile) submitToSdkSession(this.target, message);
+        else this.submit(message);
+      },
     });
     this.instructions = instructionsHash;
     this.tuning = options.tuning;

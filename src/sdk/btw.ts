@@ -33,8 +33,7 @@ import { profileAt } from "../shared/config.js";
 import { splitMessage } from "../shared/discord-utils.js";
 import { getModelServer, hideAddress, type ModelServer } from "../shared/local-model.js";
 import { isQuiet } from "../shared/profiles.js";
-import { bringMemoryAlong } from "../memory/bring-along.js";
-import { cameFrom, contextOf, contextVersion } from "./context.js";
+import { contextVersion } from "./context.js";
 import { versionOf } from "./profile-setup.js";
 import { seatDir, setUpAgent } from "./agent-setup.js";
 import { frameSideQuestion, type SideSource } from "./btw-source.js";
@@ -280,8 +279,6 @@ export class SideRun {
 
     this.profileThen = this.profileNow();
     this.contextThen = this.contextNow();
-    const spot = { channelId, parentId, guildId: target.guildId };
-    if (!profileAt(channelId, parentId)) bringMemoryAlong(cameFrom(spot), contextOf(spot));
     const { instructionsHash, options } = setUpAgent(seat, {
       isBusy: this.hooks.isBusy,
       getUserId: () => this.lastUserId,

@@ -643,7 +643,7 @@ to share later, what its agent wrote into its memory goes along.
 - **Channel prompts, `SOUL.md`, skills and their descriptions are for everybody.** Keep
   names of customers out of them.
 - **A new setting counts at once for the tools of an agent that is running.** The agent itself is
-  ended before its next message, or when it is done, and the next one goes on with the conversation
+  ended before its next message, unless it is at work, and the next one goes on with the conversation
   without the shared notes. What was said there stays: use `/clear` when it is about others.
 - **Forks from before you set it up** are in no context. List them if they should be.
 - **It is no wall.** It keeps out what would get in by itself, and tells the agent not to

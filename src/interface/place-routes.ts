@@ -50,9 +50,12 @@ export class PlaceRoutes {
     requireApp(app, "places");
     const before = keptBy(app);
     const { app: _app, ...had } = before ?? { app };
-    const kept = afterRequest(before, checked(keptRequest, body));
-    const category = placesIn(kept).find((one) => this.client.channels.cache.get(idOf(one))?.type === ChannelType.GuildCategory);
+    const sent = checked(keptRequest, body);
+    const isCategory = (place: string): boolean => this.client.channels.cache.get(idOf(place))?.type === ChannelType.GuildCategory;
+    const category = placesIn(sent).find(isCategory);
     if (category) throw new Refusal(400, `${category} is a category. List its channels instead`);
+    // One that nobody knew as such when it came does not stay behind.
+    const kept = afterRequest(before, { ...sent, released: [...sent.released, ...(before ? placesIn(before).filter(isCategory) : [])] });
     const claim = claimedBy(keptByApps().all.filter((one) => one.app !== app), kept);
     if (claim) {
       const isGone = !appWith(claim.app, "places");

@@ -449,7 +449,8 @@ is made good by the next. The first three fields have to be there, empty for non
 
 - **A place stays in its context** when it is in none of them any more, so that a list that came out short
   mixes nothing. It leaves when another context has it, or when it is in `released`. While one stays behind,
-  so does `threadsApart`. Forks of a thread, and threads that its agent opened, go where it goes: list those
+  so does `threadsApart`. Forks of a thread, and threads that its agent
+  opened, go where it goes when they were made while it was in a context. List those from before, and those
   that should stay.
 - **The config wins** where it has the same place in another context. The answer then has it under `problems`,
   and everything else counts. A context with the same name as one in the config is that one, with the places
@@ -459,10 +460,9 @@ is made good by the next. The first three fields have to be there, empty for non
 - **The name of a context is the name of its memory.** Take something that never changes and is never used
   again, such as a number of yours, and not what the customer is called.
 - **A thread that was on its own takes its memory along** into the context it gets. That is for a request that
-  becomes somebody's work.
-- **An agent that is there** is ended before its next message when its context is another one, or when it is
-  done with what it does, and with it a command that it left running. The next one goes on with the
-  conversation, and still knows what was said.
+  becomes somebody's work. From then on it belongs to that context, and does not come out with the thread again.
+- **An agent that is there** is ended before its next message when its context is another one. One that works
+  finishes first. The next one goes on with the conversation, and still knows what was said.
 - **`answers` only makes the bot quieter**, and the strictest counts, of the thread, its channel, its server
   and the config. Commands and buttons still work, but what somebody types is no answer to an agent's
   question. It does not stop your own wakes, but those of others, unless their `places` list the thread
@@ -509,7 +509,7 @@ and its server gets to read it.
 
 | Answer | When |
 |---|---|
-| 200 | `model` and `effort` as they are chosen now. `state` says when that counts: `now`, `later` (once the running reply is done), `next` (with the next message, also when it was chosen before), `same` (the agent that is there has it already). `warning`, when the list of models could not be read |
+| 200 | `model` and `effort` as they are chosen now. `state` says when that counts: `now`, `later` (once the running reply is done), `next` (with the next message, also when it was chosen before), `same` (the agent that is there has it already, or this effort was chosen before). `warning`, when the list of models could not be read |
 | 400 | No such model, or the place is a channel |
 | 403, 404 | Not one of its places, a guest thread, or no such place |
 | 409 | A [profile](profiles.md) decides it there |

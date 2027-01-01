@@ -30,11 +30,11 @@ export interface KeptBy extends Kept {
 
 export const readKept = (stored: unknown): Kept => keptSchema.parse(stored);
 
-/** What can be told of a row that is not as it should be: at least what it kept apart. */
-export function rescueKept(stored: unknown): Kept {
-  const { contexts } = (stored ?? {}) as { contexts?: unknown };
-  return { places: [], contexts: contextsSchema.safeParse(contexts).data ?? {}, answers: {} };
-}
+/** As much of it as tells what it kept apart. A newer version can have more in there. */
+const rescued = z.object({ contexts: z.record(z.string(), z.object({ places: z.array(place), threadsApart: z.boolean().default(true) })) });
+
+/** What can be told of a row that is not as it should be. */
+export const rescueKept = (stored: unknown): Kept => ({ places: [], contexts: rescued.safeParse(stored).data?.contexts ?? {}, answers: {} });
 
 /** What an app sends: all of it. `released` are places that it takes out of their context for good. */
 export const keptRequest = keptSchema.extend({ released: z.array(place).default([]) }).superRefine(({ places, contexts, answers, released }, ctx) => {

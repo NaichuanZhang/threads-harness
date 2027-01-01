@@ -158,6 +158,12 @@ describe("what is kept apart", () => {
     bot.stop();
     start();
     expect(await keep({ contexts: { red: { places: at(category.id) } } })).toMatchObject({ status: 400, body: { error: expect.stringContaining("category") } });
+    // One that the bot did not know yet when it came.
+    const later = discord.channel(ChannelType.GuildCategory);
+    expect((await keep({ contexts: { red: { places: at(later.id, one.id) } } })).status).toBe(200);
+    bot.stop();
+    start();
+    expect((await keep({ contexts: { red: { places: at(one.id) } } })).body.contexts.red.places).toEqual(at(one.id));
   });
 
   it("is a memory for each thread where they are apart, also for those that are listed", async () => {
@@ -209,7 +215,7 @@ describe("what is kept apart", () => {
 
   it("gives nobody an agent while it cannot be read, until the app says it again", async () => {
     await keep({ contexts: { red: { places: at(one.id, two.id) } } });
-    getDb().exec(`UPDATE app_places SET kept = replace(kept, '"answers"', '"people":[],"answers"')`);
+    getDb().exec(`UPDATE app_places SET kept = replace(kept, '"threadsApart"', '"colour":"red","threadsApart"')`);
     bot.stop();
     start();
     expect(() => needKnownProfiles()).toThrow(/the app "inbox" keeps apart.*DELETE \/places\/inbox/);
@@ -247,10 +253,9 @@ describe("what is kept apart", () => {
     const read = (name: string) => readFileSync(join(contexts, "red", name), "utf8");
     expect([read("wishes.md"), read(`wishes-${one.id}.md`), read(`wishes-${one.id}-2.md`)]).toEqual(["of another thread", "blue, not green", "and by Friday"]);
 
-    // It was the wrong one. What the others there wrote stays.
+    // From then on it is theirs, whatever becomes of the thread.
     bringMemoryAlong([one.id], context("blue"));
-    expect(readdirSync(join(contexts, "red"))).toEqual(["wishes.md"]);
-    expect(readdirSync(join(contexts, "blue")).sort()).toEqual([`wishes-${one.id}-2.md`, `wishes-${one.id}.md`]);
+    expect(readdirSync(join(contexts, "red"))).toHaveLength(3);
   });
 });
 
