@@ -61,6 +61,8 @@ beforeAll(async () => {
   writeFileSync(join(dir, "config.json"), JSON.stringify({
     modelServers: {
       hosted: { baseUrl, model: "org/flash", apiKey: "server-key-12345", contextTokens: 1_000_000 },
+      levels: { baseUrl, model: "org/flash", contextTokens: 1_000_000, efforts: ["low", "high"] },
+      none: { baseUrl, model: "org/flash", contextTokens: 1_000_000, efforts: [] },
       listed: { baseUrl, model: "org/flash", apiKey: "server-key-12345", contextTokens: 1_000_000, modelList: {} },
       keyless: { baseUrl, model: "org/flash", apiKey: "${NOT_SET_ANYWHERE}", contextTokens: 1_000_000 },
       responses: { baseUrl, model: "org/other", protocol: "openai-responses", contextTokens: 100_000 },
@@ -93,6 +95,16 @@ describe("a guest thread on a model server", () => {
     expect(requests[0]!.headers.authorization).toBe("Bearer server-key-12345");
     expect(requests[0]!.headers).not.toHaveProperty("x-proxy-key");
     expect(JSON.stringify(requests[0])).not.toContain("cloud-secret");
+  });
+
+  it("asks for a level that the server's model takes", async () => {
+    const level = async (server: string) => {
+      await handleGuestMessage(mention(), threadWith({ server, effort: "xhigh" }));
+      return (requests.at(-1)!.body as { output_config?: { effort: string } }).output_config?.effort;
+    };
+    expect(await level("levels")).toBe("high");
+    expect(await level("none")).toBeUndefined();
+    expect(await level("hosted")).toBe("xhigh"); // nobody said what it takes
   });
 
   /** What the guest reads, and what /logs has. */
