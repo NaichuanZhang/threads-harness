@@ -12,6 +12,7 @@ import { hasDirectApi } from "../providers/claude/auth.js";
 import { anthropicClient } from "../providers/claude/client.js";
 import type { GuestThread } from "../shared/config.js";
 import type { ToolResult } from "../shared/command-tool.js";
+import type { EffortLevel } from "../shared/server-effort.js";
 import { runGuestTool, toolDefinition, type GuestToolContext } from "./tools.js";
 
 /** Model calls per message, tool rounds included. */
@@ -89,6 +90,7 @@ export interface GuestTurnInput {
   /** Answer the messages with `answerThis`, instead of the newest that mentions the bot. */
   marked?: boolean;
   model: string;
+  effort?: EffortLevel;
   operatorPrompt: string;
   messages: readonly GuestThreadMessage[];
   context: GuestToolContext;
@@ -121,6 +123,7 @@ export async function runGuestTurn(input: GuestTurnInput): Promise<GuestTurnResu
       {
         model: input.model,
         max_tokens: input.maxTokens ?? MAX_TOKENS,
+        ...(input.effort ? { output_config: { effort: input.effort } } : {}),
         system: buildGuestSystemPrompt(input.operatorPrompt, input.marked),
         messages,
         ...(tools.length ? { tools: tools.map(toolDefinition) } : {}),

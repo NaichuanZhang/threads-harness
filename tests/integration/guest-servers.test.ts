@@ -101,6 +101,13 @@ describe("where a member gets an answer", () => {
     expect(runGuestTurn.mock.calls[0]![0]).toMatchObject({ operatorPrompt: "Be nice.", thread: { tools: [] } });
   });
 
+  it("uses the model and effort of the entry", async () => {
+    getAppConfig.mockReturnValue(configWith([{ guildId: GUILD, ...entry, model: "m", effort: "low" }]));
+    await write(thread, MEMBER, "hi there");
+    expect(runGuestTurn.mock.calls[0]![0]).toMatchObject({ model: "m", effort: "low" });
+    expect(() => configWith([{ guildId: GUILD, ...entry, effort: "huge" }])).toThrow();
+  });
+
   it("is no other server, no DM, and nobody else gets one in the same thread", async () => {
     const elsewhere = discord.channel(ChannelType.PublicThread, { parentId: channel.id, guildId: OTHER_GUILD });
     await write(elsewhere, MEMBER, `<@${BOT}> hi`);
