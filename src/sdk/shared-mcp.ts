@@ -58,6 +58,8 @@ export class SharedMcpProcess {
   private readonly startMs: number;
   private readonly cwd: string;
   private transport: StdioClientTransport | undefined;
+  /** Kept here, because the client closes the transport itself when the start fails, and that forgets it. */
+  private pid: number | null = null;
   /** How often it was asked for its tools, and which answer is the newest. */
   private asked = 0;
   private newest = 0;
@@ -104,7 +106,8 @@ export class SharedMcpProcess {
   private async endProcess(): Promise<void> {
     const { transport } = this;
     this.transport = undefined;
-    const pid = transport?.pid;
+    const { pid } = this;
+    this.pid = null;
     const tree = pid ? await treeOf(pid) : [];
     await transport?.close().catch(() => {});
     await stopAll(tree);
@@ -142,7 +145,10 @@ export class SharedMcpProcess {
 
   private async connect(onGone: () => void): Promise<Client> {
     const client = new Client({ name: "threads-harness", version: "1.0.0" });
-    client.onclose = onGone;
+    client.onclose = () => {
+      this.pid = null;
+      onGone();
+    };
     try {
       const { command, args, env } = this.config;
       this.transport = new StdioClientTransport({ command, args, env, cwd: this.cwd });
@@ -150,7 +156,9 @@ export class SharedMcpProcess {
         await this.ask(client);
         this.onToolsChanged?.();
       });
-      await client.connect(this.transport, { timeout: this.startMs });
+      const connecting = client.connect(this.transport, { timeout: this.startMs });
+      this.pid = this.transport.pid;
+      await connecting;
       await this.ask(client);
       log.info(`MCP server "${this.name}" started`);
       return client;

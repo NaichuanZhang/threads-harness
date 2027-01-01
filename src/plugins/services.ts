@@ -13,11 +13,13 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, type WriteStream } from "node:fs";
+import { uptime } from "node:os";
 import path from "node:path";
 import type { Readable } from "node:stream";
 import { createLogger } from "../logging/logger.js";
 import { isRestarting } from "../restart.js";
 import { startOf } from "../shared/process-start.js";
+import { groupOf, signalAll } from "../shared/process-tree.js";
 import { cannotStart, stopGroup } from "../shared/run-program.js";
 import { programOf, stayingEnv } from "./programs.js";
 import { envOf, findPlugins } from "./service.js";
@@ -116,9 +118,15 @@ export class ServiceKeeper {
   constructor(private readonly tell: (text: string) => Promise<boolean>) {}
 
   start(): void {
+    process.once("exit", this.onExit);
     this.timer = setInterval(() => void this.look(), LOOK_MS);
     void this.look();
   }
+
+  /** Also when the bot crashes: nobody may be there to start it again, and these would run on. */
+  private readonly onExit = (): void => {
+    for (const { child } of this.kept.values()) if (child?.pid) signalAll([-child.pid], "SIGTERM");
+  };
 
   /** Resolves when all have ended. Never fails: the bot is on its way out. */
   async stop(): Promise<void> {
@@ -128,6 +136,7 @@ export class ServiceKeeper {
     const ends = await Promise.allSettled([...this.kept.values()].map((one) => this.end(one)));
     for (const end of ends) if (end.status === "rejected") log.error("Could not end a program of a plugin", end.reason);
     this.kept.clear();
+    process.off("exit", this.onExit);
   }
 
   /** Of one plugin, for its card. */
@@ -181,6 +190,7 @@ export class ServiceKeeper {
         this.broken.set(id, { since: Date.now(), isTold: false });
         log.warn("A plugin is on, and its programs do not run because it cannot be used", { id, problem });
       } else if (!known.isTold && Date.now() - known.since >= TELL_AFTER_MS) {
+        known.since = Date.now(); // when it does not arrive, not again with every look
         this.inform(known, `⚠️ The programs of the plugin **${name}** do not run, because it cannot be used:${quoted(problem)}`);
       }
     }
@@ -210,12 +220,13 @@ export class ServiceKeeper {
       return notStarted(err as NodeJS.ErrnoException);
     }
     one.child = child;
-    output.take(child, (part) => (one.lastWords = (one.lastWords + part).slice(-LAST_WORDS)));
+    // First of all: without it an error ends the bot.
     child.once("error", (err) => {
       if (child.pid !== undefined || one.child !== child) return; // it runs, and a signal could not be sent
       one.child = undefined;
       notStarted(err);
     });
+    output.take(child, (part) => (one.lastWords = (one.lastWords + part).slice(-LAST_WORDS)));
     child.once("exit", (code, signal) => this.ended(one, child, one.lastWords.trim() || (signal ? `ended by ${signal}` : `ended with exit code ${code}`)));
     if (child.pid === undefined) return;
     writeFileSync(pidFile(wanted), JSON.stringify({ pid: child.pid, start: startOf(child.pid) }), { mode: 0o600 });
@@ -277,7 +288,7 @@ class ServiceLog {
 
   /** One that prints faster than the disk takes has to wait. */
   take(child: ChildProcess, hear: (part: string) => void): void {
-    this.sources = [child.stdout!, child.stderr!];
+    this.sources = [child.stdout, child.stderr].filter((source) => source != null); // none when it could not be started
     for (const source of this.sources) {
       source.setEncoding("utf8").on("data", (part: string) => {
         hear(part);
@@ -299,7 +310,11 @@ class ServiceLog {
     if (this.isBroken) return true;
     if (this.size > MOST_LOG) {
       this.stream.end();
-      renameSync(this.file, `${this.file}.1`);
+      try {
+        renameSync(this.file, `${this.file}.1`);
+      } catch (err) {
+        log.warn("Cannot put the log of a program of a plugin aside", { file: path.basename(this.file), error: String(err) });
+      }
       this.size = 0;
       this.stream = this.open();
     }
@@ -323,8 +338,13 @@ async function endLeftBehind(): Promise<void> {
   for (const file of pidFiles()) {
     try {
       const { pid, start } = JSON.parse(readFileSync(file, "utf8")) as { pid: number; start: string | null };
-      // A process id is used again after a while, so its start has to be the same too.
-      if (start && startOf(pid) === start) {
+      // A process id is used again after a while, and after a start of the machine at once. But not while anything is left
+      // in the group of that number, so what it started is found also when it has ended itself. In the sandbox of start:mac
+      // nobody says when a process was started.
+      const now = startOf(pid);
+      const isOther = start !== null && now !== null && now !== start;
+      const isFromBeforeBoot = statSync(file).mtimeMs < Date.now() - uptime() * 1000;
+      if (!isOther && !isFromBeforeBoot && (await groupOf(pid)).length > 0) {
         log.warn("A program of a plugin was left behind by the bot before this one. It is ended", { service: path.basename(file, ".pid") });
         await stopGroup(pid);
       }

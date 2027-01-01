@@ -18,6 +18,7 @@ import { pluginServers } from "../../src/plugins/tools.js";
 import { getDb, initDb } from "../../src/db/index.js";
 import { resetAppConfigCache } from "../../src/shared/config.js";
 import { DATA_DIR } from "../../src/shared/paths.js";
+import { groupOf } from "../../src/shared/process-tree.js";
 
 const OPERATOR = "100000000000000001", CHANNEL = "100000000000000050", THREAD = "100000000000000051";
 const SOON = { timeout: 15_000, interval: 30 };
@@ -324,6 +325,14 @@ setTimeout(() => appendFileSync(process.env.TH_DATA + "/log", "start " + process
     for (const file of [logFile(id, "pump"), `${logFile(id, "pump")}.1`]) expect(statSync(file).size).toBeLessThan(3 * 1024 * 1024);
   });
 
+  it("goes on when somebody deletes its log", async () => {
+    const id = await begin(`const line = "x".repeat(1000) + "\\n"; setInterval(() => { for (let n = 0; n < 200; n++) process.stdout.write(line); }, 1);`);
+    await vi.waitFor(() => expect(statSync(logFile(id, "pump")).size).toBeGreaterThan(0), SOON);
+    rmSync(logFile(id, "pump"));
+    await vi.waitFor(() => expect(existsSync(logFile(id, "pump"))).toBe(true), SOON);
+    expect(keeper.statesOf(id)[0]?.since).toBeDefined();
+  });
+
   it("whose plugin can no longer be used is missed, and the operator hears of it", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
     const id = await begin(PUMP);
@@ -338,6 +347,7 @@ setTimeout(() => appendFileSync(process.env.TH_DATA + "/log", "start " + process
       vi.setSystemTime(Date.now() + 2 * 60_000);
       await keeper.look();
     }
+    await keeper.look();
     expect(told).toEqual([expect.stringMatching(/programs of the plugin \*\*garden\*\* do not run.*plugin\.json/s)]);
     change(id as never, { on: false });
   });
@@ -388,6 +398,22 @@ process.on("SIGTERM", () => setTimeout(() => { save(); process.exit(0); }, 200))
     await later.look();
     expect(words()).toEqual(["start", "end", "start", "end"]);
     await Promise.all([after.stop(), later.stop()]);
+  });
+
+  it.each([
+    ["the system does not say when it was started", "null"],
+    ["it has ended, and what it started has not", "start"],
+  ])("left behind is ended also when %s", async (what, start) => {
+    const { id } = add(make(own, { "pump.mjs": PUMP }));
+    change(id, { on: true, places: [CHANNEL] });
+    const isGone = start === "start";
+    const left = spawn(process.execPath, ["-e", `${isGone ? 'require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" }); setTimeout(() => process.exit(), 300);' : ""} setInterval(() => {}, 1000)`], { detached: true });
+    if (isGone) await new Promise((resolve) => left.once("exit", resolve));
+    expect(await groupOf(left.pid!)).toHaveLength(1);
+    mkdirSync(path.dirname(logFile(id, "pump")), { recursive: true });
+    writeFileSync(logFile(id, "pump").replace(/log$/, "pid"), JSON.stringify({ pid: left.pid, start: isGone ? "a while ago" : null }));
+    await keeper.look();
+    expect(await groupOf(left.pid!)).toEqual([]);
   });
 
   it("does not take another program for the one left behind", async () => {
