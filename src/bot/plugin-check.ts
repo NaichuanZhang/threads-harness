@@ -29,6 +29,9 @@ export function setCheckService(checks: CheckService | undefined): void {
 let keeper: ServiceKeeper | undefined;
 export const setServiceKeeper = (one: ServiceKeeper | undefined): void => void (keeper = one);
 
+/** When the programs that stay on are as they should be. */
+export const servicesSettled = (): Promise<void> => keeper?.look() ?? Promise.resolve();
+
 /** After every change of a plugin. */
 export const noteChanged = (id: PluginId): void => (service?.changed(id), void keeper?.look());
 export const noteUpdated = (id: PluginId): void => (service?.updated(id), void keeper?.look());

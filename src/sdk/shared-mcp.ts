@@ -24,6 +24,8 @@ import { createLogger } from "../logging/logger.js";
 import type { ToolServer } from "../providers/types.js";
 import type { McpServers, StdioMcpServer } from "../shared/mcp-servers.js";
 import { DATA_DIR } from "../shared/paths.js";
+import { treeOf } from "../shared/process-tree.js";
+import { stopAll } from "../shared/run-program.js";
 
 const log = createLogger("sdk");
 
@@ -42,6 +44,8 @@ interface Catalog {
 export interface McpProcessOptions {
   /** After how long without a call it is stopped. "never": with whoever it is for. */
   idleMs?: number | "never";
+  /** How long it may take to start, and to say what tools it has. The agent waits for that. */
+  startMs?: number;
   cwd?: string;
 }
 
@@ -51,16 +55,22 @@ export class SharedMcpProcess {
   private inUse = 0;
   private idleTimer: NodeJS.Timeout | undefined;
   private readonly idleMs: number | "never";
+  private readonly startMs: number;
   private readonly cwd: string;
+  private transport: StdioClientTransport | undefined;
+  /** How often it was asked for its tools, and which answer is the newest. */
+  private asked = 0;
+  private newest = 0;
   /** Told when it says that its tools are other ones now. */
   onToolsChanged: (() => void) | undefined;
 
   constructor(
     private readonly name: string,
     private readonly config: Pick<StdioMcpServer, "command" | "args" | "env">,
-    { idleMs = IDLE_MS, cwd = DATA_DIR }: McpProcessOptions = {},
+    { idleMs = IDLE_MS, startMs = START_TIMEOUT_MS, cwd = DATA_DIR }: McpProcessOptions = {},
   ) {
     this.idleMs = idleMs;
+    this.startMs = startMs;
     this.cwd = cwd;
   }
 
@@ -86,9 +96,18 @@ export class SharedMcpProcess {
 
   async stop(): Promise<void> {
     clearTimeout(this.idleTimer);
-    const client = this.client;
     this.client = null;
-    await client?.then((c) => c.close()).catch(() => {});
+    await this.endProcess();
+  }
+
+  /** With what it started: a server behind a shell script does not hear that its input was closed. Also while it is still starting. */
+  private async endProcess(): Promise<void> {
+    const { transport } = this;
+    this.transport = undefined;
+    const pid = transport?.pid;
+    const tree = pid ? await treeOf(pid) : [];
+    await transport?.close().catch(() => {});
+    await stopAll(tree);
   }
 
   private async use<T>(run: (client: Client) => Promise<T>): Promise<T> {
@@ -105,6 +124,15 @@ export class SharedMcpProcess {
     }
   }
 
+  /** What it has now. It can say that this has changed while it is still being asked. */
+  private async ask(client: Client): Promise<void> {
+    const n = ++this.asked;
+    const tools = await listTools(client, this.startMs);
+    if (n < this.newest) return;
+    this.newest = n;
+    this.known = { tools, instructions: client.getInstructions() };
+  }
+
   private start(): Promise<Client> {
     const starting = this.connect(() => {
       if (this.client === starting) this.client = null;
@@ -117,32 +145,34 @@ export class SharedMcpProcess {
     client.onclose = onGone;
     try {
       const { command, args, env } = this.config;
-      const transport = new StdioClientTransport({ command, args, env, cwd: this.cwd });
+      this.transport = new StdioClientTransport({ command, args, env, cwd: this.cwd });
       client.setNotificationHandler(ToolListChangedNotificationSchema, async () => {
-        this.known = { ...this.known, tools: await listTools(client) };
+        await this.ask(client);
         this.onToolsChanged?.();
       });
-      await client.connect(transport, { timeout: START_TIMEOUT_MS });
-      this.known = { tools: await listTools(client), instructions: client.getInstructions() };
+      await client.connect(this.transport, { timeout: this.startMs });
+      await this.ask(client);
       log.info(`MCP server "${this.name}" started`);
       return client;
     } catch (err) {
       onGone();
-      await client.close().catch(() => {});
+      await this.endProcess();
       log.warn(`MCP server "${this.name}" did not start: ${err}`);
       throw err;
     }
   }
 }
 
-async function listTools(client: Client): Promise<Tool[]> {
+/** None, when it does not say that it has any: the official packages do so while no tool is registered. */
+async function listTools(client: Client, timeout: number): Promise<Tool[]> {
+  if (!client.getServerCapabilities()?.tools) return [];
   const tools: Tool[] = [];
   let cursor: string | undefined;
   do {
     const page = await client.request(
       { method: "tools/list", params: { cursor } },
       ListToolsResultSchema,
-      { timeout: START_TIMEOUT_MS },
+      { timeout },
     );
     tools.push(...page.tools);
     cursor = page.nextCursor;

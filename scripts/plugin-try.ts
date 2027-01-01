@@ -109,16 +109,21 @@ async function fetched(address: string): Promise<Plugin> {
 /** As an agent in that place would have it. */
 async function tryServer(): Promise<never> {
   const running = serverProcess({ plugin, env: envOf(plugin, data, values, keys) }, { TH_PLACE: place, TH_PARENT: "", TH_FOLDER: data });
+  const end = async (code: number): Promise<never> => {
+    await running.stop();
+    process.exit(code);
+  };
   try {
     const { tools, instructions } = await running.catalog();
     if (!toolName) {
       console.log(tools.length === 0 ? `✓ It starts, and has no tools in ${place}. --place names another` : [`✓ In ${place} it has:`, ...tools.map(({ name, description = "" }) => `  ${name}: ${description}`), ...(instructions ? [`It tells the agent: ${instructions}`] : [])].join("\n"));
-      process.exit(0);
+      return await end(0);
     }
     const { content, isError } = await running.callTool(toolName, given as Record<string, unknown>, AbortSignal.timeout(30 * 60_000));
     console.log(`${isError ? "✗" : "✓"} ${toolName}. The agent gets:\n${content.map((part) => (part.type === "text" ? part.text : `[${part.type}]`)).join("\n")}`);
-    process.exit(isError ? 1 : 0);
+    return await end(isError ? 1 : 0);
   } catch (err) {
+    await running.stop();
     fail(`The server did not do it: ${(err as Error).message}`);
   }
 }

@@ -28,9 +28,9 @@ import { isGiven, missingSettings, valueFrom, valueOf } from "../plugins/setting
 import { change, EVERYWHERE, forget, isLocal, isOfficial, keyOf, readKeys, writeKeys, type PluginId, type Value } from "../plugins/store.js";
 import { OLD_BUTTON } from "../plugins/versions.js";
 import { profileAt } from "../shared/config.js";
-import { checkButtons, checkLines, isWakeButton, noteChanged, noteRemoved, noteUpdated, serviceLines, wakeClick } from "./plugin-check.js";
+import { checkButtons, checkLines, isWakeButton, noteChanged, noteRemoved, noteUpdated, serviceLines, servicesSettled, wakeClick } from "./plugin-check.js";
 import { isVersionButton, keptLines, NOT_REVIEWED, originLines, runsText, updateLines, versionButtons, versionClick, waits } from "./plugin-github.js";
-import { few, plain } from "./plugin-text.js";
+import { code, few, plain } from "./plugin-text.js";
 import { mayDecide } from "./skill-offers.js";
 
 const log = createLogger("plugins");
@@ -41,6 +41,8 @@ const FIELDS = 5;
 const MOST_PLACES = 25;
 /** Of a suggestion. */
 const MOST_CHOICE = 100;
+/** Of a tool's name, which a server can choose freely. */
+const MOST_TOOL = 64;
 const NAMED_PLACES = 5;
 /** What Discord takes, with some room. */
 const MOST_CHARS = 1950;
@@ -116,8 +118,8 @@ function failure({ dir }: Found): string[] {
   const { last, failed } = runsOf(dir);
   const at = (time: number) => `<t:${Math.floor(time / 1000)}:R>`;
   return [
-    ...(last ? [`Last run: \`${last.tool}\` ${at(last.at)}, ${last.ok ? "fine" : "it failed"}`] : []),
-    ...(failed ? [`${failed === last ? "It said" : `Last failure, \`${failed.tool}\` ${at(failed.at)}`}: ${plain(failed.text.slice(-300))}`] : []),
+    ...(last ? [`Last run: ${code(last.tool.slice(0, MOST_TOOL))} ${at(last.at)}, ${last.ok ? "fine" : "it failed"}`] : []),
+    ...(failed ? [`${failed === last ? "It said" : `Last failure, ${code(failed.tool.slice(0, MOST_TOOL))} ${at(failed.at)}`}: ${plain(failed.text.slice(-300))}`] : []),
   ];
 }
 
@@ -219,10 +221,13 @@ export async function handlePlugins(interaction: ChatInputCommandInteraction, no
     const one = byKey(name) ?? named[0];
     if (!byKey(name) && named.length > 1) return void (await say(`There are ${named.length} with this name. Pick one of the suggestions, which say where each is.`));
     if (!one) return void (await say(`There is no plugin ${plain(name)}. \`/plugins list\` has them all.`));
-    if (what === "remove") return void (await say(remove(one) + note()));
+    if (what === "remove") {
+      await interaction.deferReply({ ephemeral: true }); // its programs get some seconds to end
+      return void (await interaction.editReply({ content: (await remove(one)) + note(), allowedMentions: { parse: [] } }));
+    }
     await interaction.reply({ ...cardOf(one), ephemeral: true });
   } catch (err) {
-    await say(failed(err));
+    await (interaction.deferred ? interaction.editReply({ content: failed(err) }) : say(failed(err)));
   }
 }
 
@@ -267,9 +272,12 @@ export function add(folder: string): Found {
   return findPlugins().find((one) => one.id === id)!;
 }
 
-export function remove(one: Found): string {
+export async function remove(one: Found): Promise<string> {
   const name = plain(nameOf(one));
   if (isOfficial(one.id)) throw new Error(`${nameOf(one)} comes with the bot and cannot be removed. Turn it off with /plugins show`);
+  // Its programs save what they know when they end, so first they end.
+  change(one.id, { on: false });
+  await servicesSettled();
   const left = forget(one.id);
   noteRemoved(one.id);
   forgetRuns(one.dir);

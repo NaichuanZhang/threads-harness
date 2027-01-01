@@ -170,7 +170,8 @@ function problemOf(plugin: Plugin): string | undefined {
     if (long) return `the description of ${long[0]} in ${name} has more than ${MOST_CHARS} characters`;
   }
   const programs = programsOf(plugin);
-  if ([...tools.map(({ name }) => name), ...Object.keys(services), ...programs.map(({ command }) => commandLine(command))].join("").length > MOST_COMMANDS) return `the names and command lines of its tools have more than ${MOST_COMMANDS} characters in all. Put what is long into a file`;
+  // With what stands around a service on the card, so that there is room for all of them.
+  if ([...tools.map(({ name }) => name), ...Object.keys(services).map((name) => `\`${name}\` (stays on) \`\` · `), ...programs.map(({ command }) => commandLine(command))].join("").length > MOST_COMMANDS) return `the names and command lines of its tools have more than ${MOST_COMMANDS} characters in all. Put what is long into a file`;
   for (const { what, command } of programs) {
     const [program = "", script = ""] = command;
     if (command.some((part) => /[\p{Cc}\p{Cf}]/u.test(part))) return `the command of ${what} has a character that nobody can see, such as a line break. Put it into a file`;

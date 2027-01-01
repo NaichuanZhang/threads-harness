@@ -275,14 +275,19 @@ minute, or are more than ten, bring an [MCP](https://modelcontextprotocol.io) se
 ```
 
 - It speaks MCP over stdin and stdout. What it prints to stderr goes into the log of the bot.
-- **Each agent has one of its own**, which starts and ends with it. `TH_PLACE` says in which thread it is, so it can have
-  other tools in each, or none.
+- **Each agent has one of its own**, which starts and ends with it, and with everything it started. `TH_PLACE` says in which
+  thread it is, so it can have other tools in each, or none.
+- **It has 15 seconds to start and to say which tools it has.** The agent waits for that, and so does whoever wrote to it. When
+  it takes longer, the agent goes on without it. So fetch nothing slow before, and bundle what you need instead of `npx`.
 - **Tools can change while the agent is there.** Send `notifications/tools/list_changed`. Claude's CLI takes new tools
   that way, but keeps the inputs of one that it knows: give a changed tool a new name.
 - **It is not told who is asking**, because that changes. What depends on `TH_USER_ROLE` has to be a tool in `plugin.json`.
   A plugin with a server has no such tools beside it, so that is a plugin of its own.
 - Other programs of the folder run as for a tool, and none of the limits below count for its tools. Be short all the
-  same: names, descriptions and inputs are part of every conversation.
+  same: their names are part of every conversation.
+- **Claude sees the names only,** and reads the description and inputs of a tool when it looks for one. To have a tool there
+  from the start, as those in `plugin.json` are, give it `"_meta": { "anthropic/alwaysLoad": true }` in your list. That
+  costs room in every conversation.
 
 `npm run plugin:try -- <folder> --server` starts it and lists its tools, `--server look '{"id": "7"}'` calls one, and
 `--place discord:<id>` says where.
@@ -299,11 +304,13 @@ A program that the bot keeps running while the plugin is on, wherever that is:
 
 - **It talks to the bot over `TH_SOCKET`**, with [the interface for apps](interface.md). For that the operator has to list
   it under `apps` in `data/config.json`, with a name of its own: say in your README which needs it has.
-- **When it ends, it is started again**, after a second at first and five minutes at last. When it does not stay on for
+- **When it ends, it is started again**, after a second at first and five minutes at last. When it has not stayed on for
   ten minutes, the operator is told. So just end when something is wrong, and say on stderr why.
+- **Stay in the foreground.** When the program itself ends, everything it started is ended as well.
 - **It is ended and started again** when its settings or the version change, and with the bot. It gets `SIGTERM`, and has three
   seconds. Keep what you have to know in `TH_DATA`.
-- **What it prints** is in `services/<name>.log` in the plugin's folder below `data/plugins/`. The card says whether it runs.
+- **What it prints** is in `services/<name>.log` in the plugin's folder below `data/plugins/`. From 2 MB on a new file begins, and
+  the one before it is kept. The card says whether it runs.
 - It runs for nobody and in no thread, so it finds the same as a check, and `TH_SOCKET`. A plugin can have five.
 
 `npm run plugin:try -- <folder> --service inbox` runs it in front of you.
@@ -321,6 +328,9 @@ A program that the bot keeps running while the plugin is on, wherever that is:
 | `TH_USER_ID`, `TH_USER_ROLE` | For a tool: whose message the agent is working on, and `operator`, `allowed` or `outsider`. Empty when that is nobody, or more than one person at once |
 
 A check and a service run for nobody and in no thread, so they have no `TH_PLACE` and what comes after it.
+
+**A tool, a check and a server must not signal their process group**, as a script with `trap 'kill 0' EXIT` does: they are in the
+bot's own, and that would end the bot. A service has a group of its own.
 
 Besides these there are only `PATH`, `HOME`, `LANG` and `TZ`. The agent cannot set or change any of them, so a
 program can trust who is asking.
@@ -343,8 +353,8 @@ Refer to your tools by their names. Leave out what the tool's description says a
 ### Limits
 
 Ten tools, ten skills, and 300 characters for each description, so that a plugin does not fill up the conversations
-it is in. The names and command lines of all tools have 800 characters together, because people read them before they
-turn it on. The folder can have 500 files and 20 MB, and no link that leads out of it.
+it is in. The names and command lines of all programs have 800 characters together, and each service takes 19 more, because
+people read them before they turn it on. The folder can have 500 files and 20 MB, and no link that leads out of it.
 
 The name of the plugin and of a skill has small letters, digits and `-`. The name of a tool, an input and a setting has
 small letters, digits and `_`. A plugin's has at most 32. Names that start with `claude`, `anthropic`, `official` or `threads-harness` are reserved.

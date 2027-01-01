@@ -557,7 +557,7 @@ describe("the operator", () => {
     await wakesHere();
     finds("home");
     await pass(5 * MIN);
-    remove(plugin());
+    await remove(plugin());
     expect(allLists()).toEqual([]);
     expect(getConfig(`plugin_check:${keyOf(id)}`)).toBeUndefined();
     await turnEnds();
