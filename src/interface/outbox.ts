@@ -64,7 +64,8 @@ export class Outbox {
       const mine = getMessage(app, id) ?? adoptMessage(app, id, spec, messageId, channel.id);
       if (mine.messageId !== messageId) throw new Refusal(409, "there is another message with this id already");
       if (mine.state === "deleted") throw deleted();
-      return this.change(mine, spec, channel);
+      // Its files stay: an app cannot give it any, and could not bring them back.
+      return this.change(mine, spec, channel, mine.inDoubt ? { embeds: [] } : {});
     });
   }
 
@@ -145,7 +146,7 @@ export class Outbox {
     return saveMessage({ ...message, threadId: messageId });
   }
 
-  private async change(before: AppMessage, spec: MessageSpec, channel: any): Promise<AppMessage> {
+  private async change(before: AppMessage, spec: MessageSpec, channel: any, more: object = {}): Promise<AppMessage> {
     const fixed = whatIsFixed(before.spec, spec);
     if (fixed) throw new Refusal(409, `there is a message with this id already, and its "${fixed}" cannot change`);
     if (isSame(before.spec, spec) && !before.inDoubt) return this.openThread(before, channel);
@@ -153,8 +154,9 @@ export class Outbox {
     const used = hasSameControls(before.spec, spec) ? before.used : null;
     const payload = {
       content: contentOf(spec), components: rowsOf(spec, before.n, used), allowedMentions: { users: spec.mention, repliedUser: false },
-      // Nothing else can be changed of the flags. Rows from before have nothing about it.
-      ...((before.spec.previews ?? true) === spec.previews ? {} : { flags: spec.previews ? 0 : MessageFlags.SuppressEmbeds }),
+      // Nothing else can be changed of the flags.
+      ...(before.spec.previews === spec.previews && !before.inDoubt ? {} : { flags: spec.previews ? 0 : MessageFlags.SuppressEmbeds }),
+      ...more,
     };
     saveMessage({ ...before, inDoubt: true });
     try {

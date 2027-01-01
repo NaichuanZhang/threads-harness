@@ -19,7 +19,7 @@ const server = http.createServer((req, res) => {
     bodies.push(req.headers["content-type"]?.includes("json") ? JSON.parse(body) : body);
     const status = answers.shift() ?? 200;
     res.writeHead(status, { "content-type": "application/json", ...(status === 429 ? { "retry-after": "600", "x-ratelimit-scope": "shared" } : {}) });
-    res.end(JSON.stringify({ id: "100000000000000077" }));
+    res.end(JSON.stringify(status === 400 ? { code: 50083, message: "Thread is archived" } : { id: "100000000000000077" }));
   });
 });
 
@@ -81,6 +81,9 @@ it("does not wait ten minutes for another name", async () => {
   await discord.rename("100000000000000051", "Order 5");
   expect(asked).toEqual(["PATCH /v10/channels/100000000000000051 Bot fake"]);
   expect(bodies[0]).toEqual({ name: "Order 5" });
+  answers = [400];
+  await discord.rename("100000000000000051", "Order 5, paid"); // a closed one is opened with it
+  expect(bodies.at(-1)).toEqual({ name: "Order 5, paid", archived: false });
   answers = [429];
   await expect(discord.rename("100000000000000051", "Order 6")).rejects.toHaveProperty("retryAfter");
 });

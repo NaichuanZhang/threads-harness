@@ -19,7 +19,7 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { profileAt } from "../shared/config.js";
 import { DATA_DIR } from "../shared/paths.js";
@@ -147,12 +147,33 @@ export function ensureSdkSessionDir(
   return dir;
 }
 
-/** The first notes of a thread that an app opened, unless its agent has some already. Throws when they cannot be written. */
-export function seedNotes(channelId: string, parentId: string, channelName: string, notes: string): void {
+/** In notes that an app wrote. They are there to be read, so an agent that does not load them by itself is told. */
+const FROM_APP = "<!-- From the app that opened this thread. -->";
+
+/**
+ * The first notes of a thread that an app opened. False: its agent has some already, and those stay.
+ * Throws when they cannot be written.
+ */
+export function seedNotes(channelId: string, parentId: string, channelName: string, notes: string): boolean {
   const dir = sdkSessionDir(channelId, parentId);
   mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "CLAUDE.md");
-  if (!existsSync(file)) writeFileSync(file, `${sessionClaudeMd(channelId, parentId, channelName)}\n${notes}\n`, { flag: "wx" });
+  const empty = sessionClaudeMd(channelId, parentId, channelName);
+  const now = existsSync(file) ? readFileSync(file, "utf8") : empty;
+  if (now.includes(FROM_APP)) return true;
+  // The bot makes an empty one when somebody writes there first. The name can be another one by then.
+  const withoutName = (text: string) => text.slice(text.indexOf("\n"));
+  if (withoutName(now) !== withoutName(empty)) return false;
+  writeFileSync(file, `${now}\n${FROM_APP}\n${notes}\n`);
+  return true;
+}
+
+export function hasNotesFromApp(dir: string): boolean {
+  try {
+    return readFileSync(path.join(dir, "CLAUDE.md"), "utf8").includes(FROM_APP);
+  } catch {
+    return false;
+  }
 }
 
 /**

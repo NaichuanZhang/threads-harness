@@ -47,7 +47,8 @@ type Row = {
 const read = (row: unknown): AppMessage | undefined => {
   if (!row) return undefined;
   const { spec, message_id, channel_id, thread_id, in_doubt, ...rest } = row as Row;
-  return { ...rest, spec: JSON.parse(spec) as MessageSpec, messageId: message_id, channelId: channel_id, threadId: thread_id, inDoubt: in_doubt === 1 };
+  // One from before a field was added has to be the same as one that leaves it out now.
+  return { ...rest, spec: { previews: true, ...(JSON.parse(spec) as Omit<MessageSpec, "previews">) }, messageId: message_id, channelId: channel_id, threadId: thread_id, inDoubt: in_doubt === 1 };
 };
 
 export const getMessage = (app: string, id: string): AppMessage | undefined =>

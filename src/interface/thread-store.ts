@@ -40,8 +40,9 @@ export function saveThread(thread: AppThread): AppThread {
   return thread;
 }
 
-/** Is this one on record already? Then it is not the one whose receipt got lost. */
-export const isOnRecord = (threadId: string): boolean => getDb().prepare("SELECT 1 FROM app_threads WHERE thread_id = ?").get(threadId) !== undefined;
+/** Is this one on record already, also as the thread of a message? Then it is not the one whose receipt got lost. */
+export const isOnRecord = (threadId: string): boolean =>
+  getDb().prepare("SELECT 1 FROM app_threads WHERE thread_id = @id UNION ALL SELECT 1 FROM app_messages WHERE thread_id = @id").get({ id: threadId }) !== undefined;
 
 export const noteThreadDeleted = (threadId: string): void =>
   void getDb().prepare("UPDATE app_threads SET state = 'deleted' WHERE state = 'there' AND thread_id = ?").run(threadId);

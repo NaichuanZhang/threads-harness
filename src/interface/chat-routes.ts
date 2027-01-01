@@ -133,7 +133,9 @@ export class ChatRoutes {
     }
     if (method !== "PUT") return undefined;
     const spec = checked(threadSchema, await body());
-    return { status: 200, body: opened(await this.threads.put(app, id, spec, await this.channel(app, idOf(spec.place)))) };
+    if (spec.notes && !appWith(app, "wake")) throw new Refusal(403, `"notes" tell an agent what to do, and for that the app "${app}" needs "wake"`);
+    const { thread, ...more } = await this.threads.put(app, id, spec, await this.channel(app, idOf(spec.place)));
+    return { status: 200, body: { ...opened(thread), ...more } };
   }
 
   private async channel(name: string, id: string): Promise<any> {

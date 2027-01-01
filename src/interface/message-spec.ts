@@ -1,6 +1,7 @@
 // What an app wants to post, and how Discord is told. Pure.
 
 import { isAbsolute } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { ButtonStyle, ComponentType } from "discord.js";
 import { z } from "zod";
 import { placeSchema } from "./request.js";
@@ -77,7 +78,7 @@ export const hasControls = ({ buttons, menus }: MessageSpec): boolean => buttons
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
-export const isSame = (a: MessageSpec, b: MessageSpec): boolean => same(a, b);
+export const isSame = (a: MessageSpec, b: MessageSpec): boolean => isDeepStrictEqual(a, b);
 export const hasSameControls = (a: MessageSpec, b: MessageSpec): boolean => same([a.buttons, a.menus], [b.buttons, b.menus]);
 
 /** What cannot change once Discord has the message. Undefined: the rest can. */

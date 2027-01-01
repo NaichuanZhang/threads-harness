@@ -19,9 +19,11 @@ export interface Poster {
   openAgain(channelId: string): Promise<void>;
   /** A thread without a message above it. One request, once. */
   makeThread(channel: any, name: string): Promise<{ id: string }>;
-  /** Discord allows two new names in ten minutes. Then this throws instead of waiting (`retryAfter`). */
+  /** Opens a closed thread, which cannot be changed. Discord allows two new names in ten minutes. Then this throws instead of waiting (`retryAfter`). */
   rename(threadId: string, name: string): Promise<void>;
 }
+
+const THREAD_IS_ARCHIVED = 50083;
 
 /** The longest that Discord keeps a thread in the list after its last message: a week. */
 export const LONGEST_OPEN_MIN = 7 * 24 * 60;
@@ -57,7 +59,11 @@ export function posterFor(client: any): Poster {
     },
     async rename(threadId, name) {
       now ??= new REST({ ...client.rest.options, rejectOnRateLimit: () => true }).setToken(client.token);
-      await now.patch(Routes.channel(threadId), { body: { name } });
+      const change = (body: object) => now!.patch(Routes.channel(threadId), { body });
+      await change({ name }).catch((err: { code?: unknown }) => {
+        if (err.code !== THREAD_IS_ARCHIVED) throw err;
+        return change({ name, archived: false });
+      });
     },
     async openAgain(channelId) {
       await client.rest.patch(Routes.channel(channelId), { body: { archived: false } });

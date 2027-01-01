@@ -8,7 +8,6 @@ import { contextProblems, contextsSchema, type Contexts } from "./contexts.js";
 
 const MOST_PLACES = 5_000;
 const MOST_CONTEXTS = 1_000;
-const MOST_OPEN = 1_000;
 
 const place = z.string().regex(/^discord:\d{15,22}$/, 'must be "discord:" and the id of a server, channel, thread or DM');
 
@@ -44,8 +43,7 @@ export const keptRequest = keptSchema.extend({ released: z.array(place).default(
   const kept = inContexts(contexts);
   const both = released.find((one) => kept.includes(one));
   if (both) ctx.addIssue({ code: "custom", path: ["released"], message: `${both} is in a context as well` });
-  if (places.length + kept.length + Object.keys(answers).length > MOST_PLACES) ctx.addIssue({ code: "custom", message: `at most ${MOST_PLACES} places in all` });
-  if (keepOpen.length > MOST_OPEN) ctx.addIssue({ code: "custom", path: ["keepOpen"], message: `at most ${MOST_OPEN}: Discord has no more open threads in a server` });
+  if (places.length + kept.length + Object.keys(answers).length + keepOpen.length > MOST_PLACES) ctx.addIssue({ code: "custom", message: `at most ${MOST_PLACES} places in all` });
   if (Object.keys(contexts).length > MOST_CONTEXTS) ctx.addIssue({ code: "custom", path: ["contexts"], message: `at most ${MOST_CONTEXTS}` });
 });
 

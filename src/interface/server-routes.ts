@@ -8,9 +8,9 @@
 //   GET /v0/servers/<place>/members/<user>    one person there
 
 import { ChannelType, Routes } from "discord.js";
-import { roleOf } from "../shared/access.js";
 import { getAppConfig } from "../shared/config.js";
 import { inviteUrl } from "../shared/invite.js";
+import { roleOf } from "./message-view.js";
 import { isRefusal, reasonOf } from "./places.js";
 import { appWith, placeInPath, placeOf, Refusal, requireApp, type AppReply, type AppRequest } from "./request.js";
 
@@ -81,7 +81,7 @@ export class ServerRoutes {
   private async member(server: string, who: string): Promise<object> {
     if (!/^\d{15,22}$/.test(who)) throw new Refusal(400, "a person is the id of a user");
     const { nick, user } = await this.ask<RawMember>(Routes.guildMember(server, who), "nobody with this id is in that server");
-    return { id: user.id, name: nick || user.global_name || user.username, role: roleOf(user.id), bot: user.bot === true };
+    return { id: user.id, name: nick || user.global_name || user.username, role: roleOf(user.id, this.client.user.id), bot: user.bot === true };
   }
 
   private async ask<T>(route: `/${string}`, missing?: string): Promise<T> {
@@ -94,12 +94,16 @@ export class ServerRoutes {
   }
 }
 
-/** `permissions`: what the bot may do there, as Discord's number. */
-const serverOf = ({ id, name, available, members }: any): object => ({
-  place: placeOf(id), name, ...(available === false ? { available: false } : { permissions: members?.me?.permissions?.bitfield?.toString() ?? null }),
-});
+/** As Discord's number. */
+const numberOf = (permissions: { bitfield: bigint } | null | undefined): string | null => permissions?.bitfield.toString() ?? null;
+
+/** `permissions`: what the bot may do there. A channel can allow or forbid something else. */
+const serverOf = ({ id, name, available, members }: any): object => ({ place: placeOf(id), name, ...(available === false ? { available: false } : { permissions: numberOf(members?.me?.permissions) }) });
 
 const channelsOf = (guild: any): object[] =>
   [...guild.channels.cache.values()]
     .filter((channel) => !channel.isThread())
-    .map(({ id, name, type, parentId }) => ({ place: placeOf(id), name, type: typeOf(type), ...(parentId ? { category: placeOf(parentId) } : {}) }));
+    .map((channel) => ({
+      place: placeOf(channel.id), name: channel.name, type: typeOf(channel.type), ...(channel.parentId ? { category: placeOf(channel.parentId) } : {}),
+      permissions: guild.members.me ? numberOf(channel.permissionsFor(guild.members.me)) : null,
+    }));

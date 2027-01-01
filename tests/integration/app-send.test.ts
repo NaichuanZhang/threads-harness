@@ -67,6 +67,23 @@ describe("the previews of links", () => {
     await put("b", { text: "https://example.com" });
     expect(thread.messageList[1].sent).not.toHaveProperty("flags");
   });
+
+  it("are set again when nobody knows what Discord made of the last change", async () => {
+    await put("a", { text: "https://example.com" });
+    const edit = vi.spyOn(thread.messages, "edit").mockRejectedValueOnce(new Error("no answer"));
+    await put("a", { text: "https://example.com", previews: false });
+    edit.mockClear();
+    await put("a", { text: "https://example.com" });
+    expect(edit.mock.calls[0]![1]).toMatchObject({ flags: 0 });
+  });
+
+  it("are no change for a message from before there was this", async () => {
+    const first = await put("a", { text: "Hi" });
+    getDb().exec("UPDATE app_messages SET spec = json_remove(spec, '$.previews')");
+    thread.archived = true;
+    expect(await put("a", { text: "Hi" })).toEqual(first);
+    expect(thread.archived).toBe(true);
+  });
 });
 
 describe("a message that is there already", () => {
@@ -78,11 +95,11 @@ describe("a message that is there already", () => {
 
   it("is the app's from then on, with buttons that reach it", async () => {
     const { id } = old();
-    const first = await put("card-1", { adopt: id, text: "Ready? Say so.", buttons: [{ id: "yes", label: "Yes" }] });
+    const first = await put("card-1", { adopt: id, text: "Ready? Say so.", previews: false, buttons: [{ id: "yes", label: "Yes" }] });
     expect(first).toEqual({ status: 200, body: { id: "card-1", place: `discord:${thread.id}`, state: "sent", message: id } });
     expect(thread.messageList).toHaveLength(1);
-    expect(thread.messageList[0]).toMatchObject({ content: "Ready? Say so.", sent: { components: [{ components: [{ label: "Yes" }] }] } });
-    expect(await put("card-1", { adopt: id, text: "Ready? Say so.", buttons: [{ id: "yes", label: "Yes" }] })).toEqual(first);
+    expect(thread.messageList[0]).toMatchObject({ content: "Ready? Say so.", sent: { flags: 4, embeds: [], components: [{ components: [{ label: "Yes" }] }] } });
+    expect(await put("card-1", { adopt: id, text: "Ready? Say so.", previews: false, buttons: [{ id: "yes", label: "Yes" }] })).toEqual(first);
     await put("card-1", { text: "Over." });
     expect(thread.messageList[0]).toMatchObject({ content: "Over.", sent: { components: [] } });
   });

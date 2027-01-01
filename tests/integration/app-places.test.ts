@@ -85,7 +85,7 @@ describe("what an app may say", () => {
     ["with something else than a place", { places: ["general"], contexts: {}, answers: {} }, /discord:/],
     ["with an answer nobody knows", { places: [], contexts: {}, answers: { "discord:100000000000000011": "always" } }, /mentions/],
     ["with too many places", { places: many(5000), contexts: {}, answers: { [many(1)[0]]: "never" } }, /5000/],
-    ["with more open threads than Discord has", { places: [], contexts: {}, answers: {}, keepOpen: many(1001) }, /1000/],
+    ["with too many open threads", { places: [], contexts: {}, answers: {}, keepOpen: many(5001) }, /5000/],
     ["with too many contexts", { places: [], contexts: Object.fromEntries(many(1001).map((_, n) => [`c-${n}`, { places: [] }])), answers: {} }, /1000/],
   ])("is refused %s, and then nothing changes", async (_what, body, reason) => {
     await keep({ places: at(one.id) });

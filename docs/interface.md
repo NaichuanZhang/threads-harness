@@ -190,7 +190,8 @@ curl -s --unix-socket data/control.sock -H "TH-App: build-watch" http://bot/v0/o
 
 ## Take part in a thread
 
-For an app with `chat` in its `needs`. Nothing here starts an agent or tells it anything.
+For an app with `chat` in its `needs`. Nothing here starts an agent or tells it anything, except the `notes` of
+[a thread that it opens](#open-a-thread), for which it needs `wake` too.
 
 ### What happens there
 
@@ -315,8 +316,8 @@ turns into `sent` when Discord reports it after all.
 An id is remembered for 90 days after its last change.
 
 **A message that the bot posted before** becomes yours with `"adopt": "<id of the message>"` in the first
-request. From then on it says what you send, and buttons that were on it are gone. It cannot be one of
-another app.
+request. From then on it says what you send. Buttons and previews that were on it are gone, and its files stay. It cannot
+be one of another app.
 
 ### Open a thread
 
@@ -340,14 +341,19 @@ For a thread without a message above it. With one, and in a forum, send a [messa
 |---|---|
 | `place` | The channel |
 | `name` | Up to 100 characters. It counts when the thread is opened. [To change it later](#name-a-thread) |
-| `notes` | What its agents read first, each time, up to 20,000 characters. They are written to the `CLAUDE.md` in the thread's folder, where the agent adds its own. So they are not changed once it has some |
-| `people` | Who is added, and so has the thread in their list. Sent again, whoever left is added again |
+| `notes` | What its agents read first, each time, up to 20,000 characters. For this the app needs `wake` as well |
+| `people` | Who is added, and so has the thread in their list. Sent again, whoever left is added again, unless the thread is closed |
+
+The notes are written to the `CLAUDE.md` in the thread's folder, where the agent adds its own. They are not changed once
+it has some: the answer says `"notes": false` then. Agents take them for your words, so never put other people's in there.
+An agent with a profile has no notes, and a [lean one](configuration.md#other-model-servers-modelservers) does not get them.
 
 | Status | `state` | Meaning |
 |---|---|---|
 | 200 | `there` | |
 | 502 | `failed` | Discord refused it. Sending it again tries again |
-| 502, 503 | `there` | The thread is there, but somebody could not be added. Send it again |
+| 502 | `there` | The thread is there, and everybody who can be added is. `error` names the others |
+| 503 | `there` | The thread is there, but Discord did not answer. Send it again |
 | 503 | `unsure` | Discord did not say whether it is there. Send it again: the bot looks for it first. `error` says how long to wait |
 | 400, 409 | | No thread can be opened there, or the id has one in another place |
 | 410 | `deleted` | Somebody deleted the thread. A new one needs another id |
@@ -514,13 +520,14 @@ is made good by the next. The first three fields have to be there, empty for non
   itself. In guest threads the config decides.
 - **Places are not looked up** in Discord, so one that is gone does no harm. A category is refused.
 - **Limits** of one request: 5,000 places, where one that is in two of the fields counts twice, and 1,000
-  contexts.
+  contexts. `keepOpen` counts too.
 
-`GET /v0/places` returns what the bot keeps for your app, and under `problems` what the config overrules. What
+`GET /v0/places` returns what the bot keeps for your app, and under `problems` what the config overrules and which
+threads it cannot keep open. What
 counts in one place, whoever said it, is in `GET /v0/places/discord:<id>`. Answers are 200, 400 for a mistake
 in the request, 403 without the need, and 409 as above.
 
-When the app is taken out of the config, its `places` no longer count. Its `contexts` and `answers` stay,
+When the app is taken out of the config, its `places` and `keepOpen` no longer count. Its `contexts` and `answers` stay,
 because taking out an app must not mix what it kept apart. To look at them, and to remove them:
 
 ```bash
@@ -533,24 +540,29 @@ curl -s --unix-socket data/control.sock -X DELETE http://bot/places/inbox
 
 **Before you go back to an older version,** copy `contexts` from there into the config, without the places
 under `problems`, and into the context of the same name where there is one. `places` go into the app's entry, and servers with
-`mentions` into `mentionOnlyGuildIds`. Then take out the need.
+`mentions` into `mentionOnlyGuildIds`. Then take out the need. 
+**An older bot refuses a field that it does not know,** with a 400 that names it, and nothing of the request counts. So
+send the rest again without it, and with it once the bot is newer. That goes for every request here.
 
 ### Keep threads open
 
-Discord closes a thread when nobody has written in it for a while, a week at most, and then it is no longer
-in anybody's list. Whoever waits for an answer does not find it again. A thread in `keepOpen` is opened again
-at once, whoever closed it, and stays open for a week each time where the bot may set that.
+Discord hides a thread from everybody's list when nothing has happened in it for a while, a week at most, and
+closes it some time later. Whoever waits for an answer does not find it again. A thread in `keepOpen` is opened
+again at once, whoever closed it. And a day before it would be hidden, the bot changes its settings back and
+forth, which Discord counts as activity. Nobody sees that, and nothing is posted.
 
 - **Lock a thread to close it** for good, or take it off the list.
 - **What was closed while the bot was off** is opened when it is back.
-- **Every open thread counts.** Discord allows 1,000 in a server. Take off what is finished.
+- **Take off what is finished.** Discord allows 1,000 open threads in a server.
 - **The bot has to be able to write there.** In a thread that somebody else opened, it needs Manage Threads
-  for the week. Without that it only opens the thread again.
+  as well, to keep it from being hidden. What does not work is under `problems`, with the reason, as soon as the
+  bot has tried it: look with `GET /v0/places` a minute later.
+- **It ends when the app, or its need, is taken out of the config.**
 
 ### Name a thread
 
-`PUT /v0/places/discord:<id>/name` with `{ "name": "Order 5, paid" }`. Discord allows two new names in ten
-minutes. Above that the answer is a 503, and says how long to wait.
+`PUT /v0/places/discord:<id>/name` with `{ "name": "Order 5, paid" }`. It opens a closed thread. Discord
+allows two new names in ten minutes. Above that the answer is a 503, and says how long to wait.
 
 ### See where the bot is
 
@@ -560,7 +572,7 @@ To find the channel that somebody means, and to check that you can work there.
 |---|---|
 | `/v0/bot` | `id` and `name` of the bot, the id of its `operator`, and `invite`, the link that adds it to a server with all it needs. Also with the need `chat` |
 | `/v0/servers` | All servers it is in: `place`, `name`, and `permissions`, Discord's number for what it may do |
-| `/v0/servers/discord:<id>` | One of them, with its `channels`: `place`, `name`, `type` (`text`, `announcement`, `forum`, `media`, `voice`, `stage`, `category` or `other`), and the `category` it is in |
+| `/v0/servers/discord:<id>` | One of them, with its `channels`: `place`, `name`, `type` (`text`, `announcement`, `forum`, `media`, `voice`, `stage`, `category` or `other`), the `category` it is in, and the bot's `permissions` in that very channel |
 | `/v0/servers/discord:<id>/threads` | The open threads: `place`, `name`, `parent`, `owner`, `lastMessage` |
 | `/v0/servers/discord:<id>/members/<user id>` | One person: `id`, `name`, `role`, `bot`. 404 when they are not there |
 

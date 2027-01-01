@@ -106,6 +106,8 @@ async function threadParams(options: StartOptions, sockets: ToolSocket[]): Promi
       // Elsewhere, in a channel's project, only that folder's own. The same when
       // some of those above are for others: Codex takes all of them or none.
       project_doc_fallback_filenames: ["CLAUDE.md"],
+      // For all of them together. Its usual 32 KB would cut off the thread's own, which come last.
+      project_doc_max_bytes: 256 * 1024,
       project_root_markers: isInsideDir(options.workspace, options.cwd) && !options.foreignNotes?.length ? ["sessions"] : [],
     },
   };

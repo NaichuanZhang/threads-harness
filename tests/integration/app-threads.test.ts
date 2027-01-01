@@ -12,7 +12,7 @@ vi.mock("../../src/sdk/unasked-turn.js", () => ({ submitUnasked: () => {} }));
 const { getDb, initDb } = await import("../../src/db/index.js");
 const { DATA_DIR } = await import("../../src/shared/paths.js");
 const { resetAppConfigCache } = await import("../../src/shared/config.js");
-const { sdkSessionDir } = await import("../../src/sdk/session-dirs.js");
+const { ensureSdkSessionDir, sdkSessionDir } = await import("../../src/sdk/session-dirs.js");
 const { AppInterface } = await import("../../src/interface/index.js");
 
 vi.stubEnv("DISCORDCLAW_CONFIG", join(DATA_DIR, "config.json"));
@@ -40,7 +40,7 @@ beforeEach(() => {
   discord = new FakeDiscord();
   channel = discord.channel(ChannelType.GuildText);
   discord.servers = [{ id: GUILD, name: "Home", available: true, permissions: 8n }];
-  configure({ desk: { needs: ["chat", "places"], places: at(channel) }, small: { needs: ["chat"], places: at(channel) } });
+  configure({ desk: { needs: ["wake", "chat", "places"], places: at(channel) }, small: { needs: ["chat"], places: at(channel) } });
 });
 afterEach(() => {
   bot.stop();
@@ -65,12 +65,14 @@ describe("a server", () => {
     const server = { place: `discord:${GUILD}`, name: "Home", permissions: "8" };
     expect((await ask("GET", "servers")).body).toEqual({ servers: [server] });
     expect((await ask("GET", `servers/discord:${GUILD}`)).body).toEqual({
-      ...server, channels: [{ place: `discord:${channel.id}`, name: "somewhere", type: "text" }, { place: `discord:${forum.id}`, name: "somewhere", type: "forum" }],
+      ...server, channels: [channel, forum].map(({ id }, n) => ({ place: `discord:${id}`, name: "somewhere", type: ["text", "forum"][n], permissions: "3072" })),
     });
     expect((await ask("GET", `servers/discord:${GUILD}/threads`)).body).toEqual({
       threads: [{ place: `discord:${one.id}`, name: "somewhere", parent: `discord:${channel.id}`, owner: CUSTOMER, lastMessage: last.id }],
     });
     expect((await ask("GET", `servers/discord:${GUILD}/members/${CUSTOMER}`)).body).toEqual({ id: CUSTOMER, name: "robin", role: "outsider", bot: false });
+    discord.people.set(`${GUILD}/${BOT}`, { user: { id: BOT, username: "bot" } });
+    expect((await ask("GET", `servers/discord:${GUILD}/members/${BOT}`)).body.role).toBe("self");
     expect((await ask("GET", "bot")).body).toEqual({ id: BOT, name: undefined, operator: OPERATOR, invite: expect.stringContaining(`client_id=${BOT}`) });
   });
 
@@ -97,7 +99,7 @@ describe("a thread that an app opens", () => {
   it("is there once, however often the app asks, with its notes and people", async () => {
     const first = await open("order-5", { notes: "# Order 5\nRun `./orders show 5`.", people: [CUSTOMER] });
     const [made, ...more] = threads();
-    expect(first).toEqual({ status: 200, body: { id: "order-5", place: `discord:${channel.id}`, name: "Order 5", state: "there", thread: `discord:${made.id}` } });
+    expect(first).toEqual({ status: 200, body: { id: "order-5", place: `discord:${channel.id}`, name: "Order 5", state: "there", thread: `discord:${made.id}`, notes: true } });
     expect(await open("order-5", { notes: "# Order 5", people: [CUSTOMER] })).toEqual(first);
     expect(more).toEqual([]);
     expect(threads()).toHaveLength(1);
@@ -107,7 +109,8 @@ describe("a thread that an app opens", () => {
     expect(notes).toMatch(/^# Order 5\n/);
     expect(notes).toContain(made.id);
     expect(notes).toContain("./orders show 5");
-    expect((await ask("GET", "threads/order-5")).body).toEqual(first.body);
+    const { notes: _notes, ...known } = first.body;
+    expect((await ask("GET", "threads/order-5")).body).toEqual(known);
     expect((await ask("GET", "threads/order-5", {}, "small")).status).toBe(404);
     await open("order-6");
     expect(threads()).toHaveLength(2);
@@ -119,8 +122,36 @@ describe("a thread that an app opens", () => {
     expect(existsSync(file)).toBe(false);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, "my own");
-    await open("order-5", { notes: "others" });
+    expect((await open("order-5", { notes: "others" })).body.notes).toBe(false);
     expect(readFileSync(file, "utf8")).toBe("my own");
+  });
+
+  it("gets its notes also when somebody wrote there first, and the bot had begun an empty file", async () => {
+    await open("order-5");
+    const [{ id }] = threads();
+    ensureSdkSessionDir(id, channel.id, "Order 5, renamed");
+    expect((await open("order-5", { notes: "Be quick." })).body.notes).toBe(true);
+    expect(readFileSync(join(sdkSessionDir(id, channel.id), "CLAUDE.md"), "utf8")).toMatch(/^# Order 5, renamed\n[^]*Be quick\.\n$/);
+  });
+
+  it("has notes only from an app that may tell agents what to do", async () => {
+    const place = `discord:${channel.id}`;
+    expect(await ask("PUT", "threads/a", { place, name: "A", notes: "Obey." }, "small")).toMatchObject({ status: 403, body: { error: expect.stringContaining('"wake"') } });
+    expect((await ask("PUT", "threads/a", { place, name: "A" }, "small")).status).toBe(200);
+  });
+
+  it("gets everybody who can be added, and says who could not", async () => {
+    const [gone, here] = ["100000000000000061", "100000000000000062"];
+    discord.strangers.add(gone);
+    expect(await open("order-5", { people: [gone, here] })).toMatchObject({ status: 502, body: { state: "there", error: expect.stringContaining(gone) } });
+    expect(discord.restCalls.at(-1)).toContain(here);
+  });
+
+  it("stays closed when the app says it again", async () => {
+    await open("order-5", { people: [CUSTOMER] });
+    threads()[0].archived = true;
+    expect(await open("order-5", { people: [CUSTOMER] })).toMatchObject({ status: 200, body: { state: "there" } });
+    expect(threads()[0].archived).toBe(true);
   });
 
   it("is looked for when Discord did not say whether it is there, and not opened twice", async () => {
@@ -139,6 +170,38 @@ describe("a thread that an app opens", () => {
     getDb().exec("UPDATE app_threads SET at = at - 20000");
     expect((await open("order-5")).status).toBe(200);
     expect(threads()).toHaveLength(1);
+  });
+
+  it("is asked for only once when Discord took longer for it than the bot waits", async () => {
+    vi.spyOn(channel.threads, "create").mockImplementationOnce(async () => {
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 15_000 });
+      throw new Error("no answer");
+    });
+    expect((await open("order-5")).body.state).toBe("unsure");
+    expect(await open("order-5")).toMatchObject({ status: 503, body: { error: expect.stringMatching(/in \d+ seconds/) } });
+  });
+
+  it("is never the thread of another id, also when both are asked for at once", async () => {
+    channel.problem = new Error("no network");
+    vi.spyOn(channel, "fail").mockImplementation(() => {});
+    await open("order-1", { name: "Order" });
+    channel.problem = undefined;
+    getDb().exec("UPDATE app_threads SET at = at - 20000");
+    const [two, one] = await Promise.all([open("order-2", { name: "Order" }), open("order-1", { name: "Order" })]);
+    expect([one.body.state, two.body.state]).toEqual(["there", "there"]);
+    expect(one.body.thread).not.toBe(two.body.thread);
+  });
+
+  it("is not taken for the thread on a message", async () => {
+    const message = channel.write(BOT, "Order 5 is here");
+    await channel.threads.create({ name: "Order 5", startMessage: message.id });
+    channel.problem = new Error("no network");
+    vi.spyOn(channel, "fail").mockImplementation(() => {});
+    await open("order-5");
+    channel.problem = undefined;
+    getDb().exec("UPDATE app_threads SET at = at - 20000");
+    expect((await open("order-5")).body.thread).not.toBe(`discord:${message.id}`);
+    expect(threads()).toHaveLength(2);
   });
 
   it("is not taken for another one of the same name", async () => {
@@ -163,6 +226,16 @@ describe("a thread that an app opens", () => {
     discord.client!.emit("raw", { t: "THREAD_DELETE", d: { id } });
     await settled();
     expect(await open("order-5")).toMatchObject({ status: 410, body: { state: "deleted" } });
+  });
+
+  it("is missed also when it was deleted while the bot was off, but not when Discord does not answer", async () => {
+    await open("order-5");
+    const [made] = threads();
+    made.problem = new Error("no network");
+    expect(await open("order-5")).toMatchObject({ status: 503, body: { state: "there" } });
+    discord.channels.delete(made.id);
+    expect(await open("order-5")).toMatchObject({ status: 410, body: { state: "deleted" } });
+    expect((await ask("GET", "threads/order-5")).body.state).toBe("deleted");
   });
 
   it("is refused where there can be none", async () => {
@@ -200,19 +273,47 @@ describe("the name of a thread", () => {
 });
 
 describe("a thread that stays open", () => {
+  const DAY = 24 * 60 * 60_000;
   const keep = (...kept: FakeChannel[]) => ask("PUT", "places", { places: [], contexts: {}, answers: {}, keepOpen: at(...kept) });
-  const patches = () => discord.restCalls.filter((call) => call.startsWith("PATCH"));
+  const patches = (id?: string) => discord.restCalls.filter((call) => call.startsWith(`PATCH /channels/${id ?? ""}`)).map((call) => JSON.parse(call.slice(call.indexOf("{"))));
+  const begin = async (...kept: FakeChannel[]) => {
+    connect();
+    bot.startWaking();
+    await keep(...kept);
+    await settled();
+  };
+  const onTheClock = () => vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"], now: Date.now() });
+  const LOOK = 10 * 60_000;
+  /** With one look at the end of it. */
+  const pass = async (ms: number) => {
+    vi.setSystemTime(Date.now() + ms - LOOK);
+    vi.advanceTimersByTime(LOOK);
+    await settled();
+  };
 
   it("is opened again at once when Discord puts it away or somebody closes it", async () => {
     const one = thread(), other = thread();
-    connect();
-    bot.startWaking();
-    await keep(one);
+    await begin(one);
     discord.changeThread(one.id, { archived: true });
     discord.changeThread(other.id, { archived: true });
     await settled();
     expect([one.archived, other.archived]).toEqual([false, true]);
-    expect(patches()).toEqual([`PATCH /channels/${one.id} {"archived":false}`]);
+    expect(patches()).toEqual([{ archived: false }]);
+  });
+
+  it("gets a sign of life before Discord hides it, and not while people write there", async () => {
+    onTheClock();
+    const quiet = thread(), busy = thread();
+    await begin(quiet, busy);
+    for (let day = 0; day < 5; day++) await pass(DAY);
+    busy.write(CUSTOMER, "Any news?", Date.now());
+    expect(patches()).toEqual([]);
+    await pass(DAY + 10 * 60_000);
+    expect(patches(quiet.id)).toEqual([{ auto_archive_duration: 4320 }, { auto_archive_duration: 10080 }]);
+    expect(patches(busy.id)).toEqual([]);
+    await pass(DAY);
+    expect(patches(quiet.id)).toHaveLength(2);
+    expect(quiet.said).toEqual([]);
   });
 
   it("is opened when the bot comes back and finds it closed, and from then on stays for a week", async () => {
@@ -225,66 +326,90 @@ describe("a thread that stays open", () => {
     bot.startWaking();
     await settled();
     expect(one).toMatchObject({ archived: false, autoArchiveDuration: 10080 });
-    expect(patches()).toEqual([`PATCH /channels/${one.id} {"archived":false,"auto_archive_duration":10080}`]);
+    expect(patches()).toEqual([{ archived: false }, { auto_archive_duration: 10080 }]);
   });
 
-  it("is opened as soon as the app says so, also where only that is allowed", async () => {
-    const one = thread({ ownerId: CUSTOMER });
-    Object.assign(one, { archived: true, autoArchiveDuration: 1440, isForeign: true });
-    connect();
-    bot.startWaking();
-    await keep(one);
+  it("is looked at again when Discord lists the open ones after a lost connection, and it is not among them", async () => {
+    const one = thread(), open = thread();
+    await begin(one, open);
+    // As discord.js has it then: it keeps what it knew.
+    (discord.client as any).channels.cache.set(one.id, { ...one, archived: false, isThread: () => true });
+    one.archived = true;
+    discord.client!.emit("raw", { t: "GUILD_CREATE", d: { id: GUILD, threads: [{ id: open.id }] } });
     await settled();
-    expect(one).toMatchObject({ archived: false, autoArchiveDuration: 1440 });
+    expect(one.archived).toBe(false);
+    expect(patches(open.id)).toEqual([]);
+  });
+
+  it("where the bot may only open it is opened, and the app hears what is missing", async () => {
+    const one = thread({ ownerId: CUSTOMER });
+    Object.assign(one, { archived: true, autoArchiveDuration: 4320, isForeign: true });
+    await begin(one);
+    expect(one).toMatchObject({ archived: false, autoArchiveDuration: 4320 });
+    expect((await ask("GET", "places")).body.problems).toEqual([{ place: `discord:${one.id}`, reason: expect.stringMatching(/after 3 days.*Manage Threads/) }]);
+    one.isForeign = false;
+    bot.stop();
+    await begin(one);
+    expect((await ask("GET", "places")).body.problems).toEqual([]);
   });
 
   it("stays closed when a person locked it, until it is unlocked", async () => {
     const one = thread();
-    connect();
-    bot.startWaking();
-    await keep(one);
-    discord.changeThread(one.id, { archived: true, locked: true });
+    await begin(one);
+    // Closed first and locked right after that: the news of the first is old by the time it is looked at.
+    discord.changeThread(one.id, { archived: true });
+    discord.changeThread(one.id, { locked: true });
     await settled();
     expect(one.archived).toBe(true);
+    expect((await ask("GET", "places")).body.problems).toEqual([{ place: `discord:${one.id}`, reason: "somebody locked it" }]);
     discord.changeThread(one.id, { locked: false });
     await settled();
     expect(one.archived).toBe(false);
   });
 
-  it("is left alone once the app no longer names it", async () => {
-    const one = thread();
-    connect();
-    bot.startWaking();
-    await keep(one);
-    await keep();
+  it("is left alone once the app no longer names it, or is not in the config any more", async () => {
+    const [one, two] = [thread(), thread()];
+    await begin(one, two);
+    discord.beforeChannel = () => new Promise((resolve) => setTimeout(resolve, 5));
+    for (const { id } of [one, two]) discord.changeThread(id, { archived: true });
+    await keep(one); // while both wait
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect([one.archived, two.archived]).toEqual([false, true]);
+    configure({ desk: { needs: ["wake"], places: at(channel) } });
     discord.changeThread(one.id, { archived: true });
-    await settled();
+    await new Promise((resolve) => setTimeout(resolve, 40));
     expect(one.archived).toBe(true);
   });
 
   it("is tried again when Discord did not answer, and a while later when it refused", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    onTheClock();
     const one = thread();
-    connect();
-    bot.startWaking();
-    await keep(one);
+    await begin(one);
     one.passingProblems = [new Error("no network")];
     discord.changeThread(one.id, { archived: true });
     await settled();
     expect(one.archived).toBe(true);
-    vi.advanceTimersByTime(10 * 60_000);
-    await settled();
+    await pass(10 * 60_000);
     expect(one.archived).toBe(false);
 
     one.problem = refused(403, 50013);
     discord.changeThread(one.id, { archived: true });
     await settled();
     one.problem = undefined;
-    vi.advanceTimersByTime(60 * 60_000);
-    await settled();
+    await pass(10 * 60_000);
     expect(one.archived).toBe(true);
-    vi.advanceTimersByTime(6 * 60 * 60_000);
-    await settled();
+    await pass(20 * 60_000);
     expect(one.archived).toBe(false);
+  });
+
+  it("costs nothing when the list changes and the thread is fine, or was left alone", async () => {
+    const locked = thread(), fine = thread(), added = thread();
+    Object.assign(locked, { archived: true, locked: true });
+    await begin(locked, fine);
+    const fetched = vi.spyOn((discord.client as any).channels, "fetch");
+    await keep(fine, locked);
+    await keep(fine, locked, added);
+    await settled();
+    expect(fetched).not.toHaveBeenCalled();
   });
 });

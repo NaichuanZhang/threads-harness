@@ -56,6 +56,8 @@ export class FakeDiscord {
   beforeReaction: () => Promise<void> = async () => {};
   /** The bot's servers. Discord can say at first that one is not available. */
   servers: { id: string; name: string; available: boolean; permissions?: bigint }[] = [];
+  /** Who is in no server of the bot, and cannot be added to a thread. */
+  readonly strangers = new Set<string>();
   /** Who is in which server, by `<server>/<user>`. */
   readonly people = new Map<string, { user: { id: string; username: string } }>();
   /** Awaited after a thread was created, before the bot hears of it. */
@@ -98,7 +100,7 @@ export class FakeDiscord {
       rename: async (threadId, name) => {
         const thread = this.channels.get(threadId)!;
         if (thread.problem) throw thread.problem;
-        thread.name = name;
+        Object.assign(thread, { name, archived: false });
       },
     };
   }
@@ -125,7 +127,7 @@ export class FakeDiscord {
   }
 
   /** Somebody, or Discord by itself, changes a thread. The bot hears of it when it is connected. */
-  changeThread(id: string, change: { archived?: boolean; locked?: boolean }): void {
+  changeThread(id: string, change: { archived?: boolean; locked?: boolean; archiveTimestamp?: number }): void {
     const thread = this.channels.get(id)!;
     Object.assign(thread, change);
     this.client?.emit("raw", { t: "THREAD_UPDATE", d: { id, thread_metadata: { archived: thread.archived, locked: thread.locked, auto_archive_duration: thread.autoArchiveDuration } } });
@@ -165,7 +167,15 @@ export class FakeDiscord {
         },
       },
       rest: {
-        put: async (route: string) => void this.restCalls.push(`PUT ${route}`),
+        put: async (route: string) => {
+          this.restCalls.push(`PUT ${route}`);
+          const [, place, person] = /^\/channels\/(\d+)\/thread-members\/(\d+)$/.exec(route) ?? [];
+          if (!place) return;
+          const thread = this.channels.get(place);
+          if (!thread) throw refused(404, 10003);
+          if (thread.archived) throw refused(400, 50083);
+          if (this.strangers.has(person!)) throw refused(403, 50001);
+        },
         delete: async (route: string) => void this.restCalls.push(`DELETE ${route}`),
         get: async (route: string, { query }: { query?: URLSearchParams } = {}) => this.read(route, query),
         /** Opens a thread again, and sets how long it stays open. */
@@ -176,6 +186,7 @@ export class FakeDiscord {
           if (body.auto_archive_duration && thread.isForeign) throw refused(403, 50013);
           if (body.auto_archive_duration) thread.autoArchiveDuration = body.auto_archive_duration;
           if (body.archived !== undefined) thread.archived = body.archived;
+          thread.archiveTimestamp = Date.now();
         },
       },
       login: async () => void setTimeout(() => client.emit("ready")),
@@ -198,6 +209,8 @@ export class FakeChannel {
   archived = false;
   locked = false;
   autoArchiveDuration = 10080;
+  /** When it was opened last, or its time was changed. */
+  archiveTimestamp = Date.now();
   /** The bot may write there, and not change how long it stays open. */
   isForeign = false;
   /** Thrown once each, before it works again. */
@@ -261,7 +274,7 @@ export class FakeChannel {
   delete = async () => void this.discord.channels.delete(this.id);
   /** Members who may not see what was written before they came. */
   readonly withoutHistory = new Set<string>();
-  permissionsFor = (member: { id: string }) => ({ has: () => !this.withoutHistory.has(member.id) });
+  permissionsFor = (member: { id: string }) => ({ has: () => !this.withoutHistory.has(member.id), bitfield: 3072n });
   /** The message in the channel above that a thread was opened on. */
   fetchStarterMessage = async () => this.parent?.messageList.find((m) => m.id === this.id) ?? null;
 

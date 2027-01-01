@@ -34,10 +34,10 @@ export function saveKept(app: string, { keepOpen, ...kept }: Kept): void {
 
 export const keptBy = (app: string): KeptBy | undefined => keptByApps().all.find((one) => one.app === app);
 
-/** As the app and the operator see it, with what the config overrules. */
-export function viewOf(kept: Kept | undefined): object {
+/** As the app and the operator see it, with what the config overrules and `more` that does not work. */
+export function viewOf(kept: Kept | undefined, more: readonly object[] = []): object {
   const { places, contexts, answers, keepOpen } = kept ?? { places: [], contexts: {}, answers: {}, keepOpen: [] };
-  return { places, contexts, answers, keepOpen, problems: kept ? overruled(getFileConfig(), kept) : [] };
+  return { places, contexts, answers, keepOpen, problems: [...(kept ? overruled(getFileConfig(), kept) : []), ...more] };
 }
 
 /** What every app keeps, for the operator. */

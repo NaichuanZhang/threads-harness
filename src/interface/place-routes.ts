@@ -44,7 +44,7 @@ export class PlaceRoutes {
     if (place === undefined) {
       if (method === "GET") {
         requireApp(app, "places");
-        return { status: 200, body: viewOf(keptBy(app)) };
+        return { status: 200, body: this.view(keptBy(app)) };
       }
       return method === "PUT" ? this.keep(app, await body()) : undefined;
     }
@@ -71,9 +71,13 @@ export class PlaceRoutes {
     if (!isDeepStrictEqual(had, kept) || keptByApps().unread.includes(app)) {
       saveKept(app, kept);
       log.info("An app changed its places", { app, ...sizeOf(kept) });
-      void this.open.look({ anew: true });
+      void this.open.look(kept.keepOpen.filter((one) => !before?.keepOpen.includes(one)));
     }
-    return { status: 200, body: viewOf(kept) };
+    return { status: 200, body: this.view(kept) };
+  }
+
+  private view(kept: Kept | undefined): object {
+    return viewOf(kept, this.open.problemsOf(kept?.keepOpen ?? []));
   }
 
   private async rename(name: string, id: string, body: unknown): Promise<AppReply> {

@@ -85,7 +85,7 @@ it("posts, changes what it posted, and opens a thread in which the bot then answ
 
 it("opens a thread with notes for its agent, and keeps it open", async () => {
   server = await openServer(({ system, messages }) => ({ text: JSON.stringify([system, messages]).includes("The order is a red kite") ? "A red kite." : "No idea." }));
-  server.configure({ apps: { deploys: { needs: ["chat", "places"], places: [`discord:${CHANNEL}`] } } });
+  server.configure({ apps: { deploys: { needs: ["wake", "chat", "places"], places: [`discord:${CHANNEL}`] } } });
   const { body } = await bot("PUT", "threads/order-5", { place: `discord:${CHANNEL}`, name: "Order 5", notes: "The order is a red kite.", people: [OPERATOR] });
   const id = body.thread.replace("discord:", "");
   await server.discord.thread(id).user(OPERATOR).sendMessage({ content: "what is the order?" });
