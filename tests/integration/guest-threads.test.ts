@@ -121,6 +121,14 @@ describe("guest turn", () => {
     expect(request.system).toContain("Collect feedback.");
   });
 
+  it("asks for an effort only when one is set", async () => {
+    const create = vi.fn().mockResolvedValue(text("hello"));
+    await run(create);
+    expect(create.mock.calls[0]![0]).not.toHaveProperty("output_config");
+    await run(create, { effort: "medium" });
+    expect(create.mock.calls[1]![0].output_config).toEqual({ effort: "medium" });
+  });
+
   it("runs a tool with the trusted context and returns the result to the model", async () => {
     const create = vi.fn().mockResolvedValueOnce(call("save_note", { kind: "bug", note: "x" })).mockResolvedValueOnce(text("Saved."));
     const runTool = vi.fn().mockResolvedValue({ ok: true, text: "id 7" });
@@ -174,6 +182,12 @@ describe("guest messages", () => {
     await handleGuestMessage(m, thread, turn);
     expect(m.reply).toHaveBeenCalledWith({ content: "hello @everyone", allowedMentions: { parse: [], repliedUser: true } });
     expect(turn.mock.calls[0]![0]).toMatchObject({ operatorPrompt: "Collect feedback.", context, messages: [{ role: "guest", text: "@assistant hi" }] });
+  });
+
+  it("uses the model and effort of the entry", async () => {
+    const turn = vi.fn().mockResolvedValue({ text: "ok", toolsUsed: [] });
+    await handleGuestMessage(message(GUEST, at), { ...thread, model: "m", effort: "medium" }, turn);
+    expect(turn.mock.calls[0]![0]).toMatchObject({ model: "m", effort: "medium" });
   });
 
   it("shows the model which buttons a message has", async () => {

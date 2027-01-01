@@ -92,7 +92,7 @@ account, and answers only the operator until you
 - **An agent for others:** a [profile](docs/profiles.md) gives the agent in one channel only what it needs, without a shell or in a walled one. Then people who may not use the bot can talk to it.
 - **More models:** add [model servers](docs/configuration.md#other-model-servers-modelservers) under `modelServers` in `data/config.json`, with Anthropic's or OpenAI's API. Whoever runs one sees the whole conversation and decides which commands run on the bot's machine.
 - **Browser:** install Chromium and set `BROWSER_ENABLED=1` in `.env`. It is a plain headless browser and does not hide that from websites.
-- **Voice messages:** run `./scripts/setup-whispercpp.sh` once.
+- **Voice messages:** say yes in `npm run setup`, or run `npm run transcribe:setup -- small` once. [How to choose the model](docs/configuration.md#voice-messages).
 - **Automatic model choice:** `/model set name:auto where:everywhere` uses a cheaper model for everyday requests. It looks for English keywords.
 - **Code:** fork the repo and clone your fork instead, so `start.sh` pulls your version.
 

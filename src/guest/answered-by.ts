@@ -8,6 +8,7 @@ import { claude } from "../providers/claude/index.js";
 import { OWN_CONNECTION, type GuestServer, type GuestThread } from "../shared/config.js";
 import { getModelServer, hideAddress, serverAgent, serverNamed, serverProblem } from "../shared/local-model.js";
 import { resolveModelFor } from "../shared/models.js";
+import { effortTaken, type EffortLevel } from "../shared/server-effort.js";
 import { askAboutUnlisted } from "../shared/server-list-refresh.js";
 
 /** Room for an answer. A model that reasons first needs more than the answer takes. */
@@ -17,6 +18,7 @@ const SERVER_TIMEOUT_MS = 5 * 60_000;
 
 export interface Answerer {
   model: string;
+  effort?: EffortLevel;
   /** Absent: the bot's own. */
   client?: Pick<Anthropic, "messages">;
   maxTokens?: number;
@@ -25,7 +27,7 @@ export interface Answerer {
   clean: (said: string) => string;
 }
 
-type Entry = Pick<GuestThread, "server" | "model">;
+type Entry = Pick<GuestThread, "server" | "model" | "effort">;
 
 /** The model server that answers. Undefined: the bot's own connection does. */
 export function serverFor({ server }: Entry): string | undefined {
@@ -41,7 +43,7 @@ function problemOf(name: string): string | undefined {
 
 /** Throws when the entry names a server that cannot answer. */
 export async function answeredBy(entry: Entry): Promise<Answerer> {
-  if (!serverFor(entry)) return { model: entry.model || resolveModelFor(claude), clean: (said) => said };
+  if (!serverFor(entry)) return { model: entry.model || resolveModelFor(claude), effort: entry.effort, clean: (said) => said };
   await askAboutUnlisted(entry.server);
   const name = serverFor(entry)!;
   const problem = problemOf(name);
@@ -49,6 +51,8 @@ export async function answeredBy(entry: Entry): Promise<Answerer> {
   const server = getModelServer(name);
   return {
     model: server.model,
+    // Where nobody has said which levels its model takes, the entry's word counts.
+    effort: entry.effort && server.efforts ? effortTaken(server, entry.effort) : entry.effort,
     client: serverClient(server),
     maxTokens: Math.min(SERVER_MAX_TOKENS, server.maxOutputTokens),
     timeoutMs: SERVER_TIMEOUT_MS,

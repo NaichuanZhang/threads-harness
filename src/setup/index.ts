@@ -17,6 +17,7 @@ const shellEnv = { ...process.env };
 loadEnv({ path: join(ROOT, ".env") });
 const { getConfigPath } = await import("../shared/config.js");
 const { runSetup } = await import("./run.js");
+const { whisperCpp } = await import("./transcription.js");
 
 const prompts = terminalPrompts(() => {
   console.log("\nStopped. Run npm run setup to go on.");
@@ -33,6 +34,7 @@ try {
       configTemplate: join(ROOT, "config.example.json"),
     },
     shellEnv,
+    transcriber: whisperCpp(ROOT),
   });
 } catch (err) {
   console.error(`\n${err instanceof Error ? err.message : String(err)}`);
