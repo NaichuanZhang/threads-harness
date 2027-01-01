@@ -10,7 +10,7 @@ import type { VoiceBasedChannel } from "discord.js";
 // @ts-ignore The build has to pass without the optional packages. With them, types are checked.
 import type { AudioPlayer, AudioResource, VoiceConnection } from "@discordjs/voice";
 import { FRAME_MS, Reply, SAMPLE_RATE, SILENT_OPUS, SilenceFiller } from "./audio.js";
-import { Realtime, type RealtimeSetup } from "./realtime.js";
+import { Realtime, type RealtimeSetup, type VoiceTool } from "./realtime.js";
 
 const JOIN_TIMEOUT_MS = 15_000;
 const RECONNECT_MS = 5_000;
@@ -47,6 +47,7 @@ export interface CallOptions {
   prepare: () => Promise<RealtimeSetup>;
   /** Never throws. */
   onToolCall: (name: string, args: Record<string, unknown>) => Promise<unknown>;
+  onSpeechStarted?: () => void;
   /** The call is over. With a reason when nobody asked for that. */
   onOver: (reason?: string) => void;
 }
@@ -164,7 +165,10 @@ export class Call {
       const realtime = await Realtime.open(apiKey, { ...setup, instructions: setup.instructions + soFar }, {
         onAudio: (itemId, pcm) => this.speak(itemId, pcm),
         onAudioDone: (itemId) => this.replies().find((reply) => reply.itemId === itemId)?.finish(),
-        onSpeechStarted: () => this.stopSpeaking(),
+        onSpeechStarted: () => {
+          this.stopSpeaking();
+          this.options.onSpeechStarted?.();
+        },
         onSaid: (by, text) => this.remember(`${by === "user" ? "They" : "You"}: ${text}`),
         onToolCall,
         onEnd: (reason) => {
@@ -199,6 +203,11 @@ export class Call {
     this.news.push(text);
     if (this.realtime) this.passOnNews(this.realtime);
     else this.wakeModel();
+  }
+
+  /** The next connection asks for them by itself. */
+  useTools(tools: VoiceTool[]): void {
+    this.realtime?.useTools(tools);
   }
 
   private passOnNews(realtime: Realtime): void {

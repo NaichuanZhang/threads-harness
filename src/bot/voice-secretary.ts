@@ -19,12 +19,13 @@ import { areThreadsShared, handleThreadTool, isOnSameServer } from "../sdk/find-
 import { activeSdkSessions, interruptSdkSession, isSdkSessionBusy, plannedAgent, refusedProvider, type SdkChannelTarget } from "../sdk/index.js";
 import { readProject } from "../sdk/project.js";
 import { guestThreadFor, mayUse, refusalNote } from "../shared/access.js";
+import { getAppConfig } from "../shared/config.js";
 import { serverProblem } from "../shared/local-model.js";
 import { askAboutUnlisted } from "../shared/server-list-refresh.js";
 import { describeThreadModelChoice } from "../shared/thread-model.js";
 import { profileNote } from "./model-switch.js";
 import { threadEvents } from "../shared/thread-events.js";
-import type { RealtimeSetup } from "../voice/realtime.js";
+import type { RealtimeSetup, VoiceTool } from "../voice/realtime.js";
 import { dispatchToSdkSession } from "./messages.js";
 import { choiceNamed } from "./model-choices.js";
 import { resolveStartModel, startLabel } from "./model-show.js";
@@ -32,6 +33,8 @@ import { openThread } from "./open-thread.js";
 import { whyNoThreads } from "./thread-target.js";
 import { holdItems } from "./wakes.js";
 import { ago, instructionsFor, type KnownThread } from "./voice-context.js";
+import { VoiceMessages } from "./voice-message.js";
+import { CallPlugins } from "./voice-plugins.js";
 import { modelNames, toolsFor } from "./voice-tools.js";
 
 const MAX_CHANNELS = 40;
@@ -64,11 +67,17 @@ export class Secretary {
   private readonly numbers: string[] = [];
   /** Threads it gave work to. It reports on these. */
   private readonly watched = new Set<string>();
+  private readonly messages: VoiceMessages;
+  /** For the operator only: they bring programs into the call, whose answers go to the voice model. */
+  private readonly plugins: CallPlugins | undefined;
   private tell: (text: string) => void = () => {};
+  private useTools: (tools: VoiceTool[]) => void = () => {};
 
   constructor(private readonly options: SecretaryOptions) {
     const { channel, member, usualChannelId } = options;
     const me = channel.guild.members.me;
+    this.messages = new VoiceMessages(channel, member);
+    this.plugins = member.id === getAppConfig().discord.operatorUserId ? new CallPlugins(channel, member.id) : undefined;
     this.channels = [...channel.guild.channels.cache.values()]
       .filter((one): one is TextChannel =>
         one.type === ChannelType.GuildText && !whyNoThreads(one, { person: member, me }, { bot: ["SendMessages", "CreatePublicThreads"] }))
@@ -94,13 +103,23 @@ export class Secretary {
         channels: channels.map((one) => ({ name: one.name, project: projectOf(one) })),
         threads: recent.map((one) => this.describe(one)),
       }),
-      tools: toolsFor(channels, this.usual),
+      tools: this.tools(),
     };
   }
 
-  /** Report from now on. Returns how to stop. */
-  watch(tell: (text: string) => void): () => void {
+  private tools(): VoiceTool[] {
+    const writable = this.messages.channels().slice(0, MAX_CHANNELS).map(({ name }) => name);
+    return toolsFor(this.channels.slice(0, MAX_CHANNELS), this.usual, { writable, plugins: this.plugins?.tools() });
+  }
+
+  personSpeaks(): void {
+    this.messages.personSpeaks();
+  }
+
+  /** Report from now on, and say when there are other tools. Returns how to stop. */
+  watch(tell: (text: string) => void, useTools: (tools: VoiceTool[]) => void = () => {}): () => void {
     this.tell = tell;
+    this.useTools = useTools;
     threadEvents.on("answered", this.onAnswered);
     threadEvents.on("asking", this.onAsking);
     return () => {
@@ -120,7 +139,10 @@ export class Secretary {
         case "send_to_thread": return await this.send(await this.thread(args.thread), needed(args.message, "message"));
         case "stop_thread": return await this.stop(await this.thread(args.thread));
         case "search_memory": return await this.remembered(needed(args.query, "query"));
-        default: return { error: `There is no tool ${name}` };
+        case "write_message": return await this.messages.prepare(needed(args.channel, "channel"), needed(args.to, "to"), needed(args.message, "message"));
+        case "send_message": return await this.messages.send();
+        case "change_tools": return this.changeTools(text(args.action), text(args.plugin));
+        default: return this.plugins?.has(name) ? await this.plugins.run(name, args) : { error: `There is no tool ${name}` };
       }
     } catch (err) {
       return { error: err instanceof Error ? err.message : String(err) };
@@ -132,6 +154,15 @@ export class Secretary {
   private get place() {
     const { channel } = this.options;
     return { channelId: channel.id, guildId: channel.guild.id };
+  }
+
+  private changeTools(action: string, plugin: string): object {
+    const { plugins } = this;
+    if (!plugins) return { error: "Only the operator of the bot can do that" };
+    if (action !== "add" && action !== "remove") return plugins.list();
+    plugins.change(needed(plugin, "plugin"), action === "add");
+    this.useTools(this.tools());
+    return { done: true, ...plugins.list() };
   }
 
   private async list(search: string): Promise<object> {

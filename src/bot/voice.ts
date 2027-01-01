@@ -28,12 +28,13 @@ async function join(guild: Guild, userId: string, usualChannelId?: string | null
     apiKey,
     prepare: () => secretary.prepare(),
     onToolCall: (name, args) => secretary.run(name, args),
+    onSpeechStarted: () => secretary.personSpeaks(),
     onOver: (reason) => {
       stopWatching();
       if (reason) void channel.send(`-# 🔇 The voice call ended: ${reason}.`).catch(() => {});
     },
   });
-  stopWatching = secretary.watch((text) => call.tell(text));
+  stopWatching = secretary.watch((text) => call.tell(text), (tools) => call.useTools(tools));
 
   // They may have moved on while the bot was joining.
   const now = channelOf(guild, userId);

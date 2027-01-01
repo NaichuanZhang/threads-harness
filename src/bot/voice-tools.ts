@@ -44,7 +44,15 @@ function modelRule(usualChannel: Channel | undefined, channels: Channel[], names
   return `The model the agent runs on: the one the person names. Otherwise choose by the task: ${uses.join(", ")}. ${except}${usual}`.trim();
 }
 
-export function toolsFor(channels: Channel[], usual: Channel | undefined): VoiceTool[] {
+/** What there is besides the threads. */
+export interface MoreTools {
+  /** The channels in which the person can have a message written. */
+  writable: string[];
+  /** May the person bring in tools of plugins, and which are there by now? */
+  plugins?: VoiceTool[];
+}
+
+export function toolsFor(channels: Channel[], usual: Channel | undefined, { writable, plugins }: MoreTools): VoiceTool[] {
   const tool = (name: string, description: string, properties: object = {}, required: string[] = []): VoiceTool =>
     ({ type: "function", name, description, parameters: { type: "object", properties, required } });
   const thread = { type: "integer", description: "The thread's number, from list_threads or start_thread" };
@@ -67,5 +75,24 @@ export function toolsFor(channels: Channel[], usual: Channel | undefined): Voice
     tool("search_memory", "What the bot remembers from before: about the person, other people, projects and decisions. Look here before you say that you do not know something about them.", {
       query: { type: "string", description: "A few words that would be in it, in the person's language. If that finds nothing, try English" },
     }, ["query"]),
+    ...(writable.length > 0
+      ? [
+          tool("write_message", "Write to a person in a channel of this server, in the name of whom you talk to. It is not sent yet.", {
+            channel: { type: "string", enum: writable },
+            to: { type: "string", description: "The person's name on this server, as it was said" },
+            message: { type: "string", description: "What to tell them, as it will stand there" },
+          }, ["channel", "to", "message"]),
+          tool("send_message", "Send the message from write_message, after you have read it aloud and the person has said yes."),
+        ]
+      : []),
+    ...(plugins
+      ? [
+          tool("change_tools", "Tools of plugins in this call, such as a calendar: see which there are, add some or take them out. Only when the person asks for it, or wants something that no other tool can do.", {
+            action: { type: "string", enum: ["list", "add", "remove"] },
+            plugin: { type: "string", description: "Its name, from the list" },
+          }, ["action"]),
+          ...plugins,
+        ]
+      : []),
   ];
 }
