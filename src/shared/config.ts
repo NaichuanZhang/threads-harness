@@ -198,20 +198,20 @@ function fileKey(path: string): string {
   }
 }
 
-/** What apps keep. Not whole when some of it could not be read. */
-let kept: { all: readonly KeptBy[]; isWhole: boolean } = { all: [], isWhole: true };
+/** What apps keep, and the names of those of which it could not all be read. */
+let kept: { all: readonly KeptBy[]; unread: readonly string[] } = { all: [], unread: [] };
 let laid: { file: AppConfig; kept: typeof kept; config: AppConfig } | null = null;
 
-export function setKept(all: readonly KeptBy[], isWhole = true): void {
-  kept = { all, isWhole };
+export function setKept(all: readonly KeptBy[], unread: readonly string[] = []): void {
+  kept = { all, unread };
 }
 
 export const keptByApps = (): typeof kept => kept;
 
-/** The app that keeps this context, when it is not the operator's own. */
+/** The app that keeps this context, by itself or together with the config. */
 export function appOfContext(name: string): string | undefined {
   const [whole] = name.split("."); // what comes after it is the thread, where each is on its own
-  return Object.hasOwn(getFileConfig().contexts, whole!) ? undefined : kept.all.find(({ contexts }) => Object.hasOwn(contexts, whole!))?.app;
+  return kept.all.find(({ contexts }) => Object.hasOwn(contexts, whole!))?.app;
 }
 
 /** What counts now: the file, and over it what apps keep. Costs one stat() when nothing changed. Never throws. */

@@ -1,11 +1,11 @@
 // An app says over the socket where it works and what belongs together, while agents are there.
 // The bot, discord.js and the Claude CLI are real, see helpers/whole-bot.ts. The rules one by
 // one are in app-places.test.ts.
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { CHANNEL, newest, openServer, OPERATOR } from "../helpers/whole-bot.js";
+import { CHANNEL, GUEST, newest, openServer, OPERATOR } from "../helpers/whole-bot.js";
 import type { MessagesRequest } from "../helpers/messages-api.js";
 
 const WAIT = { timeout: 40_000, interval: 50 };
@@ -82,6 +82,8 @@ it("one that works is not cut off, but finds only what it may find now", async (
   await say(id, "what is the code?");
   await vi.waitFor(() => expect(newest(server!.requests.at(-1)!)).toContain("the code"), WAIT);
   await keep({ contexts: { red: { places: [`discord:${id}`] } } });
+  await say(id, "and say it loud"); // would end an agent that waits
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
   release();
   await shows(id, "Found: swordfish");
 }, 90_000);
@@ -96,6 +98,45 @@ it("answers nobody where the app sees to it, and the app still wakes the agent t
   const since = JSON.stringify(server!.requests.slice(count).map(newest));
   expect(since).toContain("There is mail.");
   expect(since).not.toContain("hello?");
+}, 90_000);
+
+it("the agent that follows asks whoever the one before was talking to, also when an app wakes it", async () => {
+  server = await openServer((sent) =>
+    newest(sent).includes("There is mail") ? { tool: "mcp__discordclaw__ask_user", input: { question: "Open it?", options: ["Yes", "No"] } } : { text: "Hello." });
+  server.configure({ discord: { allowedUserIds: [GUEST] }, apps: { inbox: { needs: ["wake", "places"] } } });
+  const channel = server.discord.channel(CHANNEL);
+  await channel.user(GUEST).sendMessage({ content: "hi" });
+  const { id } = await channel.waitForThread({ timeout: 10_000 });
+  await shows(id, "📊");
+  await keep({ places: [`discord:${id}`], contexts: { red: { places: [`discord:${id}`] } } });
+  expect(await ask("PUT", "open/mail", { place: `discord:${id}`, text: "There is mail.", items: [{ id: "1", text: "a letter" }] })).toMatchObject({ status: 200 });
+  const question = await server.discord.thread(id).waitForMessage({ timeout: 30_000, predicate: ({ components }) => JSON.stringify(components ?? "").includes("q:") });
+  expect(lastSystem()).toContain("memory/contexts/red/");
+  expect(JSON.stringify(question)).toContain(`<@${GUEST}>`);
+}, 90_000);
+
+it("a side question goes by the new context when it is taken up again", async () => {
+  const id = await open();
+  const thread = server!.discord.thread(id);
+  await say(id, "what is the code? btw");
+  const answer = await vi.waitFor(async () => {
+    const found = (await thread.getMessages()).findLast(({ content }) => content.startsWith("Found:"));
+    expect(found).toBeDefined();
+    return found!;
+  }, WAIT);
+  await keep({ contexts: { red: { places: [`discord:${id}`] } } });
+  await thread.user(OPERATOR).sendMessage({ content: "and what is the code now?", messageReference: { message_id: answer.id, channel_id: id } });
+  await shows(id, "Found: swordfish");
+  expect(lastSystem()).toContain("memory/contexts/red/");
+}, 90_000);
+
+it("tells the operator's own MCP servers too where they are", async () => {
+  server = await openServer(() => ({ text: "Hello." }));
+  const seen = path.join(server.data, "seen.txt");
+  const program = `require("node:fs").writeFileSync(${JSON.stringify(seen)}, process.env.TH_PLACE + " " + process.env.TH_CONTEXT)`;
+  server.configure({ mcpServers: { notes: { command: process.execPath, args: ["-e", program] } } });
+  const { id } = await server.mention("hello");
+  await vi.waitFor(() => expect(readFileSync(seen, "utf8")).toBe(`discord:${id} undefined`), WAIT);
 }, 90_000);
 
 it("counts after a restart for the first message already", async () => {

@@ -6,7 +6,7 @@ import { handleInteraction, setCommandsSkillService } from "../../src/bot/comman
 import { getChannelConfig, getDb, initDb, setChannelConfig } from "../../src/db/index.js";
 import { errorLog, appLog } from "../../src/logging/logger.js";
 import { pruneLogs } from "../../src/logging/queries.js";
-import { resetAppConfigCache } from "../../src/shared/config.js";
+import { resetAppConfigCache, setKept } from "../../src/shared/config.js";
 import { DATA_DIR } from "../../src/shared/paths.js";
 import { SkillService } from "../../src/skills/service.js";
 import { getSoul, setSoul } from "../../src/soul/soul.js";
@@ -195,6 +195,21 @@ describe("/config show", () => {
     expect(await answers()).toBe("Mentions (set for the whole server)");
     vi.stubEnv("MENTION_ONLY_GUILD_IDS", "");
     resetAppConfigCache();
+  });
+
+  it("names the app that keeps the place apart, or sees to it itself", async () => {
+    const place = { guildId: "100000000000000003", channelId: "100000000000000007", channel: { isThread: () => true, parentId: "chan-7" } };
+    setKept([{ app: "inbox", places: [], contexts: { red: { places: ["discord:100000000000000007"], threadsApart: true } }, answers: { "discord:100000000000000007": "never", "discord:100000000000000009": "mentions" } }]);
+    try {
+      const embed = (await run("config", { subcommand: "show" }, OPERATOR, place)).embeds?.[0].data as unknown as { fields: Array<{ name: string; value: string }> };
+      const fields = Object.fromEntries(embed.fields.map(({ name, value }) => [name, value]));
+      expect(fields).toMatchObject({ Answers: "Nobody (set by the app `inbox`)", "Kept apart": 'Shares memory and threads only within "red.100000000000000007", which the app `inbox` keeps' });
+      const set = async (where: object) => (await run("config", { subcommand: "answer-all", enabled: true }, OPERATOR, where)).content;
+      expect(await set(place)).toBe("Here I answer nobody, which is set by the app `inbox`.");
+      expect(await set({ guildId: null, channelId: "100000000000000009" })).toBe("Here I answer mentions only, which is set by the app `inbox`.");
+    } finally {
+      setKept([]);
+    }
   });
 
   it("shows the model, effort and cache time of the place next to the channel settings", async () => {

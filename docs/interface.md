@@ -253,8 +253,9 @@ Files are in `message.files`, with a link that Discord ends after a day. What so
 ### What a place is like now
 
 `GET /v0/places/discord:<id>` tells the name, the server, the last message, and what counts there: its
-`context`, how the bot `answers` people (`mentions`, `never`, or null for as usual), and the `model` and
-`effort` that were `chosen` for that very place. `agent` is what the agent does:
+`context` (where each thread is on its own, `<name>.<id of the thread>`), how the bot `answers` people
+(`mentions`, `never`, or null for as usual), and the `model` and `effort` that were `chosen` for that very
+place. `agent` is what the agent does:
 
 | `agent.state` | Meaning |
 |---|---|
@@ -446,28 +447,36 @@ Send the **whole** each time something changes. It counts at once and outlives a
 does nothing, so send it as often as you like. Work it out from your own records: then a request that got lost
 is made good by the next. The first three fields have to be there, empty for none.
 
-- **A place stays in its context** when it is in none of them any more, so that a list that came out short mixes
-  nothing. It leaves when another context has it, or when it is in `released`.
-- **The config wins** where it has the same place in another context. The answer then has it under `problems`, and
-  everything else counts. A context with the same name as one in the config is that one, with the places of both.
-- **Another app's are not yours.** The same place in contexts of two apps, or the same name for two contexts, is
-  refused with 409, and nothing of the request counts.
+- **A place stays in its context** when it is in none of them any more, so that a list that came out short
+  mixes nothing. It leaves when another context has it, or when it is in `released`. While one stays behind,
+  so does `threadsApart`. Forks of a thread, and threads that its agent opened, go where it goes: list those
+  that should stay.
+- **The config wins** where it has the same place in another context. The answer then has it under `problems`,
+  and everything else counts. A context with the same name as one in the config is that one, with the places
+  of both.
+- **Another app's are not yours.** The same place in contexts of two apps, or the same name for two contexts,
+  is refused with 409, and nothing of the request counts.
 - **The name of a context is the name of its memory.** Take something that never changes and is never used
   again, such as a number of yours, and not what the customer is called.
-- **A thread that was on its own takes its memory along** into the context it gets. That is for a request
-  that becomes somebody's work.
-- **An agent that is there** hears of a new context with its next message. What was said there before, it still knows.
+- **A thread that was on its own takes its memory along** into the context it gets. That is for a request that
+  becomes somebody's work.
+- **An agent that is there** is ended before its next message when its context is another one, or when it is
+  done with what it does, and with it a command that it left running. The next one goes on with the
+  conversation, and still knows what was said.
 - **`answers` only makes the bot quieter**, and the strictest counts, of the thread, its channel, its server
-  and the config. Commands and buttons still work, but what somebody types is no answer to an agent's question.
-  It does not stop your own wakes, but those of others, unless their `places` list the thread itself. In guest threads the config decides.
-- **Places are not looked up** in Discord, so one that is gone does no harm. A category does not work.
-- **Limits:** 5,000 places in all, and 1,000 contexts.
+  and the config. Commands and buttons still work, but what somebody types is no answer to an agent's
+  question. It does not stop your own wakes, but those of others, unless their `places` list the thread
+  itself. In guest threads the config decides.
+- **Places are not looked up** in Discord, so one that is gone does no harm. A category is refused.
+- **Limits** of one request: 5,000 places, where one that is in two of the fields counts twice, and 1,000
+  contexts.
 
-`GET /v0/places` returns what counts, with `problems`. Answers are 200, 400 for a mistake in the request, 403
-without the need, and 409 as above.
+`GET /v0/places` returns what the bot keeps for your app, and under `problems` what the config overrules. What
+counts in one place, whoever said it, is in `GET /v0/places/discord:<id>`. Answers are 200, 400 for a mistake
+in the request, 403 without the need, and 409 as above.
 
-When the app is taken out of the config, its `places` no longer count. Its `contexts` and `answers` stay, because
-taking out an app must not mix what it kept apart. To look at them, and to remove them:
+When the app is taken out of the config, its `places` no longer count. Its `contexts` and `answers` stay,
+because taking out an app must not mix what it kept apart. To look at them, and to remove them:
 
 ```bash
 curl -s --unix-socket data/control.sock http://bot/places
@@ -477,8 +486,9 @@ curl -s --unix-socket data/control.sock http://bot/places
 curl -s --unix-socket data/control.sock -X DELETE http://bot/places/inbox
 ```
 
-**Before you go back to an older version,** copy `contexts` from there into the config, and servers with
-`mentions` into `mentionOnlyGuildIds`. Then take out the need.
+**Before you go back to an older version,** copy `contexts` from there into the config, without the places
+under `problems`, and into the context of the same name where there is one. Servers with `mentions` go into
+`mentionOnlyGuildIds`. Then take out the need.
 
 ### Choose who answers
 
@@ -488,16 +498,18 @@ PUT /v0/places/discord:100000000000000001/model
 { "model": "work", "effort": "high" }
 ```
 
-The same as `/model set` and `/effort` in that thread or DM, which has to be one of the app's places. `model` is
-the exact id of a model, the name of a model server, or `default`. `effort` is `low`, `medium`, `high`, `xhigh`, `max` or `default`, and has no effect on a model server. What you leave out stays.
+The same as `/model set` and `/effort` in that thread or DM, which has to be one of the app's places. `model`
+is the exact id of a model, the name of a model server, or `default`. `effort` is `low`, `medium`, `high`,
+`xhigh`, `max` or `default`, and has no effect on a model server. What you leave out stays.
 
 **Send it once, when you decide it,** and not together with your list: a person can choose something else
 afterwards, and the next request would undo that. A conversation that is there moves to the new model. When
-that is another agent or server, [it gets what was written](configuration.md#choosing-the-model-model-set), and its server gets to read it.
+that is another agent or server, [it gets what was written](configuration.md#choosing-the-model-model-set),
+and its server gets to read it.
 
 | Answer | When |
 |---|---|
-| 200 | `model` and `effort` as they are chosen now. `state`: `now`, `later` (once the running reply is done), `next` (with the next message), `same` (nothing changed). `warning`, when the list of models could not be read |
+| 200 | `model` and `effort` as they are chosen now. `state` says when that counts: `now`, `later` (once the running reply is done), `next` (with the next message, also when it was chosen before), `same` (the agent that is there has it already). `warning`, when the list of models could not be read |
 | 400 | No such model, or the place is a channel |
 | 403, 404 | Not one of its places, a guest thread, or no such place |
 | 409 | A [profile](profiles.md) decides it there |

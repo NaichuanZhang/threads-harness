@@ -3,7 +3,7 @@
 
 import { getDb } from "../db/index.js";
 import { createLogger } from "../logging/logger.js";
-import { overruled, readKept, type Kept, type KeptBy } from "../shared/app-places.js";
+import { overruled, readKept, rescueKept, type Kept, type KeptBy } from "../shared/app-places.js";
 import { getFileConfig, keptByApps, setKept } from "../shared/config.js";
 
 const log = createLogger("apps");
@@ -11,18 +11,20 @@ const log = createLogger("apps");
 /** Before anything can start an agent, and after each change. */
 export function loadKept(): void {
   const rows = getDb().prepare("SELECT app, kept FROM app_places ORDER BY app").all() as { app: string; kept: string }[];
-  let isWhole = true;
-  const all = rows.flatMap(({ app, kept }): KeptBy[] => {
+  const unread: string[] = [];
+  const all = rows.map(({ app, kept }): KeptBy => {
+    let stored: unknown;
     try {
-      return [{ app, ...readKept(JSON.parse(kept)) }];
+      stored = JSON.parse(kept);
+      return { app, ...readKept(stored) };
     } catch (err) {
-      // Which places it kept apart is not known, so nobody gets an agent: sdk/agent-setup.ts.
-      log.error("Cannot read which places an app keeps", err, { app });
-      isWhole = false;
-      return [];
+      // Nobody gets an agent then, see sdk/agent-setup.ts. What can be told of it stays for the app's next list.
+      log.error(`Cannot read which places the app "${app}" keeps. Nobody gets an agent until it says so again, or DELETE /places/${app} on the control socket removes it`, err, { app });
+      unread.push(app);
+      return { app, ...rescueKept(stored) };
     }
   });
-  setKept(all, isWhole);
+  setKept(all, unread);
 }
 
 export function saveKept(app: string, kept: Kept): void {
@@ -39,7 +41,10 @@ export function viewOf(kept: Kept | undefined): object {
 }
 
 /** What every app keeps, for the operator. */
-export const allKept = (): object => Object.fromEntries(keptByApps().all.map((kept) => [kept.app, viewOf(kept)]));
+export function allKept(): object {
+  const { all, unread } = keptByApps();
+  return Object.fromEntries(all.map((kept) => [kept.app, { ...viewOf(kept), ...(unread.includes(kept.app) ? { unreadable: true } : {}) }]));
+}
 
 /** The operator takes back what an app said. Places that it kept apart are like any other then. */
 export function forgetPlaces(app: string): boolean {

@@ -125,7 +125,8 @@ function leftChannel(settings: ChannelConfig["settings"] | undefined): Pick<Star
 
 /** Throws while the config cannot be read and there are or were profiles, or are contexts: then nobody knows which places are limited. */
 export function needKnownProfiles(): void {
-  if (!keptByApps().isWhole) throw new Error("It cannot be read which places an app keeps apart. Nobody gets an agent until it can, or the app is removed, see the log");
+  const [app] = keptByApps().unread;
+  if (app) throw new Error(`It cannot be read which places the app "${app}" keeps apart. Nobody gets an agent until it says so again, or you remove what it left: DELETE /places/${app} on the control socket`);
   const unread = unreadConfig();
   if (unread === "with limits" || (unread && hadProfiles())) {
     throw new Error("data/config.json has a mistake, and there are profiles or contexts. Nobody gets an agent until it can be read, see the log");

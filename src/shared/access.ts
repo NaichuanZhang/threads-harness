@@ -183,7 +183,7 @@ export interface Answers {
  * server. `but`: what that app said is left out.
  */
 export function answersIn({ id, parentId, guildId }: Partial<Whereabouts>, { but }: { but?: string } = {}): Answers | undefined {
-  const { all, isWhole } = keptByApps();
+  const { all, unread } = keptByApps();
   const said = all.flatMap(({ app, answers }): Answers[] =>
     app === but ? [] : [id, parentId, guildId].flatMap((one) => {
       const rule = one ? answers[`discord:${one}`] : undefined;
@@ -193,7 +193,7 @@ export function answersIn({ id, parentId, guildId }: Partial<Whereabouts>, { but
   const never = said.find(({ rule }) => rule === "never");
   if (never) return never;
   // While nobody knows what apps said, the bot rather says too little where others read along.
-  if (isMentionOnlyGuild(guildId) || (guildId && !isWhole)) return { rule: "mentions" };
+  if (isMentionOnlyGuild(guildId) || (guildId && unread.length > 0)) return { rule: "mentions" };
   return said[0];
 }
 

@@ -1256,10 +1256,6 @@ async function handleConfig(
     }
 
     case "answer-all": {
-      if (!interaction.guildId) {
-        await interaction.reply({ content: "I already answer every direct message.", ephemeral: true });
-        return;
-      }
       const answers = answersHere(interaction);
       if (answers) {
         await interaction.reply({
@@ -1268,6 +1264,10 @@ async function handleConfig(
             : "In this server I only answer mentions. That is set by `discord.mentionOnlyGuildIds` in `data/config.json`.",
           ephemeral: true,
         });
+        return;
+      }
+      if (!interaction.guildId) {
+        await interaction.reply({ content: "I already answer every direct message.", ephemeral: true });
         return;
       }
       const monitor = interaction.options.getBoolean("enabled", true);

@@ -35,6 +35,7 @@ vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
 const OPERATOR = "100000000000000001";
 const KEEPS = { needs: ["wake", "chat", "places"] };
 const at = (...ids: string[]) => ids.map((id) => `discord:${id}`);
+const many = (count: number) => Array.from({ length: count }, (_, n) => `discord:${100000000000000000n + BigInt(n)}`);
 
 let discord: FakeDiscord;
 let channel: FakeChannel;
@@ -83,7 +84,8 @@ describe("what an app may say", () => {
     ["with a place released that is in one", { places: [], contexts: { red: { places: at("100000000000000011") } }, answers: {}, released: at("100000000000000011") }, /released/],
     ["with something else than a place", { places: ["general"], contexts: {}, answers: {} }, /discord:/],
     ["with an answer nobody knows", { places: [], contexts: {}, answers: { "discord:100000000000000011": "always" } }, /mentions/],
-    ["with too much", { places: Array.from({ length: 5001 }, (_, n) => `discord:${100000000000000000n + BigInt(n)}`), contexts: {}, answers: {} }, /5000/],
+    ["with too many places", { places: many(5000), contexts: {}, answers: { [many(1)[0]]: "never" } }, /5000/],
+    ["with too many contexts", { places: [], contexts: Object.fromEntries(many(1001).map((_, n) => [`c-${n}`, { places: [] }])), answers: {} }, /1000/],
   ])("is refused %s, and then nothing changes", async (_what, body, reason) => {
     await keep({ places: at(one.id) });
     expect(await ask("PUT", "places", body)).toMatchObject({ status: 400, body: { error: expect.stringMatching(reason) } });
@@ -136,6 +138,28 @@ describe("what is kept apart", () => {
     expect(contextOf(spot(one))).toMatchObject({ name: "red", within: [GUILD], except: [two.id] });
   });
 
+  it("keeps threads on their own while a place of that context stayed behind, whatever the list says", async () => {
+    const fresh = (places: string[], more = {}) => keep({ contexts: { fresh: { places, ...more } } });
+    await fresh(at(channel.id), { threadsApart: true });
+    await fresh([]);
+    expect(nameAt(one)).toBe(`fresh.${one.id}`);
+    await fresh(at(channel.id));
+    expect(nameAt(one)).toBe("fresh");
+  });
+
+  it("takes a name that JavaScript knows already", async () => {
+    await keep({ contexts: { constructor: { places: at(one.id) } } });
+    expect((await keep({})).status).toBe(200);
+    expect(nameAt(one)).toBe("constructor");
+  });
+
+  it("is not for a category, in which nobody would get an agent", async () => {
+    const category = discord.channel(ChannelType.GuildCategory);
+    bot.stop();
+    start();
+    expect(await keep({ contexts: { red: { places: at(category.id) } } })).toMatchObject({ status: 400, body: { error: expect.stringContaining("category") } });
+  });
+
   it("is a memory for each thread where they are apart, also for those that are listed", async () => {
     await keep({ contexts: { fresh: { places: at(one.id, two.id), threadsApart: true } } });
     expect([nameAt(one), nameAt(two)]).toEqual([`fresh.${one.id}`, `fresh.${two.id}`]);
@@ -158,6 +182,8 @@ describe("what is kept apart", () => {
     expect(body.problems).toEqual([]);
     expect(nameAt(one)).toBe(`red.${one.id}`);
     expect(contextOf(spot(two))).toEqual({ name: "blue", within: [other.id, two.id], except: [one.id] });
+    await keep({ contexts: { red: { places: at(one.id) }, blue: { places: at(two.id), threadsApart: true } } });
+    expect(nameAt(other)).toBe(`blue.${other.id}`);
   });
 
   it("is not shared between two apps: neither a place nor a name", async () => {
@@ -182,15 +208,21 @@ describe("what is kept apart", () => {
   });
 
   it("gives nobody an agent while it cannot be read, until the app says it again", async () => {
-    await keep({ contexts: { red: { places: at(one.id) } } });
-    getDb().exec(`UPDATE app_places SET kept = '{"places":[],"contexts":{},"answers":{},"people":[]}'`);
+    await keep({ contexts: { red: { places: at(one.id, two.id) } } });
+    getDb().exec(`UPDATE app_places SET kept = replace(kept, '"answers"', '"people":[],"answers"')`);
     bot.stop();
     start();
-    expect(() => needKnownProfiles()).toThrow(/which places an app keeps apart/);
+    expect(() => needKnownProfiles()).toThrow(/the app "inbox" keeps apart.*DELETE \/places\/inbox/);
     expect(answersIn({ id: other.id, guildId: GUILD })).toEqual({ rule: "mentions" });
+    expect(allKept()).toMatchObject({ inbox: { unreadable: true, contexts: { red: { places: at(one.id, two.id) } } } });
     await keep({ contexts: { red: { places: at(one.id) } } });
     expect(() => needKnownProfiles()).not.toThrow();
-    expect(nameAt(one)).toBe("red");
+    expect([nameAt(one), nameAt(two)]).toEqual(["red", "red"]); // what could still be read of it counts as said
+    getDb().exec("UPDATE app_places SET kept = '{'");
+    bot.stop();
+    start();
+    await keep({});
+    expect(() => needKnownProfiles()).not.toThrow();
   });
 
   it("takes along what an agent wrote down while its thread was on its own", () => {
@@ -199,19 +231,26 @@ describe("what is kept apart", () => {
     mkdirSync(join(contexts, "red"), { recursive: true });
     writeFileSync(join(contexts, `fresh.${one.id}`, "wishes.md"), "blue, not green");
     writeFileSync(join(contexts, "red", "wishes.md"), "of another thread");
-    bringMemoryAlong(one.id, { name: `fresh.${one.id}`, within: [one.id], except: [] });
-    bringMemoryAlong(two.id, { name: "red", within: [two.id], except: [] });
-    bringMemoryAlong(one.id, undefined);
+    writeFileSync(join(contexts, "stray.md"), "not a folder");
+    const context = (name: string) => ({ name, within: [], except: [] });
+    bringMemoryAlong([one.id], context(`fresh.${one.id}`));
+    bringMemoryAlong([two.id], context("red"));
+    bringMemoryAlong([one.id], undefined);
     expect(readdirSync(join(contexts, "red"))).toEqual(["wishes.md"]);
 
     for (const text of ["blue, not green", "and by Friday"]) {
       mkdirSync(join(contexts, `fresh.${one.id}`), { recursive: true });
       writeFileSync(join(contexts, `fresh.${one.id}`, "wishes.md"), text);
-      bringMemoryAlong(one.id, { name: "red", within: [one.id], except: [] });
+      bringMemoryAlong([two.id, one.id], context("red")); // `two` came out of `one`
     }
     expect(existsSync(join(contexts, `fresh.${one.id}`))).toBe(false);
     const read = (name: string) => readFileSync(join(contexts, "red", name), "utf8");
     expect([read("wishes.md"), read(`wishes-${one.id}.md`), read(`wishes-${one.id}-2.md`)]).toEqual(["of another thread", "blue, not green", "and by Friday"]);
+
+    // It was the wrong one. What the others there wrote stays.
+    bringMemoryAlong([one.id], context("blue"));
+    expect(readdirSync(join(contexts, "red"))).toEqual(["wishes.md"]);
+    expect(readdirSync(join(contexts, "blue")).sort()).toEqual([`wishes-${one.id}-2.md`, `wishes-${one.id}.md`]);
   });
 });
 
@@ -233,6 +272,7 @@ describe("whom the bot answers there by itself", () => {
   it("the strictest counts, of the thread, its channel, its server and the config", async () => {
     await keep({ answers: { [`discord:${GUILD}`]: "mentions", [`discord:${one.id}`]: "never" } });
     expect([one, two].map((where) => answered(where, `${TAG}hello`))).toEqual([false, true]);
+    expect(answered(two, "hello")).toBe(false);
     await keep({ answers: { [`discord:${channel.id}`]: "never", [`discord:${one.id}`]: "mentions" } });
     expect(answered(one, `${TAG}hello`)).toBe(false);
     configure({ discord: { mentionOnlyGuildIds: [GUILD] } });
@@ -249,6 +289,24 @@ describe("whom the bot answers there by itself", () => {
   });
 });
 
+describe("what happens in a place that is new", () => {
+  it("reaches the app that is already waiting for it", async () => {
+    const { cursor } = (await ask("GET", "events")).body;
+    const waiting = bot.routes.handle({ method: "GET", path: ["events"], query: new URLSearchParams({ after: cursor, wait: "5" }), app: "inbox", body: async () => ({}) });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await keep({ places: at(one.id) });
+    one.write(OPERATOR, "hello");
+    expect(((await waiting).body as { events: any[] }).events.map(({ message }) => message.text)).toEqual(["hello"]);
+  });
+
+  it("can be read with the need to keep places alone", async () => {
+    configure({ apps: { inbox: { needs: ["places"] } } });
+    await keep({ places: at(one.id) });
+    expect(await ask("GET", `places/discord:${one.id}`)).toMatchObject({ status: 200, body: { kind: "thread", context: null, answers: null } });
+    expect((await ask("GET", `places/discord:${one.id}/messages`)).status).toBe(403);
+  });
+});
+
 describe("who answers in one of its places", () => {
   const set = (body: object, where = one) => ask("PUT", `places/discord:${where.id}/model`, body);
   beforeEach(async () => void (await keep({ places: at(one.id, channel.id) })));
@@ -262,6 +320,9 @@ describe("who answers in one of its places", () => {
     expect((await set({ effort: "default" })).body).toEqual({ model: "claude-sonnet-5-5", effort: null, state: "next" });
     expect((await set({ effort: "default" })).body.state).toBe("same");
     expect(agent.retuned).toBe(2);
+    await keep({ places: at(one.id, two.id) });
+    await set({ effort: "low" }, two);
+    expect(getChannelConfig(two.id)).toMatchObject({ parentId: channel.id, settings: { effort: "low" } });
     expect((await set({ model: "default" })).body.model).toBeNull();
   });
 

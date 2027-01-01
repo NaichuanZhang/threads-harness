@@ -30,17 +30,25 @@ export interface KeptBy extends Kept {
 
 export const readKept = (stored: unknown): Kept => keptSchema.parse(stored);
 
+/** What can be told of a row that is not as it should be: at least what it kept apart. */
+export function rescueKept(stored: unknown): Kept {
+  const { contexts } = (stored ?? {}) as { contexts?: unknown };
+  return { places: [], contexts: contextsSchema.safeParse(contexts).data ?? {}, answers: {} };
+}
+
 /** What an app sends: all of it. `released` are places that it takes out of their context for good. */
 export const keptRequest = keptSchema.extend({ released: z.array(place).default([]) }).superRefine(({ places, contexts, answers, released }, ctx) => {
   for (const { path, message } of contextProblems({ contexts })) ctx.addIssue({ code: "custom", path, message });
-  const inContexts = placesIn(contexts);
-  const both = released.find((one) => inContexts.includes(one));
+  const kept = inContexts(contexts);
+  const both = released.find((one) => kept.includes(one));
   if (both) ctx.addIssue({ code: "custom", path: ["released"], message: `${both} is in a context as well` });
-  if (places.length + inContexts.length + Object.keys(answers).length > MOST_PLACES) ctx.addIssue({ code: "custom", message: `at most ${MOST_PLACES} places in all` });
+  if (places.length + kept.length + Object.keys(answers).length > MOST_PLACES) ctx.addIssue({ code: "custom", message: `at most ${MOST_PLACES} places in all` });
   if (Object.keys(contexts).length > MOST_CONTEXTS) ctx.addIssue({ code: "custom", path: ["contexts"], message: `at most ${MOST_CONTEXTS}` });
 });
 
-const placesIn = (contexts: Contexts): string[] => Object.values(contexts).flatMap(({ places }) => places);
+const inContexts = (contexts: Contexts): string[] => Object.values(contexts).flatMap(({ places }) => places);
+/** All that are named, in whatever part. */
+export const placesIn = ({ places, contexts, answers }: Kept): string[] => [...places, ...inContexts(contexts), ...Object.keys(answers)];
 const unique = (places: readonly string[]): string[] => [...new Set(places)];
 const entry = (places: readonly string[], threadsApart: boolean): Contexts[string] => ({ places: unique(places), threadsApart });
 
@@ -49,22 +57,23 @@ const entry = (places: readonly string[], threadsApart: boolean): Contexts[strin
  * was in: a list that came out short must not put the work for one customer before another.
  */
 export function afterRequest(before: Kept | undefined, { released, ...sent }: z.infer<typeof keptRequest>): Kept {
-  const settled = new Set([...placesIn(sent.contexts), ...released]);
+  const settled = new Set([...inContexts(sent.contexts), ...released]);
   const left = Object.entries(before?.contexts ?? {}).flatMap(([name, { places, threadsApart }]) => {
     const staying = places.filter((one) => !settled.has(one));
     return staying.length > 0 ? [[name, staying, threadsApart] as const] : [];
   });
   const contexts: Contexts = Object.fromEntries(Object.entries(sent.contexts).map(([name, { places, threadsApart }]) => [name, entry(places, threadsApart)]));
   for (const [name, staying, threadsApart] of left) {
-    const now = contexts[name];
-    contexts[name] = now ? entry([...now.places, ...staying], now.threadsApart) : entry(staying, threadsApart);
+    const now = Object.hasOwn(contexts, name) ? contexts[name] : undefined;
+    // What was said about those that stay counts for them: a threadsApart that is missing now can be part of the mistake.
+    contexts[name] = entry([...(now?.places ?? []), ...staying], threadsApart || now?.threadsApart === true);
   }
   return { places: unique(sent.places), contexts, answers: sent.answers };
 }
 
 /** The first place or name that another app has in a context of its own. */
 export function claimedBy(others: readonly KeptBy[], { contexts }: Kept): { app: string; what: string } | undefined {
-  const mine = new Set(placesIn(contexts));
+  const mine = new Set(inContexts(contexts));
   for (const { app, contexts: theirs } of others) {
     for (const [name, { places }] of Object.entries(theirs)) {
       if (Object.hasOwn(contexts, name)) return { app, what: `the context "${name}"` };

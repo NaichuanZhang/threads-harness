@@ -42,7 +42,7 @@ TH-App: inbox
   is made good by the next.
 - **All three parts have to be there,** empty for none. A part that somebody forgot must not look like an
   empty one.
-- **It counts at once,** and is kept in the bot's database. `GET /v0/places` returns what counts.
+- **It counts at once,** and is kept in the bot's database. `GET /v0/places` returns it.
 
 The model is set for one place, by itself:
 
@@ -62,9 +62,9 @@ the last one counts. So an app sends it once, when it decides it, and not with i
 |---|---|
 | The app's list comes out short | A place stays in the context it was in until another one has it. To let it go, the app names it in `released` |
 | The app's entry, or the need, is taken out of the config | Its `places` no longer count. `contexts` and `answers` stay until the operator removes them: `DELETE /places/<app>` on the control socket |
-| What is stored cannot be read | Nobody gets an agent, as when the config cannot be read |
+| What is stored cannot be read | Nobody gets an agent, as when the config cannot be read, until the app says it again or the operator removes it |
 | A thread gets another context while its agent is there | The tools go by the new one at once. An agent that waits is ended before its next message; one that works finishes first |
-| A thread that was on its own (`threadsApart`) gets a context to share | What its agent wrote into its memory goes along, when the next agent starts there |
+| A thread that was on its own (`threadsApart`) gets a context to share | What its agent wrote into its memory goes along, when the next agent starts there. When it was the wrong one, it goes on to the next |
 | An older bot gets this config | It does not know the need, refuses the file and starts nobody, as long as the config still has one of `contexts` or `profiles` |
 
 ## Who wins
@@ -105,4 +105,5 @@ the last one counts. So an app sends it once, when it decides it, and not with i
 
 Three reviews of the first draft, before any code: for isolation, for an author who knows nothing of this
 bot, and for the first program that is to use it. They changed the parts about short lists, running agents,
-conflicts, and the way back.
+conflicts, and the way back. Four more reviews of the code, each finding checked by somebody else, changed what
+happens to memory that went to the wrong context, and to requests that wait while a place is added.

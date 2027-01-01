@@ -77,7 +77,7 @@ export class ChatRoutes {
   }
 
   private async readEvents(name: string, { after, wait, limit }: z.infer<typeof eventQuery>): Promise<AppReply> {
-    const app = requireApp(name, "chat");
+    requireApp(name, "chat");
     this.events.noteApps();
     // Without a cursor: from now on.
     if (after === undefined) return { status: 200, body: { events: [], cursor: cursorAt(lastEvent()) } };
@@ -85,7 +85,7 @@ export class ChatRoutes {
     if (n === undefined) {
       throw new Refusal(410, "what came after this cursor is not all there any more: read the messages of your places again, then go on with this cursor", { cursor: cursorAt(lastEvent()) });
     }
-    const { events, upTo } = await this.events.read(name, app, n, { limit, waitMs: wait * 1000 });
+    const { events, upTo } = await this.events.read(name, n, { limit, waitMs: wait * 1000 });
     return { status: 200, body: { events, cursor: cursorAt(upTo) } };
   }
 

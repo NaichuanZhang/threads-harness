@@ -1,6 +1,9 @@
 // The memory of a thread that was on its own (`threadsApart`) and now shares a context: a request
 // of somebody new, say, that has become the work for a customer. What its agent wrote down goes
 // into the memory of that context, because nobody would ever look at the old folder again.
+//
+// Each file gets the thread's id into its name. So it shows where it came from, replaces nothing,
+// and can go on with the thread when that was put into the wrong context first.
 
 import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync } from "node:fs";
 import { join, parse } from "node:path";
@@ -10,32 +13,37 @@ import { DATA_DIR } from "../shared/paths.js";
 
 const log = createLogger("memory");
 
-/** Before the agent of this thread starts, when the one from before is gone and writes no more. Never throws. */
-export function bringMemoryAlong(channelId: string, context: Context | undefined): void {
-  const own = `.${channelId}`;
-  if (!context || context.name.endsWith(own)) return;
-  try {
-    const root = join(DATA_DIR, CONTEXTS_MEMORY);
-    if (!existsSync(root)) return;
-    for (const folder of readdirSync(root).filter((name) => name.endsWith(own))) {
-      const files = moveAll(join(root, folder), join(DATA_DIR, contextMemory(context)), channelId);
-      log.info("The memory of a thread went along into its context", { channelId, context: context.name, files });
+/**
+ * Before an agent starts there, when the one from before is gone and writes no more. `threads`: the
+ * one it starts in, and those it came out of that share its context. Never throws.
+ */
+export function bringMemoryAlong(threads: readonly string[], context: Context | undefined): void {
+  const root = join(DATA_DIR, CONTEXTS_MEMORY);
+  if (!context || !existsSync(root)) return;
+  for (const id of threads) {
+    try {
+      const others = readdirSync(root, { withFileTypes: true }).filter((one) => one.isDirectory() && one.name !== context.name);
+      const files = others.reduce((count, { name }) => count + moveFrom(join(root, name), join(DATA_DIR, contextMemory(context)), id), 0);
+      if (files > 0) log.info("The memory of a thread went along into its context", { channelId: id, context: context.name, files });
+    } catch (err) {
+      log.error("The memory of a thread could not go along into its context", err, { channelId: id, context: context.name });
     }
-  } catch (err) {
-    log.error("The memory of a thread could not go along into its context", err, { channelId, context: context.name });
   }
 }
 
-/** With the thread's id in each name, so that nothing is replaced and it shows where a file came from. */
-function moveAll(from: string, to: string, channelId: string): number {
-  mkdirSync(to, { recursive: true });
-  const names = readdirSync(from);
-  for (const each of names) {
+/** The whole folder when it was this thread's alone, and elsewhere what came from there. */
+function moveFrom(folder: string, to: string, id: string): number {
+  const marked = new RegExp(`-${id}(?:-\\d+)?$`);
+  const isItsOwn = folder.endsWith(`.${id}`);
+  const files = readdirSync(folder).filter((each) => isItsOwn || marked.test(parse(each).name));
+  for (const each of files) {
+    mkdirSync(to, { recursive: true });
     const { name, ext } = parse(each);
-    let target = join(to, `${name}-${channelId}${ext}`);
-    for (let n = 2; existsSync(target); n++) target = join(to, `${name}-${channelId}-${n}${ext}`);
-    renameSync(join(from, each), target);
+    const plain = `${name.replace(marked, "")}-${id}`;
+    let target = join(to, plain + ext);
+    for (let n = 2; existsSync(target); n++) target = join(to, `${plain}-${n}${ext}`);
+    renameSync(join(folder, each), target);
   }
-  rmdirSync(from);
-  return names.length;
+  if (isItsOwn) rmdirSync(folder);
+  return files.length;
 }

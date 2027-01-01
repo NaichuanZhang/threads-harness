@@ -44,7 +44,7 @@ import { fmtDuration, fmtSize, fmtTokens } from "../shared/format.js";
 import { pickSdkEnv, turnTimeoutMs } from "./env.js";
 import { needKnownProfiles, seatDir, setUpAgent, wantedTuning, type Seat } from "./agent-setup.js";
 import { bringMemoryAlong } from "../memory/bring-along.js";
-import { contextOf, contextVersion } from "./context.js";
+import { cameFrom, contextOf, contextVersion } from "./context.js";
 import { versionOf } from "./profile-setup.js";
 import { forgetSideRunsUnder, stopAllSideRuns } from "./btw.js";
 import { editPayload, sendPayloadTo, type SdkChannelTarget } from "./channel-target.js";
@@ -1124,7 +1124,7 @@ export class SdkSession {
     // The marker goes with the conversation, so a cleared fork no longer counts as one.
     this.forkedFrom = resume ? readForkOrigin(getChannelConfig(this.channelId)?.settings)?.channelId ?? null : null;
     this.profileThen = versionOf(this.profile);
-    if (!this.profile) bringMemoryAlong(this.channelId, contextOf(this.spot));
+    if (!this.profile) bringMemoryAlong(cameFrom(this.spot), contextOf(this.spot));
     this.contextThen = contextVersion(this.spot);
     const { instructionsHash, options } = setUpAgent(this.seat(), {
       isBusy: isSdkSessionBusy,
@@ -1133,7 +1133,8 @@ export class SdkSession {
       getUserId: this.currentUserId,
       getSpeaker: this.speaker,
       openEditable: (payload) => this.outbound.pushEditable(payload),
-      submitChat: (text, userId, userName) => this.submit({ text, userId, userName }),
+      submitChat: (text, userId, userName) =>
+        void submitToSdkSession(this.target, { text, userId, userName, logSessionId: this.logSessionId, channelName: this.logChannelName }),
     });
     this.instructions = instructionsHash;
     this.tuning = options.tuning;
@@ -1673,9 +1674,19 @@ export class SdkSession {
     return this.profileThen !== undefined && this.profileThen !== versionOf(this.profile);
   }
 
-  /** Is this place in another context than when its agent began? The tools go by the new one already, but not what the agent was told. */
+  /**
+   * Is this place in another context than when its agent began, and can the agent be ended for that? The tools
+   * go by the new one already, but not what the agent was told. What it was given and has not done, it does first.
+   */
   get hasOldContext(): boolean {
-    return this.contextThen !== undefined && !this.isWorking && this.contextThen !== contextVersion(this.spot);
+    if (this.contextThen === undefined || this.contextThen === contextVersion(this.spot)) return false;
+    return !this.isWorking && !this.moving && this.queue.length + this.pendingReplay.length === 0;
+  }
+
+  /** For one that follows: who it is talking to, and the model that was picked for this conversation. */
+  followOn(before: SdkSession): void {
+    this.lastUserId = before.lastUserId;
+    this.modelOverride = before.modelOverride;
   }
 
   /** What was asked before is not handed on: it may be half done, or from somebody who may no longer write here. */
@@ -1778,9 +1789,11 @@ export function submitToSdkSession(
   // Whoever a new profile lets in must never reach the agent from before it. Not even for one
   // message: it goes on with the work of somebody else, and with all it could do.
   if (session && !session.isClosed && session.hasOldProfile) session.endWithOldProfile();
-  if (session && !session.isClosed && session.hasOldContext) void session.stop("its context has changed");
+  const before = session && !session.isClosed && session.hasOldContext ? session : undefined;
+  if (before) void before.stop("its context has changed");
   if (!session || session.isClosed) {
     session = new SdkSession(target);
+    if (before) session.followOn(before);
     sessions.set(target.id, session);
   } else {
     session.setTarget(target);

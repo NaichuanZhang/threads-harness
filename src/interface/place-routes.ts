@@ -4,16 +4,17 @@
 //   PUT      /v0/places/<place>/model   who answers in one of them, as a person sets it with /model and /effort
 
 import { isDeepStrictEqual } from "node:util";
+import { ChannelType } from "discord.js";
 import { z } from "zod";
 import { setModelFor } from "../bot/model-switch.js";
 import { createLogger } from "../logging/logger.js";
 import { TUNING } from "../sdk/tuning.js";
 import { guestThreadFor } from "../shared/access.js";
-import { afterRequest, claimedBy, keptRequest, type Kept } from "../shared/app-places.js";
-import { getAppConfig, keptByApps, profileAt } from "../shared/config.js";
+import { afterRequest, claimedBy, keptRequest, placesIn, type Kept } from "../shared/app-places.js";
+import { keptByApps, profileAt } from "../shared/config.js";
 import { keptBy, saveKept, viewOf } from "./place-store.js";
 import { fetchPlace } from "./places.js";
-import { checked, placeInPath, Refusal, requireApp, type AppReply, type AppRequest } from "./request.js";
+import { appWith, checked, idOf, placeInPath, Refusal, requireApp, type AppReply, type AppRequest } from "./request.js";
 
 const log = createLogger("apps");
 
@@ -50,12 +51,14 @@ export class PlaceRoutes {
     const before = keptBy(app);
     const { app: _app, ...had } = before ?? { app };
     const kept = afterRequest(before, checked(keptRequest, body));
+    const category = placesIn(kept).find((one) => this.client.channels.cache.get(idOf(one))?.type === ChannelType.GuildCategory);
+    if (category) throw new Refusal(400, `${category} is a category. List its channels instead`);
     const claim = claimedBy(keptByApps().all.filter((one) => one.app !== app), kept);
     if (claim) {
-      const isGone = !getAppConfig().apps[claim.app]?.needs.includes("places");
-      throw new Refusal(409, `the app "${claim.app}" has ${claim.what}` + (isGone ? `, and is not in data/config.json any more. DELETE /places/${claim.app} on the control socket removes what it left` : ""));
+      const isGone = !appWith(claim.app, "places");
+      throw new Refusal(409, `the app "${claim.app}" has ${claim.what}` + (isGone ? `, and no longer the need "places" in data/config.json. DELETE /places/${claim.app} on the control socket removes what it left` : ""));
     }
-    if (!isDeepStrictEqual(had, kept)) {
+    if (!isDeepStrictEqual(had, kept) || keptByApps().unread.includes(app)) {
       saveKept(app, kept);
       log.info("An app changed its places", { app, ...sizeOf(kept) });
     }
