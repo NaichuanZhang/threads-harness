@@ -54,7 +54,7 @@ class Outbox {
 }
 
 /** An entry of Codex's `mcp_servers`. Undefined when Codex cannot use the server. */
-async function mcpServer(name: string, server: ToolServer, sockets: ToolSocket[]): Promise<Record<string, unknown> | undefined> {
+async function mcpServer(name: string, server: ToolServer, sockets: ToolSocket[], place: StartOptions["env"]): Promise<Record<string, unknown> | undefined> {
   if (server.type === "in-process") {
     const socket = await serveTools(() => server.create().instance);
     sockets.push(socket);
@@ -67,7 +67,8 @@ async function mcpServer(name: string, server: ToolServer, sockets: ToolSocket[]
       omit_tools_from: ["deferred"],
     };
   }
-  if ("command" in server) return { command: server.command, args: server.args, env: server.env };
+  // Codex starts it with an environment of its own, without what the session is given.
+  if ("command" in server) return { command: server.command, args: server.args, env: { ...place, ...server.env } };
   if (server.type === "http") return { url: server.url, http_headers: server.headers };
   console.warn(`[codex] MCP server "${name}" skipped: Codex does not support the sse type`);
   return undefined;
@@ -82,7 +83,7 @@ const botId = ({ local }: Connection, model: string) => (local ? model : `${CODE
 async function threadParams(options: StartOptions, sockets: ToolSocket[]): Promise<Record<string, unknown>> {
   const servers: Record<string, unknown> = {};
   for (const [name, server] of Object.entries(options.tools)) {
-    const entry = await mcpServer(name, server, sockets);
+    const entry = await mcpServer(name, server, sockets, options.env);
     if (entry) servers[name] = { ...entry, default_tools_approval_mode: "approve" };
   }
   const model = nativeId(options, options.model);
