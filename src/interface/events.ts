@@ -10,7 +10,7 @@ import { getConfig, setConfig } from "../db/index.js";
 import { createLogger } from "../logging/logger.js";
 import { coversPlace, type App, type Whereabouts } from "../shared/apps.js";
 import { getAppConfig } from "../shared/config.js";
-import { threadEvents, type HowItEnded, type StartedBy, type ThreadPlace, type TurnFigures } from "../shared/thread-events.js";
+import { threadEvents, type HowItEnded, type HowItSettled, type StartedBy, type ThreadPlace, type TurnFigures } from "../shared/thread-events.js";
 import { addEvent, eventsAfter } from "./event-store.js";
 import { noteArrival, noteChannelDeleted, noteDeleted } from "./message-store.js";
 import { isWritten, roleOf, viewOf, type RawMessage } from "./message-view.js";
@@ -56,6 +56,7 @@ export class EventLog {
     threadEvents.on("used", this.onUsed);
     threadEvents.on("ended", this.onEnded);
     threadEvents.on("asking", this.onAsking);
+    threadEvents.on("settled", this.onSettled);
   }
 
   stop(): void {
@@ -65,6 +66,7 @@ export class EventLog {
     threadEvents.off("used", this.onUsed);
     threadEvents.off("ended", this.onEnded);
     threadEvents.off("asking", this.onAsking);
+    threadEvents.off("settled", this.onSettled);
     this.wakeAll();
   }
 
@@ -205,6 +207,10 @@ export class EventLog {
 
   private readonly onAsking = ({ askedIn, question, options }: { askedIn: string; question: string; options: string[] }): void => {
     if (chatApps().length > 0) this.note({ channel_id: askedIn }, () => ({ type: "question.asked", question, options }));
+  };
+
+  private readonly onSettled = ({ askedIn, how }: { askedIn: string; how: HowItSettled }): void => {
+    if (chatApps().length > 0) this.note({ channel_id: askedIn }, () => ({ type: "question.answered", how }));
   };
 
   private get botId(): string | undefined {

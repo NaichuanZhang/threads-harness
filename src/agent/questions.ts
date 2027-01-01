@@ -10,7 +10,7 @@
 // options, and the final answer/status.
 // ---------------------------------------------------------------------------
 
-import { threadEvents } from "../shared/thread-events.js";
+import { threadEvents, type HowItSettled } from "../shared/thread-events.js";
 import { randomUUID } from "crypto";
 import { getDb } from "../db/index.js";
 import type { FormAnswer } from "./forms.js";
@@ -243,13 +243,23 @@ function startTime(waiter: Waiter, waitSeconds: number): void {
   waiter.timer = setTimeout(() => giveUp(waiter, "timeout"), clamped * 1000);
   // Don't hold the event loop open purely for a pending question.
   waiter.timer.unref?.();
-  threadEvents.emit("asking", { channelId: waiter.askedFrom, askedIn: /^\d+$/.test(waiter.askedFrom) ? waiter.askedFrom : waiter.channelId, question: waiter.question, options: waiter.options });
+  threadEvents.emit("asking", { channelId: waiter.askedFrom, askedIn: askedIn(waiter), question: waiter.question, options: waiter.options });
+}
+
+/** The channel, also for a side question, which goes by a key of its own. */
+const askedIn = ({ askedFrom, channelId }: Waiter): string => (/^\d+$/.test(askedFrom) ? askedFrom : channelId);
+
+/** Its time has run, so others have heard that it is asked. */
+function noteSettled(waiter: Waiter, how: HowItSettled): void {
+  if (!waiter.timer) return;
+  clearTimeout(waiter.timer);
+  threadEvents.emit("settled", { askedIn: askedIn(waiter), how });
 }
 
 /** Stop waiting, without an answer. */
 function giveUp(waiter: Waiter, status: "timeout" | "cancelled"): void {
   if (!waiters.delete(waiter.id)) return;
-  if (waiter.timer) clearTimeout(waiter.timer);
+  noteSettled(waiter, status);
   setQuestionStatus(waiter.id, status);
   waiter.resolve(null);
 }
@@ -302,7 +312,7 @@ export function resolveQuestion(
   const waiter = waiters.get(id);
   if (!waiter) return null;
   waiters.delete(id);
-  if (waiter.timer) clearTimeout(waiter.timer);
+  noteSettled(waiter, "answered");
   setQuestionStatus(id, "answered", answer, source);
   waiter.resolve({ answer, source, ...(fields ? { fields } : {}) });
   return answer;
