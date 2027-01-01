@@ -95,6 +95,7 @@ import { createLogger } from "../logging/logger.js";
 import { formatPlanUsage, latestPlanUsage, rememberPlanUsage } from "./plan-usage.js";
 import { computeTurnCost } from "./turn-cost.js";
 import { figuresOf, turnMetrics } from "./turn-metrics.js";
+import { noteFailing } from "./try-model.js";
 import { compactAtNow, type SessionTuning } from "./tuning.js";
 import { describeWorkDir, forgetWorkDir, openWorkDir, withoutPaths, type WorkDir } from "./work-dir.js";
 import {
@@ -1227,6 +1228,7 @@ export class SdkSession {
       // Ended on purpose, which some agents call an error.
       if (this.moving && abort.signal.aborted) return (ended = this.moveOn(abort.signal));
       this.logFailure(err, opened);
+      this.noteFailing();
       if (err instanceof ConversationGoneError && opened?.resume) {
         loseConversation(this.place(), this.local?.name);
         this.moving = false; // who goes on is settled anew
@@ -1443,6 +1445,7 @@ export class SdkSession {
     this.pendingReplay = this.saysWhatItSaw ? this.pendingReplay.filter(({ id }) => !this.seen.has(id)) : [];
     // A refused request can arrive as a reply as well. Once is enough.
     if (event.error && (this.isQuiet || event.error.trim() !== lastText)) this.sayProblem(`⚠️ Turn ended with an error: ${event.error.slice(0, 500)}`);
+    if (event.error) this.noteFailing();
     // Before the footer, which counts with it. After a change of model in the turn, Codex still reports the window of the one before.
     if (event.usage?.window && this.at && ranOn.earlierModels.length === 0) noteWindow(this.at, event.usage.window);
     const footer = foldSubagentReport(event.usage ? this.formatUsage(event.usage, ranOn) : null, subagents);
@@ -1451,6 +1454,12 @@ export class SdkSession {
     this.keepTotals(event);
     // Before it begins with a message that came too late for this turn.
     if (this.moving) this.endAgent();
+  }
+
+  /** So that whoever changes to this model again has it tried out first. */
+  private noteFailing(): void {
+    const { at, provider, local } = this;
+    if (at?.model) noteFailing({ provider, local, model: at.model });
   }
 
   /** What is kept of a turn: what it cost, how full the conversation is, and that the agent has caught up. */

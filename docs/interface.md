@@ -613,7 +613,12 @@ PUT /v0/places/discord:100000000000000001/model
 
 The same as `/model set` and `/effort` in that thread or DM, which has to be one of the app's places. `model`
 is the exact id of a model, the name of a model server, or `default`. `effort` is `low`, `medium`, `high`,
-`xhigh`, `max` or `default`, and has no effect on a model server. What you leave out stays.
+`xhigh`, `max` or `default`, and counts on a model server only if its entry says which levels it takes. What
+you leave out stays.
+
+**The bot [tries it out first](configuration.md#choosing-the-model-model-set)**, model and effort together, and changes neither
+of them if no OK comes back. So the answer can take a minute, and three for a model server. Mostly it is there at
+once, because a model that is in use is not tried again.
 
 **Send it once, when you decide it,** and not together with your list: a person can choose something else
 afterwards, and the next request would undo that. A conversation that is there moves to the new model. When
@@ -622,15 +627,16 @@ and its server gets to read it.
 
 | Answer | When |
 |---|---|
-| 200 | `model` and `effort` as they are chosen now. `state` says when that counts: `now`, `later` (once the running reply is done), `next` (with the next message, also when it was chosen before), `same` (the agent that is there has it already, or this effort was chosen before). `warning`, when the list of models could not be read |
+| 200 | `model` and `effort` as they are chosen now. `state` says when that counts: `now`, `later` (once the running reply is done), `next` (with the next message, also when it was chosen before), `same` (the agent that is there has it already, or this effort was chosen before) |
 | 400 | No such model, or the place is a channel |
 | 403, 404 | Not one of its places, a guest thread, or no such place |
 | 409 | A [profile](profiles.md) decides it there |
-| 502 | The agent refused the model. Nothing has changed |
-| 503 | Discord does not answer |
+| 502 | The model does not work, with the reason. Nothing has changed |
+| 503 | Discord does not answer, or the model did not in time or is overloaded. Nothing has changed, and it may work later |
 
 ## Changes
 
+- 2027-01-01: a model and an effort are tried out before they are set, so that answer can take longer. `warning` no longer comes, because nothing is unverified.
 - 2027-01-01: a text channel that an app asks for by its name.
 - 2027-01-01: options of a menu that are `chosen` already, `question.answered`, and time for big files on a slow line.
 - 2027-01-01: threads that stay open (`keepOpen`), that an app opens and names, and a look at the servers. One message by

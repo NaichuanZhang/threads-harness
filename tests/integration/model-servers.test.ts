@@ -25,6 +25,8 @@ const started: Array<{ env: Record<string, string>; settings?: { env?: Record<st
 const prompts: string[] = [];
 /** What a child does with a message before its turn ends, and the error that turn ends with. */
 let script: { says?: unknown[]; error?: string; dies?: string } = {};
+/** Every change of a model is tried out first, see model-check.test.ts. Here each of them works. */
+vi.mock("../../src/sdk/try-model.js", async (original) => ({ ...(await original<object>()), firstFailure: async () => undefined }));
 vi.mock("@anthropic-ai/claude-agent-sdk", async (orig) => ({
   ...((await orig()) as object),
   query: ({ prompt, options }: { prompt: AsyncIterable<{ message: { content: string } }>; options: (typeof started)[number] }) => {

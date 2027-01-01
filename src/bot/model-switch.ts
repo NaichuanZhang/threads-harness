@@ -22,12 +22,14 @@ import {
   withServer,
 } from "../sdk/conversations.js";
 import { destinationOf, planFrom, routerDecides, type PlannedAgent } from "../sdk/destination.js";
+import { candidatesFor } from "../sdk/try-model.js";
 import { resolveTuning, setTuning } from "../sdk/tuning.js";
 import { getAppConfig, profileAt } from "../shared/config.js";
 import { mayUse, refusalNote } from "../shared/access.js";
 import { isSameServer, resolveServerName } from "../shared/local-model.js";
 import { providerLabel } from "../shared/model-label.js";
 import { applyThreadModelChoice, resolveThreadModel, restoreThreadModelChoice, type ThreadModelChoice } from "../shared/thread-model.js";
+import { effortAbove, effortIn, inOrder, openUnder, whyNotChange, whyNotEffort, type Change } from "./model-check.js";
 import { readChoice } from "./model-choices.js";
 import { resolveStartModel, routerTierSummary, startLabel } from "./model-show.js";
 
@@ -63,21 +65,6 @@ function withChoice(before: Settings, choice: ThreadModelChoice, channel: Settin
   if (choice.kind !== "auto" && choice.kind !== "default") return after;
   const { provider, server } = planFrom(applyThreadModelChoice({}, choice), channel);
   return giveTo(after, { provider: provider.id, server: server ?? false });
-}
-
-/** The last change of each place. */
-const changes = new Map<string, Promise<unknown>>();
-
-/** One change of a place after another, in the order they were asked for. A slow one would undo the next. */
-function inOrder<T>(channelId: string, change: () => Promise<T>): Promise<T> {
-  const mine = (changes.get(channelId) ?? Promise.resolve()).then(change);
-  const done = mine
-    .catch(() => {})
-    .then(() => {
-      if (changes.get(channelId) === done) changes.delete(channelId);
-    });
-  changes.set(channelId, done);
-  return mine;
 }
 
 /** Undefined when this person may use that agent. */
@@ -149,30 +136,43 @@ export async function switchConversation(here: Here, userId: string, typed: stri
   if (note) return note;
   const change = await inOrder(here.channelId, () => changeConversation(here, userId, typed));
   if ("problem" in change) return change.problem;
-  const said = describe(change);
-  return change.warning ? `${said}\n⚠️ Not verified: ${change.warning}.` : said;
+  return describe(change);
 }
 
-/** `isRefused`: the agent did not take the model, and everything is as before. */
+/** `isRefused`: the model does not work there, and everything is as before. `canPass`: it may work later. */
 interface NotChanged {
   problem: string;
   isRefused?: boolean;
+  canPass?: boolean;
 }
 
-async function changeConversation(here: Here, userId: string, typed: string): Promise<(Switched & { warning?: string }) | NotChanged> {
-  const read = await readChoice(typed);
-  if ("error" in read) return { problem: read.error };
-  const { choice, warning } = read;
-
-  const { channelId, parentId } = here;
+/** What the choice makes of the settings of a place, and of who answers there. */
+function planned({ channelId, parentId }: Here, choice: ThreadModelChoice) {
   const channel = settingsOf(parentId);
   const before = withOwnServer(settingsOf(channelId), channel);
   const after = withChoice(before, choice, channel);
-  const from = planFrom(before, channel);
-  const to = planFrom(after, channel);
-  const refused = refusal(userId, to);
-  if (refused) return { problem: refused };
+  return { before, after, from: planFrom(before, channel), to: planFrom(after, channel) };
+}
 
+/** `chosen`: the effort, when that changes as well. None in it: that of the channel, or of the bot. */
+async function changeConversation(here: Here, userId: string, typed: string, chosen?: { effort: string | undefined }): Promise<Switched | NotChanged> {
+  const read = await readChoice(typed);
+  if ("error" in read) return { problem: read.error };
+  const { choice } = read;
+  const refused = refusal(userId, planned(here, choice).to);
+  if (refused) return { problem: refused };
+  const failed = await whyNotChange(userId, () => {
+    const { from, to } = planned(here, choice);
+    const effort = effortIn(here);
+    return [{ next: candidatesFor(to, chosen ? (chosen.effort ?? effortAbove(here)) : effort), now: candidatesFor(from, effort) }];
+  });
+  return failed ? { ...failed, isRefused: true } : takeModel(here, choice);
+}
+
+/** Reads the settings anew: trying it out took a while, and a turn can have ended meanwhile. */
+async function takeModel(here: Here, choice: ThreadModelChoice): Promise<Switched | NotChanged> {
+  const { channelId, parentId } = here;
+  const { before, after, from, to } = planned(here, choice);
   const knows = continuity(after, to, from);
   const isBusy = isSdkSessionBusy(channelId);
   save(here, after);
@@ -186,7 +186,7 @@ async function changeConversation(here: Here, userId: string, typed: string): Pr
     return { problem: `❌ Nothing changed: ${from.provider.label} did not take that model. ${reason.slice(0, 500)}`, isRefused: true };
   }
   const label = startLabel(resolveStartModel(channelId, parentId));
-  return { outcome, isBusy, knows, from, to, label, ...(warning ? { warning } : {}) };
+  return { outcome, isBusy, knows, from, to, label };
 }
 
 /** What was chosen for this very place. The model can be the name of a server. Null: it goes by its channel, or the bot. */
@@ -203,14 +203,26 @@ export function chosenIn(channelId: string): { model: string | null; effort: str
 const STATES = { now: "now", later: "later", anew: "next" } as const;
 type AppState = (typeof STATES)[keyof typeof STATES] | "same";
 
+type Chosen = { model: string | null; effort: string | null; state: AppState };
+
 /** For an app that keeps the place, in the operator's name. Without markup, because a program reads the answer. */
-export async function setModelFor(here: Here, { model, effort }: { model?: string; effort?: string }): Promise<{ model: string | null; effort: string | null; state: AppState; warning?: string } | NotChanged> {
-  const change = model === undefined ? undefined : await inOrder(here.channelId, () => changeConversation(here, getAppConfig().discord.operatorUserId, model));
-  if (change && "problem" in change) return { ...change, problem: change.problem.replace(/^(?:❌|⚠️)\s*/u, "") };
+export async function setModelFor(here: Here, wanted: { model?: string; effort?: string }): Promise<Chosen | NotChanged> {
+  const done = await inOrder(here.channelId, () => changeBoth(here, wanted));
+  if (!("problem" in done)) return done;
+  return { ...done, problem: done.problem.replace(/^(?:❌|⚠️)\s*/u, "").replaceAll("**", "").replace(/\n-# /g, " ") };
+}
+
+async function changeBoth(here: Here, { model, effort }: { model?: string; effort?: string }): Promise<Chosen | NotChanged> {
+  const value = effort === "default" ? undefined : effort;
+  const userId = getAppConfig().discord.operatorUserId;
+  // Both are tried together, so that none of them is changed when they do not go together.
+  const change = model === undefined ? undefined : await changeConversation(here, userId, model, effort === undefined ? undefined : { effort: value });
+  if (change && "problem" in change) return change;
+  const failed = model === undefined && effort !== undefined ? await whyNotEffort(userId, here, value) : undefined;
+  if (failed) return { ...failed, isRefused: true };
   let isNewEffort = false;
   if (effort !== undefined) {
     const before = chosenIn(here.channelId).effort;
-    const value = effort === "default" ? undefined : effort;
     isNewEffort = before !== (value ?? null);
     if (isNewEffort) {
       setTuning("effort", value, here);
@@ -218,7 +230,7 @@ export async function setModelFor(here: Here, { model, effort }: { model?: strin
     }
   }
   const state = change?.outcome ? STATES[change.outcome] : isNewEffort ? "next" : "same";
-  return { ...chosenIn(here.channelId), state, ...(change?.warning ? { warning: change.warning } : {}) };
+  return { ...chosenIn(here.channelId), state };
 }
 
 /** For a channel: its new threads, and the open ones of the same agent when that next starts. */
@@ -231,25 +243,37 @@ export async function setForChannel(here: Here, userId: string, typed: string): 
 async function changeChannel(here: Here, userId: string, typed: string): Promise<string> {
   const read = await readChoice(typed);
   if ("error" in read) return read.error;
-  const { choice, warning } = read;
+  const { choice } = read;
 
   const { channelId } = here;
-  const before = settingsOf(channelId);
-  const after = applyThreadModelChoice(withOwnServer(before, undefined), choice);
-  const refused = refusal(userId, planFrom(undefined, after));
+  const withIt = (settings: Settings) => applyThreadModelChoice(withOwnServer(settings, undefined), choice);
+  const refused = refusal(userId, planFrom(undefined, withIt(settingsOf(channelId))));
   if (refused) return refused;
+  const failed = await whyNotChange(userId, () => {
+    const now = settingsOf(channelId);
+    const change = (own: Settings, effort: string | undefined): Change => ({
+      next: candidatesFor(planFrom(own, withIt(now)), effort),
+      now: candidatesFor(planFrom(own, now), effort),
+    });
+    return [
+      change(undefined, effortIn(here)),
+      ...openUnder(channelId).filter((open) => !profileAt(open.channelId, channelId)).map((open) => ({ ...change(withOwnServer(settingsOf(open.channelId), now), effortIn(open)), threadId: open.channelId })),
+    ];
+  });
+  if (failed) return failed.problem;
+  // Read again: that took a while.
+  const before = settingsOf(channelId);
 
   for (const threadId of getThreadIds(channelId)) {
     const own = settingsOf(threadId) ?? {};
     const now = withOwnServer(own, before);
     if (now !== own) save({ channelId: threadId }, now);
   }
-  save(here, after);
+  save(here, withIt(before));
 
   return [
     `✅ New threads in this channel start on ${describeChannelStart(channelId, choice)}.`,
     "-# Open threads keep their agent. Those on the same one get this model when it next starts, unless they have a model of their own.",
-    ...(warning ? [`⚠️ Not verified: ${warning}.`] : []),
   ].join("\n");
 }
 

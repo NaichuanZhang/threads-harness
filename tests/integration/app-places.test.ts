@@ -7,7 +7,9 @@ import { ChannelType } from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BOT, FakeDiscord, GUILD, type FakeChannel } from "../helpers/fake-discord.js";
 
-const { agent } = vi.hoisted(() => ({ agent: { outcome: "anew" as string | null, refuses: false, retuned: 0 } }));
+const { agent } = vi.hoisted(() => ({ agent: { outcome: "anew" as string | null, refuses: false, retuned: 0, failure: undefined as object | undefined } }));
+/** Every change of a model is tried out first, see model-check.test.ts. Here each of them works, unless there is a `failure`. */
+vi.mock("../../src/sdk/try-model.js", async (original) => ({ ...(await original<object>()), firstFailure: async () => agent.failure }));
 vi.mock("../../src/sdk/index.js", async (original) => ({
   ...((await original()) as object),
   applySdkModel: async () => {
@@ -54,7 +56,7 @@ const start = () => (bot = new AppInterface(discord.connect(), discord.poster())
 beforeEach(() => {
   initDb();
   for (const table of ["app_places", "app_events", "open_lists", "config", "channel_configs"]) getDb().exec(`DELETE FROM ${table}`);
-  Object.assign(agent, { outcome: "anew", refuses: false, retuned: 0 });
+  Object.assign(agent, { outcome: "anew", refuses: false, retuned: 0, failure: undefined });
   discord = new FakeDiscord();
   channel = discord.channel(ChannelType.GuildText);
   [one, two, other] = [1, 2, 3].map(() => discord.channel(ChannelType.PublicThread, { parentId: channel.id }));
@@ -348,9 +350,9 @@ describe("who answers in one of its places", () => {
     expect(getChannelConfig(one.id)?.settings).toMatchObject({ localModel: "work" });
   });
 
-  it("says when it could not be looked up", async () => {
+  it("can be one that no list could confirm, because it was tried out", async () => {
     vi.stubGlobal("fetch", async () => Promise.reject(new Error("no network")));
-    expect((await set({ model: "claude-next-9" })).body).toMatchObject({ model: "claude-next-9", warning: expect.stringContaining("not verified") });
+    expect((await set({ model: "claude-next-9" })).body).toMatchObject({ model: "claude-next-9" });
     vi.unstubAllGlobals();
   });
 
@@ -359,6 +361,14 @@ describe("who answers in one of its places", () => {
     agent.refuses = true;
     expect(await set({ model: "claude-sonnet-5-5", effort: "low" })).toMatchObject({ status: 502, body: { error: expect.stringMatching(/^Nothing changed.*no such model/) } });
     expect((await ask("GET", `places/discord:${one.id}`)).body.chosen).toEqual({ model: "claude-opus-5-5", effort: null });
+  });
+
+  it("stays when it does not pass the test, and the app hears whether that can change by itself", async () => {
+    for (const [canPass, status] of [[true, 503], [false, 502]] as const) {
+      agent.failure = { label: "**sonnet**", reason: "529 overloaded", canPass };
+      expect(await set({ model: "claude-sonnet-5-5", effort: "low" })).toMatchObject({ status, body: { error: expect.stringMatching(/^Nothing changed: sonnet did not pass.*529/) } });
+    }
+    expect((await ask("GET", `places/discord:${one.id}`)).body.chosen).toEqual({ model: null, effort: null });
   });
 
   it.each([

@@ -32,7 +32,7 @@ import { ProfileProblem, profileSetup } from "./profile-setup.js";
 import { SDK_WORKSPACE_DIR, sdkSessionDir } from "./session-dirs.js";
 import { buildSessionPrompt } from "./session-prompt.js";
 import { connectMcpServers } from "./shared-mcp.js";
-import { sessionTuning, type SessionTuning } from "./tuning.js";
+import { sessionTuning, type Effort, type SessionTuning } from "./tuning.js";
 import type { WorkDir } from "./work-dir.js";
 
 const log = createLogger("sdk");
@@ -63,14 +63,20 @@ export interface AgentSetup {
 /** Where the agent works. */
 export const seatDir = ({ channelId, parentId, work }: Place & Pick<Seat, "work">): string => work?.dir ?? sdkSessionDir(channelId, parentId);
 
+/** The level that an agent is given there, when this one was chosen. Undefined: none, so it goes by its own. */
+export function effortHere({ provider, local }: Pick<Seat, "provider" | "local">, effort: Effort | undefined): Effort | undefined {
+  // A model server takes one only where its entry says which.
+  if (local) return effort && effortTaken(local, effort);
+  return provider.tuningDefault("effort") && effort;
+}
+
 /** The current `/cache`, `/effort` and limit of a conversation, without what this agent has no setting for. */
 export function wantedTuning({ channelId, parentId, provider, local }: Place & Pick<Seat, "provider" | "local">): SessionTuning {
   const { cache, effort, compactAt } = sessionTuning(channelId, parentId);
-  // A model server knows no cache time, and takes an effort only where its entry says which.
-  if (local) return { effort: effort && effortTaken(local, effort), compactAt };
   return {
-    cache: provider.tuningDefault("cache") && cache,
-    effort: provider.tuningDefault("effort") && effort,
+    // A model server knows no cache time.
+    ...(local ? {} : { cache: provider.tuningDefault("cache") && cache }),
+    effort: effortHere({ provider, local }, effort),
     compactAt,
   };
 }

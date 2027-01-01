@@ -434,6 +434,10 @@ export function resolveSessionModel(override?: string): string {
   return pin && !override && !getSelectedModel() ? pin : resolveModel(override);
 }
 
+/** What a session runs on once nothing is chosen with `/model` any more. */
+export const unchosenSessionModel = (): string =>
+  pickSdkEnv(process.env, "ANTHROPIC_MODEL") ?? resolveModel(candidate(process.env.ANTHROPIC_MODEL) ?? defaultModel());
+
 /**
  * `SDK_ANTHROPIC_MODEL`, where it decides: it is this provider's, and no `/model`
  * selection is. As written, also when the model list does not have it, because

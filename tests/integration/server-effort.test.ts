@@ -30,6 +30,8 @@ const lists = {
 const own = { baseUrl: "https://responses.example.com", model: "org/Own", protocol: "openai-responses" };
 writeFileSync(join(dir, "config.json"), JSON.stringify({ modelServers: { host, plain, lists, own } }));
 
+/** Every change of a model is tried out first, see model-check.test.ts. Here each of them works. */
+vi.mock("../../src/sdk/try-model.js", async (original) => ({ ...(await original<object>()), firstFailure: async () => undefined }));
 const { initDb, setChannelConfig } = await import("../../src/db/index.js");
 const { handleInteraction } = await import("../../src/bot/commands.js");
 const { buildConversationView, buildDefaultsView } = await import("../../src/bot/model-show.js");

@@ -61,8 +61,16 @@ const settingsEnv = ({ workspace, local, tuning }: StartOptions): Record<string,
 /** Everything the CLI is started with. Exported for tests. */
 export function claudeOptions(options: StartOptions, limits: CliLimits = cliLimits(options)): Options {
   const full = fullOptions(options, limits);
+  if (options.isTrial) return trialOptions(full, options);
   return options.walls ? withinWalls(full, { ...options, walls: options.walls }) : full;
 }
+
+/** Everything that decides whether a request is accepted stays as it is. One tool, because some models take none. */
+const trialOptions = ({ fallbackModel: _other, ...full }: Options, { instructions }: StartOptions): Options => ({
+  ...full, systemPrompt: instructions, settingSources: [], tools: ["Read"], persistSession: false, maxTurns: 1,
+  // It would also ask for a title of the conversation.
+  env: { ...full.env, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
+});
 
 function fullOptions(options: StartOptions, limits: CliLimits): Options {
   const { local, model, instructions } = options;
@@ -199,7 +207,7 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
    */
   const forgetProjectEffort = async () => {
     const { local } = options;
-    if (!local || local.lean || local.efforts) return;
+    if (!local || local.lean || local.efforts || options.isTrial) return;
     await stream.applyFlagSettings({ effortLevel: null }).catch((err: unknown) => log.warn(`The project's effort may count: ${String(err)}`));
   };
 

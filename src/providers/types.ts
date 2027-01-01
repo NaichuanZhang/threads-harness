@@ -228,6 +228,11 @@ export interface StartOptions {
   tuning: SessionTuning;
   /** Only these tools and this folder, and `instructions` instead of the provider's own. For a provider that `keepsWalls`. */
   walls?: Walls;
+  /**
+   * Only to see whether an answer comes, see sdk/try-model.ts: the same connection, model and
+   * tuning as ever, but no tools of ours, no notes or settings from folders, and no record.
+   */
+  isTrial?: boolean;
   /** Run on this model server instead of the provider's own. `lean`: only the basics, for a small context window. */
   local?: ModelServer;
 }
@@ -292,6 +297,9 @@ export type AgentEvent =
   | { type: "plan-usage"; usage: PlanUsage }
   /** The agent's key was refused, and it goes on trying by itself. `problem` is for the channel, in words. */
   | { type: "key-refused"; problem: string }
+  /** A request failed, and the agent tries it again by itself. Nothing to show: most of these pass. */
+  /** `isUnreachable`: there was no connection, so nobody has refused anything. */
+  | { type: "retrying"; problem: string; isUnreachable?: true }
   /**
    * The agent summarised the conversation to make room, at `before` tokens. `after`:
    * what it still fills, everything the model is sent included.
