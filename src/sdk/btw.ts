@@ -35,6 +35,7 @@ import { getModelServer, hideAddress, type ModelServer } from "../shared/local-m
 import { isQuiet } from "../shared/profiles.js";
 import { contextVersion } from "./context.js";
 import { versionOf } from "./profile-setup.js";
+import { HeldKeys } from "../keys/held.js";
 import { seatDir, setUpAgent } from "./agent-setup.js";
 import { frameSideQuestion, type SideSource } from "./btw-source.js";
 import { editPayload, sendPayloadTo, type SdkChannelTarget } from "./channel-target.js";
@@ -115,6 +116,8 @@ export class SideRun {
   private profileThen: string | undefined;
   /** The context it was in then. */
   private contextThen: string | undefined;
+  /** What it has of the key box. Unset with a profile. */
+  private keys: HeldKeys | undefined;
   private closed = false;
   private readonly abort = new AbortController();
   private wake: (() => void) | undefined;
@@ -164,6 +167,11 @@ export class SideRun {
   /** The same for the context, where a running answer may end first. */
   get hasOldContext(): boolean {
     return this.contextThen !== undefined && !this.isAnswering && this.contextThen !== this.contextNow();
+  }
+
+  /** And for the keys. It is not given any while it runs. */
+  get hasOldKeys(): boolean {
+    return !this.isAnswering && this.keys?.isOld === true;
   }
 
   get isClosed(): boolean {
@@ -279,12 +287,14 @@ export class SideRun {
 
     this.profileThen = this.profileNow();
     this.contextThen = this.contextNow();
+    this.keys = profileAt(this.side.channelId, this.side.parentId) ? undefined : new HeldKeys();
     const { instructionsHash, options } = setUpAgent(seat, {
       isBusy: this.hooks.isBusy,
       getUserId: () => this.lastUserId,
       getSpeaker: this.speaker,
       openEditable: (payload) => this.outbound.pushEditable(payload),
       submitChat: (text, userId, userName) => this.submit({ text, userId, userName }),
+      hasKey: (name) => this.keys?.has(name) === true,
       side: { key: this.key, onPosted: (messageId) => this.notePosted(messageId) },
     });
     this.instructions = instructionsHash;
@@ -584,7 +594,7 @@ export function newSideRun(target: SdkChannelTarget, source: SideSource, hooks: 
 /** The one that has this conversation, started again when it has ended. Undefined when it ended before it had read the question. */
 export function sideRunOf(target: SdkChannelTarget, side: SideSession, hooks: SideHooks): SideRun | undefined {
   const running = runs.get(side.id);
-  if (running && !running.isClosed && !running.hasOldProfile && !running.hasOldContext) {
+  if (running && !running.isClosed && !running.hasOldProfile && !running.hasOldContext && !running.hasOldKeys) {
     running.setTarget(target);
     return running;
   }

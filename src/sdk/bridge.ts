@@ -59,6 +59,8 @@ export interface SdkBridgeOptions {
   submitChat?: (text: string, userId: string, userName: string) => void;
   /** Do its programs have a new key at once, or only after the agent has started again? */
   takesKeys?: () => boolean;
+  /** Do its programs have a variable of this name? */
+  hasKey?: (name: string) => boolean;
   /** May the person talking start work in this channel, on whatever answers there? */
   mayRunIn?: (channelId: string) => boolean;
   /** Set in a side question (btw.ts), which shares its channel with the session there. */
@@ -566,7 +568,14 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
           why: z.string().describe("What it is for and where to get it, in a sentence or two for the operator"),
           replace: z.boolean().optional().describe("There is one already, and the service refuses it"),
         },
-        async (args) => runTool("request_key", { ...args, channel_id: channelId, asked_from: channelId, is_aside: side !== undefined, takes_keys: options.takesKeys?.() ?? false }),
+        async (args) => runTool("request_key", {
+            ...args,
+            channel_id: channelId,
+            dm_user_id: options.dmUserId,
+            is_aside: side !== undefined,
+            has_key: options.hasKey?.(args.name.trim()) ?? false,
+            takes_keys: options.takesKeys?.() ?? false,
+          }),
       ),
 
       ...discordBridgeTools(options, runTool),

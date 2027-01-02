@@ -51,7 +51,7 @@ export interface Seat extends Place {
 }
 
 /** What the tools need from the session they are called in. */
-export interface ToolHooks extends Pick<SdkBridgeOptions, "isBusy" | "openEditable" | "submitChat" | "side" | "takesKeys">, Required<Pick<SdkBridgeOptions, "getUserId">> {
+export interface ToolHooks extends Pick<SdkBridgeOptions, "isBusy" | "openEditable" | "submitChat" | "side" | "takesKeys" | "hasKey">, Required<Pick<SdkBridgeOptions, "getUserId">> {
   /** Whose words it is working on. Undefined when that is nobody, or more than one person. */
   getSpeaker?: () => { id: string; role: Role } | undefined;
 }

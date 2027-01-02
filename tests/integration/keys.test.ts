@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleKeyClick, handleKeys, keyChoices, listText } from "../../src/bot/keys.js";
-import { allKeys, KEYS_FILE, keysForAgents, keysVersion, looksLikeKey, nameProblem, saveKey, valueFrom } from "../../src/keys/box.js";
+import { allKeys, KEYS_FILE, keysForAgents, looksLikeKey, nameProblem, saveKey, valueFrom } from "../../src/keys/box.js";
+import { HeldKeys } from "../../src/keys/held.js";
 import { claudeOptions } from "../../src/providers/claude/session.js";
 import { startAppServer } from "../../src/providers/codex/app-server.js";
 import type { StartOptions } from "../../src/providers/types.js";
@@ -41,9 +42,9 @@ afterEach(() => {
 });
 
 describe("a key", () => {
-  it.each(["OPENAI_API_KEY", "GITHUB_TOKEN", "STRAVA_CLIENT_ID", "DATABASE_URL", "AWS_SECRET_ACCESS_KEY", "GMAIL_APP_PASSWORD"])("can be called %s", (name) => expect(nameProblem(name)).toBeUndefined());
+  it.each(["OPENAI_API_KEY", "GITHUB_TOKEN", "STRAVA_CLIENT_ID", "DATABASE_URL", "AWS_SECRET_ACCESS_KEY", "GMAIL_APP_PASSWORD", "TWILIO_ACCOUNT_SID", "PGPASSWORD", "JIRA_PAT", "SMTP_PWD"])("can be called %s", (name) => expect(nameProblem(name)).toBeUndefined());
 
-  it.each(["PATH", "NODE_OPTIONS", "LD_PRELOAD", "HTTPS_PROXY", "BASH_ENV", "openai_api_key", "KEY", "X=1_KEY", "DISCORD_BOT_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_BASE_URL", "PIP_INDEX_URL", `${"A".repeat(70)}_KEY`])(
+  it.each(["PATH", "NODE_OPTIONS", "LD_PRELOAD", "HTTPS_PROXY", "BASH_ENV", "openai_api_key", "KEY", "X=1_KEY", "DISCORD_BOT_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_BASE_URL", "PIP_INDEX_URL", "AWS_ENDPOINT_URL", `${"A".repeat(70)}_KEY`])(
     "cannot be called %s, which steers programs or the bot", (name) => expect(nameProblem(name)).toBeDefined());
 
   it("is taken as it was meant", () => {
@@ -53,8 +54,9 @@ describe("a key", () => {
   });
 
   it("is noticed when somebody pastes it into the chat, and a sentence or an address is not", () => {
-    expect(looksLikeKey(VALUE)).toBe(true);
-    for (const text of ["I have to find it first", "https://example.com/some/long/address/1", "/home/bot/some/folder/file1.txt", "short1", "averyveryverylongwordindeed"]) expect(looksLikeKey(text), text).toBe(false);
+    for (const text of [VALUE, `SPEECH_API_KEY=${VALUE}`, `SPEECH_API_KEY = ${VALUE}`, `key: ${VALUE}`, "aB3/dE5+gH7jK9mN1pQ3rS5tU7vW9xY1zA3bC5dE", "0123456789abcdef0123456789abcdef"]) expect(looksLikeKey(text), text).toBe(true);
+    for (const text of ["I have to find it first", "https://example.com/some/long/address/1", "/home/bot/some/folder/file1", "~/some/folder/with/file1", "short1", "averyveryverylongwordindeed",
+      "先用GPT4的结果继续做下去吧,等我找到了再给你谢谢", "screenshot-2027-01-01.png", "<:party_parrot:100000000000000001>", "the key is in 0123456789abcdef0123456789abcdef"]) expect(looksLikeKey(text), text).toBe(false);
   });
 });
 
@@ -108,11 +110,63 @@ describe("who gets it", () => {
     expect(readFileSync(KEYS_FILE, "utf8")).toContain(VALUE);
   });
 
-  it("another version after every change", () => {
-    const before = keysVersion();
+  it("Claude on a cloud account keeps its own sign-in, also with one from before", () => {
+    saveKey("AWS_SECRET_ACCESS_KEY", VALUE, true);
+    vi.stubEnv("CLAUDE_CODE_USE_BEDROCK", "1");
+    expect(nameProblem("AWS_SECRET_ACCESS_KEY")).toContain("cloud account");
+    expect(keysForAgents()).toEqual({});
+    expect(listText()).toContain("**Not used, because of what their name means to the bot:** `AWS_SECRET_ACCESS_KEY`");
+    expect(() => saveKey("AWS_ACCESS_KEY_ID", VALUE, true)).toThrow();
+  });
+});
+
+describe("an agent that runs", () => {
+  const given: object[] = [];
+  const live = { giveKeys: async (keys: object) => void given.push(keys) };
+  beforeEach(() => void given.splice(0));
+
+  it("gets what is new and does not have to start again for it", async () => {
+    vi.stubEnv("IN_ENV_KEY", "from .env");
+    const held = new HeldKeys();
+    expect(held.isOld).toBe(false);
+    expect([held.has("IN_ENV_KEY"), held.has("SPEECH_API_KEY")]).toEqual([true, false]);
     saveKey("SPEECH_API_KEY", VALUE, true);
-    expect(keysVersion()).not.toBe(before);
-    expect(keysVersion()).toBe(keysVersion());
+    saveKey("SERVER_KEY", VALUE, false); // nothing of it changes for the agent
+    expect(held.isOld).toBe(true);
+    await held.giveTo(live);
+    await held.giveTo(live); // nothing new
+    expect(given).toEqual([{ SPEECH_API_KEY: VALUE }]);
+    expect([held.isOld, held.has("SPEECH_API_KEY")]).toEqual([false, true]);
+  });
+
+  it("starts again when it cannot take one, when one is taken away, and when a server of the config reads it", async () => {
+    saveKey("SPEECH_API_KEY", VALUE, true);
+    const codex = new HeldKeys();
+    saveKey("OTHER_KEY", VALUE, true);
+    await codex.giveTo({});
+    expect(codex.isOld).toBe(true);
+
+    const claude = new HeldKeys();
+    saveKey("SPEECH_API_KEY", VALUE, false);
+    await claude.giveTo(live);
+    expect(claude.isOld).toBe(true);
+
+    configure({ mcpServers: { notes: { command: "true", env: { TOKEN: "${NOTES_TOKEN}" } } } });
+    const withServer = new HeldKeys();
+    saveKey("NOTES_TOKEN", VALUE, true);
+    await withServer.giveTo(live);
+    expect(withServer.isOld).toBe(true);
+  });
+
+  it("does not hold up the others when it hangs", async () => {
+    vi.useFakeTimers();
+    const held = new HeldKeys();
+    saveKey("SPEECH_API_KEY", VALUE, true);
+    const done = held.giveTo({ giveKeys: () => new Promise(() => {}) }).then(() => "given", (err: Error) => err.message);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await done).toBe("it does not answer");
+    expect(held.isOld).toBe(true);
+    vi.useRealTimers();
   });
 });
 

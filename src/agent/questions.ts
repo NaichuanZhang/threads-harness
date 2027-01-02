@@ -73,8 +73,8 @@ interface Waiter {
   askedFrom: string;
   /** Only a reply to its card answers it: a plain message there is for somebody else. */
   byReply: boolean;
-  /** Nothing that is written answers it, because what it asks for must not be in a chat. */
-  byCardOnly: boolean;
+  /** The name of the key it asks for. Nothing that is written answers it: a key must not be in a chat. */
+  forKey: string | undefined;
   userId: string | null;
   question: string;
   options: string[];
@@ -224,7 +224,7 @@ export function pruneQuestions(olderThanMs: number): void {
 function listen(
   question: QuestionRow,
   askedFrom: string,
-  how: Pick<Waiter, "byReply" | "byCardOnly">,
+  how: Pick<Waiter, "byReply" | "forKey">,
 ): { waiter: Waiter; answer: Promise<AnswerResult | null> } {
   let resolve: Waiter["resolve"] = () => {};
   const answer = new Promise<AnswerResult | null>((settle) => (resolve = settle));
@@ -276,7 +276,7 @@ function giveUp(waiter: Waiter, status: "timeout" | "cancelled"): void {
  * card is there already. Resolves with the answer, or null on timeout.
  */
 export function waitForAnswer(question: QuestionRow, waitSeconds: number): Promise<AnswerResult | null> {
-  const { waiter, answer } = listen(question, question.channel_id, { byReply: false, byCardOnly: false });
+  const { waiter, answer } = listen(question, question.channel_id, { byReply: false, forKey: undefined });
   startTime(waiter, waitSeconds);
   return answer;
 }
@@ -289,9 +289,9 @@ export function waitForAnswer(question: QuestionRow, waitSeconds: number): Promi
 export async function postAndWait<Card extends { id: string }>(
   question: QuestionRow,
   post: () => Promise<Card>,
-  { waitSeconds, askedFrom, aside, byCardOnly = false }: { waitSeconds: number; askedFrom: string; aside?: AskedAside; byCardOnly?: boolean },
+  { waitSeconds, askedFrom, aside, forKey }: { waitSeconds: number; askedFrom: string; aside?: AskedAside; forKey?: string },
 ): Promise<{ card: Card; answer: AnswerResult | null }> {
-  const { waiter, answer } = listen(question, askedFrom, { byReply: aside !== undefined, byCardOnly });
+  const { waiter, answer } = listen(question, askedFrom, { byReply: aside !== undefined, forKey });
   let card: Card;
   try {
     card = await post();
@@ -357,7 +357,7 @@ export function findLiveQuestionForMessage(
 ): { id: string; options: string[] } | null {
   for (const waiter of waiters.values()) {
     if (waiter.channelId !== channelId) continue;
-    if (!waiter.timer || waiter.byCardOnly) continue; // typed before the card was there
+    if (!waiter.timer || waiter.forKey) continue; // typed before the card was there
     if (asker === undefined ? waiter.byReply : waiter.askedFrom !== asker) continue;
     if (waiter.userId && waiter.userId !== userId) continue;
     return { id: waiter.id, options: waiter.options };
@@ -365,12 +365,24 @@ export function findLiveQuestionForMessage(
   return null;
 }
 
-/** Does an agent wait here for something that must not be written into the chat? */
-export const isWaitingForCard = (channelId: string): boolean => [...waiters.values()].some((one) => one.byCardOnly && one.channelId === channelId);
+/** How a question for a key begins in the database, where nothing else says that it is one. */
+export const KEY_QUESTION = "Needs the key ";
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Is there a card here, a day old at most, that a key can still be given to? Also when no agent waits any more. */
+export const isKeyAskedFor = (channelId: string): boolean =>
+  getDb()
+    .prepare("SELECT 1 FROM agent_questions WHERE channel_id = ? AND status IN ('pending', 'timeout', 'expired') AND created_at > ? AND question LIKE ? LIMIT 1")
+    .get(channelId, Date.now() - DAY_MS, `${KEY_QUESTION}%`) !== undefined;
 
 /** Somebody wrote a message instead. The agent stops waiting and reads that; the card can still be used. */
 export function giveWayToMessage(channelId: string): void {
-  for (const waiter of [...waiters.values()]) if (waiter.byCardOnly && waiter.channelId === channelId) giveUp(waiter, "timeout");
+  for (const waiter of [...waiters.values()]) if (waiter.forKey && waiter.channelId === channelId) giveUp(waiter, "timeout");
+}
+
+/** The key is there. Everybody who waits for it goes on, whichever card it was given to. */
+export function settleKey(name: string, answer: string): void {
+  for (const waiter of [...waiters.values()]) if (waiter.forKey === name) resolveQuestion(waiter.id, answer, "form");
 }
 
 /** An answer to a question that nobody waits for any more, because its time ran out or the bot restarted. True once. */

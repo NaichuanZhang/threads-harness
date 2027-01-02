@@ -5,7 +5,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { GUEST, openServer, OPERATOR } from "../helpers/whole-bot.js";
+import { CHANNEL, GUEST, openServer, OPERATOR } from "../helpers/whole-bot.js";
 
 /** The CLI takes seconds to start. Short, so that a failure is soon known. */
 const SOON = { timeout: 25_000, interval: 50 };
@@ -66,6 +66,29 @@ it("goes on in the same turn, and the key is in its file and nowhere else", asyn
   // The next message starts the agent again, with the key from the start.
   await thread.user(OPERATOR).sendMessage({ content: "once more, read it aloud" });
   await vi.waitFor(async () => expect(await shown(id)).toContain("It is there."), SOON);
+}, 120_000);
+
+it("goes on in every thread that waits for the same key, whichever card it was given to", async () => {
+  server = await openServer(({ messages }) => {
+    const said = JSON.stringify(messages);
+    if (/it has \d+ signs/.test(said)) return { text: `Done: ${/it has \d+ signs/.exec(said)![0]}.` };
+    return said.includes('\\"given\\":true') ? USE : said.includes("read it aloud") ? ASK : { text: "Hello." };
+  });
+  const { shown } = server;
+  const first = await server.mention("read it aloud");
+  await cardIn(first.id);
+  await server.mention("read it aloud, and the other one");
+  const second = (await vi.waitFor(async () => {
+    const all = (await server!.discord.channel(CHANNEL).getMessages()).filter(({ id }) => id !== first.id);
+    expect(all.length).toBeGreaterThan(0);
+    return all;
+  }, SOON)).at(-1)!;
+  const { give } = await cardIn(second.id);
+  await give();
+  for (const { id } of [first, second]) {
+    await vi.waitFor(async () => expect(await shown(id)).toContain(`Done: it has ${VALUE.length} signs.`), SOON);
+    expect(await shown(id)).not.toContain("Enter the key");
+  }
 }, 120_000);
 
 it("lets a message through meanwhile, unless it is the key, and goes on when the key comes later", async () => {

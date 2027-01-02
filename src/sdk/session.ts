@@ -34,7 +34,7 @@ import { threadEvents, type HowItEnded, type StartedBy, type ThreadPlace } from 
 import { getChannelConfig, getThreadIds, addMessage, type TokenUsage } from "../db/index.js";
 import { forgetWaiting, markNotStarted, markStarted } from "../db/waiting.js";
 import { goingDown, isRestarting } from "../restart.js";
-import { keysForAgents, keysVersion } from "../keys/box.js";
+import { HeldKeys } from "../keys/held.js";
 import { providerLabel } from "../shared/model-label.js";
 import { askAboutUnlisted } from "../shared/server-list-refresh.js";
 import { modelFamilyEmoji, shortModelName, smallModelFor } from "../shared/model-router.js";
@@ -332,8 +332,8 @@ export class SdkSession {
   private profileThen: string | undefined;
   /** The context it was in then. */
   private contextThen: string | undefined;
-  /** The key box as it was when its agent began. Unset for one with a profile, which gets no keys. */
-  private keysThen: string | undefined;
+  /** What its agent has of the key box. Unset for one with a profile, which gets none. */
+  private keys: HeldKeys | undefined;
   /** Who, or what, closed the session. */
   private closedBy: HowItEnded = "person";
   /** Watchdog for the turn in flight — see SDK_TURN_TIMEOUT_MS. */
@@ -1135,7 +1135,7 @@ export class SdkSession {
     const quiet = cameFrom(this.spot).filter((id) => id === this.channelId || !hasLiveSdkSession(id));
     if (!this.profile) bringMemoryAlong(quiet, contextOf(this.spot));
     this.contextThen = contextVersion(this.spot);
-    this.keysThen = this.profile ? undefined : keysVersion();
+    this.keys = this.profile ? undefined : new HeldKeys();
     const { instructionsHash, options } = setUpAgent(this.seat(), {
       isBusy: isSdkSessionBusy,
       // A getter, not a value: the server is built once but the person
@@ -1143,6 +1143,7 @@ export class SdkSession {
       getUserId: this.currentUserId,
       getSpeaker: this.speaker,
       takesKeys: () => this.agent?.giveKeys !== undefined,
+      hasKey: (name) => this.keys?.has(name) === true,
       openEditable: (payload) => this.outbound.pushEditable(payload),
       submitChat: (text, userId, userName) => {
         const message = { text, userId, userName, logSessionId: this.logSessionId, channelName: this.logChannelName };
@@ -1710,16 +1711,15 @@ export class SdkSession {
     return this.local !== undefined && this.isWaiting && !isUpToDate(this.local);
   }
 
-  /** Was a key given or taken away since its agent began? Servers of the config read theirs only when they start. */
+  /** Must its agent start again to have the keys it may have by now, and no others? */
   get hasOldKeys(): boolean {
-    return this.keysThen !== undefined && this.isWaiting && this.keysThen !== keysVersion();
+    return this.isWaiting && this.keys?.isOld === true;
   }
 
   /** Gives its agent the keys it may have by now, where that works while it runs. Never throws. */
   async giveKeys(): Promise<void> {
-    if (this.keysThen === undefined || !this.agent?.giveKeys) return;
-    const keys = Object.fromEntries(Object.entries(keysForAgents()).filter((one): one is [string, string] => one[1] !== undefined));
-    await this.agent.giveKeys(keys).catch((err: unknown) => log.warn(`The agent in ${this.channelId} has the new key only after its next start: ${err instanceof Error ? err.message : String(err)}`));
+    if (!this.keys || !this.agent) return;
+    await this.keys.giveTo(this.agent).catch((err: unknown) => log.warn(`The agent in ${this.channelId} has the new key only after its next start: ${err instanceof Error ? err.message : String(err)}`));
   }
 
   /** Nothing is cut off, and nothing gets lost, when it ends now. */

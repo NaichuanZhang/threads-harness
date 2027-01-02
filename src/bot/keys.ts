@@ -7,12 +7,14 @@
 
 import { ApplicationCommandOptionType, ComponentType, TextInputStyle, type APIModalInteractionResponseCallbackData, type ButtonInteraction, type ChatInputCommandInteraction, type Interaction, type ModalSubmitInteraction } from "discord.js";
 import { DECLINED, GIVEN, KEY_PREFIX } from "../agent/ask-key.js";
-import { answerLate, resolveQuestion } from "../agent/questions.js";
+import { answerLate, getQuestion, resolveQuestion, settleKey } from "../agent/questions.js";
 import { allKeys, handOut, nameProblem, removeKey, saveKey, valueFrom } from "../keys/box.js";
 import { findKeys } from "../keys/found.js";
+import { getClearCutoff } from "../db/index.js";
 import { createLogger } from "../logging/logger.js";
 import { applySdkKeys } from "../sdk/index.js";
 import { submitUnasked, type Target } from "../sdk/unasked-turn.js";
+import { guestThreadFor } from "../shared/access.js";
 import { getAppConfig, profileAt } from "../shared/config.js";
 import { code, few, plain } from "./plugin-text.js";
 
@@ -97,21 +99,23 @@ const line = (title: string, names: readonly string[], more = ""): string[] => (
 
 /** Names and places, never a value. */
 export function listText(): string {
-  const box = Object.entries(allKeys()).sort(([a], [b]) => a.localeCompare(b));
+  const all = Object.entries(allKeys()).sort(([a], [b]) => a.localeCompare(b));
+  const box = all.filter(([name]) => !nameProblem(name));
   const { env, plugins, files, signIns, missing } = findKeys();
   const both = env.filter((name) => Object.hasOwn(allKeys(), name));
   const text = [
     ...line("Missing:", missing.map(({ name, by }) => `${code(name)} (${plain(by)})`), ". `/keys set` adds one, `/plugins show` those of a plugin."),
     ...line("Agents have:", box.filter(([, { agents }]) => agents).map(([name]) => code(name))),
     ...line("Only the bot has:", box.filter(([, { agents }]) => !agents).map(([name]) => code(name)), `. ${NO_WALL}`),
+    ...line("Not used, because of what their name means to the bot:", all.filter(([name]) => nameProblem(name)).map(([name]) => code(name))),
     ...line("In .env, and agents have them too:", env.filter((name) => !both.includes(name)).map(code)),
     ...line("In .env as well, where they do not count:", both.map(code)),
     ...line("Of plugins:", plugins.map(({ name, keys }) => `${plain(name)}: ${keys.map(plain).join(", ")}`)),
     ...line("Files in skills that look like keys:", files.map(code)),
     ...line("Signed in on this machine:", signIns),
   ];
-  const all = text.length > 0 ? text.join("\n") : "There are no keys yet. `/keys set` adds one, and an agent that needs one asks for it.";
-  return all.length <= 1950 ? all : `${all.slice(0, 1900)}…\nThe list is too long to show all of it.`;
+  const said = text.length > 0 ? text.join("\n") : "There are no keys yet. `/keys set` adds one, and an agent that needs one asks for it.";
+  return said.length <= 1950 ? said : `${said.slice(0, 1900)}…\nThe list is too long to show all of it.`;
 }
 
 /** For `/keys set|remove name:`. */
@@ -139,12 +143,20 @@ export async function handleKeyClick(click: Click): Promise<void> {
   if (await refuse(click)) return;
   const [what = "", name = "", more = ""] = click.customId.slice(KEY_PREFIX.length).split(":");
   if (click.isButton()) {
-    if (what === "ask") return void (await click.showModal(popUp(name, `give:${name}:${more}`)));
+    if (what === "ask") return void (await click.showModal(popUp(name, `give:${name}:${more}`, hasKey(name) ? "There is one by now. Empty keeps it, and the work goes on" : undefined)));
     resolveQuestion(more, DECLINED, "button");
     return void (await click.update(settled(click, "Not now")));
   }
   if (what === "give") await take(click, name, more);
   else await change(click, name, more);
+}
+
+function hasKey(name: string): boolean {
+  try {
+    return allKeys()[name] !== undefined;
+  } catch {
+    return false; // it is said when the pop-up is sent in
+  }
 }
 
 /** The card as it is, without its buttons. */
@@ -164,6 +176,7 @@ async function change(click: ModalSubmitInteraction, name: string, who: string):
     else handOut(name, agents);
     log.info("Key saved", { name, agents });
     await applySdkKeys();
+    if (agents) settleKey(name, GIVEN);
     const inEnv = findKeys().env.includes(name) ? " The one of this name in `.env` does not count any more." : "";
     await click.editReply(`✅ ${code(name)} is saved. ${agents ? `Agents have it as \`$${name}\`: Claude at once, Codex from the next message on.` : `Agents are not given it. ${NO_WALL}`}${inEnv}`);
   } catch (err) {
@@ -171,26 +184,30 @@ async function change(click: ModalSubmitInteraction, name: string, who: string):
   }
 }
 
-/** From an agent's card. The agent that waits goes on, and one that gave up is told. */
+/** From an agent's card. Everybody who waits for this key goes on, and the one that gave up here is told. */
 async function take(click: ModalSubmitInteraction, name: string, questionId: string): Promise<void> {
   await click.deferUpdate();
   try {
-    saveKey(name, valueFrom(name, click.fields.getTextInputValue(FIELD)), true);
+    const typed = click.fields.getTextInputValue(FIELD).trim();
+    if (typed || !allKeys()[name]) saveKey(name, valueFrom(name, typed), true);
+    else handOut(name, true);
   } catch (err) {
     return void (await click.followUp({ content: failed(err), ephemeral: true }));
   }
   log.info("Key given to an agent that asked", { name, channelId: click.channelId });
   await applySdkKeys(); // first, so that it is there when the agent reads that it is
-  const isHeard = resolveQuestion(questionId, GIVEN, "form") !== null;
-  const isLate = !isHeard && answerLate(questionId, GIVEN, "form");
+  settleKey(name, GIVEN);
+  const askedAt = getQuestion(questionId)?.created_at ?? 0;
+  const isLate = answerLate(questionId, GIVEN, "form");
   await click.editReply(settled(click, "✅ Given")).catch((err: unknown) => log.warn("Could not change the card for a key", { error: String(err) }));
-  if (isLate) goOn(click, name);
+  if (isLate) goOn(click, name, askedAt);
 }
 
-function goOn({ channel, user }: ModalSubmitInteraction, name: string): void {
+function goOn({ channel, user }: ModalSubmitInteraction, name: string, askedAt: number): void {
   if (!channel?.isSendable()) return;
   const parentId = channel.isThread() ? channel.parentId : null;
-  if (profileAt(channel.id, parentId)) return; // what was asked there before the profile is none of its business
+  // Since then the conversation was cleared, or others read along or answer there.
+  if (askedAt < (getClearCutoff(channel.id, parentId) ?? 0) || profileAt(channel.id, parentId) || guestThreadFor(channel.id) || guestThreadFor(parentId)) return;
   submitUnasked(channel as unknown as Target, {
     text: `${name} is in your environment now, as $${name}: the operator has just entered it. Go on with what needed it. If that is done or no longer wanted, say so in one line.`,
     userId: user.id,
