@@ -45,6 +45,12 @@ async function open(answer: Parameters<typeof openServer>[0] = looksUp): Promise
   return id;
 }
 const say = (id: string, content: string) => server!.discord.thread(id).user(OPERATOR).sendMessage({ content });
+/** Once its agent has finished: what is said before that joins the turn, and then nothing new counts yet. */
+async function sayAfter(id: string, content: string): Promise<void> {
+  const { isSdkSessionBusy } = await import("../../src/sdk/index.js");
+  await vi.waitFor(() => expect(isSdkSessionBusy(id)).toBe(false), WAIT);
+  await say(id, content);
+}
 const shows = (id: string, text: string) => vi.waitFor(async () => expect(await server!.shown(id)).toContain(text), WAIT);
 const lastSystem = () => JSON.stringify(server!.requests.at(-1)!.system);
 
@@ -54,7 +60,7 @@ it("an agent that is there goes by a new context with the next message, and reme
 
   // On its own first, where its agent writes something down.
   await keep({ contexts: { fresh: { places: [`discord:${CHANNEL}`], threadsApart: true } } });
-  await say(id, "what is the code?");
+  await sayAfter(id, "what is the code?");
   await shows(id, "Found: nothing");
   expect(lastSystem()).toContain(`memory/contexts/fresh.${id}/`);
   const own = path.join(server!.data, "memory", "contexts", `fresh.${id}`);
@@ -62,7 +68,7 @@ it("an agent that is there goes by a new context with the next message, and reme
   writeFileSync(path.join(own, "notes.md"), "Robin likes blue");
 
   await keep({ contexts: { fresh: { places: [`discord:${CHANNEL}`], threadsApart: true }, red: { places: [`discord:${id}`] } } });
-  await say(id, "and what is the code now?");
+  await sayAfter(id, "and what is the code now?");
   await shows(id, "Found: swordfish");
   expect(lastSystem()).toContain("memory/contexts/red/");
   expect(JSON.stringify(server!.requests.at(-1)!.messages)).toContain("my name is Robin");
@@ -124,6 +130,8 @@ it("a side question goes by the new context when it is taken up again", async ()
     expect(found).toBeDefined();
     return found!;
   }, WAIT);
+  const { answeringCount } = await import("../../src/sdk/btw.js");
+  await vi.waitFor(() => expect(answeringCount(id)).toBe(0), WAIT); // else the next one joins its turn
   await keep({ contexts: { red: { places: [`discord:${id}`] } } });
   await thread.user(OPERATOR).sendMessage({ content: "and what is the code now?", messageReference: { message_id: answer.id, channel_id: id } });
   await shows(id, "Found: swordfish");
