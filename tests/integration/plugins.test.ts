@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { add, cardOf, handlePluginClick, handlePlugins, listText, pluginChoices, saveSettings, settingsForm, showText } from "../../src/bot/plugins.js";
 import { readResult, runCheck } from "../../src/plugins/check.js";
 import { EXTENSION, INTERFACE, readPlugin } from "../../src/plugins/manifest.js";
-import { findPlugins, pluginsAt, runsOf } from "../../src/plugins/service.js";
+import { findPlugins, pluginsAt, rememberNames, runsOf } from "../../src/plugins/service.js";
 import { change, dataDirOf, EVERYWHERE, PLUGINS_DIR, readKeys, writeKeys } from "../../src/plugins/store.js";
 import { pluginServers, pluginSkills } from "../../src/plugins/tools.js";
 import { resetAppConfigCache } from "../../src/shared/config.js";
@@ -463,6 +463,24 @@ describe("/plugins", () => {
     expect(other).toMatchObject({ id: `${id}#2`, entry: { on: false, places: [] } });
     expect(readKeys(other.id)).toEqual({});
     expect(local()).toHaveLength(2);
+  });
+
+  it("does not get the keys of another plugin that was in a folder of the same name", () => {
+    const gone = add(make(own, { name: "weather" }, {}, "weather/plugin"));
+    writeKeys(gone.id, { key: "fake" });
+    rmSync(path.join(root, "weather"), { recursive: true });
+    const other = add(make(own, { name: "bank" }, {}, "bank/plugin"));
+    expect(other).toMatchObject({ id: `local:${path.join(root, "bank", "plugin")}` });
+    expect(other.movedFrom).toBeUndefined();
+    expect(readKeys(other.id)).toEqual({});
+  });
+
+  it("is known by its name too when it was added before names were kept", () => {
+    const { id } = add(make());
+    change(id, { name: undefined });
+    rememberNames();
+    renameSync(path.join(root, "watch"), path.join(root, "elsewhere"));
+    expect(add(path.join(root, "elsewhere"))).toMatchObject({ id, movedFrom: path.join(root, "watch") });
   });
 
   it("is a new one while the other folder is still there, or nobody can say which has moved", () => {

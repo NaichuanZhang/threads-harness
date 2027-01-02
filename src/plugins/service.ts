@@ -10,7 +10,7 @@ import { createLogger } from "../logging/logger.js";
 import { getAppConfig } from "../shared/config.js";
 import { isExecutable, readPlugin, type Plugin, type PluginSkill } from "./manifest.js";
 import { missingSettings, valueOf } from "./settings.js";
-import { allPlaced, dataDirOf, EVERYWHERE, isFromGitHub, readKeys, sourceOf, type Entry, type Placed, type PluginId, type Value } from "./store.js";
+import { allPlaced, change, dataDirOf, EVERYWHERE, isFromGitHub, isLocal, readKeys, sourceOf, type Entry, type Placed, type PluginId, type Value } from "./store.js";
 import { filesDir, readVersions, type Versions } from "./versions.js";
 
 const log = createLogger("plugins");
@@ -81,6 +81,15 @@ export function findPlugins(): Found[] {
     const isLeftOut = yields.length === one.entry.places.length;
     return [...before, { ...one, yields, ...(isLeftOut ? { problem: `the ${originOf(ownerOf(yields[0]!)!)} plugin ${one.plugin!.name} is on in the same place` } : {}) }];
   }, []);
+}
+
+/** At the start, for those that were added before names were kept. Never throws. */
+export function rememberNames(): void {
+  try {
+    for (const { id, plugin, entry } of findPlugins()) if (isLocal(id) && plugin && entry.name !== plugin.name) change(id, { name: plugin.name });
+  } catch (err) {
+    log.warn(`Could not note the names of plugins: ${(err as Error).message}`);
+  }
 }
 
 const isUsed = ({ entry, problem }: Found): boolean => entry.on && !problem;

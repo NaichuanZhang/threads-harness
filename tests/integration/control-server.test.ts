@@ -171,6 +171,17 @@ describe("control socket", () => {
     expect((await call("GET", "/cron")).status).toBe(200);
   });
 
+  it("lets only one of two start that find the same leftover", async () => {
+    spawnSync(process.execPath, ["-e", `require("net").createServer().listen(${JSON.stringify(sock)}, () => process.kill(process.pid, "SIGKILL"))`]);
+    const first = startControlServer(sock).then((one) => (server = one), (err: Error) => err);
+    await vi.waitFor(async () => expect(await call("GET", "/health").catch(() => undefined)).toBeDefined(), { interval: 5 });
+    rmSync(sock); // what the other one does, which looked before this one was there
+    const other = createServer();
+    await new Promise<void>((r) => other.listen(sock, r));
+    expect(String(await first)).toContain("another bot has just started");
+    await new Promise((r) => other.close(r));
+  });
+
   it("says that it is still starting, until it can serve", async () => {
     initDb();
     server = await startControlServer(sock);

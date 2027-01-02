@@ -103,7 +103,7 @@ Each wake is an agent at work, and costs what that costs.
 - **A plugin that cannot work is left out**, and the conversation goes on without it. `/plugins list` says why:
   a setting is missing, a program is not installed, or its `plugin.json` has a mistake.
 - **When a folder of your own has moved,** or the whole bot is on another machine, add it again from where it is now. If
-  the old folder is gone and the new one has the same name, its settings, keys and places are still there. It is off until you
+  the old folder is gone and `plugin.json` has the same name, its settings, keys and places are still there. It is off until you
   turn it on.
 - **`/plugins remove`** takes away one you added, its keys and what it saved. A folder of your own stays.
 

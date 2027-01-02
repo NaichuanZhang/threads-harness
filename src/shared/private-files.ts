@@ -15,10 +15,18 @@ export function keepPrivate(database: string): void {
   }
 }
 
+/** 0 when it is not there, or may not even be looked at: it can be a link into a folder that is closed to the bot. */
+function modeOf(file: string): number {
+  try {
+    return statSync(file).mode;
+  } catch {
+    return 0;
+  }
+}
+
 /** Files that people write, with keys in them. Only said, because somebody may want it so. */
 export function openFileWarnings(files = [process.env.DOTENV_CONFIG_PATH || join(PROJECT_ROOT, ".env"), join(SKILLS_DIR, "mem9", "auth.json")]): string[] {
   return files.flatMap((file) => {
-    const mode = statSync(file, { throwIfNoEntry: false })?.mode ?? 0;
-    return mode & 0o004 ? [`Every user of this machine can read ${relative(PROJECT_ROOT, file)}, and it holds keys. chmod 600 ${relative(PROJECT_ROOT, file)} changes that`] : [];
+    return modeOf(file) & 0o004 ? [`Every user of this machine can read ${relative(PROJECT_ROOT, file)}, and it holds keys. chmod 600 ${relative(PROJECT_ROOT, file)} changes that`] : [];
   });
 }

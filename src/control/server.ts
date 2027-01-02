@@ -21,10 +21,11 @@
 // Try it: curl -s --unix-socket data/control.sock http://bot/health
 // ---------------------------------------------------------------------------
 
-import { chmodSync, mkdirSync, unlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, statSync, unlinkSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { CronService } from "../cron/service.js";
 import { parseCronJobCreate, parseCronJobPatch } from "../cron/validate.js";
 import { allKept, forgetPlaces } from "../interface/place-store.js";
@@ -38,6 +39,8 @@ import type { SkillInstallGitHub } from "../skills/types.js";
 export const CONTROL_SOCKET_PATH = join(DATA_DIR, "control.sock");
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
+/** Longer than it takes to replace a leftover. */
+const SETTLE_MS = 250;
 
 export interface ControlServices {
   cronService: Pick<CronService, "list" | "add" | "update" | "remove">;
@@ -96,7 +99,7 @@ function checked<T>(parse: (body: unknown) => T, body: unknown): T {
 
 async function handle(req: IncomingMessage, services: ControlServices | undefined): Promise<Reply> {
   const { pathname, searchParams: query } = new URL(req.url ?? "/", "http://bot");
-  if (req.method === "GET" && pathname === "/health") {
+  if (req.method === "GET" && /^\/health\/?$/.test(pathname)) {
     const health = getHealth();
     return ok(health, health.status === "ok" ? 200 : 503);
   }
@@ -179,6 +182,14 @@ function listen(server: Server, path: string): Promise<void> {
   });
 }
 
+/** Another bot that started at the same moment has seen the same leftover, and may have replaced ours with its own. */
+async function nobodyElseDid(path: string): Promise<void> {
+  const inode = () => statSync(path, { throwIfNoEntry: false })?.ino;
+  const ours = inode();
+  await sleep(SETTLE_MS);
+  if (inode() !== ours) throw new Error(`another bot has just started (it took over ${path})`);
+}
+
 export interface ControlServer {
   /** From now on it answers more than /health. */
   serve: (services: ControlServices) => void;
@@ -216,6 +227,7 @@ export async function startControlServer(path = CONTROL_SOCKET_PATH): Promise<Co
     }
     unlinkSync(path);
     await listen(server, path);
+    await nobodyElseDid(path);
   }
   chmodSync(path, 0o600);
   server.on("error", (err) => console.error("[control] server error:", err));

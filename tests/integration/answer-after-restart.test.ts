@@ -122,6 +122,7 @@ async function boot() {
   return {
     db, sdk, recovered,
     stopHolding: left.release,
+    looked: left.looked,
     waiting: () => waiting.listWaiting(),
     /** Pulled out: nothing gets to run any more. */
     crash: () => void (discord.client = null),
@@ -514,6 +515,48 @@ describe("sent while the bot was down", () => {
     await until(() => agent.asked.length === 6);
     await quiet();
     expect(agent.asked.slice(5)).toEqual(["while it was down"]);
+  });
+
+  it("is not answered again by such a bot with a quiet profile either, where nothing marks a message", async () => {
+    const [data, dm] = [process.env.DISCORDCLAW_DATA_DIR!, discord.dm(STRANGER)];
+    writeFileSync(join(data, "helper.md"), "You lend books.");
+    writeFileSync(join(data, "quiet.json"), JSON.stringify({ profiles: { helper: { instructions: "helper.md", shell: "none", places: [`discord:${dm.id}`], people: [STRANGER] } } }));
+    vi.stubEnv("DISCORDCLAW_CONFIG", join(data, "quiet.json"));
+    const bot = await seenOnce();
+    const copied = bot.db.getConfig("last_message_seen")!;
+    for (const [n, text] of ["do you have it", "and the other one"].entries()) {
+      dm.write(STRANGER, text);
+      await until(() => dm.said.filter((line) => line === "the answer").length === n + 1);
+    }
+    await until(() => bot.waiting().length === 0);
+    await bot.restart();
+    dm.write(STRANGER, "while it was down");
+
+    bot.db.setConfig("last_message_seen", copied);
+    await start();
+    await until(() => agent.asked.length === 4);
+    await quiet();
+    expect(agent.asked).toHaveLength(4);
+    expect(agent.asked[3]).toContain("while it was down");
+  });
+
+  it("is looked for before an app may react to it as the bot, which would make it look answered", async () => {
+    const bot = await seenOnce();
+    await bot.restart();
+    thread().write(OPERATOR, "missed");
+    let isLooked = false;
+    discord.beforeHistory = async () => {
+      await quiet();
+      expect(isLooked).toBe(false);
+    };
+    const next = await boot();
+    bots.push(next);
+    void next.looked.then(() => (isLooked = true));
+    await next.recovered;
+    expect(isLooked).toBe(true);
+    await until(() => agent.asked.length === 2);
+    const index = readFileSync(new URL("../../src/index.ts", import.meta.url), "utf8");
+    expect(index).toMatch(/async handle\(request\) \{\s+await leftBehind\.looked;/);
   });
 
   it("goes through the same checks as any other message", async () => {

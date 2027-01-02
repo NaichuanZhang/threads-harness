@@ -46,6 +46,7 @@ import { describeTranscription } from "./audio/whispercpp-transcribe.js";
 import { startupReport } from "./providers/registry.js";
 import { accessWarnings } from "./shared/access.js";
 import { openFileWarnings } from "./shared/private-files.js";
+import { rememberNames } from "./plugins/service.js";
 import { serverNotModelNote } from "./shared/local-model.js";
 import { getAppConfig } from "./shared/config.js";
 
@@ -186,6 +187,8 @@ async function main(): Promise<void> {
   console.log("[discordclaw] Indexing memory...");
   await initMemory();
 
+  rememberNames();
+
   // 3.5 Initialize skills
   console.log("[discordclaw] Loading skills...");
   const skillService = new SkillService();
@@ -270,7 +273,12 @@ async function main(): Promise<void> {
     cronService,
     skillService,
     askForSkill: (request) => askOperator(client, request, "an agent or a program on this machine"),
-    apps: apps.routes,
+    apps: {
+      async handle(request) {
+        await leftBehind.looked; // an app reacts and replies as the bot
+        return apps.routes.handle(request);
+      },
+    },
   });
   apps.startWaking();
 

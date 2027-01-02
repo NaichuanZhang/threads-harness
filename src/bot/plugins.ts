@@ -264,28 +264,30 @@ const ADDED: Record<Brought["what"], string> = {
 export function add(folder: string): Found & { movedFrom?: string } {
   if (!path.isAbsolute(folder)) throw new Error("Give an address such as https://github.com/owner/name, or the full path of a folder, from / on");
   const dir = path.resolve(folder);
+  let name: string;
   try {
     if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`There is no folder ${dir}`);
-    readPlugin(dir);
+    ({ name } = readPlugin(dir));
   } catch (err) {
     if (!["EPERM", "EACCES"].includes((err as NodeJS.ErrnoException).code ?? "")) throw err;
     throw new Error(`The bot may not read ${dir}. On a Mac started with start:mac, list the folder in MAC_SHARE_READONLY`);
   }
   const all = findPlugins().filter(({ id }) => isLocal(id));
   const known = all.find((one) => one.dir === dir);
-  const moved = known ? undefined : movedTo(dir, all);
+  const moved = known ? undefined : movedTo(name, all);
   const id = known?.id ?? moved?.id ?? newLocalId(dir, all);
-  if (!known) change(id, { dir, on: false });
+  change(id, known ? { name } : { dir, name, on: false });
   log.info("Plugin added", { id, movedFrom: moved?.dir });
   return { ...findPlugins().find((one) => one.id === id)!, ...(moved ? { movedFrom: moved.dir } : {}) };
 }
 
 /**
  * The plugin that is in this folder now, when the one it was in is gone: the bot is on another
- * machine, or somebody moved it. Its settings, keys and data go by its id, which stays.
+ * machine, or somebody moved it. Its settings, keys and data go by its id, which stays. It
+ * goes by the name in plugin.json: another plugin must not get the keys of this one.
  */
-function movedTo(dir: string, all: Found[]): Found | undefined {
-  const gone = all.filter((one) => path.basename(one.dir) === path.basename(dir) && !existsSync(one.dir));
+function movedTo(name: string, all: Found[]): Found | undefined {
+  const gone = all.filter(({ dir, entry }) => entry.name === name && !existsSync(dir));
   return gone.length === 1 ? gone[0] : undefined;
 }
 

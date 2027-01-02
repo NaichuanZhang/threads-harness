@@ -31,6 +31,13 @@ it("says which files with keys every user can read", () => {
   const warnings = openFileWarnings([open, closed, path.join(folder, "none")]);
   expect(warnings).toHaveLength(1);
   expect(warnings[0]).toContain("chmod 600");
+
+  const closedFolder = path.join(folder, "closed");
+  mkdirSync(closedFolder);
+  writeFileSync(path.join(closedFolder, ".env"), "KEY=fake");
+  chmodSync(closedFolder, 0o000);
+  expect(openFileWarnings([path.join(closedFolder, ".env")])).toEqual([]); // it must not end the start
+  chmodSync(closedFolder, 0o700);
 });
 
 describe("the key of mem9", () => {
