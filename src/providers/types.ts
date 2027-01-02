@@ -197,6 +197,12 @@ export interface StartOptions {
   foreignNotes?: readonly string[];
   /** Variables for the agent, and so for the programs it runs, besides those of the bot. */
   env?: Readonly<Record<string, string>>;
+  /**
+   * Keys for its programs, by the names of their variables. Undefined takes one out that the
+   * bot has. Apart from `env`, because these must not be written down anywhere: on a command
+   * line, in a settings file, in the record of the conversation.
+   */
+  keys?: Readonly<Record<string, string | undefined>>;
   abort: AbortController;
   model: string;
   /**
@@ -247,6 +253,8 @@ export interface AgentSession extends AsyncIterable<AgentEvent> {
   stopSubagent(id: string): Promise<void>;
   /** Use these from now on. What is not set goes back to the provider's default. */
   retune(tuning: SessionTuning): Promise<void>;
+  /** The next program it runs has these, also within a turn. Absent: an agent gets its keys when it starts, and only then. */
+  giveKeys?(keys: Readonly<Record<string, string>>): Promise<void>;
   /**
    * Go on with another model of this provider, on the same conversation: at once
    * where the agent can do that, else from the next turn. It says `ready` again with

@@ -17,6 +17,7 @@ export {
   activeSdkChannelIds,
   activeSdkSessionCount,
   activeSdkSessions,
+  applySdkKeys,
   applySdkModel,
   applySdkTuning,
   type SdkLiveSession,

@@ -9,11 +9,13 @@
 
 import { createHash } from "node:crypto";
 import { getChannelConfig, type ChannelConfig } from "../db/index.js";
+import { keysForAgents } from "../keys/box.js";
 import { createLogger } from "../logging/logger.js";
 import type { AgentProvider, StartOptions, ToolServer } from "../providers/types.js";
 import type { Role } from "../shared/access.js";
 import { contextOfCategory, type Spot } from "../shared/contexts.js";
 import { getAppConfig, keptByApps, unreadConfig } from "../shared/config.js";
+import { currentEnv } from "../shared/current-env.js";
 import { LOCAL_BRIDGE_TOOLS, type ModelServer } from "../shared/local-model.js";
 import { findProfile, profileForAll, type Profile } from "../shared/profiles.js";
 import { resolveMcpServers } from "../shared/mcp-servers.js";
@@ -49,7 +51,7 @@ export interface Seat extends Place {
 }
 
 /** What the tools need from the session they are called in. */
-export interface ToolHooks extends Pick<SdkBridgeOptions, "isBusy" | "openEditable" | "submitChat" | "side">, Required<Pick<SdkBridgeOptions, "getUserId">> {
+export interface ToolHooks extends Pick<SdkBridgeOptions, "isBusy" | "openEditable" | "submitChat" | "side" | "takesKeys">, Required<Pick<SdkBridgeOptions, "getUserId">> {
   /** Whose words it is working on. Undefined when that is nobody, or more than one person. */
   getSpeaker?: () => { id: string; role: Role } | undefined;
 }
@@ -93,7 +95,7 @@ function placeSetting<T>({ channelId, parentId }: Place, read: (config: ChannelC
 
 /** The operator's own MCP servers, from `mcpServers` in data/config.json. */
 function configuredTools(): Record<string, ToolServer> {
-  const { servers, skipped } = resolveMcpServers(getAppConfig().mcpServers, process.env);
+  const { servers, skipped } = resolveMcpServers(getAppConfig().mcpServers, currentEnv());
   for (const { server, variable } of skipped) {
     log.warn(`MCP server "${server}" skipped: ${variable} is not set`);
   }
@@ -204,6 +206,7 @@ function withoutLimits(seat: Seat, hooks: ToolHooks): AgentSetup {
       ...common(seat),
       ...leftChannel(getChannelConfig(channelId)?.settings),
       env: placeEnv(spot, context),
+      keys: keysForAgents(),
       ...(context ? { foreignNotes: foreignNotes(spot, context) } : {}),
       instructions,
       tools: {

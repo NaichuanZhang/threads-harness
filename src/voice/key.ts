@@ -1,9 +1,10 @@
 // The key for voice calls: the one the operator gave with /voice setup, or else the one
-// in .env. It has a file of its own because the bot cannot write .env everywhere: on a
+// in the key box or .env. It has a file of its own because the bot cannot write .env everywhere: on a
 // Mac the sandbox keeps it from doing so.
 
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { currentEnv } from "../shared/current-env.js";
 import { DATA_DIR } from "../shared/paths.js";
 import { Realtime } from "./realtime.js";
 
@@ -21,7 +22,7 @@ export function savedKey(): string | undefined {
   }
 }
 
-export const bosonKey = (): string | undefined => savedKey() ?? (process.env.BOSON_API_KEY || undefined);
+export const bosonKey = (): string | undefined => savedKey() ?? (currentEnv().BOSON_API_KEY || undefined);
 
 /** Undefined removes it. */
 export function saveKey(key: string | undefined): void {

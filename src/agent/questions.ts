@@ -73,6 +73,8 @@ interface Waiter {
   askedFrom: string;
   /** Only a reply to its card answers it: a plain message there is for somebody else. */
   byReply: boolean;
+  /** Nothing that is written answers it, because what it asks for must not be in a chat. */
+  byCardOnly: boolean;
   userId: string | null;
   question: string;
   options: string[];
@@ -222,7 +224,7 @@ export function pruneQuestions(olderThanMs: number): void {
 function listen(
   question: QuestionRow,
   askedFrom: string,
-  byReply: boolean,
+  how: Pick<Waiter, "byReply" | "byCardOnly">,
 ): { waiter: Waiter; answer: Promise<AnswerResult | null> } {
   let resolve: Waiter["resolve"] = () => {};
   const answer = new Promise<AnswerResult | null>((settle) => (resolve = settle));
@@ -230,7 +232,7 @@ function listen(
     id: question.id,
     channelId: question.channel_id,
     askedFrom,
-    byReply,
+    ...how,
     userId: question.user_id,
     question: question.question,
     options: question.options_json ? (JSON.parse(question.options_json) as string[]) : [],
@@ -274,7 +276,7 @@ function giveUp(waiter: Waiter, status: "timeout" | "cancelled"): void {
  * card is there already. Resolves with the answer, or null on timeout.
  */
 export function waitForAnswer(question: QuestionRow, waitSeconds: number): Promise<AnswerResult | null> {
-  const { waiter, answer } = listen(question, question.channel_id, false);
+  const { waiter, answer } = listen(question, question.channel_id, { byReply: false, byCardOnly: false });
   startTime(waiter, waitSeconds);
   return answer;
 }
@@ -287,9 +289,9 @@ export function waitForAnswer(question: QuestionRow, waitSeconds: number): Promi
 export async function postAndWait<Card extends { id: string }>(
   question: QuestionRow,
   post: () => Promise<Card>,
-  { waitSeconds, askedFrom, aside }: { waitSeconds: number; askedFrom: string; aside?: AskedAside },
+  { waitSeconds, askedFrom, aside, byCardOnly = false }: { waitSeconds: number; askedFrom: string; aside?: AskedAside; byCardOnly?: boolean },
 ): Promise<{ card: Card; answer: AnswerResult | null }> {
-  const { waiter, answer } = listen(question, askedFrom, aside !== undefined);
+  const { waiter, answer } = listen(question, askedFrom, { byReply: aside !== undefined, byCardOnly });
   let card: Card;
   try {
     card = await post();
@@ -355,12 +357,27 @@ export function findLiveQuestionForMessage(
 ): { id: string; options: string[] } | null {
   for (const waiter of waiters.values()) {
     if (waiter.channelId !== channelId) continue;
-    if (!waiter.timer) continue; // typed before the card was there
+    if (!waiter.timer || waiter.byCardOnly) continue; // typed before the card was there
     if (asker === undefined ? waiter.byReply : waiter.askedFrom !== asker) continue;
     if (waiter.userId && waiter.userId !== userId) continue;
     return { id: waiter.id, options: waiter.options };
   }
   return null;
+}
+
+/** Does an agent wait here for something that must not be written into the chat? */
+export const isWaitingForCard = (channelId: string): boolean => [...waiters.values()].some((one) => one.byCardOnly && one.channelId === channelId);
+
+/** Somebody wrote a message instead. The agent stops waiting and reads that; the card can still be used. */
+export function giveWayToMessage(channelId: string): void {
+  for (const waiter of [...waiters.values()]) if (waiter.byCardOnly && waiter.channelId === channelId) giveUp(waiter, "timeout");
+}
+
+/** An answer to a question that nobody waits for any more, because its time ran out or the bot restarted. True once. */
+export function answerLate(id: string, answer: string, source: string): boolean {
+  return getDb()
+    .prepare("UPDATE agent_questions SET status = 'answered', answer = ?, answer_source = ?, answered_at = ? WHERE id = ? AND status IN ('timeout', 'expired')")
+    .run(answer, source, Date.now(), id).changes === 1;
 }
 
 /** Was this person asked? True as well when nobody in particular was, or nobody is asking any more. */

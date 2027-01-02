@@ -303,6 +303,7 @@ const TOOL_VERBS: Record<string, string> = {
   TodoWrite: "planning",
   ask_user: "waiting on you",
   ask_form: "waiting on you",
+  request_key: "waiting on you",
 };
 
 /** Plain words for what a tool call is doing. */

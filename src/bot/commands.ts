@@ -49,6 +49,7 @@ import {
   routerTierSummary,
   startLabel,
 } from "./model-show.js";
+import { handleKeyClick, handleKeys, keyChoices, keyClick, keysCommand } from "./keys.js";
 import { handlePluginClick, handlePlugins, isPluginAutocomplete, pluginChoices, pluginClick, pluginsCommand } from "./plugins.js";
 import { askOperator, handleSkillOffer, isSkillOfferId, mayDecide, offerSkill } from "./skill-offers.js";
 import { buildSkillListPages } from "./skills-list.js";
@@ -342,6 +343,7 @@ export const slashCommands: ApplicationCommandData[] = [
   autocompactCommand,
   wakesCommand,
   pluginsCommand,
+  keysCommand,
   {
     name: "thread",
     description: "Start a new thread on a chosen model and effort",
@@ -772,6 +774,13 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
     return;
   }
 
+  // The card of an agent that needs a key, and the pop-up for one.
+  const onKey = keyClick(interaction);
+  if (onKey) {
+    await handleKeyClick(onKey);
+    return;
+  }
+
   // Install or not, for a skill from GitHub.
   if (interaction.isButton() && isSkillOfferId(interaction.customId)) {
     await handleSkillOffer(interaction, sessionSkillsNote);
@@ -843,6 +852,9 @@ export async function handleInteraction(interaction: Interaction): Promise<void>
         break;
       case "model":
         await handleModel(interaction);
+        break;
+      case "keys":
+        await handleKeys(interaction);
         break;
       case "plugins":
         await handlePlugins(interaction, sessionSkillsNote);
@@ -929,6 +941,7 @@ function choicesFor(interaction: AutocompleteInteraction): Choice[] {
   const { name, value } = interaction.options.getFocused(true);
   const { commandName, channelId } = interaction;
   if (isPluginAutocomplete(interaction)) return pluginChoices(value);
+  if (commandName === "keys") return keyChoices(interaction.user.id, value, interaction.options.getSubcommand());
   if (commandName === "thread" && name === "model") return choicesForThread(value);
   if (commandName === "cron" && name === "model") return choicesForJob(value);
   const everywhere = interaction.options.getString("where") === "everywhere";

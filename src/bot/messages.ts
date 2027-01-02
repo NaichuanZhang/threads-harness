@@ -15,6 +15,8 @@ import { getChannelConfig, setChannelConfig } from "../db/index.js";
 import { addWaiting, addWaitingCommand, forgetWaiting } from "../db/waiting.js";
 import {
   findLiveQuestionForMessage,
+  giveWayToMessage,
+  isWaitingForCard,
   resolveQuestion,
 } from "../agent/questions.js";
 import {
@@ -25,6 +27,7 @@ import { isRestarting } from "../restart.js";
 import { sideKey } from "../sdk/btw.js";
 import { transcribeAudio, getLastTranscriptionFailureSummary } from "../audio/transcribe.js";
 import { transcriptionProblem } from "../audio/whispercpp-transcribe.js";
+import { looksLikeKey } from "../keys/box.js";
 import { createLogger } from "../logging/logger.js";
 import {
   applySdkModel,
@@ -579,6 +582,16 @@ async function passOn(message: DiscordMessage): Promise<boolean> {
         return false;
       }
     }
+  }
+
+  // 3c. An agent here waits for a key, which comes through its card and never through the chat.
+  if (!isForOthers && asker === undefined && isWaitingForCard(message.channelId)) {
+    if (looksLikeKey(cleanContent)) {
+      forgetWaiting([message.id]);
+      await message.reply("🔑 That looks like the key itself. I have not kept it or passed it on. Please delete this message and use **Enter the key** on the card.");
+      return false;
+    }
+    giveWayToMessage(message.channelId);
   }
 
   // 5. Session resolve — use thread ID for isolation

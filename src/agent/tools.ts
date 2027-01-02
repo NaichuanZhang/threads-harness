@@ -24,6 +24,7 @@ import {
   noAnswerNote,
 } from "./questions.js";
 import { askForm } from "./ask-form.js";
+import { askKey } from "./ask-key.js";
 import { sendCard } from "./cards.js";
 import { createEvent } from "./events.js";
 import { sendFile } from "./files.js";
@@ -403,6 +404,9 @@ export async function handleDiscordTool(
 
       case "ask_form":
         return JSON.stringify(await askForm(discordClient, input));
+
+      case "request_key":
+        return JSON.stringify(await askKey(discordClient, input));
 
       case "send_card":
         return JSON.stringify(await sendCard(discordClient, input));

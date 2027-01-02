@@ -57,6 +57,8 @@ export interface SdkBridgeOptions {
   openEditable?: (payload: unknown) => EditableHandle;
   /** Injects a message into this session (browser hand-back notes). */
   submitChat?: (text: string, userId: string, userName: string) => void;
+  /** Do its programs have a new key at once, or only after the agent has started again? */
+  takesKeys?: () => boolean;
   /** May the person talking start work in this channel, on whatever answers there? */
   mayRunIn?: (channelId: string) => boolean;
   /** Set in a side question (btw.ts), which shares its channel with the session there. */
@@ -538,7 +540,7 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
 
       tool(
         "ask_form",
-        "Ask the human up to 5 things at once in a Discord pop-up form: text, choices, checkboxes, file uploads, people, roles, channels, colors. Posts a card with an Answer button and blocks until the form is sent in or it times out. For one question with a few choices use ask_user. Uploaded files are saved, and you get their paths.",
+        "Ask the human up to 5 things at once in a Discord pop-up form: text, choices, checkboxes, file uploads, people, roles, channels, colors. Posts a card with an Answer button and blocks until the form is sent in or it times out. For one question with a few choices use ask_user, and for a key or password request_key. Uploaded files are saved, and you get their paths.",
         {
           title: z.string().describe("What the form is about, max 45 characters"),
           text: z.string().optional().describe("Shown on the card: why you ask, what depends on it"),
@@ -554,6 +556,17 @@ export function createBridgeMcpServer(options: SdkBridgeOptions) {
             user_id: options.getUserId?.(),
             session_dir: options.sessionDir,
           }),
+      ),
+
+      tool(
+        "request_key",
+        "Ask the operator for an API key, token or password that a command of yours needs and that is not in your environment. They type it into a Discord pop-up, so it is never in this conversation. Never ask for one in a message, with ask_user or with ask_form, and never print one. Once it is given, your commands have it as $NAME, here and in later conversations. For a program with a login of its own, such as gh, use that login instead.",
+        {
+          name: z.string().describe("The name of the variable that the command reads, such as OPENAI_API_KEY"),
+          why: z.string().describe("What it is for and where to get it, in a sentence or two for the operator"),
+          replace: z.boolean().optional().describe("There is one already, and the service refuses it"),
+        },
+        async (args) => runTool("request_key", { ...args, channel_id: channelId, asked_from: channelId, is_aside: side !== undefined, takes_keys: options.takesKeys?.() ?? false }),
       ),
 
       ...discordBridgeTools(options, runTool),

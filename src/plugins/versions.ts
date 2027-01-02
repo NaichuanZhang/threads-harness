@@ -14,7 +14,8 @@ import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { fingerprintOf } from "../skills/folder.js";
-import { folderOf, readJson, writeJson, type PluginId } from "./store.js";
+import { readJson, writeJson } from "../shared/json-file.js";
+import { folderOf, type PluginId } from "./store.js";
 
 const version = z.object({
   /** `owner/name`, as GitHub calls it now. */
