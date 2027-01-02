@@ -608,9 +608,9 @@ All of this is for the operator only. What to know:
 - **They are in `data/keys/keys.json`**, in plain text, and only the bot's user can read that file. Encrypting it would keep
   nothing from the agents, because the bot has to open it without you.
 - **A key in the box comes before one of the same name in `.env`.** The Discord token and the keys for Claude stay in `.env`.
-- **Claude has a new key at once, Codex with its next message.** An agent whose key you remove starts again before its next
-  message, which ends what it left running in the background. An agent on Codex tells you so, and goes
-  on when you write "continue".
+- **Claude has a new key at once, Codex with its next message.** An agent on Codex tells you so, and goes on when you write
+  "continue". An agent whose key you remove starts again before its next message, which ends what it left running in the
+  background.
 - **Do not paste a key into the chat.** Where an agent has asked for one, the bot does not pass on a message that looks like
   a key. Discord has it all the same, so delete it. At other times the bot cannot know.
 - **When Claude runs on a cloud account,** keys of that cloud, such as `AWS_SECRET_ACCESS_KEY`, are refused: Claude would sign
