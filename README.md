@@ -61,7 +61,7 @@ server, and writes the two config files. Stop and run it again at any time.
 [Using Codex](docs/configuration.md#using-codex). For Codex alone, type `skip` when it
 asks for the Anthropic key.
 
-Secrets go in `.env`; who and where go in `data/config.json`. Neither is tracked
+Secrets go in `.env`, or later in `/keys`; who and where go in `data/config.json`. Neither is tracked
 by git. All settings, and how to do this by hand:
 [docs/configuration.md](docs/configuration.md).
 
@@ -115,6 +115,7 @@ account, and answers only the operator until you
 | `/effort` | How hard the model thinks |
 | `/autocompact` | How full a conversation gets before it is summarised, in percent of what the model takes |
 | `/skills`, `/cron` | Manage skills and scheduled tasks |
+| `/keys` | Which [API keys](docs/configuration.md#keys-keys) there are and what is missing, by name. Add, replace or remove one in a pop-up. An agent that needs a key asks for it in its thread. For the operator only |
 | `/plugins` | Get [plugins](docs/plugins.md) from GitHub, switch them on, say where, and give them their settings. For the operator only |
 | `/config`, `/soul` | Channel settings (`/config show` lists every setting of the place, model and tuning included) and personality |
 | `/ping`, `/logs` | Status and recent errors |

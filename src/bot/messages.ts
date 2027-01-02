@@ -15,6 +15,8 @@ import { getChannelConfig, setChannelConfig } from "../db/index.js";
 import { addWaiting, addWaitingCommand, forgetWaiting } from "../db/waiting.js";
 import {
   findLiveQuestionForMessage,
+  giveWayToMessage,
+  isKeyAskedFor,
   resolveQuestion,
 } from "../agent/questions.js";
 import {
@@ -25,6 +27,7 @@ import { isRestarting } from "../restart.js";
 import { sideKey } from "../sdk/btw.js";
 import { transcribeAudio, getLastTranscriptionFailureSummary } from "../audio/transcribe.js";
 import { transcriptionProblem } from "../audio/whispercpp-transcribe.js";
+import { looksLikeKey } from "../keys/box.js";
 import { createLogger } from "../logging/logger.js";
 import {
   applySdkModel,
@@ -465,7 +468,7 @@ export function isForBot(message: DiscordMessage): boolean {
   const answersAll = answersEveryMessage(channelConfig?.settings);
 
   console.log(
-    `[bot] Message from ${message.author.tag} isDM=${isDM} isVoice=${isVoiceMessage(message)} attachments=${message.attachments.size} inBotThread=${inBotThread} answersAll=${answersAll} content="${message.content.slice(0, 80)}"`,
+    `[bot] Message from ${message.author.tag} isDM=${isDM} isVoice=${isVoiceMessage(message)} attachments=${message.attachments.size} inBotThread=${inBotThread} answersAll=${answersAll} characters=${message.content.length}`, // not the text: it can be a key
   );
 
   const answers = answersIn({ id: message.channelId, parentId: isThreadChannel(message) ? (message.channel as ThreadChannel).parentId : null, guildId: message.guildId });
@@ -579,6 +582,13 @@ async function passOn(message: DiscordMessage): Promise<boolean> {
         return false;
       }
     }
+  }
+
+  // 3c. An agent here has asked for a key, which comes through its card and never through the chat.
+  if (looksLikeKey(cleanContent) && isKeyAskedFor(message.channelId)) {
+    forgetWaiting([message.id]);
+    await message.reply("🔑 That looks like the key itself, so I have not passed it on. Please delete this message and use **Enter the key** on the card. If it is something else, send it again with a word or two beside it.");
+    return false;
   }
 
   // 5. Session resolve — use thread ID for isolation
@@ -827,6 +837,7 @@ export async function dispatchToSdkSession(input: DispatchInput): Promise<void> 
     return;
   }
   if (input.discordMessageId) addWaitingCommand(input.discordMessageId, target.id);
+  giveWayToMessage(target.id);
 
   // Log the human side into the normal conversation tables so the thread is
   // visible to /history, the archive and get_conversation_history. The assistant

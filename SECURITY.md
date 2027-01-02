@@ -22,8 +22,8 @@ Threads Harness is an agent with a shell, not a sandboxed chatbot.
 - **So can whoever runs a model server you add.** On `/local` or a server from
   `modelServers`, they see the whole conversation, and their model decides which
   commands run on the bot's machine.
-- **Sessions can read every secret in `.env`**, including your Discord, GitHub
-  and model credentials. They can also read the Codex sign-in in `data/codex/home`,
+- **Sessions can read every secret in `.env` and in the [key box](docs/configuration.md#keys-keys)**,
+  including your Discord, GitHub and model credentials, also a key that is for the bot only. They can also read the Codex sign-in in `data/codex/home`,
   which on a ChatGPT plan is your personal account.
 - **Content can carry instructions.** Web pages, files, forwarded messages and
   other people's posts the bot reads may try to steer it (prompt injection).

@@ -272,7 +272,7 @@ export function startCodex(options: StartOptions): AgentSession {
     if (!options.local && codexAuth() === "none") {
       throw new Error("Codex is not installed or not signed in. Run `npm run codex:setup` on the bot's machine.");
     }
-    const codex = await startAppServer({ cwd: options.cwd, signal, modelServer: options.local, env: options.env });
+    const codex = await startAppServer({ cwd: options.cwd, signal, modelServer: options.local, env: options.env, keys: options.keys });
     server = codex;
     void codex.exited.then((reason) => {
       outbox.end(signal.aborted ? undefined : new Error(reason));

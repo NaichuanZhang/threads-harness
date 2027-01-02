@@ -36,7 +36,7 @@ description: Write release notes from merged pull requests. Use it when somebody
 - The name has small letters, digits and hyphens, and is also the name of the folder.
 - Write what you could not know without it: the steps, the paths, the exact commands, what went wrong before. Leave out what every agent knows.
 - Keep `SKILL.md` under about 150 lines. Longer material and scripts go in files next to it that it names.
-- No passwords or keys in it. Name the variable or the file that has them.
+- No passwords or keys in it. A script reads a key from a variable such as `$OPENAI_API_KEY`, and the skill names that variable. Whoever lacks it asks the operator with `request_key`, which stores it for later.
 - Run every command in it once before you call it finished.
 
 ## Install and manage

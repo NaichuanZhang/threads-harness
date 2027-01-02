@@ -585,6 +585,11 @@
           <dd class="bit"><code>/plugins show name:ci-watch</code><code>/plugins add from:https://github.com/…</code><code>"mcpServers": { "docs": … }</code></dd>
         </div>
         <div>
+          <dt>Keys</dt>
+          <dd>An agent that needs an API key asks for it in its thread. You type it into a pop-up, not into the chat, and the work goes on. <code>/keys</code> shows which ones there are and what is missing.</dd>
+          <dd class="bit says">🔑 A key is needed · <code>OPENAI_API_KEY</code></dd>
+        </div>
+        <div>
           <dt>Your own programs</dt>
           <dd>A script on the same machine can wake it when something needs doing. It is asked again while the script says it is still open. If nothing helps, you are told. It can also post in a thread, ask you with buttons, and open threads that stay in your list until the work is done.</dd>
           <dd class="bit says">🔔 build-watch · 2 open items</dd>
@@ -647,6 +652,7 @@
             <div><dt>/soul</dt><dd>Read or replace its personality</dd></div>
             <div><dt>/skills</dt><dd>Add, turn off or remove skills</dd></div>
             <div><dt>/plugins</dt><dd>Get tools from GitHub, and turn them on for a channel</dd></div>
+            <div><dt>/keys</dt><dd>Which API keys there are, and add one in a pop-up</dd></div>
             <div><dt>/cron</dt><dd>Manage scheduled tasks</dd></div>
             <div><dt>/voice</dt><dd>Call it into your voice channel</dd></div>
             <div><dt>/ping, /logs</dt><dd>Status and recent errors</dd></div>
@@ -669,7 +675,7 @@
         </dl>
         <h3 class="kept">What stays on your machine</h3>
         <dl class="how files kept">
-          <div><dt>.env</dt><dd>Your keys</dd></div>
+          <div><dt>.env, data/keys/</dt><dd>Your keys</dd></div>
           <div><dt>data/config.json</dt><dd>Who may use it, and where</dd></div>
           <div><dt>data/SOUL.md</dt><dd>Its personality</dd></div>
           <div><dt>data/memory/</dt><dd>Its notes</dd></div>
@@ -700,7 +706,7 @@ npm run dev</code></pre>
         <p class="after"><code>./start.sh</code> gets the latest version, and starts the bot again if it crashes or stops responding. On a Mac, <code>npm run start:mac</code> does the same and hides your home folder from the bot.</p>
         <div class="warn">
           <h3>Before you install it</h3>
-          <p>Everyone you allow to use the bot gets full shell access to the machine it runs on, including every key in its <code>.env</code> file. There is no permission prompt and, by default, no sandbox. Read <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/SECURITY.md">SECURITY.md</a> first, and run it somewhere you can afford to lose.</p>
+          <p>Everyone you allow to use the bot gets full shell access to the machine it runs on, including every key you give it. There is no permission prompt and, by default, no sandbox. Read <a href="https://github.com/NaichuanZhang/threads-harness/blob/main/SECURITY.md">SECURITY.md</a> first, and run it somewhere you can afford to lose.</p>
         </div>
       </div>
     </section>

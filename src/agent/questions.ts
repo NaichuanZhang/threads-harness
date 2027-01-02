@@ -73,6 +73,8 @@ interface Waiter {
   askedFrom: string;
   /** Only a reply to its card answers it: a plain message there is for somebody else. */
   byReply: boolean;
+  /** The name of the key it asks for. Nothing that is written answers it: a key must not be in a chat. */
+  forKey: string | undefined;
   userId: string | null;
   question: string;
   options: string[];
@@ -222,7 +224,7 @@ export function pruneQuestions(olderThanMs: number): void {
 function listen(
   question: QuestionRow,
   askedFrom: string,
-  byReply: boolean,
+  how: Pick<Waiter, "byReply" | "forKey">,
 ): { waiter: Waiter; answer: Promise<AnswerResult | null> } {
   let resolve: Waiter["resolve"] = () => {};
   const answer = new Promise<AnswerResult | null>((settle) => (resolve = settle));
@@ -230,7 +232,7 @@ function listen(
     id: question.id,
     channelId: question.channel_id,
     askedFrom,
-    byReply,
+    ...how,
     userId: question.user_id,
     question: question.question,
     options: question.options_json ? (JSON.parse(question.options_json) as string[]) : [],
@@ -274,7 +276,7 @@ function giveUp(waiter: Waiter, status: "timeout" | "cancelled"): void {
  * card is there already. Resolves with the answer, or null on timeout.
  */
 export function waitForAnswer(question: QuestionRow, waitSeconds: number): Promise<AnswerResult | null> {
-  const { waiter, answer } = listen(question, question.channel_id, false);
+  const { waiter, answer } = listen(question, question.channel_id, { byReply: false, forKey: undefined });
   startTime(waiter, waitSeconds);
   return answer;
 }
@@ -287,9 +289,9 @@ export function waitForAnswer(question: QuestionRow, waitSeconds: number): Promi
 export async function postAndWait<Card extends { id: string }>(
   question: QuestionRow,
   post: () => Promise<Card>,
-  { waitSeconds, askedFrom, aside }: { waitSeconds: number; askedFrom: string; aside?: AskedAside },
+  { waitSeconds, askedFrom, aside, forKey }: { waitSeconds: number; askedFrom: string; aside?: AskedAside; forKey?: string },
 ): Promise<{ card: Card; answer: AnswerResult | null }> {
-  const { waiter, answer } = listen(question, askedFrom, aside !== undefined);
+  const { waiter, answer } = listen(question, askedFrom, { byReply: aside !== undefined, forKey });
   let card: Card;
   try {
     card = await post();
@@ -355,12 +357,39 @@ export function findLiveQuestionForMessage(
 ): { id: string; options: string[] } | null {
   for (const waiter of waiters.values()) {
     if (waiter.channelId !== channelId) continue;
-    if (!waiter.timer) continue; // typed before the card was there
+    if (!waiter.timer || waiter.forKey) continue; // typed before the card was there
     if (asker === undefined ? waiter.byReply : waiter.askedFrom !== asker) continue;
     if (waiter.userId && waiter.userId !== userId) continue;
     return { id: waiter.id, options: waiter.options };
   }
   return null;
+}
+
+/** How a question for a key begins in the database, where nothing else says that it is one. */
+export const KEY_QUESTION = "Needs the key ";
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Is there a card here, a day old at most, that a key can still be given to? Also when no agent waits any more. */
+export const isKeyAskedFor = (channelId: string): boolean =>
+  getDb()
+    .prepare("SELECT 1 FROM agent_questions WHERE channel_id = ? AND status IN ('pending', 'timeout', 'expired') AND created_at > ? AND question LIKE ? LIMIT 1")
+    .get(channelId, Date.now() - DAY_MS, `${KEY_QUESTION}%`) !== undefined;
+
+/** Somebody wrote a message instead. The agent stops waiting and reads that; the card can still be used. */
+export function giveWayToMessage(channelId: string): void {
+  for (const waiter of [...waiters.values()]) if (waiter.forKey && waiter.channelId === channelId) giveUp(waiter, "timeout");
+}
+
+/** The key is there. Everybody who waits for it goes on, whichever card it was given to. */
+export function settleKey(name: string, answer: string): void {
+  for (const waiter of [...waiters.values()]) if (waiter.forKey === name) resolveQuestion(waiter.id, answer, "form");
+}
+
+/** An answer to a question that nobody waits for any more, because its time ran out or the bot restarted. True once. */
+export function answerLate(id: string, answer: string, source: string): boolean {
+  return getDb()
+    .prepare("UPDATE agent_questions SET status = 'answered', answer = ?, answer_source = ?, answered_at = ? WHERE id = ? AND status IN ('timeout', 'expired')")
+    .run(answer, source, Date.now(), id).changes === 1;
 }
 
 /** Was this person asked? True as well when nobody in particular was, or nobody is asking any more. */

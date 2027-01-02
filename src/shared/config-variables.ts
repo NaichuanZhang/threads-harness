@@ -9,6 +9,9 @@ export function missingVariable(value: unknown, env: ConfigEnv): string | undefi
   return [...JSON.stringify(value).matchAll(VARIABLE)].find(([, name]) => !env[name])?.[1];
 }
 
+/** All of them, each once. */
+export const variablesIn = (value: unknown): string[] => [...new Set([...JSON.stringify(value).matchAll(VARIABLE)].map(([, name]) => name!))];
+
 /** Fill `${NAME}` in every string of a config entry. */
 export function fillVariables<T>(value: T, env: ConfigEnv): T {
   return mapStrings(value, (text) => text.replace(VARIABLE, (_, name: string) => env[name] ?? ""));

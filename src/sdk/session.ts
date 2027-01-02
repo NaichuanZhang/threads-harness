@@ -34,6 +34,7 @@ import { threadEvents, type HowItEnded, type StartedBy, type ThreadPlace } from 
 import { getChannelConfig, getThreadIds, addMessage, type TokenUsage } from "../db/index.js";
 import { forgetWaiting, markNotStarted, markStarted } from "../db/waiting.js";
 import { goingDown, isRestarting } from "../restart.js";
+import { HeldKeys } from "../keys/held.js";
 import { providerLabel } from "../shared/model-label.js";
 import { askAboutUnlisted } from "../shared/server-list-refresh.js";
 import { modelFamilyEmoji, shortModelName, smallModelFor } from "../shared/model-router.js";
@@ -331,6 +332,8 @@ export class SdkSession {
   private profileThen: string | undefined;
   /** The context it was in then. */
   private contextThen: string | undefined;
+  /** What its agent has of the key box. Unset for one with a profile, which gets none. */
+  private keys: HeldKeys | undefined;
   /** Who, or what, closed the session. */
   private closedBy: HowItEnded = "person";
   /** Watchdog for the turn in flight — see SDK_TURN_TIMEOUT_MS. */
@@ -1132,12 +1135,15 @@ export class SdkSession {
     const quiet = cameFrom(this.spot).filter((id) => id === this.channelId || !hasLiveSdkSession(id));
     if (!this.profile) bringMemoryAlong(quiet, contextOf(this.spot));
     this.contextThen = contextVersion(this.spot);
+    this.keys = this.profile ? undefined : new HeldKeys();
     const { instructionsHash, options } = setUpAgent(this.seat(), {
       isBusy: isSdkSessionBusy,
       // A getter, not a value: the server is built once but the person
       // talking changes, and ask_user must follow them.
       getUserId: this.currentUserId,
       getSpeaker: this.speaker,
+      takesKeys: () => this.agent?.giveKeys !== undefined,
+      hasKey: (name) => this.keys?.has(name) === true,
       openEditable: (payload) => this.outbound.pushEditable(payload),
       submitChat: (text, userId, userName) => {
         const message = { text, userId, userName, logSessionId: this.logSessionId, channelName: this.logChannelName };
@@ -1705,6 +1711,17 @@ export class SdkSession {
     return this.local !== undefined && this.isWaiting && !isUpToDate(this.local);
   }
 
+  /** Must its agent start again to have the keys it may have by now, and no others? */
+  get hasOldKeys(): boolean {
+    return this.isWaiting && this.keys?.isOld === true;
+  }
+
+  /** Gives its agent the keys it may have by now, where that works while it runs. Never throws. */
+  async giveKeys(): Promise<void> {
+    if (!this.keys || !this.agent) return;
+    await this.keys.giveTo(this.agent).catch((err: unknown) => log.warn(`The agent in ${this.channelId} has the new key only after its next start: ${err instanceof Error ? err.message : String(err)}`));
+  }
+
   /** Nothing is cut off, and nothing gets lost, when it ends now. */
   private get isWaiting(): boolean {
     return !this.isWorking && !this.moving && this.queue.length + this.pendingReplay.length === 0;
@@ -1816,8 +1833,8 @@ export function submitToSdkSession(
   // Whoever a new profile lets in must never reach the agent from before it. Not even for one
   // message: it goes on with the work of somebody else, and with all it could do.
   if (session && !session.isClosed && session.hasOldProfile) session.endWithOldProfile();
-  const before = session && !session.isClosed && (session.hasOldContext || session.hasOldServer) ? session : undefined;
-  if (before) void before.stop(before.hasOldContext ? "its context has changed" : "its model server has changed");
+  const before = session && !session.isClosed && (session.hasOldContext || session.hasOldServer || session.hasOldKeys) ? session : undefined;
+  if (before) void before.stop(before.hasOldContext ? "its context has changed" : before.hasOldServer ? "its model server has changed" : "its keys have changed");
   if (!session || session.isClosed) {
     session = new SdkSession(target);
     if (before) session.followOn(before);
@@ -2006,6 +2023,11 @@ export async function applySdkTuning(): Promise<TuningResult> {
     }),
   );
   return result;
+}
+
+/** After a change in the key box. Agents that cannot take one while they run start again before their next message. */
+export async function applySdkKeys(): Promise<void> {
+  await Promise.all([...sessions.values()].map((session) => session.giveKeys()));
 }
 
 /**

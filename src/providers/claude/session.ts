@@ -85,6 +85,7 @@ function fullOptions(options: StartOptions, limits: CliLimits): Options {
         ...(local ? buildLocalModelEnv(local) : { ANTHROPIC_MODEL: model }),
         ...limits.env,
         ...options.env,
+        ...options.keys,
       },
     }),
     // Unguarded by operator choice: no permission prompts, no canUseTool.
@@ -343,6 +344,8 @@ export function startClaude(options: StartOptions, run: typeof query = query): A
       percent = nextPercent;
       tuning = next;
     },
+    /** Over the CLI's input, so they are on no command line. It adds them to what it has. */
+    giveKeys: (keys) => stream.applyFlagSettings({ env: { ...keys } }),
     /** The CLI asks the API about the model first, and uses it from the next request on, also within a turn. */
     async switchModel(next) {
       await stream.setModel(next);

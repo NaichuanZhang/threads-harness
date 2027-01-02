@@ -225,6 +225,23 @@ await Promise.all([
       has(end, /FORM-[\s\S]*web[\s\S]*phone/i, "it has what was ticked");
       return `thread ${thread}`;
     });
+    // The message does not name the tool: a real model has to find it, and not ask in the chat.
+    await scenario("request_key: an agent asks for a key it lacks, and goes on with it", async () => {
+      const [name, value] = ["LIVE_TEST_API_KEY", "fake-0123456789"];
+      const { id: thread } = await say(channel, `<@${me.id}> My weather service wants the key in $${name}. Check in the shell with \${#${name}} how many characters it has, and get it from me if you do not have it. Reply LENGTH- followed by the number. Never print the key.`);
+      const card = await until(thread, "the card", (l) => l.find((m) => m.components?.[0]?.components?.[0]?.custom_id?.startsWith(`key:ask:${name}:`)), 120);
+      try {
+        const modal = (await press(thread, card.id, card.components[0].components[0].custom_id)).payloads.find((p) => p.type === 9);
+        check(modal?.components?.length === 1, "the button opens a pop-up with one field", JSON.stringify(modal));
+        await submit(thread, card.id, modal, [{ value }]);
+        const end = await until(thread, "the answer", (l) => new RegExp(`LENGTH-\\s*\\**${value.length}`).test(textOf(l)) && l);
+        check(!JSON.stringify(end).includes(value), "the key is not in the thread");
+        check(!end.find((m) => m.id === card.id).components.length, "the card is closed");
+        const { text } = await slash(channel, "keys list");
+        check(text.includes(name) && !text.includes(value), "/keys list has its name only", text);
+      } finally { await slash(channel, "keys remove", { name }); }
+      return `thread ${thread}`;
+    });
     await scenario("a poll is posted, ended and read", async () => {
       const { id: thread } = await say(channel, `<@${me.id}> Call create_poll once: question "Where to?", answers "🍕 Pizza" and "🍣 Sushi", 2 hours, when_done "say who won". Then reply POSTED.`);
       const { poll } = await until(thread, "the poll", (l) => l.find((m) => m.poll));
