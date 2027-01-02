@@ -75,7 +75,7 @@ A script or monitor that called `/api/...` on the dashboard's port can use the
 | `contexts` | Places that share memory, notes and other threads with each other only, for work that must not mix. Empty = everything is shared. See [Work that must not mix](#work-that-must-not-mix-contexts) |
 
 Ids are strings, in quotes. Edits apply without a restart. So do the keys in `.env` that
-`modelServers` refers to, but the bot reads everything else in `.env` only when it starts:
+`modelServers` and `mcpServers` refer to, and those in the [key box](#keys-keys), but the bot reads everything else in `.env` only when it starts:
 after a change there, restart it. An invalid edit is logged and the previous config stays
 in use.
 
@@ -589,6 +589,34 @@ subagent board and plan usage in the footer. The differences:
 - With an API key the footer shows tokens but no price, because Codex does not report one.
 - Codex's own settings go in a `config.toml` in `data/codex/home`.
 
+## Keys: `/keys`
+
+Programs need API keys. The bot keeps them in one place, and agents ask for the ones they lack.
+
+- **When an agent needs one,** it posts a card in its thread. Press **Enter the key**, paste the key into the pop-up, and
+  the same work goes on. The agent hears that it is there, and never sees you type it. Nobody is waiting any more after five
+  minutes, but the card stays: enter the key whenever you have it, also after a restart, and the thread goes on then.
+- **`/keys list`** shows by name which keys there are and what is missing: those in the box, in `.env`, of plugins,
+  files in skills that look like keys, and programs that are signed in on the machine.
+- **`/keys set name:OPENAI_API_KEY`** adds or replaces one, in a pop-up. `/keys remove` deletes it. No command shows a value.
+
+All of this is for the operator only. What to know:
+
+- **Agents can read the keys they get**, as they can read `.env`. With `for:only the bot` a key is not handed to them, such
+  as that of a model server. That keeps it out of their way, and is no wall: they run as the bot's user, and one that goes
+  looking finds the file. Where an agent has a [profile](profiles.md) it gets none of them.
+- **They are in `data/keys/keys.json`**, in plain text, and only the bot's user can read that file. Encrypting it would keep
+  nothing from the agents, because the bot has to open it without you.
+- **A key in the box comes before one of the same name in `.env`.** The Discord token and the keys for Claude stay in `.env`.
+- **Claude has a new key at once, Codex with its next message.** An agent on Codex tells you so, and goes
+  on when you write "continue".
+- **Do not paste a key into the chat.** While an agent waits for one, the bot does not pass on a message that looks like a
+  key. At other times it cannot know.
+- **When a key was stolen,** delete it at the service. Here it only stops being used.
+- **A skill of your own** reads a key from its variable, such as `$OPENAI_API_KEY`, and says in its text which one it needs.
+  Then it also works for somebody else, and on another machine.
+- An older version of the bot does not know the box, and its agents are without these keys.
+
 ## Project folders: `/config set-project`
 
 Each thread normally works in an empty folder of its own. To have the threads of a
@@ -946,7 +974,7 @@ count the open threads of the server, and search the bot's memory.
 3. The bot needs the permissions Connect and Speak. If you added it before it asked for them, give them to its role.
 
 - It comes by itself only for the operator (`discord.operatorUserId`), and leaves when they do. Others who may use the bot call it with `/voice join`. `/voice leave` sends it away. To turn all of it off, send `/voice setup` with an empty field.
-- You can also put the key into `.env` as `BOSON_API_KEY` and run `/restart`. The one from `/voice setup` comes first.
+- You can also give the key as `BOSON_API_KEY`, with [`/keys set`](#keys-keys) or in `.env`. The one from `/voice setup` comes first.
 - It does not come by itself to the AFK channel, stage channels, or servers in `discord.mentionOnlyGuildIds`.
 - It hears only the person it came for, but everybody in the channel hears what it says. It leaves out private threads, and threads that person cannot see.
 - Threads on a [model server](#other-model-servers-modelservers) of your own stay out of it too, because what it reads goes to Boson. Use those in writing, or set [`shareThreadsAcrossModels`](#how-threads-find-each-other).

@@ -9,6 +9,7 @@ Dates are the day of the merge, Pacific time.
 
 ## January 1, 2027
 
+- **Keys without editing files.** An agent that needs an API key asks for it in its thread. You type it into a pop-up, and it goes on. `/keys` shows which keys there are and what is missing. ([#124](https://github.com/NaichuanZhang/threads-harness/pull/124))
 - **A model is tried out before you change to it.** `/model set`, `/effort` and the model of a `/cron` job only change after the new one has answered a short question. Otherwise you read why, and everything stays as it was. ([#121](https://github.com/NaichuanZhang/threads-harness/pull/121))
 - **More in a voice call.** Have it write to somebody in a channel, which it reads back first, and bring tools of a plugin into the call. ([#120](https://github.com/NaichuanZhang/threads-harness/pull/120))
 - **Voice messages in the setup.** `npm run setup` asks for your languages and sets them up. `/config show` says whether they work. ([#118](https://github.com/NaichuanZhang/threads-harness/pull/118))

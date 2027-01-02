@@ -255,11 +255,15 @@ threads-harness/
 │   │   ├── thread-target.ts   # Whether somebody can have a thread opened in a channel
 │   │   ├── fork.ts            # /fork and `. fork`
 │   │   ├── wakes.ts           # /wakes, and what a person who stops an agent puts on hold
+│   │   ├── keys.ts            # /keys, and the card and pop-up of an agent that needs a key
 │   │   ├── log-message.ts     # Writes what a person said to the conversation tables
 │   │   └── commands.ts        # Slash commands: /ping /config /clear /soul /skills /cron /restart /stop /interrupt
+│   ├── keys/                  # API keys
+│   │   ├── box.ts             # The key box, data/keys/keys.json: names, values, who gets which
+│   │   └── found.ts           # Where else there are keys, and which are missing
 │   ├── voice/                 # Voice calls
 │   │   ├── call.ts            # The bot in a voice channel: listens to one person, plays the replies
-│   │   ├── key.ts             # The key: the one from /voice setup, or .env
+│   │   ├── key.ts             # The key: the one from /voice setup, the key box or .env
 │   │   ├── realtime.ts        # The conversation with Boson's Higgs Realtime
 │   │   └── audio.ts           # Silence after speech, and a reply as Opus packets
 │   ├── agent/                 # Tool definitions + session bookkeeping (bridged into SDK sessions)
@@ -267,6 +271,7 @@ threads-harness/
 │   │   ├── questions.ts       # Pending ask_user questions (embed + buttons, answer routing)
 │   │   ├── forms.ts           # What a question form (ask_form) looks like, and what its answers say
 │   │   ├── ask-form.ts        # Posts a form, waits for it, saves its uploads
+│   │   ├── ask-key.ts         # request_key: a card for a key that the agent lacks
 │   │   ├── cards.ts           # Messages with a layout (send_card)
 │   │   ├── polls.ts           # Discord polls (create_poll, poll_results)
 │   │   ├── posts.ts           # Messages, replies, threads and forum posts (send_message, create_thread)
@@ -342,7 +347,9 @@ threads-harness/
 │   │   ├── local-model.ts     # Which model server a conversation runs on
 │   │   ├── server-lists.ts    # The models a server lists itself: read and kept
 │   │   ├── server-list-refresh.ts # Asks the servers for those lists
-│   │   ├── current-env.ts     # .env as it is now, for the keys of model servers
+│   │   ├── current-env.ts     # .env and the key box as they are now
+│   │   ├── json-file.ts       # Small files of the bot's own, mode 0600
+│   │   ├── private-files.ts   # Keeps the database private, and says which files with keys are not
 │   │   ├── format.ts          # Token/duration formatting for the -# usage footer
 │   │   ├── prompt-fragments.ts # Memory-recall prompt text
 │   │   ├── discord-utils.ts   # Channel/guild helpers
