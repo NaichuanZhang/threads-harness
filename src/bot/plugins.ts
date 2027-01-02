@@ -239,7 +239,10 @@ async function handleAdd(interaction: ChatInputCommandInteraction): Promise<void
   await interaction.deferReply({ ephemeral: true });
   try {
     const from = interaction.options.getString("from", true).trim();
-    if (!/^https?:/i.test(from)) return void (await interaction.editReply(cardOf(add(from))));
+    if (!/^https?:/i.test(from)) {
+      const { movedFrom, ...one } = add(from);
+      return void (await interaction.editReply(cardOf(one, movedFrom && movedNote(movedFrom))));
+    }
     const { id, what } = await addFromGitHub(from);
     log.info("Plugin added", { id, what });
     await interaction.editReply(cardOf(findPlugins().find((one) => one.id === id)!, ADDED[what]));
@@ -248,6 +251,9 @@ async function handleAdd(interaction: ChatInputCommandInteraction): Promise<void
   }
 }
 
+const movedNote = (from: string): string =>
+  `\n\nIt takes the place of the one in \`${from.length > 100 ? "…" : ""}${from.slice(-100).replace(/`/g, "")}\`, which is gone: its settings, keys and places are here. It is off until you turn it on.`;
+
 const ADDED: Record<Brought["what"], string> = {
   new: "\n\nIt is on the bot's machine now, and off. `/plugins remove` takes it away again.",
   same: "\n\nIt was here already, and nothing is newer at this address.",
@@ -255,7 +261,7 @@ const ADDED: Record<Brought["what"], string> = {
 };
 
 /** Off at first: adding it says nothing about where it may work. Throws with what is wrong with it. */
-export function add(folder: string): Found {
+export function add(folder: string): Found & { movedFrom?: string } {
   if (!path.isAbsolute(folder)) throw new Error("Give an address such as https://github.com/owner/name, or the full path of a folder, from / on");
   const dir = path.resolve(folder);
   try {
@@ -265,11 +271,30 @@ export function add(folder: string): Found {
     if (!["EPERM", "EACCES"].includes((err as NodeJS.ErrnoException).code ?? "")) throw err;
     throw new Error(`The bot may not read ${dir}. On a Mac started with start:mac, list the folder in MAC_SHARE_READONLY`);
   }
-  const known = findPlugins().find((one) => isLocal(one.id) && one.dir === dir);
-  const id = known?.id ?? `local:${dir}`;
+  const all = findPlugins().filter(({ id }) => isLocal(id));
+  const known = all.find((one) => one.dir === dir);
+  const moved = known ? undefined : movedTo(dir, all);
+  const id = known?.id ?? moved?.id ?? newLocalId(dir, all);
   if (!known) change(id, { dir, on: false });
-  log.info("Plugin added", { id });
-  return findPlugins().find((one) => one.id === id)!;
+  log.info("Plugin added", { id, movedFrom: moved?.dir });
+  return { ...findPlugins().find((one) => one.id === id)!, ...(moved ? { movedFrom: moved.dir } : {}) };
+}
+
+/**
+ * The plugin that is in this folder now, when the one it was in is gone: the bot is on another
+ * machine, or somebody moved it. Its settings, keys and data go by its id, which stays.
+ */
+function movedTo(dir: string, all: Found[]): Found | undefined {
+  const gone = all.filter((one) => path.basename(one.dir) === path.basename(dir) && !existsSync(one.dir));
+  return gone.length === 1 ? gone[0] : undefined;
+}
+
+/** The folder it is added from, unless that is the id of one that has moved away since. */
+function newLocalId(dir: string, all: Found[]): PluginId {
+  const taken = new Set(all.map(({ id }) => id));
+  let id = `local:${dir}`;
+  for (let n = 2; taken.has(id); n++) id = `local:${dir}#${n}`;
+  return id;
 }
 
 export async function remove(one: Found): Promise<string> {

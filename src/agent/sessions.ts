@@ -9,6 +9,7 @@ import {
   type Session,
 } from "../db/index.js";
 import { getAppConfig, unreadConfig } from "../shared/config.js";
+import { pruneQuestions } from "./questions.js";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -129,7 +130,7 @@ export function clearSession(sessionId: string): void {
 /**
  * Delete all sessions that have been inactive longer than the TTL.
  * Messages are archived to message_history before deletion.
- * Also prunes archived messages older than `keepMessagesDays`.
+ * Also prunes archived messages, and questions with their answers, older than `keepMessagesDays`.
  * Returns the number of sessions deleted.
  */
 export function cleanExpiredSessions(): number {
@@ -159,7 +160,9 @@ export function cleanExpiredSessions(): number {
 /** Not while the config cannot be read: nobody knows then how long the operator wants to keep them. */
 function pruneArchive(): void {
   if (unreadConfig()) return;
-  const pruned = pruneMessageHistory(getAppConfig().keepMessagesDays * DAY_MS);
+  const keep = getAppConfig().keepMessagesDays * DAY_MS;
+  pruneQuestions(keep);
+  const pruned = pruneMessageHistory(keep);
   if (pruned > 0) {
     console.log(`[sessions] Pruned ${pruned} old archived message(s)`);
   }

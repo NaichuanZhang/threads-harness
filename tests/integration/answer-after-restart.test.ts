@@ -495,6 +495,27 @@ describe("sent while the bot was down", () => {
     expect(agent.asked).toHaveLength(5);
   });
 
+  it("is not answered again by a bot that was started from an older copy of the data", async () => {
+    const bot = await seenOnce();
+    const copied = bot.db.getConfig("last_message_seen")!;
+    const [t, dm] = [thread(), discord.dm(OPERATOR)];
+    t.write(OPERATOR, "in a thread");
+    dm.write(OPERATOR, "in private");
+    const top = channel.write(OPERATOR, "opens a thread");
+    await until(() => agent.asked.length === 4 && bot.waiting().length === 0);
+    discord.channels.get(t.id)!.write(OPERATOR, "what is the time").reply("noon"); // as a side question is answered
+    await until(() => agent.asked.length === 5 && bot.waiting().length === 0);
+    await bot.restart();
+    expect(discord.channels.has(top.id)).toBe(true);
+    dm.write(OPERATOR, "while it was down");
+
+    bot.db.setConfig("last_message_seen", copied);
+    await start();
+    await until(() => agent.asked.length === 6);
+    await quiet();
+    expect(agent.asked.slice(5)).toEqual(["while it was down"]);
+  });
+
   it("goes through the same checks as any other message", async () => {
     const bot = await seenOnce();
     bot.db.setChannelConfig(channel.id, { settings: { monitor: false } });
@@ -785,6 +806,10 @@ describe("the start and the end of the bot", () => {
       from = at + part.length;
     }
   };
+
+  it("makes sure that it is the only one before it opens the database, and serves others when it can", () => {
+    order("await startControlServer()", "initDb();", "sweepOrphanBrowserProcesses()", "await startBot(client)", "control.serve({");
+  });
 
   it("reads what was left before it connects, and answers it after", () => {
     order("initDb();", "readLeftBehind()", "await startBot(client)", "void recoverMessages(client");

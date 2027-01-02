@@ -868,7 +868,7 @@ decides itself.
 
 | What | How long | To keep it longer |
 |---|---|---|
-| The bot's copy of what was said, in `data/discordclaw.db`. Agents look up earlier conversations there | 30 days after it was said, once the session has ended | `keepMessagesDays` in `data/config.json`, such as `3650` for ten years. It counts from the next hourly cleanup on, without a restart |
+| The bot's copy of what was said, and the questions agents asked with their answers, in `data/discordclaw.db`. Agents look up earlier conversations there | 30 days after it was said, once the session has ended | `keepMessagesDays` in `data/config.json`, such as `3650` for ten years. It counts from the next hourly cleanup on, without a restart |
 | Claude's own record of each conversation, with every prompt and tool call, in `~/.claude/projects` | The bot deletes none. But when you run `claude` yourself as the same user, that deletes what is older than 30 days, the bot's conversations too. A thread that goes on after that starts again with the text of the thread | `"cleanupPeriodDays": 3650` in `~/.claude/settings.json` |
 
 A mistake in `data/config.json` never shortens this: the last good version goes on counting, and when there

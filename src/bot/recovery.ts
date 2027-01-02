@@ -208,13 +208,24 @@ async function findMissed(client: Client, left: LeftBehind): Promise<Again[]> {
   const found: Message[] = [];
   for (const channel of await channelsWithNews(client, after)) {
     const messages = await messagesAfter(channel, after);
-    found.push(...messages.filter((m) => !known.has(m.id) && !wasTaken(m.id) && mayWriteIn(m.author.id, m.channelId, m.channel.isThread() ? m.channel.parentId : null) && isForBot(m)));
+    const replied = new Set(messages.filter((m) => m.author.id === client.user?.id).map((m) => m.reference?.messageId));
+    const isOpen = (m: Message) => !known.has(m.id) && !wasTaken(m.id) && !replied.has(m.id) && !isMarked(m);
+    found.push(...messages.filter((m) => isOpen(m) && mayWriteIn(m.author.id, m.channelId, m.channel.isThread() ? m.channel.parentId : null) && isForBot(m)));
   }
   const newest = found.sort((a, b) => compareIds(a.id, b.id)).slice(-MAX_MISSED);
   if (newest.length < found.length) {
     log.warn(`Only the newest ${MAX_MISSED} messages sent while the bot was down are answered`, { left: found.length - newest.length });
   }
   return newest.map((message) => ({ message, tries: 0, isNew: true }));
+}
+
+/**
+ * Whether the bot has dealt with it already: its reaction is on it, or its thread. Then
+ * this is not about a message sent while it was down. It was started with older data, from
+ * a backup or a copy on another machine, and does not know what it has answered since.
+ */
+function isMarked({ reactions, thread, client }: Message): boolean {
+  return reactions.cache.some(({ me }) => me) || (thread !== null && thread.ownerId === client.user?.id);
 }
 
 /**

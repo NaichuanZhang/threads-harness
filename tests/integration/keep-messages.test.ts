@@ -44,6 +44,15 @@ describe("keepMessagesDays", () => {
     expect(keptOf(31)).toEqual([1, 29]);
   });
 
+  it("counts for questions and their answers too, but not for one that waits", () => {
+    const db = getDb();
+    db.exec("DELETE FROM agent_questions");
+    const add = db.prepare("INSERT INTO agent_questions (id, channel_id, question, answer, status, created_at) VALUES (?, 'c', 'Which one?', 'this', ?, ?)");
+    for (const [id, status, age] of [["new", "answered", 1], ["old", "answered", 31], ["waits", "pending", 31]] as const) add.run(id, status, Date.now() - age * DAY);
+    cleanExpiredSessions();
+    expect(db.prepare("SELECT id FROM agent_questions ORDER BY id").pluck().all()).toEqual(["new", "waits"]);
+  });
+
   it("keeps messages for as long as it says, and a change counts from the next cleanup on", () => {
     config('{"keepMessagesDays": 3650}');
     expect(keptOf(1, 31, 400)).toEqual([1, 31, 400]);

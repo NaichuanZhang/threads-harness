@@ -209,6 +209,11 @@ export function expireStalePendingQuestions(): number {
   return result.changes ?? 0;
 }
 
+/** An answer is part of a conversation, and is kept as long as one. */
+export function pruneQuestions(olderThanMs: number): void {
+  getDb().prepare("DELETE FROM agent_questions WHERE status <> 'pending' AND created_at < ?").run(Date.now() - olderThanMs);
+}
+
 // ---------------------------------------------------------------------------
 // Waiting / resolving
 // ---------------------------------------------------------------------------

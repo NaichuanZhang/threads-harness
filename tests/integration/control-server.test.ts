@@ -7,14 +7,14 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { CONTROL_SOCKET_PATH, startControlServer, type ControlServices } from "../../src/control/server.js";
+import { CONTROL_SOCKET_PATH, startControlServer, type ControlServer, type ControlServices } from "../../src/control/server.js";
 import { setHealthDiscordClient, setServicesReady } from "../../src/control/health.js";
 import { initDb } from "../../src/db/index.js";
 import { DATA_DIR } from "../../src/shared/paths.js";
 
 let dir: string;
 let sock: string;
-let server: { close: () => void } | null = null;
+let server: ControlServer | null = null;
 
 const services = {
   cronService: {
@@ -50,7 +50,11 @@ function call(method: string, path: string, body?: unknown, headers: Record<stri
   });
 }
 
-const start = async () => (server = await startControlServer(services as unknown as ControlServices, sock));
+const start = async () => {
+  server = await startControlServer(sock);
+  server.serve(services as unknown as ControlServices);
+  return server;
+};
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "ctl-"));
@@ -164,6 +168,17 @@ describe("control socket", () => {
     spawnSync(process.execPath, ["-e", `require("net").createServer().listen(${JSON.stringify(sock)}, () => process.kill(process.pid, "SIGKILL"))`]);
     expect(existsSync(sock)).toBe(true);
     await start();
+    expect((await call("GET", "/cron")).status).toBe(200);
+  });
+
+  it("says that it is still starting, until it can serve", async () => {
+    initDb();
+    server = await startControlServer(sock);
+    expect((await call("GET", "/health")).status).toBe(503);
+    expect(await call("GET", "/cron")).toEqual({ status: 503, body: { error: "the bot is still starting" } });
+    expect((await call("PUT", "/v0/open/red", { items: [] }, { "TH-App": "ci" })).status).toBe(503);
+    await expect(startControlServer(sock)).rejects.toThrow(/already running/); // a second one, at the same time
+    server.serve(services as unknown as ControlServices);
     expect((await call("GET", "/cron")).status).toBe(200);
   });
 

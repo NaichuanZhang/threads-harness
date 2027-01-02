@@ -43,7 +43,8 @@ function getConfig(): Mem9Config | null {
     console.log("[mem9] Loaded config — cloud memory enabled");
     return config;
   } catch (err) {
-    console.error("[mem9] Failed to load auth.json:", err);
+    // Not the error itself: it can quote the file.
+    console.error(`[mem9] data/skills/mem9/auth.json cannot be read (${(err as NodeJS.ErrnoException).code ?? "not valid JSON"}), so mem9 is off`);
     return null;
   }
 }
@@ -73,6 +74,14 @@ function makeAbortable(): { controller: AbortController; clear: () => void } {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   return { controller, clear: () => clearTimeout(timer) };
+}
+
+/** The key is part of the address, and an error can quote that. */
+function logFailure(what: string, err: unknown, { api_key: key }: Mem9Config): void {
+  if (err instanceof Error && err.name === "AbortError") return console.error(`[mem9] ${what} timed out`);
+  const { message, cause } = err as Error;
+  const text = [message, cause instanceof Error ? cause.message : ""].filter(Boolean).join(": ");
+  console.error(`[mem9] ${what} error: ${[key, encodeURIComponent(key)].reduce((said, one) => (one ? said.replaceAll(one, "…") : said), text)}`);
 }
 
 function baseUrl(cfg: Mem9Config): string {
@@ -115,11 +124,7 @@ export async function searchMem9(
     console.log(`[mem9] Search "${query}" → ${memories.length} results`);
     return memories;
   } catch (err: unknown) {
-    if (err instanceof Error && err.name === "AbortError") {
-      console.error("[mem9] Search timed out");
-    } else {
-      console.error("[mem9] Search error:", err);
-    }
+    logFailure("Search", err, cfg);
     return [];
   }
 }
@@ -163,11 +168,7 @@ export async function storeMem9(
     console.log(`[mem9] Stored: "${content.slice(0, 80)}${content.length > 80 ? "..." : ""}"`);
     return true;
   } catch (err: unknown) {
-    if (err instanceof Error && err.name === "AbortError") {
-      console.error("[mem9] Store timed out");
-    } else {
-      console.error("[mem9] Store error:", err);
-    }
+    logFailure("Store", err, cfg);
     return false;
   }
 }
@@ -207,11 +208,7 @@ export async function updateMem9(
     console.log(`[mem9] Updated memory ${memoryId}`);
     return true;
   } catch (err: unknown) {
-    if (err instanceof Error && err.name === "AbortError") {
-      console.error("[mem9] Update timed out");
-    } else {
-      console.error("[mem9] Update error:", err);
-    }
+    logFailure("Update", err, cfg);
     return false;
   }
 }
@@ -247,11 +244,7 @@ export async function deleteMem9(memoryId: string): Promise<boolean> {
     console.log(`[mem9] Deleted memory ${memoryId}`);
     return true;
   } catch (err: unknown) {
-    if (err instanceof Error && err.name === "AbortError") {
-      console.error("[mem9] Delete timed out");
-    } else {
-      console.error("[mem9] Delete error:", err);
-    }
+    logFailure("Delete", err, cfg);
     return false;
   }
 }

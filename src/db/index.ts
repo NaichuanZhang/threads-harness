@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DATA_DIR } from "../shared/paths.js";
+import { keepPrivate } from "../shared/private-files.js";
 import { upgradeTables } from "./upgrade.js";
 
 // ---------------------------------------------------------------------------
@@ -98,9 +99,10 @@ let db: Database.Database | null = null;
 export function getDb(): Database.Database {
   if (!db) {
     if (!existsSync(DATA_DIR)) {
-      mkdirSync(DATA_DIR, { recursive: true });
+      mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
     }
     db = new Database(DB_PATH);
+    keepPrivate(DB_PATH);
     db.pragma("journal_mode = WAL");
     db.pragma("foreign_keys = ON");
   }
