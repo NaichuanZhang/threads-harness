@@ -364,8 +364,13 @@ export class FakeChannel {
       attachments: new Collection(), mentions: { has: () => content.includes(`<@${BOT}>`) },
       flags: { has: (flag: number) => flag === MessageFlags.HasThread && discord.channels.has(id) },
       get hasThread() { return discord.channels.has(id); },
+      get thread() { return discord.channels.get(id) ?? null; },
       get client() { return discord.client; },
-      react: async () => discord.beforeReaction(),
+      reactions: { cache: new Collection<string, { me: boolean }>() },
+      react: async (emoji: string) => {
+        await discord.beforeReaction();
+        message.reactions.cache.set(emoji, { me: true });
+      },
       reply: async (text: string | { content: string }) => {
         const content = typeof text === "string" ? text : text.content;
         replies.push(content);

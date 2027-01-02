@@ -37,6 +37,8 @@ const entry = z.object({
   settings: z.record(z.string(), value).default({}),
   /** Where a local one is. Read in place, so its author sees every change at once. */
   dir: z.string().optional(),
+  /** Of a local one, as it was last read: when it is in another folder one day, this says that it is the same. */
+  name: z.string().optional(),
 });
 export type Entry = z.infer<typeof entry>;
 

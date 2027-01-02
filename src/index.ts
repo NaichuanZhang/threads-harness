@@ -45,6 +45,8 @@ import { profileReport } from "./sdk/profile-setup.js";
 import { describeTranscription } from "./audio/whispercpp-transcribe.js";
 import { startupReport } from "./providers/registry.js";
 import { accessWarnings } from "./shared/access.js";
+import { openFileWarnings } from "./shared/private-files.js";
+import { rememberNames } from "./plugins/service.js";
 import { serverNotModelNote } from "./shared/local-model.js";
 import { getAppConfig } from "./shared/config.js";
 
@@ -153,6 +155,11 @@ async function runCronAgentTurn(
 async function main(): Promise<void> {
   console.log("[discordclaw] Starting...");
 
+  // 0. The local socket for the daemon's health probe, skills and apps. First, because it
+  // rejects when another bot already runs on this data folder. That one's questions and
+  // browsers would otherwise be taken for leftovers, and both would answer every message.
+  const control = await startControlServer();
+
   // 1. Initialize database
   console.log("[discordclaw] Initializing database...");
   initDb();
@@ -179,6 +186,8 @@ async function main(): Promise<void> {
   // 3. Index memory files
   console.log("[discordclaw] Indexing memory...");
   await initMemory();
+
+  rememberNames();
 
   // 3.5 Initialize skills
   console.log("[discordclaw] Loading skills...");
@@ -260,13 +269,16 @@ async function main(): Promise<void> {
     ? startBrowserView({ port: viewPort(), host: viewHost() })
     : null;
 
-  // Local socket for the daemon's health probe and the skills. Rejects (and so
-  // stops this boot) when another bot already answers on it.
-  const control = await startControlServer({
+  control.serve({
     cronService,
     skillService,
     askForSkill: (request) => askOperator(client, request, "an agent or a program on this machine"),
-    apps: apps.routes,
+    apps: {
+      async handle(request) {
+        await leftBehind.looked; // an app reacts and replies as the bot
+        return apps.routes.handle(request);
+      },
+    },
   });
   apps.startWaking();
 
@@ -307,6 +319,7 @@ async function main(): Promise<void> {
     ...providers.warnings,
     ...accessWarnings(config),
     ...guestWarnings(config.discord),
+    ...openFileWarnings(),
   ];
   for (const warning of warnings) console.warn(`[discordclaw] ${warning}`);
   for (const problem of profileReport()) createLogger("sdk").error("Nobody gets an answer in the places of a profile", problem);

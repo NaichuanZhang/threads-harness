@@ -40,6 +40,8 @@ changes, so no restart is needed.
   thread. For `chat` only `places` counts.
 - **To copy an id** in Discord, switch on Developer Mode under Settings → Advanced, then right-click the
   thread, channel or server.
+- **While the bot starts** the socket is there already, and everything but `/health` answers with a 503. Try again a few
+  seconds later.
 - **An entry is no wall.** It catches mistakes and shows in the log who did what. A program that can
   open the socket runs as the bot's user, and could do anything the bot can.
 - **Before you go back to an older version, take `apps` out.** An older bot does not know the setting,

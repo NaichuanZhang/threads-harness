@@ -1,14 +1,14 @@
 // Plugins: what is read, where they are on, what their programs get, and what the operator can do.
 // A conversation with one is in plugin-end-to-end.test.ts.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { add, cardOf, handlePluginClick, handlePlugins, listText, pluginChoices, saveSettings, settingsForm, showText } from "../../src/bot/plugins.js";
 import { readResult, runCheck } from "../../src/plugins/check.js";
 import { EXTENSION, INTERFACE, readPlugin } from "../../src/plugins/manifest.js";
-import { findPlugins, pluginsAt, runsOf } from "../../src/plugins/service.js";
-import { change, dataDirOf, EVERYWHERE, PLUGINS_DIR, readKeys } from "../../src/plugins/store.js";
+import { findPlugins, pluginsAt, rememberNames, runsOf } from "../../src/plugins/service.js";
+import { change, dataDirOf, EVERYWHERE, PLUGINS_DIR, readKeys, writeKeys } from "../../src/plugins/store.js";
 import { pluginServers, pluginSkills } from "../../src/plugins/tools.js";
 import { resetAppConfigCache } from "../../src/shared/config.js";
 import { DATA_DIR } from "../../src/shared/paths.js";
@@ -442,6 +442,54 @@ describe("/plugins", () => {
     expect(card.content.length).toBeLessThan(2000);
     expect(card.content).toContain("and 20 more");
     expect(card.content).toMatch(/Saved where it works\.n+$/);
+  });
+
+  it("keeps its settings, keys and places when its folder is somewhere else now", async () => {
+    const settings = { url: { type: "string", title: "Address" }, key: { type: "string", title: "Key", sensitive: true } };
+    const { id } = add(make({ ...own, settings }, {}, {}, "old/watch"));
+    change(id, { on: true, places: [CHANNEL], settings: { url: "https://example.com" } });
+    writeKeys(id, { key: "fake" });
+    writeFileSync(path.join(dataDirOf(id), "seen"), "1");
+    mkdirSync(path.join(root, "new"));
+    renameSync(path.join(root, "old"), path.join(root, "new", "here"));
+
+    // The old folder is there again for something else, which gets nothing of it.
+    const card = await say("add", { from: path.join(root, "new", "here", "watch") });
+    expect(card.content).toContain(`takes the place of the one in \`${path.join(root, "old", "watch")}\``);
+    expect(local()).toMatchObject([{ id, dir: path.join(root, "new", "here", "watch"), entry: { on: false, places: [CHANNEL], settings: { url: "https://example.com" } } }]);
+    expect(readKeys(id)).toEqual({ key: "fake" });
+    expect(existsSync(path.join(dataDirOf(id), "seen"))).toBe(true);
+    const other = add(make({ ...own, settings }, {}, {}, "old/watch"));
+    expect(other).toMatchObject({ id: `${id}#2`, entry: { on: false, places: [] } });
+    expect(readKeys(other.id)).toEqual({});
+    expect(local()).toHaveLength(2);
+  });
+
+  it("does not get the keys of another plugin that was in a folder of the same name", () => {
+    const gone = add(make(own, { name: "weather" }, {}, "weather/plugin"));
+    writeKeys(gone.id, { key: "fake" });
+    rmSync(path.join(root, "weather"), { recursive: true });
+    const other = add(make(own, { name: "bank" }, {}, "bank/plugin"));
+    expect(other).toMatchObject({ id: `local:${path.join(root, "bank", "plugin")}` });
+    expect(other.movedFrom).toBeUndefined();
+    expect(readKeys(other.id)).toEqual({});
+  });
+
+  it("is known by its name too when it was added before names were kept", () => {
+    const { id } = add(make());
+    change(id, { name: undefined });
+    rememberNames();
+    renameSync(path.join(root, "watch"), path.join(root, "elsewhere"));
+    expect(add(path.join(root, "elsewhere"))).toMatchObject({ id, movedFrom: path.join(root, "watch") });
+  });
+
+  it("is a new one while the other folder is still there, or nobody can say which has moved", () => {
+    add(make(own, {}, {}, "a/watch"));
+    const second = add(make(own, {}, {}, "b/watch"));
+    expect(second.movedFrom).toBeUndefined();
+    for (const one of local()) change(one.id, { places: [CHANNEL] });
+    for (const folder of ["a", "b"]) rmSync(path.join(root, folder), { recursive: true });
+    expect(add(make(own, {}, {}, "c/watch"))).toMatchObject({ id: `local:${path.join(root, "c", "watch")}`, entry: { places: [] } });
   });
 
   it("takes only a folder that is there, by its full path", async () => {

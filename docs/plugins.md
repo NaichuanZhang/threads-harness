@@ -102,6 +102,9 @@ Each wake is an agent at work, and costs what that costs.
   everywhere. So you can have a copy of your own on in one channel.
 - **A plugin that cannot work is left out**, and the conversation goes on without it. `/plugins list` says why:
   a setting is missing, a program is not installed, or its `plugin.json` has a mistake.
+- **When a folder of your own has moved,** or the whole bot is on another machine, add it again from where it is now. If
+  the old folder is gone and `plugin.json` has the same name, its settings, keys and places are still there. It is off until you
+  turn it on.
 - **`/plugins remove`** takes away one you added, its keys and what it saved. A folder of your own stays.
 
 - **Do not let strangers write what an agent is woken for.** It starts by itself, with a shell and your rights, and

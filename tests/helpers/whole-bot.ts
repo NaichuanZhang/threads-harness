@@ -40,7 +40,8 @@ async function connect(restUrl: string): Promise<{ stop: () => Promise<void> }> 
   const apps = new AppInterface(client);
   await startBot(client);
   const { startControlServer } = await import("../../src/control/server.js");
-  const control = await startControlServer({ apps: apps.routes } as Parameters<typeof startControlServer>[0]);
+  const control = await startControlServer();
+  control.serve({ apps: apps.routes } as Parameters<typeof control.serve>[0]);
   apps.startWaking();
   return {
     async stop() {

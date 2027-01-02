@@ -53,6 +53,14 @@ export interface LeftBehind {
   lastSeen: string | undefined;
   /** Lets new messages in. */
   release: () => void;
+  /** When this start began. */
+  at: number;
+  /**
+   * Settles when missed messages have been looked for, after half a minute at the latest.
+   * Until then nobody else may react or reply as the bot, or one of them looks answered.
+   */
+  looked: Promise<void>;
+  doneLooking: () => void;
 }
 
 /** `isNew`: no bot has seen it before. */
@@ -63,19 +71,23 @@ type Again = { message: Message; tries: number; isNew?: true };
  * change it. They wait from here on, until recoverMessages() is done.
  */
 export function readLeftBehind(): LeftBehind {
-  return { waiting: listWaiting(), lastSeen: lastSeen(), release: holdMessages() };
+  let doneLooking = () => {};
+  const looked = new Promise<void>((resolve) => (doneLooking = resolve));
+  return { waiting: listWaiting(), lastSeen: lastSeen(), release: holdMessages(), at: Date.now(), looked, doneLooking };
 }
 
 /** Answer what can be answered, and say so where something was cut off. Never throws. */
 export async function recoverMessages(client: Client, left: LeftBehind): Promise<void> {
   const enough = setTimeout(() => {
     log.warn("Still looking for messages from before the start, taking new ones meanwhile");
+    left.doneLooking();
     left.release();
   }, MAX_HOLD_MS);
   enough.unref();
   try {
     // Those that also arrived the usual way are taken care of, and have a row if they need one.
     const missed = (await findMissed(client, left)).filter(({ message }) => !wasTaken(message.id));
+    left.doneLooking();
     // Another restart must not lose them.
     for (const { message } of missed) addWaiting({ messageId: message.id, channelId: message.channelId });
 
@@ -89,6 +101,7 @@ export async function recoverMessages(client: Client, left: LeftBehind): Promise
     log.error("Could not recover the messages from before the start", err);
   } finally {
     clearTimeout(enough);
+    left.doneLooking();
     left.release();
   }
 }
@@ -208,13 +221,36 @@ async function findMissed(client: Client, left: LeftBehind): Promise<Again[]> {
   const found: Message[] = [];
   for (const channel of await channelsWithNews(client, after)) {
     const messages = await messagesAfter(channel, after);
-    found.push(...messages.filter((m) => !known.has(m.id) && !wasTaken(m.id) && mayWriteIn(m.author.id, m.channelId, m.channel.isThread() ? m.channel.parentId : null) && isForBot(m)));
+    const isAnswered = answeredBefore(messages, client.user?.id, isQuietIn(channel) ? left.at : 0);
+    found.push(...messages.filter((m) => !known.has(m.id) && !wasTaken(m.id) && !isAnswered(m) && mayWriteIn(m.author.id, m.channelId, parentOf(channel)) && isForBot(m)));
   }
   const newest = found.sort((a, b) => compareIds(a.id, b.id)).slice(-MAX_MISSED);
   if (newest.length < found.length) {
     log.warn(`Only the newest ${MAX_MISSED} messages sent while the bot was down are answered`, { left: found.length - newest.length });
   }
   return newest.map((message) => ({ message, tries: 0, isNew: true }));
+}
+
+const parentOf = (channel: TextBasedChannel): string | null => (channel.isThread() ? channel.parentId : null);
+
+function isQuietIn(channel: TextBasedChannel): boolean {
+  const profile = profileAt(channel.id, parentOf(channel));
+  return profile !== undefined && isQuiet(profile);
+}
+
+/**
+ * Which of these the bot has dealt with already. Then they were not sent while it was
+ * down: it was started with older data, from a backup or a copy on another machine, and
+ * does not know what it has answered since. Its reaction, reply or thread says so. With
+ * a quiet profile it leaves none, so there it is that it wrote something later, before
+ * `quietUntil`, this start: what it writes now can be a job's.
+ */
+function answeredBefore(messages: readonly Message[], me: string | undefined, quietUntil: number): (message: Message) => boolean {
+  const own = messages.filter(({ author }) => author.id === me);
+  const replied = new Set(own.map(({ reference }) => reference?.messageId));
+  const lastWords = Math.max(0, ...own.map((m) => m.createdTimestamp).filter((at) => at < quietUntil));
+  return ({ id, reactions, thread, createdTimestamp }) =>
+    replied.has(id) || createdTimestamp < lastWords || reactions.cache.some((one) => one.me) || (thread !== null && thread.ownerId === me);
 }
 
 /**

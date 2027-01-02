@@ -21,10 +21,11 @@
 // Try it: curl -s --unix-socket data/control.sock http://bot/health
 // ---------------------------------------------------------------------------
 
-import { chmodSync, unlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, statSync, unlinkSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { connect } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { CronService } from "../cron/service.js";
 import { parseCronJobCreate, parseCronJobPatch } from "../cron/validate.js";
 import { allKept, forgetPlaces } from "../interface/place-store.js";
@@ -38,6 +39,8 @@ import type { SkillInstallGitHub } from "../skills/types.js";
 export const CONTROL_SOCKET_PATH = join(DATA_DIR, "control.sock");
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
+/** Longer than it takes to replace a leftover. */
+const SETTLE_MS = 250;
 
 export interface ControlServices {
   cronService: Pick<CronService, "list" | "add" | "update" | "remove">;
@@ -94,9 +97,14 @@ function checked<T>(parse: (body: unknown) => T, body: unknown): T {
   }
 }
 
-async function handle(req: IncomingMessage, services: ControlServices): Promise<Reply> {
-  const { cronService, skillService, apps } = services;
+async function handle(req: IncomingMessage, services: ControlServices | undefined): Promise<Reply> {
   const { pathname, searchParams: query } = new URL(req.url ?? "/", "http://bot");
+  if (req.method === "GET" && /^\/health\/?$/.test(pathname)) {
+    const health = getHealth();
+    return ok(health, health.status === "ok" ? 200 : 503);
+  }
+  if (!services) return { status: 503, body: { error: "the bot is still starting" } };
+  const { cronService, skillService, apps } = services;
   if (pathname.startsWith("/v0/")) {
     const path = pathname.slice("/v0/".length).split("/").map(decoded);
     return apps.handle({ method: req.method ?? "", path, query, app: req.headers["th-app"]?.toString(), body: () => readJson(req) });
@@ -104,12 +112,6 @@ async function handle(req: IncomingMessage, services: ControlServices): Promise<
   const [resource, rawId, ...extra] = pathname.split("/").filter(Boolean);
   const id = rawId === undefined ? undefined : decodeURIComponent(rawId);
   const route = extra.length ? "" : `${req.method} ${resource}${id === undefined ? "" : "/:id"}`;
-
-  if (route === "GET health") {
-    const health = getHealth();
-    return ok(health, health.status === "ok" ? 200 : 503);
-  }
-
 
   switch (route) {
     case "GET cron":
@@ -180,15 +182,28 @@ function listen(server: Server, path: string): Promise<void> {
   });
 }
 
+/** Another bot that started at the same moment has seen the same leftover, and may have replaced ours with its own. */
+async function nobodyElseDid(path: string): Promise<void> {
+  const inode = () => statSync(path, { throwIfNoEntry: false })?.ino;
+  const ours = inode();
+  await sleep(SETTLE_MS);
+  if (inode() !== ours) throw new Error(`another bot has just started (it took over ${path})`);
+}
+
+export interface ControlServer {
+  /** From now on it answers more than /health. */
+  serve: (services: ControlServices) => void;
+  close: () => void;
+}
+
 /**
- * Start listening. A SIGKILLed bot leaves its socket file behind, so a dead one
- * is replaced; a live one means another bot is running, and this rejects rather
- * than taking the socket away from it.
+ * Start listening. Whoever has the socket is the bot of this data folder, so this is
+ * the first thing a bot does, before it opens the database or connects. A SIGKILLed
+ * one leaves its socket file behind, so a dead one is replaced; a live one means that
+ * another bot is running, and this rejects rather than taking the socket away from it.
  */
-export async function startControlServer(
-  services: ControlServices,
-  path = CONTROL_SOCKET_PATH,
-): Promise<{ close: () => void }> {
+export async function startControlServer(path = CONTROL_SOCKET_PATH): Promise<ControlServer> {
+  let services: ControlServices | undefined;
   const server = createServer((req, res) => {
     handle(req, services)
       .catch((err): Reply => {
@@ -202,6 +217,7 @@ export async function startControlServer(
       });
   });
 
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 }); // the first start of all
   try {
     await listen(server, path);
   } catch (err) {
@@ -211,12 +227,14 @@ export async function startControlServer(
     }
     unlinkSync(path);
     await listen(server, path);
+    await nobodyElseDid(path);
   }
   chmodSync(path, 0o600);
   server.on("error", (err) => console.error("[control] server error:", err));
   console.log(`[control] Listening on ${path}`);
 
   return {
+    serve: (ready) => void (services = ready),
     close: () => {
       // Node removes the socket file itself when the server closes.
       server.close();
